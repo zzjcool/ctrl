@@ -30,7 +30,6 @@ const LONG_TEXT = `长消息排版检查：${"亮暗主题、工具卡与时间�
 const HISTORY_PAIRS = 6
 const MESSAGE_USER_CHIP = "@message 【帮我把登录页的按钮改成主色，并检查…】"
 const MESSAGE_ASSISTANT_CHIP = "@message 【好的，我会先查登录页的按钮样式和主…】"
-
 interface Fixture {
   root: string
   workspace: string
@@ -48,7 +47,6 @@ interface Fixture {
   compactionSeq: number
   noticeSeq: number
 }
-
 async function closeFixture(fixture: Fixture, chrome: ReturnType<typeof spawnChrome>): Promise<void> {
   await closeChrome(chrome)
   await fixture.llm.close()
@@ -57,7 +55,6 @@ async function closeFixture(fixture: Fixture, chrome: ReturnType<typeof spawnChr
   await rmTree(fixture.workspace)
   await rmTree(fixture.profile)
 }
-
 async function startFixture(): Promise<{ fixture: Fixture; chrome: ReturnType<typeof spawnChrome> }> {
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-quote-root-"))
   const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-quote-work-"))
@@ -115,7 +112,6 @@ async function startFixture(): Promise<{ fixture: Fixture; chrome: ReturnType<ty
   }
   return { fixture, chrome }
 }
-
 async function ready(page: PageContext, fixture: Fixture): Promise<void> {
   await page.waitFor(
     `document.querySelector('.row[data-type="user_message"][data-seq="${fixture.userSeq}"]') && document.querySelector('.row[data-type="assistant_message"][data-seq="${fixture.assistantSeq}"]') && document.querySelector('.row[data-seq="${fixture.longUserSeq}"]') && document.querySelector('.row-tool[data-seq="${fixture.toolSeq}"]') && document.querySelector('.row-error[data-seq="${fixture.errorSeq}"]') && document.querySelector('.row-note[data-seq="${fixture.compactionSeq}"]') && document.querySelector('.row-notice[data-seq="${fixture.noticeSeq}"]')`,
@@ -123,19 +119,16 @@ async function ready(page: PageContext, fixture: Fixture): Promise<void> {
   await page.evaluate(`document.getElementById('timeline').style.scrollBehavior = 'auto'; true`)
   await sleep(250)
 }
-
 async function assertTimelineOrder(page: PageContext, label: string): Promise<void> {
   const seqs = await page.evaluate<number[]>(`(() => Array.from(document.querySelectorAll('#rows .row[data-seq]')).map((row) => Number(row.dataset.seq)))()`)
   assert.ok(seqs.length >= 8, `${label} timeline keeps all fixture rows`)
   assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b), `${label} timeline rows keep ascending event order`)
 }
-
 async function openFocusPanel(page: PageContext): Promise<void> {
   await page.evaluate(`document.querySelector('[data-work-open="focus"]').click(); true`)
   await page.waitFor(`!document.getElementById('work').hidden && document.querySelectorAll('.focus-item[data-focus-id]').length >= 2`)
   await sleep(200)
 }
-
 function pointOf(page: PageContext, selector: string): Promise<{ x: number; y: number }> {
   return page.evaluate(`(() => {
     const node = document.querySelector(${JSON.stringify(selector)})
@@ -144,13 +137,11 @@ function pointOf(page: PageContext, selector: string): Promise<{ x: number; y: n
     return { x: Math.round(rect.left + Math.min(64, rect.width / 2)), y: Math.round(rect.top + Math.min(24, rect.height / 2)) }
   })()`)
 }
-
 async function stablePoint(page: PageContext, selector: string): Promise<{ x: number; y: number }> {
   await page.evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (node) node.scrollIntoView({ block: 'center', behavior: 'instant' }); return true })()`)
   await sleep(120)
   return await pointOf(page, selector)
 }
-
 async function buttonPointOf(page: PageContext, rowSelector: string): Promise<{ x: number; y: number }> {
   const point = await page.evaluate<{ x: number; y: number } | null>(`(() => {
     const row = document.querySelector(${JSON.stringify(rowSelector)})
@@ -162,7 +153,6 @@ async function buttonPointOf(page: PageContext, rowSelector: string): Promise<{ 
   assert.ok(point, `${rowSelector} has a quote button`)
   return point
 }
-
 async function waitLayoutQuiet(page: PageContext): Promise<void> {
   let lastTop = Number.NaN
   let lastBox = Number.NaN
@@ -185,7 +175,6 @@ async function waitLayoutQuiet(page: PageContext): Promise<void> {
     await sleep(80)
   }
 }
-
 async function clearComposer(page: PageContext): Promise<void> {
   await page.evaluate(`(() => {
     const input = document.getElementById('input')
@@ -198,7 +187,6 @@ async function clearComposer(page: PageContext): Promise<void> {
   await sleep(160)
   await waitLayoutQuiet(page)
 }
-
 function menuFacts(page: PageContext): Promise<Record<string, any>> {
   return page.evaluate(`(() => {
     const menu = document.getElementById('quote-menu')
@@ -220,7 +208,6 @@ function menuFacts(page: PageContext): Promise<Record<string, any>> {
     }
   })()`)
 }
-
 function composerFacts(page: PageContext): Promise<Record<string, any>> {
   return page.evaluate(`(() => {
     const input = document.getElementById('input')
@@ -239,7 +226,6 @@ function composerFacts(page: PageContext): Promise<Record<string, any>> {
     }
   })()`)
 }
-
 function messageRowFacts(page: PageContext, rowSelector: string): Promise<Record<string, any>> {
   return page.evaluate(`(() => {
     const row = document.querySelector(${JSON.stringify(rowSelector)})
@@ -294,7 +280,6 @@ function messageRowFacts(page: PageContext, rowSelector: string): Promise<Record
     }
   })()`)
 }
-
 function rowGroundFacts(page: PageContext, rowSelector: string): Promise<Record<string, any>> {
   return page.evaluate(`(() => {
     const row = document.querySelector(${JSON.stringify(rowSelector)})
@@ -311,7 +296,6 @@ function rowGroundFacts(page: PageContext, rowSelector: string): Promise<Record<
     }
   })()`)
 }
-
 function rowLayoutFacts(page: PageContext): Promise<Record<string, any>> {
   return page.evaluate(`(() => {
     const rows = Array.from(document.querySelectorAll('#rows .row'))
@@ -362,7 +346,6 @@ function rowLayoutFacts(page: PageContext): Promise<Record<string, any>> {
     }
   })()`)
 }
-
 function menuPoint(page: PageContext): Promise<{ x: number; y: number } | null> {
   return page.evaluate(`(() => {
     const menu = document.getElementById('quote-menu')
@@ -371,26 +354,22 @@ function menuPoint(page: PageContext): Promise<{ x: number; y: number } | null> 
     return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
   })()`)
 }
-
 async function chooseMenu(devtools: Devtools, page: PageContext): Promise<void> {
   const point = await menuPoint(page)
   assert.ok(point, "the quote menu is open")
   await leftClick(devtools, page, point)
   await sleep(450)
 }
-
 async function rightClick(devtools: Devtools, page: PageContext, point: { x: number; y: number }): Promise<void> {
   await devtools.send("Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "right", clickCount: 1 }, page.sessionId)
   await devtools.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "right", clickCount: 1 }, page.sessionId)
   await sleep(160)
 }
-
 async function leftClick(devtools: Devtools, page: PageContext, point: { x: number; y: number }): Promise<void> {
   await devtools.send("Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 }, page.sessionId)
   await devtools.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 }, page.sessionId)
   await sleep(160)
 }
-
 async function touchStart(devtools: Devtools, page: PageContext, point: { x: number; y: number }, id: number): Promise<void> {
   await devtools.send(
     "Input.dispatchTouchEvent",
@@ -398,18 +377,15 @@ async function touchStart(devtools: Devtools, page: PageContext, point: { x: num
     page.sessionId,
   )
 }
-
 async function touchEnd(devtools: Devtools, page: PageContext): Promise<void> {
   await devtools.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, page.sessionId)
   await sleep(120)
 }
-
 async function tap(devtools: Devtools, page: PageContext, point: { x: number; y: number }, id: number): Promise<void> {
   await touchStart(devtools, page, point, id)
   await sleep(70)
   await touchEnd(devtools, page)
 }
-
 async function touchMove(devtools: Devtools, page: PageContext, point: { x: number; y: number }, id: number): Promise<void> {
   await devtools.send(
     "Input.dispatchTouchEvent",
@@ -417,7 +393,6 @@ async function touchMove(devtools: Devtools, page: PageContext, point: { x: numb
     page.sessionId,
   )
 }
-
 async function swipeRowLeft(devtools: Devtools, page: PageContext, rowSelector: string, id: number, distance = 86): Promise<void> {
   await page.evaluate(`(() => {
     window.getSelection()?.removeAllRanges()
@@ -443,7 +418,6 @@ async function swipeRowLeft(devtools: Devtools, page: PageContext, rowSelector: 
   await touchEnd(devtools, page)
   await sleep(260)
 }
-
 function swipeFacts(page: PageContext, rowSelector: string): Promise<Record<string, any>> {
   return page.evaluate(`(() => {
     const row = document.querySelector(${JSON.stringify(rowSelector)})
@@ -482,20 +456,17 @@ function swipeFacts(page: PageContext, rowSelector: string): Promise<Record<stri
     }
   })()`)
 }
-
 async function keyPress(devtools: Devtools, page: PageContext, key: string, code: string, keyCode: number, modifiers = 0): Promise<void> {
   const text = key === "Enter" ? "\r" : undefined
   await devtools.send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers, ...(text === undefined ? {} : { text }) }, page.sessionId)
   await devtools.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, modifiers }, page.sessionId)
   await sleep(120)
 }
-
 async function setTheme(page: PageContext, theme: "light" | "dark"): Promise<void> {
   await page.setColorScheme(theme)
   await page.evaluate(`(() => { document.documentElement.dataset.theme = ${JSON.stringify(theme)}; document.documentElement.dataset.themeMode = ${JSON.stringify(theme)}; return true })()`)
   await sleep(120)
 }
-
 function assertMessageRow(facts: Record<string, any>, desktop: boolean, label: string): void {
   assert.equal(facts.hasTime, true, `${label} shows a clock`)
   assert.ok(String(facts.timeText).trim().length > 0, `${label} clock has text`)
@@ -531,14 +502,12 @@ function assertMessageRow(facts: Record<string, any>, desktop: boolean, label: s
   }
   assert.equal(facts.overflow, 0, `${label} keeps horizontal overflow at zero`)
 }
-
 function assertMenuInViewport(facts: Record<string, any>, label: string): void {
   assert.equal(facts.open, true, `${label} opens the quote menu`)
   assert.ok(facts.menu.left >= 0 && facts.menu.top >= 0, `${label} menu starts inside the viewport`)
   assert.ok(facts.menu.right <= facts.viewport.width + 0.5, `${label} menu stays inside the right edge`)
   assert.ok(facts.menu.bottom <= facts.viewport.height + 0.5, `${label} menu stays inside the bottom edge`)
 }
-
 async function desktopQuoteButtonsAndFocus(fixture: Fixture, page: PageContext, userRow: string, assistantRow: string): Promise<void> {
   assertMessageRow(await messageRowFacts(page, userRow), true, "desktop user row")
   assertMessageRow(await messageRowFacts(page, assistantRow), true, "desktop assistant row")
@@ -615,7 +584,6 @@ async function desktopQuoteButtonsAndFocus(fixture: Fixture, page: PageContext, 
   await chooseMenu(fixture.devtools, page)
   assert.equal((await composerFacts(page)).spans.length, 3, "quoting the same focus again is deduped")
 }
-
 async function desktopAllBlockQuotes(fixture: Fixture, page: PageContext, rows: { toolRow: string; noticeRow: string; errorRow: string; noteRow: string }): Promise<void> {
   await clearComposer(page)
   async function clickRow(rowSelector: string): Promise<Record<string, any>> {
@@ -656,7 +624,6 @@ async function desktopAllBlockQuotes(fixture: Fixture, page: PageContext, rows: 
   })()`)
   assert.equal(prevented, false, "timeline notice keeps native context behaviour")
 }
-
 async function desktopKeyboardAndDelete(fixture: Fixture, page: PageContext, userRow: string, assistantRow: string): Promise<void> {
   await clearComposer(page)
   await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
@@ -693,7 +660,6 @@ async function desktopKeyboardAndDelete(fixture: Fixture, page: PageContext, use
   assert.equal(afterDelete.value.includes(MESSAGE_ASSISTANT_CHIP), true)
   await clearComposer(page)
 }
-
 async function desktopMenuClosures(fixture: Fixture, page: PageContext): Promise<void> {
   const focusCard = `.focus-item[data-focus-id="${FOCUS_ONE.id}"]`
   await page.evaluate(`(() => { if (document.activeElement && typeof document.activeElement.blur === 'function') document.activeElement.blur(); return true })()`)
@@ -724,7 +690,6 @@ async function desktopMenuClosures(fixture: Fixture, page: PageContext): Promise
   await keyPress(fixture.devtools, page, "Escape", "Escape", 27)
   assert.equal((await menuFacts(page)).open, false)
 }
-
 async function desktopSend(fixture: Fixture, page: PageContext, userRow: string, assistantRow: string, toolRow: string): Promise<void> {
   await clearComposer(page)
   await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
@@ -801,7 +766,6 @@ async function desktopSend(fixture: Fixture, page: PageContext, userRow: string,
   assert.match(llmUser, new RegExp(`seq:${fixture.toolSeq} · role:tool`, "u"))
   assert.match(llmUser, new RegExp(`focus:${FOCUS_TWO.id}`, "u"))
 }
-
 async function desktopTest(): Promise<void> {
   const { fixture, chrome } = await startFixture()
   const page = await openPage(fixture.devtools, fixture.url, { width: 1280, height: 900, mobile: false }, "light")
@@ -852,7 +816,6 @@ async function desktopTest(): Promise<void> {
     await closeFixture(fixture, chrome)
   }
 }
-
 async function mobileMessageButtonAndSelection(fixture: Fixture, page: PageContext, userRow: string, assistantRow: string): Promise<void> {
   await page.evaluate(`document.querySelector(${JSON.stringify(userRow)}).scrollIntoView({ block: 'center', behavior: 'instant' }); true`)
   await sleep(150)
@@ -913,7 +876,6 @@ async function mobileMessageButtonAndSelection(fixture: Fixture, page: PageConte
   assert.equal(two.value, `${MESSAGE_ASSISTANT_CHIP} ${MESSAGE_USER_CHIP} `)
   assert.equal(two.spans.length, 2, "tapping a second message quote button adds its chip")
 }
-
 async function mobileVerticalScrollStillWorks(fixture: Fixture, page: PageContext, userRow: string): Promise<void> {
   const vertical = await page.evaluate<{ before: number; x: number; y: number }>(`(() => {
     window.getSelection()?.removeAllRanges()
@@ -941,7 +903,6 @@ async function mobileVerticalScrollStillWorks(fixture: Fixture, page: PageContex
   assert.equal(afterVertical.open, 0, "vertical scroll never reveals a swipe action")
   assert.equal(afterVertical.swiping, 0, "vertical scroll never leaves a row mid-swipe")
 }
-
 async function mobileSwipeCases(fixture: Fixture, page: PageContext, rows: { userRow: string; assistantRow: string; toolRow: string; noticeRow: string; errorRow: string; noteRow: string }): Promise<void> {
   const cases = [
     { selector: rows.userRow, pattern: /^@message 【帮我把登录页的按钮改成主色/u, label: "user" },
@@ -984,7 +945,6 @@ async function mobileSwipeCases(fixture: Fixture, page: PageContext, rows: { use
     await clearComposer(page)
   }
 }
-
 async function mobileSwipeClosures(fixture: Fixture, page: PageContext, userRow: string, assistantRow: string, errorRow: string): Promise<void> {
   await swipeRowLeft(fixture.devtools, page, userRow, 50)
   assert.equal((await swipeFacts(page, userRow)).open, true)
@@ -1004,7 +964,6 @@ async function mobileSwipeClosures(fixture: Fixture, page: PageContext, userRow:
   assert.equal((await swipeFacts(page, errorRow)).open, false, "Escape closes the revealed action")
   await clearComposer(page)
 }
-
 async function mobileSwipeAffordances(
   fixture: Fixture,
   page: PageContext,
@@ -1016,7 +975,6 @@ async function mobileSwipeAffordances(
   await mobileSwipeClosures(fixture, page, rows.userRow, rows.assistantRow, rows.errorRow)
   await mobile375Swipe(fixture, page, rows.userRow)
 }
-
 async function mobile375Swipe(fixture: Fixture, page: PageContext, userRow: string): Promise<void> {
   await fixture.devtools.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 812, deviceScaleFactor: 3, mobile: true }, page.sessionId)
   await sleep(260)
@@ -1044,7 +1002,6 @@ async function mobile375Swipe(fixture: Fixture, page: PageContext, userRow: stri
   await fixture.devtools.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true }, page.sessionId)
   await sleep(260)
 }
-
 async function mobileSwipeToolDraft(fixture: Fixture, page: PageContext, toolRow: string): Promise<void> {
   await swipeRowLeft(fixture.devtools, page, toolRow, 60)
   const facts = await swipeFacts(page, toolRow)
@@ -1055,7 +1012,6 @@ async function mobileSwipeToolDraft(fixture: Fixture, page: PageContext, toolRow
   assert.match(draft.value, /@message 【tool bash /u)
   assert.equal(draft.focused, true)
 }
-
 async function mobileFocusCard(fixture: Fixture, page: PageContext): Promise<void> {
   await page.evaluate(`document.querySelector('[data-work-open="focus"]').click(); true`)
   await page.waitFor(`document.body.classList.contains('panel-open') && document.querySelector('.focus-item[data-focus-id="${FOCUS_ONE.id}"]')`)
@@ -1078,7 +1034,6 @@ async function mobileFocusCard(fixture: Fixture, page: PageContext): Promise<voi
   assert.equal(await page.evaluate(`document.body.classList.contains('panel-open')`), false, "quoting from the drawer closes it to show the composer")
   assert.equal(quotedCard.overflow, 0)
 }
-
 async function mobileShortTap(fixture: Fixture, page: PageContext): Promise<void> {
   await page.evaluate(`document.querySelector('[data-work-open="focus"]').click(); true`)
   await page.waitFor(`document.body.classList.contains('panel-open') && document.getElementById('focus-detail').hidden`)
@@ -1093,7 +1048,6 @@ async function mobileShortTap(fixture: Fixture, page: PageContext): Promise<void
   await page.evaluate(`document.getElementById('side-close').click(); true`)
   await sleep(250)
 }
-
 async function mobileSendAndVerify(fixture: Fixture, page: PageContext): Promise<void> {
   await page.evaluate(`(() => { const input = document.getElementById('input'); input.focus(); input.setSelectionRange(input.value.length, input.value.length); return true })()`)
   await fixture.devtools.send("Input.insertText", { text: "手机引用请处理" }, page.sessionId)
@@ -1134,7 +1088,6 @@ async function mobileSendAndVerify(fixture: Fixture, page: PageContext): Promise
   assert.match(llmUser, new RegExp(`seq:${fixture.assistantSeq}`, "u"))
   assert.match(llmUser, new RegExp(`seq:${fixture.toolSeq} · role:tool`, "u"))
 }
-
 async function mobileDark(fixture: Fixture, page: PageContext, userRow: string): Promise<void> {
   await setTheme(page, "dark")
   await clearComposer(page)
@@ -1190,7 +1143,6 @@ async function mobileDark(fixture: Fixture, page: PageContext, userRow: string):
   assert.equal(await page.evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`), 0, "dark mobile has no horizontal overflow")
   assert.deepEqual(consoleErrors(fixture.devtools.events, 0), [], "mobile console stays clean")
 }
-
 async function mobileTest(): Promise<void> {
   const { fixture, chrome } = await startFixture()
   const page = await openPage(fixture.devtools, fixture.url, { width: 390, height: 844, mobile: true }, "light")
