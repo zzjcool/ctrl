@@ -12,7 +12,7 @@ import { escapeTaken, overlayDepth } from "./overlay.js"
 import { closeJobDetail, openJobDetail } from "./lazy-views.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { wireTimelineSearch } from "./timeline-search.js"
-import { appendEvents, buildRow, jumpToTimelineSeq, loadTail, prependEvents, reconcileLiveTimeline, recordOf, revealTimeline, separator, trimTimeline, wireTimeline } from "./timeline.js"
+import { appendEvents, buildRow, jumpToTimelineSeq, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, wireTimeline } from "./timeline.js"
 import { scheduleEarlierCheck } from "./timeline-earlier.js"
 import { numberOf, pad2, toDate, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration } from "./time-format.js"
 import { AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_HIDDEN_MS, MEMORY_SEARCH_MS } from "./constants.js"
@@ -153,7 +153,7 @@ function applyTurn(turn) {
   if (incoming.running) state.optimisticUntil = 0
   if (!keepOptimistic) state.turn = incoming
   if (incoming.running && typeof resumeToolStreams === "function") resumeToolStreams()
-  if (!incoming.running && wasRunning && typeof settleToolStreams === "function") settleToolStreams(); if (!incoming.running && wasRunning && typeof reconcileLiveTimeline === "function") reconcileLiveTimeline()
+  if (!incoming.running && wasRunning && typeof settleToolStreams === "function") settleToolStreams()
   if (incoming.running && !partialHold.release(incoming.startedAt ?? "")) clearPartial(true)
 }
 

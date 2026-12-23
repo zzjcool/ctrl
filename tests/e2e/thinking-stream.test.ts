@@ -172,9 +172,10 @@ const FACTS = (marker: string): string => `(() => {
   const rows = Array.from(document.querySelectorAll('.row-agent:not(.row-partial)'))
   const row = rows.reverse().find((item) => item.textContent.includes(${JSON.stringify(marker)}))
   const thinkRow = document.querySelector('.row-thinking')
+  const canonical = row?.querySelector('.thinking-text')?.textContent ?? ''
   return {
-    thinkTrack: thinkRow?.querySelector('.thinking-track')?.textContent ?? '',
-    thinkFull: thinkRow?.querySelector('.thinking-text')?.textContent ?? row?.querySelector('.thinking-text')?.textContent ?? '',
+    thinkTrack: thinkRow?.querySelector('.thinking-track')?.textContent ?? canonical,
+    thinkFull: thinkRow?.querySelector('.thinking-text')?.textContent ?? canonical,
     prose: row?.querySelector('.row-body')?.textContent ?? '',
     docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
   }

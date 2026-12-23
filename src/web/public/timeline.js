@@ -392,6 +392,14 @@ export function appendEvents(events, options) {
   scheduleStickToBottom()
   if (state.turn && state.turn.running === false && records.some((record) => record.el && record.el.dataset && record.el.dataset.type === "assistant_message")) {
     reconcileLive()
+    if (typeof dropUnclaimedDrafts === "function") {
+      const dropped = dropUnclaimedDrafts()
+      if (dropped.length > 0) {
+        invalidatePillAnchor()
+        scheduleTaskMeasure()
+        scheduleStickToBottom()
+      }
+    }
   }
 }
 
@@ -399,7 +407,6 @@ function reconcileLive() {
   if (!state || !state.turn || state.turn.running === true) return 0
   let removed = 0
   if (typeof pruneUnclaimedThinking === "function") removed += pruneUnclaimedThinking().length
-  if (typeof dropUnclaimedDrafts === "function") removed += dropUnclaimedDrafts().length
   if (removed > 0) {
     invalidatePillAnchor()
     scheduleTaskMeasure()
@@ -616,9 +623,6 @@ export function trimTimeline(limit = TIMELINE_WINDOW) {
   return outcome
 }
 
-export function reconcileLiveTimeline() {
-  return reconcileLive()
-}
 
 export function revealTimeline() {
   if (!els.timeline) return

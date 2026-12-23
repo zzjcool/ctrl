@@ -217,7 +217,7 @@ function readPanelExpression(): string {
       turnTimer: turnTimer ? turnTimer.textContent : '',
       clockHidden: document.getElementById('status-clock').hidden,
       turnClockHidden: document.getElementById('turn-clock').hidden,
-      phases: Array.from(document.querySelectorAll('.row-thinking [data-thinking-phase]')).map((node) => node.getAttribute('data-thinking-phase')),
+      phases: Array.from(document.querySelectorAll('.row [data-thinking-phase]')).map((node) => node.getAttribute('data-thinking-phase')),
       errors: Array.from(document.querySelectorAll('.row-error')).map((node) => node.textContent || ''),
       body: document.body.textContent || '',
     }
@@ -258,7 +258,7 @@ test("a stalled thinking stream is aborted and retried into a complete answer", 
         `document.getElementById('run-panel').hidden === true && Array.from(document.querySelectorAll('.row-agent:not(.row-partial)')).some((row) => row.textContent.includes('恢复标记完成'))`,
         20_000,
       )
-      await page.waitFor(`document.querySelector('.row-thinking [data-thinking-phase="settled"]') !== null`, 6_000)
+      await page.waitFor(`document.querySelector('.row [data-thinking-phase="settled"]') !== null`, 6_000)
       assert.equal(llm.requests(), 2, "the first stalled request is aborted and the retry reaches the model")
       const facts = await readPanel(page)
       assert.equal(facts.hidden, true)
@@ -291,7 +291,7 @@ test("a stream that never recovers fails the turn within the bounded attempts an
       await page.waitFor(`document.getElementById('run-panel').hidden === true`, 20_000)
       await page.waitFor(`document.querySelector('.row-error') !== null`, 8_000)
       await page.waitFor(
-        `document.querySelector('.row-thinking [data-thinking-phase="settled"]') !== null || document.querySelector('.row-thinking') === null`,
+        `document.querySelector('.row [data-thinking-phase="settled"]') !== null || document.querySelector('.row-thinking') === null`,
         6_000,
       )
       assert.equal(llm.requests(), 3, "the retry ladder is bounded at three attempts")
@@ -330,7 +330,7 @@ test("the stop button aborts a hanging model stream and clears the live panel", 
       await page.evaluate(`document.getElementById('stop-button').click()`)
       await page.waitFor(`document.getElementById('run-panel').hidden === true`, 8_000)
       await page.waitFor(
-        `document.querySelector('.row-thinking [data-thinking-phase="settled"]') !== null || document.querySelector('.row-thinking') === null`,
+        `document.querySelector('.row [data-thinking-phase="settled"]') !== null || document.querySelector('.row-thinking') === null`,
         6_000,
       )
       const facts = await readPanel(page)
