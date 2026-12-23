@@ -433,8 +433,8 @@ const CONN_LABELS: Record<ConnMode, string> = { live: "已连接", polling: "轮
 type ConnMode = "live" | "polling" | "down"
 
 const CONN_COLORS: Record<"light" | "dark", Record<ConnMode, string>> = {
-  light: { live: "rgb(35, 166, 107)", polling: "rgb(190, 138, 24)", down: "rgb(139, 132, 148)" },
-  dark: { live: "rgb(79, 197, 140)", polling: "rgb(224, 174, 62)", down: "rgb(142, 135, 146)" },
+  light: { live: "rgb(74, 124, 99)", polling: "rgb(190, 138, 24)", down: "rgb(139, 132, 148)" },
+  dark: { live: "rgb(118, 174, 145)", polling: "rgb(224, 174, 62)", down: "rgb(142, 135, 146)" },
 }
 
 function gripBox(grip: GripMeasure): string {

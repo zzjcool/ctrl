@@ -130,7 +130,7 @@ test("the face mouth, grip and phone bar share one state table and one token set
 test("the connection tokens are declared once per theme for light and both dark blocks", () => {
   const styles = read("styles.css")
   for (const [token, light, dark] of [
-    ["--conn-ok", "#23A66B", "#4FC58C"],
+    ["--conn-ok", "#4A7C63", "#76AE91"],
     ["--conn-warn", "#BE8A18", "#E0AE3E"],
     ["--conn-down", "#8B8494", "#8E8792"],
   ] as const) {
