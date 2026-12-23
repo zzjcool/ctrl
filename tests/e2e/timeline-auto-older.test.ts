@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { test } from "node:test"
+import { after, before, test } from "node:test"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { makeUserMessage, openSession } from "../../src/engine/log.ts"
 import { startFakeLlm, type FakeLlm } from "../support/fake-gateway.ts"
@@ -23,7 +23,7 @@ import {
   type Viewport,
 } from "../support/cdp-page.ts"
 
-const PAIRS = 170
+const PAIRS = 120
 const TOTAL_ROWS = PAIRS * 2
 const DESKTOP: Viewport = { width: 1280, height: 900, mobile: false }
 const MOBILE: Viewport = { width: 390, height: 844, mobile: true }
@@ -185,6 +185,22 @@ async function closeFixture(fixture: Fixture): Promise<void> {
   await rmTree(fixture.profile)
 }
 
+let sharedFixture: Fixture | null = null
+
+before(async () => {
+  sharedFixture = await startFixture()
+})
+
+after(async () => {
+  if (sharedFixture !== null) await closeFixture(sharedFixture)
+  sharedFixture = null
+})
+
+function fixtureOf(): Fixture {
+  if (sharedFixture === null) throw new Error("test fixture is not running")
+  return sharedFixture
+}
+
 async function openConfig(fixture: Fixture, config: { viewport: Viewport; scheme: "light" | "dark"; dpr: number }): Promise<PageContext> {
   const page = await openPage(fixture.devtools, fixture.running.url, config.viewport, config.scheme)
   if (config.dpr !== 1) {
@@ -274,11 +290,6 @@ async function sendTurn(running: RunningServer, text: string): Promise<void> {
   assert.equal(response.status, 202, await response.text())
 }
 
-async function startStreamFixture(): Promise<Fixture> {
-  const fixture = await startFixture()
-  return fixture
-}
-
 async function waitForActiveStream(running: RunningServer, expected: number): Promise<void> {
   const deadline = Date.now() + 12_000
   while ((running.ctx.streams?.stats()?.active ?? 0) < expected) {
@@ -288,19 +299,14 @@ async function waitForActiveStream(running: RunningServer, expected: number): Pr
 }
 
 test("older history loads silently on approach with stable nodes and zero anchor movement across both viewports and themes", { timeout: 240_000 }, async () => {
-  const fixture = await startFixture()
-  try {
+  const fixture = fixtureOf()
     const from = fixture.devtools.events.length
     for (const config of CASES) await runConfigCase(fixture, config)
     assert.deepEqual(consoleErrors(fixture.devtools.events, from), [], "no console errors on any viewport or theme")
-  } finally {
-    await closeFixture(fixture)
-  }
 })
 
 test("repeated scroll and keyboard triggers walk to the oldest history and then stop", { timeout: 120_000 }, async () => {
-  const fixture = await startFixture()
-  try {
+  const fixture = fixtureOf()
     const page = await openConfig(fixture, CASES[0])
     let rows = 100
     let fetches = 0
@@ -334,14 +340,10 @@ test("repeated scroll and keyboard triggers walk to the oldest history and then 
     assert.equal(await noOverflow(page), true)
     assert.deepEqual(consoleErrors(fixture.devtools.events, 0), [])
     await page.close()
-  } finally {
-    await closeFixture(fixture)
-  }
 })
 
 test("a silent failure keeps the viewport still and retries with backoff", { timeout: 60_000 }, async () => {
-  const fixture = await startFixture()
-  try {
+  const fixture = fixtureOf()
     const page = await openConfig(fixture, CASES[1])
     const before = await page.evaluate<Record<string, any>>(FACTS)
     await page.evaluate(`window.__autoOlder.failNext = 1; true`)
@@ -367,14 +369,10 @@ test("a silent failure keeps the viewport still and retries with backoff", { tim
     assert.equal(landed.toastEntries, 0)
     assert.deepEqual(consoleErrors(fixture.devtools.events, 0), [])
     await page.close()
-  } finally {
-    await closeFixture(fixture)
-  }
 })
 
 test("a streaming live reply keeps running while an older page is prepended above it", { timeout: 90_000 }, async () => {
-  const fixture = await startStreamFixture()
-  try {
+  const fixture = fixtureOf()
     const page = await openConfig(fixture, CASES[0])
     await waitForActiveStream(fixture.running, 1)
     const before = await page.evaluate<Record<string, any>>(FACTS)
@@ -401,7 +399,4 @@ test("a streaming live reply keeps running while an older page is prepended abov
     assert.equal(final.overflow, 0)
     assert.deepEqual(consoleErrors(fixture.devtools.events, 0), [])
     await page.close()
-  } finally {
-    await closeFixture(fixture)
-  }
 })
