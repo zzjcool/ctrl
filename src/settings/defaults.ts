@@ -1,3 +1,5 @@
+import { countLimit } from "../shared/limits.ts"
+
 export const SDK_MAX_TOKENS = 16_384
 
 export const DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS = 8
@@ -37,6 +39,10 @@ export const DEFAULT_FOCUS_RESUME_MINUTES = 30
 export const DEFAULT_DURABLE_RESUME_TIMEOUT_MS = 120_000
 
 export const MAX_SEARCH_QUERIES = 4
+
+export const MAX_SEARCH_QUERIES_LIMIT = countLimit(MAX_SEARCH_QUERIES)
+
+export const MAX_SEARCH_QUERIES_HARD = MAX_SEARCH_QUERIES_LIMIT.hard
 
 export const MAX_SEARCH_CHARS = 2_000
 

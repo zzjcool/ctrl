@@ -1,3 +1,4 @@
+import { charLimit, countLimit } from "../limits.ts"
 import { focusKeySlug } from "../focus/rules.ts"
 import { clipText, normalizeMemoryText, oneLine } from "../text.ts"
 
@@ -13,15 +14,35 @@ export type QuestionStatus = (typeof QUESTION_STATUSES)[number]
 
 export const QUESTION_TEXT_MAX = 2000
 
+export const QUESTION_TEXT_LIMIT = charLimit(QUESTION_TEXT_MAX)
+
+export const QUESTION_TEXT_MAX_HARD = QUESTION_TEXT_LIMIT.hard
+
 export const QUESTION_ANSWER_MAX = 4000
+
+export const QUESTION_ANSWER_LIMIT = charLimit(QUESTION_ANSWER_MAX)
+
+export const QUESTION_ANSWER_MAX_HARD = QUESTION_ANSWER_LIMIT.hard
 
 export const QUESTION_OPTION_MAX = 400
 
+export const QUESTION_OPTION_LIMIT = charLimit(QUESTION_OPTION_MAX)
+
+export const QUESTION_OPTION_MAX_HARD = QUESTION_OPTION_LIMIT.hard
+
 export const QUESTION_OPTIONS_MAX = 6
+
+export const QUESTION_OPTIONS_LIMIT = countLimit(QUESTION_OPTIONS_MAX)
+
+export const QUESTION_OPTIONS_MAX_HARD = QUESTION_OPTIONS_LIMIT.hard
 
 export const QUESTION_NOTE_MAX = 80
 
 export const QUESTION_KEY_MAX = 60
+
+export const QUESTION_KEY_LIMIT = charLimit(QUESTION_KEY_MAX)
+
+export const QUESTION_KEY_MAX_HARD = QUESTION_KEY_LIMIT.hard
 
 export const QUESTION_FOCUS_TEXT_MAX = 120
 
@@ -111,13 +132,13 @@ export function newQuestionId(now: Date): string {
 }
 
 export function questionDraft(input: CreateQuestionInput, now: Date): QuestionDraft {
-  const text = clipText(input.text, QUESTION_TEXT_MAX)
+  const text = clipText(input.text, QUESTION_TEXT_MAX_HARD)
   if (text === "") throw new Error("a question needs text")
-  const options = (input.options ?? []).map((option) => clipText(option, QUESTION_OPTION_MAX)).filter((option) => option !== "")
+  const options = (input.options ?? []).map((option) => clipText(option, QUESTION_OPTION_MAX_HARD)).filter((option) => option !== "")
   return {
     id: newQuestionId(now),
     text,
-    options: options.length === 0 ? null : JSON.stringify(options.slice(0, QUESTION_OPTIONS_MAX)),
+    options: options.length === 0 ? null : JSON.stringify(options.slice(0, QUESTION_OPTIONS_MAX_HARD)),
     focusId: input.focusId === undefined ? null : input.focusId,
     key: questionSlug(input.key ?? "") || null,
     seq: input.seq === undefined ? null : Math.trunc(input.seq),
@@ -130,7 +151,7 @@ export function questionKey(text: string): string {
 }
 
 export function questionSlug(key: string): string {
-  return focusKeySlug(key).slice(0, QUESTION_KEY_MAX)
+  return focusKeySlug(key).slice(0, QUESTION_KEY_MAX_HARD)
 }
 
 export function openQuestionByKey(open: readonly Question[], key: string): Question | undefined {
@@ -154,7 +175,7 @@ export function questionNote(question: Question): string {
 }
 
 export function clipQuestionAnswer(answer: string): string {
-  return clipText(answer, QUESTION_ANSWER_MAX)
+  return clipText(answer, QUESTION_ANSWER_MAX_HARD)
 }
 
 export function clipQuestionReason(reason: string): string {
@@ -167,7 +188,7 @@ export function formatClosedMessage(question: Question): string {
 
 export function formatAnswerMessage(question: Question, answer: string): string {
   const options = question.options.length === 0 ? "" : ` [${question.options.join(" / ")}]`
-  return `回复问句 ${question.id}：${clipText(answer, QUESTION_ANSWER_MAX)}\n\n问题：${question.text}${options}`
+  return `回复问句 ${question.id}：${clipText(answer, QUESTION_ANSWER_MAX_HARD)}\n\n问题：${question.text}${options}`
 }
 
 export function parseQuestionOptions(value: unknown): string[] {

@@ -6,10 +6,24 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { createCapabilityService } from "../../src/capabilities/service.ts"
+import {
+  CAPABILITY_DESCRIPTION_MAX,
+  CAPABILITY_DESCRIPTION_MAX_HARD,
+  EXTENSION_NAME_MAX,
+  EXTENSION_NAME_MAX_HARD,
+  MCP_NAME_MAX,
+  MCP_NAME_MAX_HARD,
+  SKILL_DESCRIPTION_MAX,
+  SKILL_DESCRIPTION_MAX_HARD,
+  SKILL_NAME_MAX,
+  SKILL_NAME_MAX_HARD,
+} from "../../src/capabilities/validate.ts"
 import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
 import {
   createMainInstallCapabilityTools,
   INSTALL_CAPABILITY_TOOL_NAMES,
+  ROLE_BINDING_MAX,
+  ROLE_BINDING_MAX_HARD,
 } from "../../src/focus/main-install-capability-tools.ts"
 import { createRoleService } from "../../src/focus/roles.ts"
 import { JobRunner } from "../../src/jobs/runner.ts"
@@ -171,13 +185,13 @@ test("install_capability advertises a strict schema and stays sequential", () =>
     assert.deepEqual(props.kind?.enum, ["skill", "mcp", "extension"])
     assert.equal(props.config?.type, "object")
     assert.deepEqual(props.exposure?.enum, ["codemode", "deferred", "direct", "hidden"])
-    assert.match(tool.description, /mcp name ≤80/u)
-    assert.match(tool.description, /skill name ≤64/u)
-    assert.match(tool.description, /description ≤2000/u)
-    assert.match(tool.description, /role bindings ≤64/u)
+    assert.match(tool.description, new RegExp(`mcp name ≤${MCP_NAME_MAX}`))
+    assert.match(tool.description, new RegExp(`skill name ≤${SKILL_NAME_MAX}`))
+    assert.match(tool.description, new RegExp(`description ≤${CAPABILITY_DESCRIPTION_MAX}`))
+    assert.match(tool.description, new RegExp(`role bindings ≤${ROLE_BINDING_MAX}`))
     assert.match(tool.description, /https except localhost/u)
     assert.match(String(props.url?.description), /https except localhost/u)
-    assert.match(String(props.role?.description), /≤64/u)
+    assert.match(String(props.role?.description), new RegExp(`≤${ROLE_BINDING_MAX}`))
     assert.match(String(props.path?.description), /Symlinks and sensitive dirs/u)
   } finally {
     h.close()
@@ -392,12 +406,55 @@ test("install_capability installs skills from a directory, copies assets and val
     const badName = await h.install({ kind: "skill", content: skillContent("Bad Name", "desc") })
     assert.equal(badName.ok, false)
     assert.match(badName.output, /skill name 当前/u)
-    assert.match(badName.output, /64/u)
+    assert.ok(badName.output.includes(`提示上限 ${SKILL_NAME_MAX} 字，实际可接受至 ${SKILL_NAME_MAX_HARD} 字`), badName.output)
 
-    const longDesc = await h.install({ kind: "skill", content: skillContent("long-desc", "d".repeat(1025)) })
+    const longSkillName = await h.install({
+      kind: "skill",
+      content: skillContent("a".repeat(SKILL_NAME_MAX_HARD + 1), "desc"),
+    })
+    assert.equal(longSkillName.ok, false, longSkillName.output)
+    assert.ok(
+      longSkillName.output.includes(
+        `当前 ${SKILL_NAME_MAX_HARD + 1} 字，超过上限（提示上限 ${SKILL_NAME_MAX} 字，实际可接受至 ${SKILL_NAME_MAX_HARD} 字；超出 1 字）`,
+      ),
+      longSkillName.output,
+    )
+    assert.ok(
+      longSkillName.output.includes(
+        `has ${SKILL_NAME_MAX_HARD + 1} characters, hint max ${SKILL_NAME_MAX}, hard max ${SKILL_NAME_MAX_HARD}`,
+      ),
+      longSkillName.output,
+    )
+    assert.ok(longSkillName.output.includes(`请改成 ≤${SKILL_NAME_MAX} 字`), longSkillName.output)
+
+    const longDesc = await h.install({
+      kind: "skill",
+      content: skillContent("long-desc", "d".repeat(SKILL_DESCRIPTION_MAX_HARD + 1)),
+    })
     assert.equal(longDesc.ok, false)
-    assert.match(longDesc.output, /skill description 当前 1025 字，超过上限 1024 字/u)
-    assert.match(longDesc.output, /≤1024 字/u)
+    assert.ok(
+      longDesc.output.includes(
+        `skill description 当前 ${SKILL_DESCRIPTION_MAX_HARD + 1} 字，超过上限（提示上限 ${SKILL_DESCRIPTION_MAX} 字，实际可接受至 ${SKILL_DESCRIPTION_MAX_HARD} 字；超出 1 字）`,
+      ),
+      longDesc.output,
+    )
+    assert.ok(
+      longDesc.output.includes(
+        `has ${SKILL_DESCRIPTION_MAX_HARD + 1} characters, hint max ${SKILL_DESCRIPTION_MAX}, hard max ${SKILL_DESCRIPTION_MAX_HARD}`,
+      ),
+      longDesc.output,
+    )
+    assert.ok(longDesc.output.includes(`请缩短到 ≤${SKILL_DESCRIPTION_MAX} 字`), longDesc.output)
+
+    const hardSkillName = "a".repeat(SKILL_NAME_MAX_HARD)
+    const atHard = parse(
+      await h.install({
+        kind: "skill",
+        content: skillContent(hardSkillName, "d".repeat(SKILL_DESCRIPTION_MAX_HARD)),
+      }),
+    )
+    assert.equal(atHard.capability.name.length, SKILL_NAME_MAX_HARD)
+    assert.equal(atHard.capability.description.length, SKILL_DESCRIPTION_MAX_HARD)
 
     const both = await h.install({ kind: "skill", path: sourceDir, content: skillContent("x-skill", "x") })
     assert.equal(both.ok, false)
@@ -536,7 +593,10 @@ test("install_capability rejects invalid parameters and MCP configs with actiona
     const badMcpName = await h.install({ kind: "mcp", name: "bad name", url: "https://example.com/mcp" })
     assert.equal(badMcpName.ok, false)
     assert.match(badMcpName.output, /MCP name 当前/u)
-    assert.match(badMcpName.output, /80/u)
+    assert.ok(
+      badMcpName.output.includes(`提示上限 ${MCP_NAME_MAX} 字，实际可接受至 ${MCP_NAME_MAX_HARD} 字`),
+      badMcpName.output,
+    )
 
     const insecureUrl = await h.install({ kind: "mcp", name: "insecure-mcp", url: "http://example.com/mcp" })
     assert.equal(insecureUrl.ok, false)
@@ -599,10 +659,145 @@ test("install_capability rejects unknown roles and oversized descriptions with a
       kind: "mcp",
       name: "desc-mcp",
       url: "https://example.com/mcp",
-      description: "d".repeat(2001),
+      description: "d".repeat(CAPABILITY_DESCRIPTION_MAX_HARD + 1),
     })
     assert.equal(longDescription.ok, false)
-    assert.match(longDescription.output, /当前 2001 字，超过上限 2000 字/u)
+    assert.ok(
+      longDescription.output.includes(
+        `capability description 当前 ${CAPABILITY_DESCRIPTION_MAX_HARD + 1} 字，超过上限（提示上限 ${CAPABILITY_DESCRIPTION_MAX} 字，实际可接受至 ${CAPABILITY_DESCRIPTION_MAX_HARD} 字；超出 1 字）`,
+      ),
+      longDescription.output,
+    )
+    assert.ok(
+      longDescription.output.includes(
+        `has ${CAPABILITY_DESCRIPTION_MAX_HARD + 1} characters, hint max ${CAPABILITY_DESCRIPTION_MAX}, hard max ${CAPABILITY_DESCRIPTION_MAX_HARD}`,
+      ),
+      longDescription.output,
+    )
+    assert.ok(
+      longDescription.output.includes(`请缩短到 ≤${CAPABILITY_DESCRIPTION_MAX} 字（示例：一句话说明能力用途）`),
+      longDescription.output,
+    )
+  } finally {
+    h.close()
+  }
+})
+
+test("install_capability enforces capability name and description hard ceilings across kinds", async () => {
+  const h = harness()
+  try {
+    const extFile = path.join(h.home, "edge-ext.mjs")
+    writeFileSync(extFile, "export default function edgeExt() {}\n")
+
+    const mcpNameOver = await h.install({
+      kind: "mcp",
+      name: "m".repeat(MCP_NAME_MAX_HARD + 1),
+      url: "https://example.com/mcp",
+    })
+    assert.equal(mcpNameOver.ok, false, mcpNameOver.output)
+    assert.ok(
+      mcpNameOver.output.includes(
+        `MCP name 当前 ${MCP_NAME_MAX_HARD + 1} 字，超过上限（提示上限 ${MCP_NAME_MAX} 字，实际可接受至 ${MCP_NAME_MAX_HARD} 字；超出 1 字）`,
+      ),
+      mcpNameOver.output,
+    )
+    assert.ok(
+      mcpNameOver.output.includes(
+        `has ${MCP_NAME_MAX_HARD + 1} characters, hint max ${MCP_NAME_MAX}, hard max ${MCP_NAME_MAX_HARD}`,
+      ),
+      mcpNameOver.output,
+    )
+    assert.ok(mcpNameOver.output.includes(`请改成 ≤${MCP_NAME_MAX} 字`), mcpNameOver.output)
+    const hardMcpName = "m".repeat(MCP_NAME_MAX_HARD)
+    const hardMcp = await h.capabilities.createCapability({
+      kind: "mcp",
+      name: hardMcpName,
+      config: { type: "stdio", command: process.execPath, args: ["-e", ""] },
+    })
+    assert.equal(hardMcp.name.length, MCP_NAME_MAX_HARD)
+
+    const extNameOver = await h.install({
+      kind: "extension",
+      name: "e".repeat(EXTENSION_NAME_MAX_HARD + 1),
+      path: extFile,
+    })
+    assert.equal(extNameOver.ok, false, extNameOver.output)
+    assert.ok(
+      extNameOver.output.includes(
+        `extension name 当前 ${EXTENSION_NAME_MAX_HARD + 1} 字，超过上限（提示上限 ${EXTENSION_NAME_MAX} 字，实际可接受至 ${EXTENSION_NAME_MAX_HARD} 字；超出 1 字）`,
+      ),
+      extNameOver.output,
+    )
+    assert.ok(
+      extNameOver.output.includes(
+        `has ${EXTENSION_NAME_MAX_HARD + 1} characters, hint max ${EXTENSION_NAME_MAX}, hard max ${EXTENSION_NAME_MAX_HARD}`,
+      ),
+      extNameOver.output,
+    )
+    assert.ok(extNameOver.output.includes(`请改成 ≤${EXTENSION_NAME_MAX} 字`), extNameOver.output)
+
+    const hardExt = parse(
+      await h.install({
+        kind: "extension",
+        name: "e".repeat(EXTENSION_NAME_MAX_HARD),
+        description: "d".repeat(CAPABILITY_DESCRIPTION_MAX_HARD),
+        path: extFile,
+      }),
+    )
+    assert.equal(hardExt.capability.name.length, EXTENSION_NAME_MAX_HARD)
+    assert.equal(hardExt.capability.description.length, CAPABILITY_DESCRIPTION_MAX_HARD)
+  } finally {
+    h.close()
+  }
+})
+
+test("install_capability accepts role bindings through the hard ceiling and refuses the next one", async () => {
+  const h = harness()
+  try {
+    const existingSkills = Array.from({ length: ROLE_BINDING_MAX_HARD - 1 }, (_, index) => `bind-skill-${index}`)
+    for (const name of existingSkills) {
+      await h.capabilities.createCapability({
+        kind: "skill",
+        name,
+        content: skillContent(name, `description for ${name}`),
+      })
+    }
+    await h.roles.createRole({ name: "binding-role", skills: existingSkills })
+
+    const lastSkill = "bind-skill-last"
+    const bound = parse(
+      await h.install({
+        kind: "skill",
+        name: lastSkill,
+        content: skillContent(lastSkill, "last bound skill"),
+        role: "binding-role",
+      }),
+    )
+    assert.equal(bound.roleBinding.added, true)
+    assert.equal(h.roles.resolveRole("binding-role")?.skills.length, ROLE_BINDING_MAX_HARD)
+
+    const overSkill = "bind-skill-over"
+    const refused = await h.install({
+      kind: "skill",
+      name: overSkill,
+      content: skillContent(overSkill, "over the binding ceiling"),
+      role: "binding-role",
+    })
+    assert.equal(refused.ok, false, refused.output)
+    assert.ok(
+      refused.output.includes(
+        `role "binding-role" skills 当前 ${ROLE_BINDING_MAX_HARD + 1} 项，超过上限（提示上限 ${ROLE_BINDING_MAX} 项，实际可接受至 ${ROLE_BINDING_MAX_HARD} 项；超出 1 项）`,
+      ),
+      refused.output,
+    )
+    assert.ok(
+      refused.output.includes(
+        `has ${ROLE_BINDING_MAX_HARD + 1} entries, hint max ${ROLE_BINDING_MAX}, hard max ${ROLE_BINDING_MAX_HARD}`,
+      ),
+      refused.output,
+    )
+    assert.ok(refused.output.includes("请先移除一个绑定再重试"), refused.output)
+    assert.equal(h.roles.resolveRole("binding-role")?.skills.length, ROLE_BINDING_MAX_HARD)
   } finally {
     h.close()
   }

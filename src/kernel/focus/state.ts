@@ -1,3 +1,4 @@
+import { charLimit } from "../limits.ts"
 import { FOCUS_DISPATCH_KINDS, FOCUS_KINDS, FOCUS_STATES } from "./types.ts"
 import type { FocusDispatchKind, FocusItem, FocusKind, FocusState } from "./types.ts"
 
@@ -15,6 +16,10 @@ export const FOCUS_ORDER: Record<FocusState, number> = {
 export const MAX_FOCUS_TEXT = 500
 
 export const MAX_FOCUS_TITLE = 120
+
+export const FOCUS_TITLE_LIMIT = charLimit(MAX_FOCUS_TITLE)
+
+export const MAX_FOCUS_TITLE_HARD = FOCUS_TITLE_LIMIT.hard
 
 export const DEFAULT_FOCUS_LIMIT = 50
 export const MAX_FOCUS_LIMIT = 999

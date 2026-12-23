@@ -3,6 +3,7 @@ import path from "node:path"
 import { Marked } from "../web/public/vendor/marked/marked.esm.js"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
 import { errorMessage, isRecord } from "../shared/strings.ts"
+import { bytesLimit, charLimit, limitExceededMessage } from "../shared/limits.ts"
 import { containedStrict } from "../util/path.ts"
 import { TOOL_SUMMARY } from "./summary.ts"
 
@@ -11,6 +12,11 @@ const PREVIEW_TOOL_NAME = "preview"
 export const PREVIEW_TOOL_DIR = "preview"
 
 export const PREVIEW_TOOL_MAX_BYTES = 1024 * 1024
+export const PREVIEW_TOOL_MAX_BYTES_LIMIT = bytesLimit(PREVIEW_TOOL_MAX_BYTES)
+export const PREVIEW_TOOL_MAX_BYTES_HARD = PREVIEW_TOOL_MAX_BYTES_LIMIT.hard
+export const PREVIEW_TOOL_NAME_MAX_CHARS = 120
+export const PREVIEW_TOOL_NAME_LIMIT = charLimit(PREVIEW_TOOL_NAME_MAX_CHARS)
+export const PREVIEW_TOOL_NAME_MAX_HARD = PREVIEW_TOOL_NAME_LIMIT.hard
 
 const PREVIEW_TOOL_FORMATS = ["md", "html"] as const
 
@@ -41,7 +47,7 @@ type DroppedUrl = {
 
 const NAME_SUFFIX = /\.(?:html?|md|markdown)$/i
 
-const NAME_BODY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/
+const NAME_BODY = new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,${PREVIEW_TOOL_NAME_MAX_HARD - 1}}$`)
 
 const SAFE_URL_PREFIXES = ["http://", "https://"] as const
 
@@ -518,12 +524,19 @@ function formatOfFile(raw: string): PreviewToolFormat | null {
   return null
 }
 
-function baseNameOf(raw: string): string | null {
+type NameCheck = { ok: true; baseName: string } | { ok: false; reason: "length" | "shape"; length: number }
+
+function baseNameOf(raw: string): NameCheck {
   const trimmed = raw.trim()
-  if (trimmed === "") return null
-  if (trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("..")) return null
+  if (trimmed === "") return { ok: false, reason: "shape", length: 0 }
+  if (trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("..")) {
+    return { ok: false, reason: "shape", length: Array.from(trimmed).length }
+  }
   const body = trimmed.replace(NAME_SUFFIX, "")
-  return NAME_BODY.test(body) ? body : null
+  const length = Array.from(body).length
+  if (length > PREVIEW_TOOL_NAME_MAX_HARD) return { ok: false, reason: "length", length }
+  if (!NAME_BODY.test(body)) return { ok: false, reason: "shape", length }
+  return { ok: true, baseName: body }
 }
 
 function markdownPage(title: string, body: string): string {
@@ -600,12 +613,11 @@ async function readWorkspaceFile(cwd: string, raw: string): Promise<{ text: stri
   if ("error" in stated) return { error: pathProblem(raw, stated.error) }
   const info = stated.value
   if (!info.isFile()) return { error: `not a file: ${raw}` }
-  if (info.size > PREVIEW_TOOL_MAX_BYTES) {
-    return {
-      error:
-        `the file ${JSON.stringify(raw)} is ${info.size} bytes, over the ${PREVIEW_TOOL_MAX_BYTES} byte preview limit: ` +
-        "preview one section at a time, or pass content with just the part worth showing",
-    }
+  if (info.size > PREVIEW_TOOL_MAX_BYTES_HARD) {
+    return { error: limitExceededMessage({
+      label: `the file ${JSON.stringify(raw)}`, current: info.size, spec: PREVIEW_TOOL_MAX_BYTES_LIMIT, kind: "bytes",
+      fix: "preview one section at a time (split it into smaller previews), or pass content with just the part worth showing",
+    }) }
   }
   try {
     return { text: await readFile(targetReal, "utf8") }
@@ -660,36 +672,46 @@ async function prepareBody(args: Record<string, unknown>, cwd: string): Promise<
     }
   }
   const sourceBytes = Buffer.byteLength(text)
-  if (sourceBytes > PREVIEW_TOOL_MAX_BYTES) {
-    return {
-      error:
-        content !== undefined
-          ? `content is ${sourceBytes} bytes, over the ${PREVIEW_TOOL_MAX_BYTES} byte preview limit: ` +
-            "split it into a few smaller previews, or write it to a workspace file and pass file"
-          : `the file ${JSON.stringify(file)} is ${sourceBytes} bytes, over the ${PREVIEW_TOOL_MAX_BYTES} byte ` +
-            "preview limit: preview one section at a time, or cut it down to the part worth showing",
-    }
+  if (sourceBytes > PREVIEW_TOOL_MAX_BYTES_HARD) {
+    return { error: limitExceededMessage({
+      label: content !== undefined ? "content" : `the file ${JSON.stringify(file)}`, current: sourceBytes,
+      spec: PREVIEW_TOOL_MAX_BYTES_LIMIT, kind: "bytes",
+      fix: content !== undefined
+        ? "split it into a few smaller previews, or write it to a workspace file and pass file"
+        : "preview one section at a time (split it into smaller previews), or cut it down to the part worth showing",
+    }) }
   }
   return { text, format }
 }
 
 function nameOf(args: Record<string, unknown>, now: () => Date): { baseName: string } | { error: string } {
   if (args.name !== undefined && args.name !== null && typeof args.name !== "string") {
-    return { error: "name must be a string file name such as report.html (no directory, max 120 chars)" }
+    return {
+      error:
+        `name must be a string file name such as report.html (no directory, 1–${PREVIEW_TOOL_NAME_MAX_CHARS} chars; ` +
+        `提示上限 ${PREVIEW_TOOL_NAME_MAX_CHARS} 字符，容错上限 ${PREVIEW_TOOL_NAME_MAX_HARD} 字符)`,
+    }
   }
   const requestedName = typeof args.name === "string" && args.name.trim() !== "" ? args.name : undefined
   if (requestedName === undefined) return { baseName: `preview-${stampOf(now())}` }
   const checked = baseNameOf(requestedName)
-  if (checked === null) {
-    const length = Array.from(requestedName.trim()).length
+  if (!checked.ok) {
+    if (checked.reason === "length") {
+      return { error: limitExceededMessage({
+        prefix: "name ", label: JSON.stringify(requestedName), current: checked.length,
+        spec: PREVIEW_TOOL_NAME_LIMIT, kind: "char",
+        fix: `请缩短 name 到 ≤${PREVIEW_TOOL_NAME_MAX_CHARS} 字符（容错上限 ${PREVIEW_TOOL_NAME_MAX_HARD} 字符；示例 report.html，可把说明写进内容）`,
+      }) }
+    }
     return {
       error:
-        `name ${JSON.stringify(requestedName)} 当前 ${length} 字符，不符合文件名规则` +
-        "（must be one file name without directories/.., 1–120 chars of letters/digits/._- starting with a letter or digit）; " +
+        `name ${JSON.stringify(requestedName)} 当前 ${checked.length} 字符，不符合文件名规则` +
+        `（must be one file name without directories/.., 1–${PREVIEW_TOOL_NAME_MAX_CHARS} chars of letters/digits/._- starting with a letter or digit; ` +
+        `容错上限 ${PREVIEW_TOOL_NAME_MAX_HARD} 字符）; ` +
         "请传如 report.html 或 report.md 的文件名（示例 report.html）",
     }
   }
-  return { baseName: checked }
+  return { baseName: checked.baseName }
 }
 
 function refused(reason: string): ToolResult {
@@ -728,10 +750,15 @@ export function createPreviewTool(opts: PreviewToolOptions): ToolSpec {
       const body = rendered === null ? text : markdownPage(named.baseName, rendered.html)
       const warnings = rendered === null ? htmlRefWarnings(text) : warningsOf(rendered.dropped)
       const bytes = Buffer.byteLength(body)
-      if (bytes > PREVIEW_TOOL_MAX_BYTES) {
+      if (bytes > PREVIEW_TOOL_MAX_BYTES_HARD) {
         return refused(
-          `the rendered page is ${bytes} bytes, over the ${PREVIEW_TOOL_MAX_BYTES} byte preview limit: ` +
-            "shorten the body, or split it into a few smaller previews",
+          limitExceededMessage({
+            label: "the rendered page",
+            current: bytes,
+            spec: PREVIEW_TOOL_MAX_BYTES_LIMIT,
+            kind: "bytes",
+            fix: "shorten the body, or split it into a few smaller previews",
+          }),
         )
       }
       try {

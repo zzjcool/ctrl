@@ -30,7 +30,10 @@ import {
 import type { ProseEvent } from "../../src/kernel/ask/prose.ts"
 import {
   QUESTION_OPTIONS_MAX,
+  QUESTION_OPTIONS_MAX_HARD,
+  QUESTION_OPTION_MAX_HARD,
   QUESTION_TEXT_MAX,
+  QUESTION_TEXT_MAX_HARD,
   formatAnswerMessage,
   formatClosedMessage,
   newQuestionId,
@@ -169,19 +172,32 @@ test("the reply names the focus the question landed on and says when nothing was
   assert.equal(alreadyAsked(question({ id: "ask-3" })), "这件事已经在问了：ask-3，等回答就行；别重复问。")
 })
 
-test("a stored question is trimmed, clipped and capped before it is written", () => {
-  const long = "字".repeat(QUESTION_TEXT_MAX + 5)
-  const draft = questionDraft({ text: `  ${long}  `, options: ["", " a ", "b", "c", "d", "e", "f", "g"] }, AT)
-  assert.equal(draft.text.length, QUESTION_TEXT_MAX)
+test("a stored question is trimmed, clipped and capped at the hard limits before it is written", () => {
+  const long = "字".repeat(QUESTION_TEXT_MAX_HARD + 5)
+  const draft = questionDraft(
+    { text: `  ${long}  `, options: ["", " a ", "b", "c", "d", "e", "f", "g", "h", "i"] },
+    AT,
+  )
+  assert.equal(Array.from(draft.text).length, QUESTION_TEXT_MAX_HARD)
   assert.ok(draft.text.endsWith("…"))
-  assert.equal(draft.options, JSON.stringify(["a", "b", "c", "d", "e", "f"]))
-  assert.equal(parseQuestionOptions(draft.options).length, QUESTION_OPTIONS_MAX)
+  assert.equal(draft.options, JSON.stringify(["a", "b", "c", "d", "e", "f", "g", "h"]))
+  assert.equal(parseQuestionOptions(draft.options).length, QUESTION_OPTIONS_MAX_HARD)
   assert.equal(draft.key, null)
   assert.equal(draft.focusId, null)
   assert.equal(draft.seq, null)
   assert.equal(draft.askedAt, AT.toISOString())
   assert.ok(draft.id.startsWith(`ask-${AT.getTime().toString(36)}-`))
   assert.throws(() => questionDraft({ text: "   " }, AT), /a question needs text/u)
+
+  for (const length of [QUESTION_TEXT_MAX + 1, QUESTION_TEXT_MAX_HARD]) {
+    const bufferedText = "字".repeat(length)
+    assert.equal(questionDraft({ text: bufferedText }, AT).text, bufferedText)
+  }
+  const optionOver = "选".repeat(QUESTION_OPTION_MAX_HARD + 1)
+  const optionDraft = questionDraft({ text: "long option", options: [optionOver] }, AT)
+  const storedOption = parseQuestionOptions(optionDraft.options)[0] ?? ""
+  assert.equal(Array.from(storedOption).length, QUESTION_OPTION_MAX_HARD)
+  assert.ok(storedOption.endsWith("…"))
 
   const keyed = questionDraft({ text: "Rail width?", options: [], focusId: "f-1", key: "Rail Width!", seq: 7.9 }, AT)
   assert.equal(keyed.key, "rail-width")

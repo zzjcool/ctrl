@@ -1,12 +1,29 @@
 import { parseTags } from "../kernel/text.ts"
+import { charLimit, countLimit, limitExceededMessage } from "../shared/limits.ts"
 import { isRecord } from "../shared/strings.ts"
-import { MAX_MEMORY_TAGS, MAX_MEMORY_TEXT, cleanMemoryOrigin, cleanTags } from "./memories.ts"
+import {
+  MAX_MEMORY_TAGS,
+  MAX_MEMORY_TAGS_HARD,
+  MAX_MEMORY_TAG_LENGTH,
+  MAX_MEMORY_TAG_LENGTH_HARD,
+  MAX_MEMORY_TEXT,
+  cleanMemoryOrigin,
+  cleanTags,
+} from "./memories.ts"
 import type { MemoryDb } from "./store-sqlite.ts"
 import { asInteger, asString, newPrefixedId } from "./values.ts"
 
 export const MAX_MEMORY_POINTER_REFS = 32
 
+export const MEMORY_POINTER_REFS_LIMIT = countLimit(MAX_MEMORY_POINTER_REFS)
+
+export const MAX_MEMORY_POINTER_REFS_HARD = MEMORY_POINTER_REFS_LIMIT.hard
+
 export const MAX_MEMORY_POINTER_NOTE = MAX_MEMORY_TEXT
+
+export const MEMORY_POINTER_NOTE_LIMIT = charLimit(MAX_MEMORY_POINTER_NOTE)
+
+export const MAX_MEMORY_POINTER_NOTE_HARD = MEMORY_POINTER_NOTE_LIMIT.hard
 
 export const MEMORY_POINTERS_DDL = `
 CREATE TABLE IF NOT EXISTS memory_pointers (
@@ -74,10 +91,16 @@ export function validateMemoryPointerRefs(raw: unknown): number[] {
       `memory pointer refs 必须是整数数组（got ${JSON.stringify(raw)}）；示例 [12, 13]`,
     )
   }
-  if (raw.length > MAX_MEMORY_POINTER_REFS) {
+  if (raw.length > MAX_MEMORY_POINTER_REFS_HARD) {
     throw new Error(
-      `memory pointer refs 收到 ${raw.length} 项，超过上限 ${MAX_MEMORY_POINTER_REFS} 项` +
-        `（got ${raw.length}, max ${MAX_MEMORY_POINTER_REFS}）；请保留最重要的 ≤${MAX_MEMORY_POINTER_REFS} 个 seq，示例 [12, 13]`,
+      limitExceededMessage({
+        prefix: "memory pointer ",
+        label: "refs",
+        current: raw.length,
+        spec: MEMORY_POINTER_REFS_LIMIT,
+        kind: "count",
+        fix: `请保留最重要的 ≤${MAX_MEMORY_POINTER_REFS} 个 seq（容错上限 ${MAX_MEMORY_POINTER_REFS_HARD} 个；示例 [12, 13]）`,
+      }),
     )
   }
   const refs: number[] = []
@@ -106,15 +129,21 @@ export function cleanMemoryPointerNote(raw: unknown): string {
   if (raw === undefined) return ""
   if (typeof raw !== "string") {
     throw new Error(
-      `memory pointer note 必须是字符串（got ${JSON.stringify(raw)}）；请传一句 ≤${MAX_MEMORY_POINTER_NOTE} 字的标注`,
+      `memory pointer note 必须是字符串（got ${JSON.stringify(raw)}）；请传一句 ≤${MAX_MEMORY_POINTER_NOTE} 字（容错上限 ${MAX_MEMORY_POINTER_NOTE_HARD} 字）的标注，示例 "部署窗口"`,
     )
   }
   const note = raw.trim()
   const length = Array.from(note).length
-  if (length > MAX_MEMORY_POINTER_NOTE) {
+  if (length > MAX_MEMORY_POINTER_NOTE_HARD) {
     throw new Error(
-      `memory pointer note 当前 ${length} 字，超过上限 ${MAX_MEMORY_POINTER_NOTE} 字` +
-        `（has ${length} characters, max ${MAX_MEMORY_POINTER_NOTE}）；请压缩到 ≤${MAX_MEMORY_POINTER_NOTE} 字，只写一句标注`,
+      limitExceededMessage({
+        prefix: "memory pointer ",
+        label: "note",
+        current: length,
+        spec: MEMORY_POINTER_NOTE_LIMIT,
+        kind: "char",
+        fix: `请压缩到 ≤${MAX_MEMORY_POINTER_NOTE} 字（容错上限 ${MAX_MEMORY_POINTER_NOTE_HARD} 字），只写一句标注（如 "部署窗口"）`,
+      }),
     )
   }
   return note
@@ -396,4 +425,8 @@ export function migrateMemoryPointers(db: MemoryDb): void {
 
 export const MEMORY_POINTER_MAX_TAGS = MAX_MEMORY_TAGS
 
-export const MEMORY_POINTER_TAG_MAX = 64
+export const MEMORY_POINTER_MAX_TAGS_HARD = MAX_MEMORY_TAGS_HARD
+
+export const MEMORY_POINTER_TAG_MAX = MAX_MEMORY_TAG_LENGTH
+
+export const MEMORY_POINTER_TAG_MAX_HARD = MAX_MEMORY_TAG_LENGTH_HARD

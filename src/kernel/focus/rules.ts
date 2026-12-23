@@ -1,7 +1,12 @@
+import { charLimit } from "../limits.ts"
 import { normalizeMemoryText } from "../text.ts"
 import type { BlockedEvaluation, FocusEvidence, FocusItem, FocusState, ResolvedRef } from "./types.ts"
 
 export const FOCUS_KEY_MAX = 64
+
+export const FOCUS_KEY_LIMIT = charLimit(FOCUS_KEY_MAX)
+
+export const FOCUS_KEY_MAX_HARD = FOCUS_KEY_LIMIT.hard
 
 export function focusKeySlugFull(raw: string): string {
   return normalizeMemoryText(raw)
@@ -12,7 +17,7 @@ export function focusKeySlugFull(raw: string): string {
 }
 
 export function focusKeySlug(raw: string): string {
-  return focusKeySlugFull(raw).slice(0, FOCUS_KEY_MAX)
+  return focusKeySlugFull(raw).slice(0, FOCUS_KEY_MAX_HARD)
 }
 
 export const TERMINAL_FOCUS_STATES = ["done", "dropped"] as const

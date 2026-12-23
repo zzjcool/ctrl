@@ -5,6 +5,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
+import { FOCUS_STAGE_MAX_NAME_HARD, FOCUS_STAGE_MAX_NAME_LENGTH } from "../../src/focus/stage.ts"
+import { MAX_FOCUS_TITLE, MAX_FOCUS_TITLE_HARD } from "../../src/kernel/focus/state.ts"
 import { createActorFocus, updateActorFocusState } from "../../src/memory/focus-actor-ledger.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
@@ -499,53 +501,84 @@ test("open and update routes bind and replace stages, reject invalid lists and l
   assert.equal(movedRow?.stageCurrent, "编码")
 })
 
-test("open, update and message reopen routes share the 24-character stage name boundary", async () => {
-  const stage24 = "查tdmq-cloud 1.8 限流配置验证报告"
-  const stage25 = `${stage24}!`
+test("open, update and message reopen routes share the 24→32 stage name buffer", async () => {
+  const stageNominal = "查tdmq-cloud 1.8 限流配置验证报告"
+  const stageNominalPlus = `${stageNominal}!`
+  const stageHard = `${stageNominal}${"验".repeat(FOCUS_STAGE_MAX_NAME_HARD - Array.from(stageNominal).length)}`
+  const stageOver = `${stageHard}!`
+  assert.equal(Array.from(stageNominal).length, FOCUS_STAGE_MAX_NAME_LENGTH)
+  assert.equal(Array.from(stageNominalPlus).length, FOCUS_STAGE_MAX_NAME_LENGTH + 1)
+  assert.equal(Array.from(stageHard).length, FOCUS_STAGE_MAX_NAME_HARD)
+  assert.equal(Array.from(stageOver).length, FOCUS_STAGE_MAX_NAME_HARD + 1)
+  const assertStageOverError = (text: string): void => {
+    assert.ok(text.includes(`当前 ${FOCUS_STAGE_MAX_NAME_HARD + 1} 字，超过上限（提示上限 ${FOCUS_STAGE_MAX_NAME_LENGTH} 字，实际可接受至 ${FOCUS_STAGE_MAX_NAME_HARD} 字；超出 1 字）`), text)
+    assert.ok(text.includes(`has ${FOCUS_STAGE_MAX_NAME_HARD + 1} characters, hint max ${FOCUS_STAGE_MAX_NAME_LENGTH}, hard max ${FOCUS_STAGE_MAX_NAME_HARD}`), text)
+    assert.ok(text.includes(stageOver), text)
+    assert.ok(text.includes(`请缩短到 ≤${FOCUS_STAGE_MAX_NAME_LENGTH} 字`), text)
+    assert.ok(text.includes(`容错上限 ${FOCUS_STAGE_MAX_NAME_HARD} 字`), text)
+  }
   const overOpen = await send("POST", "/api/v1/focus", {
     title: "over stage",
     goal: "ship",
-    stages: ["查tdmq-cloud 1.8", stage25],
+    stages: ["查tdmq-cloud 1.8", stageOver],
   })
   assert.equal(overOpen.status, 400)
-  assert.match(overOpen.text, /25 Unicode characters/u)
-  assert.match(overOpen.text, /上限 24 字/u)
-  assert.match(overOpen.text, /请缩短到 ≤24 字/u)
+  assert.match(overOpen.text, /stages\[1\].*第 2 项/u)
+  assertStageOverError(overOpen.text)
   const opened = await send("POST", "/api/v1/focus", {
     title: "max stage",
     goal: "ship",
-    stages: ["查tdmq-cloud 1.8", stage24],
+    stages: ["查tdmq-cloud 1.8", stageNominalPlus],
   })
   assert.equal(opened.status, 200, opened.text)
-  assert.deepEqual(opened.json.item.stages, ["查tdmq-cloud 1.8", stage24])
+  assert.deepEqual(opened.json.item.stages, ["查tdmq-cloud 1.8", stageNominalPlus])
   const id = String(opened.json.item.id)
-  const overUpdate = await send("POST", `/api/v1/focus/${id}/update`, { stages: ["查现状", stage25] })
+  const overUpdate = await send("POST", `/api/v1/focus/${id}/update`, { stages: ["查现状", stageOver] })
   assert.equal(overUpdate.status, 400)
-  assert.match(overUpdate.text, /上限 24 字/u)
+  assertStageOverError(overUpdate.text)
   const before = await send("GET", `/api/v1/focus/${id}/events`)
-  assert.deepEqual(before.json.stages, ["查tdmq-cloud 1.8", stage24])
-  const okUpdate = await send("POST", `/api/v1/focus/${id}/update`, { stages: ["查现状", stage24] })
+  assert.deepEqual(before.json.stages, ["查tdmq-cloud 1.8", stageNominalPlus])
+  const okUpdate = await send("POST", `/api/v1/focus/${id}/update`, { stages: ["查现状", stageHard] })
   assert.equal(okUpdate.status, 200, okUpdate.text)
-  assert.deepEqual(okUpdate.json.item.stages, ["查现状", stage24])
+  assert.deepEqual(okUpdate.json.item.stages, ["查现状", stageHard])
   const completed = await send("POST", `/api/v1/focus/${id}/complete`, { summary: "done" })
   assert.equal(completed.status, 200, completed.text)
   const overReopen = await send("POST", `/api/v1/focus/${id}/messages`, {
     text: "again",
     reopen: true,
-    stages: ["查现状", stage25],
+    stages: ["查现状", stageOver],
   })
   assert.equal(overReopen.status, 400)
-  assert.match(overReopen.text, /上限 24 字/u)
+  assertStageOverError(overReopen.text)
   const okReopen = await send("POST", `/api/v1/focus/${id}/messages`, {
     text: "again",
     reopen: true,
-    stages: ["查现状", stage24],
+    stages: ["查现状", stageHard],
   })
   assert.equal(okReopen.status, 200, okReopen.text)
   const after = await send("GET", `/api/v1/focus/${id}/events`)
-  assert.deepEqual(after.json.stages, ["查现状", stage24])
+  assert.deepEqual(after.json.stages, ["查现状", stageHard])
   const dropped = await send("POST", `/api/v1/focus/${id}/drop`, { reason: "test cleanup" })
   assert.equal(dropped.status, 200, dropped.text)
+})
+
+test("focus actor open route accepts the title buffer up to hard and rejects hard+1", async () => {
+  const body = (title: string) => ({ title, goal: "title buffer", stages: ["调研", "实现"] })
+  const overTitle = "题".repeat(MAX_FOCUS_TITLE_HARD + 1)
+  const refused = await send("POST", "/api/v1/focus", body(overTitle))
+  assert.equal(refused.status, 400)
+  assert.ok(refused.text.includes(`title 当前 ${MAX_FOCUS_TITLE_HARD + 1} 字，超过上限（提示上限 ${MAX_FOCUS_TITLE} 字，实际可接受至 ${MAX_FOCUS_TITLE_HARD} 字；超出 1 字）`), refused.text)
+  assert.ok(refused.text.includes(`has ${MAX_FOCUS_TITLE_HARD + 1} characters, hint max ${MAX_FOCUS_TITLE}, hard max ${MAX_FOCUS_TITLE_HARD}`), refused.text)
+  assert.ok(refused.text.includes(`容错上限 ${MAX_FOCUS_TITLE_HARD} 字`), refused.text)
+  const accepted = await send("POST", "/api/v1/focus", body("题".repeat(MAX_FOCUS_TITLE + 1)))
+  assert.equal(accepted.status, 200, accepted.text)
+  assert.equal(Array.from(String(accepted.json.item.title)).length, MAX_FOCUS_TITLE + 1)
+  const atHard = await send("POST", "/api/v1/focus", body("题".repeat(MAX_FOCUS_TITLE_HARD)))
+  assert.equal(atHard.status, 200, atHard.text)
+  assert.equal(Array.from(String(atHard.json.item.title)).length, MAX_FOCUS_TITLE_HARD)
+  for (const reply of [accepted, atHard]) {
+    await send("POST", `/api/v1/focus/${reply.json.item.id}/drop`, { reason: "test cleanup" })
+  }
 })
 
 test("open routes accept role, reject unknown roles and keep the snapshot after role edits and deletion", async () => {

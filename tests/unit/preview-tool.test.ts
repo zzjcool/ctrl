@@ -7,7 +7,16 @@ import { after, test } from "node:test"
 import type { ToolContext } from "../../src/engine/types.ts"
 import { isBusTopic } from "../../src/server/event-bus.ts"
 import { PREVIEW_DIR, PREVIEW_MAX_BYTES, previewRoot, servePreview } from "../../src/server/preview-routes.ts"
-import { PREVIEW_TOOL_DIR, PREVIEW_TOOL_MAX_BYTES, createPreviewTool, pathProblem, previewDirOf } from "../../src/tools/preview.ts"
+import {
+  PREVIEW_TOOL_DIR,
+  PREVIEW_TOOL_MAX_BYTES,
+  PREVIEW_TOOL_MAX_BYTES_HARD,
+  PREVIEW_TOOL_NAME_MAX_CHARS,
+  PREVIEW_TOOL_NAME_MAX_HARD,
+  createPreviewTool,
+  pathProblem,
+  previewDirOf,
+} from "../../src/tools/preview.ts"
 import { STREAM_TOPICS } from "../../src/web/public/stream.js"
 import { rmTreeSync } from "../support/scratch.ts"
 
@@ -146,8 +155,9 @@ test("the default name is a timestamped html file in the preview dir", async () 
 
 test("refusals name the rule and write nothing", async () => {
   const { previewDir, cwd, tool } = setup()
+  const bytesOver = PREVIEW_TOOL_MAX_BYTES_HARD + 1
   writeFileSync(path.join(cwd, "notes.txt"), "plain")
-  writeFileSync(path.join(cwd, "big.md"), "a".repeat(PREVIEW_MAX_BYTES + 1))
+  writeFileSync(path.join(cwd, "big.md"), "a".repeat(bytesOver))
   writeFileSync(path.join(cwd, "empty.md"), "")
   const outside = path.join(path.dirname(cwd), "outside.md")
   writeFileSync(outside, "outside body")
@@ -168,19 +178,25 @@ test("refusals name the rule and write nothing", async () => {
       /the file "empty\.md" is empty: write the text into it, or pass content instead/,
     ],
     [
-      "an in-limit body",
-      { content: "a".repeat(PREVIEW_MAX_BYTES + 1) },
-      /content is \d+ bytes, over the \d+ byte preview limit: split it into a few smaller previews/,
+      "an over-hard body",
+      { content: "a".repeat(bytesOver) },
+      new RegExp(
+        `content 当前 ${bytesOver} 字节，超过上限（提示上限 ${PREVIEW_TOOL_MAX_BYTES} 字节，实际可接受至 ${PREVIEW_TOOL_MAX_BYTES_HARD} 字节；超出 1 字节）（has ${bytesOver} bytes, hint max ${PREVIEW_TOOL_MAX_BYTES}, hard max ${PREVIEW_TOOL_MAX_BYTES_HARD}）；split it into a few smaller previews`,
+      ),
     ],
     [
-      "an in-limit file",
+      "an over-hard file",
       { file: "big.md" },
-      /the file "big\.md" is \d+ bytes, over the \d+ byte preview limit: preview one section at a time/,
+      new RegExp(
+        `the file "big\\.md" 当前 ${bytesOver} 字节，超过上限（提示上限 ${PREVIEW_TOOL_MAX_BYTES} 字节，实际可接受至 ${PREVIEW_TOOL_MAX_BYTES_HARD} 字节；超出 1 字节）（has ${bytesOver} bytes, hint max ${PREVIEW_TOOL_MAX_BYTES}, hard max ${PREVIEW_TOOL_MAX_BYTES_HARD}）；preview one section at a time`,
+      ),
     ],
     [
-      "an in-limit page",
-      { content: "a".repeat(PREVIEW_MAX_BYTES - 500) },
-      /the rendered page is \d+ bytes, over the \d+ byte preview limit: shorten the body/,
+      "an over-hard page",
+      { content: "a".repeat(PREVIEW_TOOL_MAX_BYTES_HARD - 500) },
+      new RegExp(
+        `the rendered page 当前 \\d+ 字节，超过上限（提示上限 ${PREVIEW_TOOL_MAX_BYTES} 字节，实际可接受至 ${PREVIEW_TOOL_MAX_BYTES_HARD} 字节；超出 \\d+ 字节）（has \\d+ bytes, hint max ${PREVIEW_TOOL_MAX_BYTES}, hard max ${PREVIEW_TOOL_MAX_BYTES_HARD}）；shorten the body, or split it into a few smaller previews`,
+      ),
     ],
     ["a workspace path", { file: "../outside.md" }, /must stay inside the workspace: a \.\. segment resolves to .*outside\.md, so give the path relative to/],
     ["a symlinked path", { file: "link.md" }, /must stay inside the workspace: it resolves to .*outside\.md, outside .*workspace/],
@@ -197,6 +213,91 @@ test("refusals name the rule and write nothing", async () => {
     assert.equal(result.output.includes("a".repeat(64)), false, `should not echo: ${label}`)
   }
   assert.equal(existsSync(previewDir), false)
+})
+
+test("preview accepts nominal+1 through hard bytes and refuses hard+1", async () => {
+  const { cwd, tool } = setup()
+  const nominalPlusBytes = PREVIEW_TOOL_MAX_BYTES + 1
+  const bytesNominalPlus = await tool.execute(
+    { content: "a".repeat(nominalPlusBytes), format: "html", name: "bytes-nominal-plus" },
+    context(cwd),
+  )
+  assert.equal(bytesNominalPlus.ok, true, bytesNominalPlus.output)
+  const bytesAtHard = await tool.execute(
+    { content: "b".repeat(PREVIEW_TOOL_MAX_BYTES_HARD), format: "html", name: "bytes-hard" },
+    context(cwd),
+  )
+  assert.equal(bytesAtHard.ok, true, bytesAtHard.output)
+  const overBytes = PREVIEW_TOOL_MAX_BYTES_HARD + 1
+  const bytesOver = await tool.execute(
+    { content: "c".repeat(overBytes), format: "html", name: "bytes-over" },
+    context(cwd),
+  )
+  assert.equal(bytesOver.ok, false, bytesOver.output)
+  assert.ok(
+    bytesOver.output.includes(
+      `content 当前 ${overBytes} 字节，超过上限（提示上限 ${PREVIEW_TOOL_MAX_BYTES} 字节，实际可接受至 ${PREVIEW_TOOL_MAX_BYTES_HARD} 字节；超出 1 字节）`,
+    ),
+    bytesOver.output,
+  )
+  assert.ok(
+    bytesOver.output.includes(
+      `has ${overBytes} bytes, hint max ${PREVIEW_TOOL_MAX_BYTES}, hard max ${PREVIEW_TOOL_MAX_BYTES_HARD}`,
+    ),
+    bytesOver.output,
+  )
+  assert.ok(bytesOver.output.includes("split it into a few smaller previews"), bytesOver.output)
+
+  writeFileSync(path.join(cwd, "hard.html"), "f".repeat(PREVIEW_TOOL_MAX_BYTES_HARD))
+  const fileAtHard = await tool.execute({ file: "hard.html", name: "file-hard" }, context(cwd))
+  assert.equal(fileAtHard.ok, true, fileAtHard.output)
+  writeFileSync(path.join(cwd, "over.html"), "g".repeat(overBytes))
+  const fileOver = await tool.execute({ file: "over.html", name: "file-over" }, context(cwd))
+  assert.equal(fileOver.ok, false, fileOver.output)
+  assert.ok(
+    fileOver.output.includes(
+      `the file "over.html" 当前 ${overBytes} 字节，超过上限（提示上限 ${PREVIEW_TOOL_MAX_BYTES} 字节，实际可接受至 ${PREVIEW_TOOL_MAX_BYTES_HARD} 字节；超出 1 字节）`,
+    ),
+    fileOver.output,
+  )
+  assert.ok(
+    fileOver.output.includes(
+      `has ${overBytes} bytes, hint max ${PREVIEW_TOOL_MAX_BYTES}, hard max ${PREVIEW_TOOL_MAX_BYTES_HARD}`,
+    ),
+    fileOver.output,
+  )
+  assert.ok(fileOver.output.includes("preview one section at a time"), fileOver.output)
+})
+
+test("preview accepts nominal+1 through hard names and refuses hard+1", async () => {
+  const { cwd, tool } = setup()
+  const nameNominalPlus = "n".repeat(PREVIEW_TOOL_NAME_MAX_CHARS + 1)
+  const acceptedNameBuffer = await tool.execute({ content: "# ok", name: nameNominalPlus }, context(cwd))
+  assert.equal(acceptedNameBuffer.ok, true, acceptedNameBuffer.output)
+  const nameAtHard = "m".repeat(PREVIEW_TOOL_NAME_MAX_HARD)
+  const acceptedNameHard = await tool.execute({ content: "# ok", name: nameAtHard }, context(cwd))
+  assert.equal(acceptedNameHard.ok, true, acceptedNameHard.output)
+  const overName = "x".repeat(PREVIEW_TOOL_NAME_MAX_HARD + 1)
+  const nameOver = await tool.execute({ content: "# ok", name: overName }, context(cwd))
+  assert.equal(nameOver.ok, false, nameOver.output)
+  assert.ok(
+    nameOver.output.includes(
+      `name ${JSON.stringify(overName)} 当前 ${overName.length} 字，超过上限（提示上限 ${PREVIEW_TOOL_NAME_MAX_CHARS} 字，实际可接受至 ${PREVIEW_TOOL_NAME_MAX_HARD} 字；超出 1 字）`,
+    ),
+    nameOver.output,
+  )
+  assert.ok(
+    nameOver.output.includes(
+      `has ${overName.length} characters, hint max ${PREVIEW_TOOL_NAME_MAX_CHARS}, hard max ${PREVIEW_TOOL_NAME_MAX_HARD}`,
+    ),
+    nameOver.output,
+  )
+  assert.ok(
+    nameOver.output.includes(
+      `请缩短 name 到 ≤${PREVIEW_TOOL_NAME_MAX_CHARS} 字符（容错上限 ${PREVIEW_TOOL_NAME_MAX_HARD} 字符`,
+    ),
+    nameOver.output,
+  )
 })
 
 test("the interface is told to open the page, and a dead listener still leaves the file", async () => {
@@ -252,7 +353,9 @@ test("a permission denial says so instead of reporting a missing file", () => {
 })
 
 test("the tool keeps the server's preview limits", () => {
-  assert.equal(PREVIEW_TOOL_MAX_BYTES, PREVIEW_MAX_BYTES)
+  assert.equal(PREVIEW_TOOL_MAX_BYTES, 1024 * 1024)
+  assert.equal(PREVIEW_TOOL_MAX_BYTES_HARD, 1_310_720)
+  assert.equal(PREVIEW_MAX_BYTES, PREVIEW_TOOL_MAX_BYTES_HARD)
   assert.equal(PREVIEW_TOOL_DIR, PREVIEW_DIR)
 })
 

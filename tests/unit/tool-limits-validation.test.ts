@@ -15,8 +15,13 @@ import { createSharedRememberTool, parseRememberArgs } from "../../src/memory/re
 import { ImageAttachments } from "../../src/media/attachments.ts"
 import { createViewImageTool } from "../../src/media/tool.ts"
 import { createRemoteFocusTools } from "../../src/runtime/focus-tool-bridge.ts"
-import { createPreviewTool, PREVIEW_TOOL_MAX_BYTES } from "../../src/tools/preview.ts"
-import { focusChecksRefusal, focusCheckProblem, normalizeFocusChecks } from "../../src/kernel/focus/checks.ts"
+import { createPreviewTool, PREVIEW_TOOL_MAX_BYTES, PREVIEW_TOOL_MAX_BYTES_HARD, PREVIEW_TOOL_NAME_MAX_CHARS, PREVIEW_TOOL_NAME_MAX_HARD } from "../../src/tools/preview.ts"
+import { MAX_FOCUS_CHECKS, MAX_FOCUS_CHECKS_HARD, MAX_FOCUS_CHECK_TEXT, MAX_FOCUS_CHECK_TEXT_HARD, focusChecksRefusal, focusCheckProblem, normalizeFocusChecks } from "../../src/kernel/focus/checks.ts"
+import { QUESTION_ANSWER_MAX, QUESTION_ANSWER_MAX_HARD, QUESTION_KEY_MAX, QUESTION_KEY_MAX_HARD, QUESTION_OPTIONS_MAX, QUESTION_OPTIONS_MAX_HARD, QUESTION_OPTION_MAX, QUESTION_OPTION_MAX_HARD, QUESTION_TEXT_MAX, QUESTION_TEXT_MAX_HARD } from "../../src/kernel/ask/questions.ts"
+import { MAX_MEMORY_TAGS, MAX_MEMORY_TAGS_HARD, MAX_MEMORY_TEXT, MAX_MEMORY_TEXT_HARD } from "../../src/memory/domain.ts"
+import { MAX_MEMORY_POINTER_REFS, MAX_MEMORY_POINTER_REFS_HARD } from "../../src/memory/pointers.ts"
+import { REMEMBER_BATCH_MAX, REMEMBER_BATCH_MAX_HARD, REMEMBER_TAG_MAX, REMEMBER_TAG_MAX_HARD } from "../../src/memory/remember-tool.ts"
+import { RECALL_DEFAULT_LIMIT, RECALL_GREP_MAX_PATTERNS, RECALL_GREP_MAX_PATTERNS_HARD, RECALL_MAX_CONTEXT, RECALL_MAX_CONTEXT_HARD, RECALL_MAX_LIMIT, RECALL_MAX_LIMIT_HARD, RECALL_READ_MAX_IDS, RECALL_READ_MAX_IDS_HARD } from "../../src/memory/recall.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
 const CTX: ToolContext = { cwd: "/tmp", allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 }
@@ -27,49 +32,92 @@ function findTool(tools: ToolSpec[], name: string): ToolSpec {
   return tool
 }
 
-test("ask_user advertises limits and rejects oversized question, options and key with exact values", async () => {
+test("ask_user advertises nominal limits, accepts the buffer up to hard and rejects hard+1 question/options", async () => {
   const db = openMemoryDb(":memory:")
   try {
     const tool = createAskTool({ db })
     const props = tool.parameters.properties as Record<string, Record<string, unknown>>
-    assert.match(tool.description, /at most 2000 Unicode characters/u)
-    assert.match(tool.description, /at most 6 items each at most 400 characters/u)
-    assert.match(tool.description, /max 60 characters/u)
+    assert.ok(tool.description.includes(`at most ${QUESTION_TEXT_MAX} Unicode characters`), tool.description)
+    assert.ok(tool.description.includes(`at most ${QUESTION_OPTIONS_MAX} items each at most ${QUESTION_OPTION_MAX} characters`), tool.description)
+    assert.ok(tool.description.includes(`max ${QUESTION_KEY_MAX} characters`), tool.description)
     assert.match(tool.description, /never truncated/u)
-    assert.match(String(props.question?.description), /1–2000/u)
-    assert.match(String(props.options?.description), /6 options and 400 chars each/u)
-    assert.equal(props.options?.maxItems, 6)
-    assert.match(String(props.key?.description), /at most 60 characters/u)
+    assert.match(String(props.question?.description), new RegExp(`1–${QUESTION_TEXT_MAX}`, "u"))
+    assert.match(String(props.options?.description), new RegExp(`${QUESTION_OPTIONS_MAX} options and ${QUESTION_OPTION_MAX} chars each`, "u"))
+    assert.equal(props.options?.maxItems, QUESTION_OPTIONS_MAX)
+    assert.match(String(props.key?.description), new RegExp(`at most ${QUESTION_KEY_MAX} characters`, "u"))
 
-    const longQuestion = await tool.execute({ question: "问".repeat(2001) }, CTX)
+    for (const length of [QUESTION_TEXT_MAX + 1, QUESTION_TEXT_MAX_HARD]) {
+      const accepted = await tool.execute({ question: "问".repeat(length), key: `q-len-${length}` }, CTX)
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const questionOver = QUESTION_TEXT_MAX_HARD + 1
+    const longQuestion = await tool.execute({ question: "问".repeat(questionOver) }, CTX)
     assert.equal(longQuestion.ok, false)
-    assert.match(longQuestion.output, /ask_user: question 当前 2001 字，超过上限 2000 字/u)
-    assert.match(longQuestion.output, /has 2001 characters, max 2000/u)
-    assert.match(longQuestion.output, /≤2000 字/u)
-    assert.match(longQuestion.output, /拆成多个问题/u)
+    assert.ok(longQuestion.output.includes(`ask_user: question 当前 ${questionOver} 字，超过上限（提示上限 ${QUESTION_TEXT_MAX} 字，实际可接受至 ${QUESTION_TEXT_MAX_HARD} 字；超出 1 字）`), longQuestion.output)
+    assert.ok(longQuestion.output.includes(`has ${questionOver} characters, hint max ${QUESTION_TEXT_MAX}, hard max ${QUESTION_TEXT_MAX_HARD}`), longQuestion.output)
+    assert.ok(longQuestion.output.includes(`≤${QUESTION_TEXT_MAX} 字`), longQuestion.output)
+    assert.ok(longQuestion.output.includes(`容错上限 ${QUESTION_TEXT_MAX_HARD} 字`), longQuestion.output)
+    assert.ok(longQuestion.output.includes("拆成多个问题"), longQuestion.output)
 
+    for (const count of [QUESTION_OPTIONS_MAX + 1, QUESTION_OPTIONS_MAX_HARD]) {
+      const accepted = await tool.execute(
+        {
+          question: `options count ${count}`,
+          options: Array.from({ length: count }, (_, index) => `选项${index}`),
+          key: `opt-count-${count}`,
+        },
+        CTX,
+      )
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const optionsOver = QUESTION_OPTIONS_MAX_HARD + 1
     const tooMany = await tool.execute(
-      { question: "选哪个？", options: Array.from({ length: 61 }, (_, index) => `选项 ${index}`) },
+      { question: "选哪个？", options: Array.from({ length: optionsOver }, (_, index) => `选项 ${index}`) },
       CTX,
     )
     assert.equal(tooMany.ok, false)
-    assert.match(tooMany.output, /ask_user: options 收到 61 项，超过上限 6 项/u)
-    assert.match(tooMany.output, /got 61, max 6/u)
-    assert.match(tooMany.output, /≤6 个选项/u)
+    assert.ok(tooMany.output.includes(`ask_user: options 收到 当前 ${optionsOver} 项，超过上限（提示上限 ${QUESTION_OPTIONS_MAX} 项，实际可接受至 ${QUESTION_OPTIONS_MAX_HARD} 项；超出 1 项）`), tooMany.output)
+    assert.ok(tooMany.output.includes(`has ${optionsOver} entries, hint max ${QUESTION_OPTIONS_MAX}, hard max ${QUESTION_OPTIONS_MAX_HARD}`), tooMany.output)
+    assert.ok(tooMany.output.includes(`≤${QUESTION_OPTIONS_MAX} 个选项`), tooMany.output)
+    assert.ok(tooMany.output.includes(`容错上限 ${QUESTION_OPTIONS_MAX_HARD} 个`), tooMany.output)
+  } finally {
+    db.close()
+  }
+})
 
-    const longOption = await tool.execute({ question: "选哪个？", options: ["可行", "选".repeat(401)] }, CTX)
+test("ask_user accepts buffered option lengths and keys up to hard and rejects hard+1", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const tool = createAskTool({ db })
+    for (const length of [QUESTION_OPTION_MAX + 1, QUESTION_OPTION_MAX_HARD]) {
+      const accepted = await tool.execute(
+        { question: `option length ${length}`, options: ["可行", "选".repeat(length)], key: `opt-len-${length}` },
+        CTX,
+      )
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const optionOver = QUESTION_OPTION_MAX_HARD + 1
+    const longOption = await tool.execute({ question: "选哪个？", options: ["可行", "选".repeat(optionOver)] }, CTX)
     assert.equal(longOption.ok, false)
-    assert.match(longOption.output, /ask_user: options\[1\]（第 2 项）/u)
-    assert.match(longOption.output, /当前 401 字，超过上限 400 字/u)
-    assert.match(longOption.output, /has 401 characters, max 400/u)
-    assert.match(longOption.output, /缩短该选项到 ≤400 字/u)
+    assert.ok(longOption.output.includes(`ask_user: options[1]（第 2 项）`), longOption.output)
+    assert.ok(longOption.output.includes(`当前 ${optionOver} 字，超过上限（提示上限 ${QUESTION_OPTION_MAX} 字，实际可接受至 ${QUESTION_OPTION_MAX_HARD} 字；超出 1 字）`), longOption.output)
+    assert.ok(longOption.output.includes(`has ${optionOver} characters, hint max ${QUESTION_OPTION_MAX}, hard max ${QUESTION_OPTION_MAX_HARD}`), longOption.output)
+    assert.ok(longOption.output.includes(`缩短该选项到 ≤${QUESTION_OPTION_MAX} 字`), longOption.output)
+    assert.ok(longOption.output.includes(`容错上限 ${QUESTION_OPTION_MAX_HARD} 字`), longOption.output)
 
-    const longKey = await tool.execute({ question: "按 key 去重", key: "a".repeat(61) }, CTX)
+    for (const length of [QUESTION_KEY_MAX + 1, QUESTION_KEY_MAX_HARD]) {
+      const accepted = await tool.execute({ question: `key length ${length}`, key: "a".repeat(length) }, CTX)
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const keyOver = QUESTION_KEY_MAX_HARD + 1
+    const longKey = await tool.execute({ question: "按 key 去重", key: "a".repeat(keyOver) }, CTX)
     assert.equal(longKey.ok, false)
-    assert.match(longKey.output, /ask_user: key 归一化后为/u)
-    assert.match(longKey.output, /当前 61 字，超过上限 60 字/u)
-    assert.match(longKey.output, /has 61 characters, max 60/u)
-    assert.match(longKey.output, /≤60 字/u)
+    assert.ok(longKey.output.includes(`ask_user: key 归一化后为 "${"a".repeat(keyOver)}"`), longKey.output)
+    assert.ok(longKey.output.includes(`当前 ${keyOver} 字，超过上限（提示上限 ${QUESTION_KEY_MAX} 字，实际可接受至 ${QUESTION_KEY_MAX_HARD} 字；超出 1 字）`), longKey.output)
+    assert.ok(longKey.output.includes(`has ${keyOver} characters, hint max ${QUESTION_KEY_MAX}, hard max ${QUESTION_KEY_MAX_HARD}`), longKey.output)
+    assert.ok(longKey.output.includes(`≤${QUESTION_KEY_MAX} 字`), longKey.output)
+    assert.ok(longKey.output.includes(`容错上限 ${QUESTION_KEY_MAX_HARD} 字`), longKey.output)
+    assert.ok(longKey.output.includes("rail-width-persist"), longKey.output)
 
     const badFocus = await tool.execute({ question: "绑定 focus", focus_id: 42 }, CTX)
     assert.equal(badFocus.ok, false)
@@ -77,9 +125,9 @@ test("ask_user advertises limits and rejects oversized question, options and key
 
     const valid = await tool.execute(
       {
-        question: "问".repeat(2000),
-        options: Array.from({ length: 6 }, () => "答".repeat(400)),
-        key: "a".repeat(60),
+        question: "问".repeat(QUESTION_TEXT_MAX),
+        options: Array.from({ length: QUESTION_OPTIONS_MAX }, () => "答".repeat(QUESTION_OPTION_MAX)),
+        key: "a".repeat(QUESTION_KEY_MAX),
       },
       CTX,
     )
@@ -89,28 +137,35 @@ test("ask_user advertises limits and rejects oversized question, options and key
   }
 })
 
-test("focus_ask_user remote schema and bridge describe the same ask_user limits", () => {
+test("focus_ask_user remote schema and bridge describe the same nominal ask_user limits", () => {
   const tools = createRemoteFocusTools("f1", async () => ({ ok: true, output: "" }))
   const ask = tools.find((tool) => tool.name === "focus_ask_user")
   assert.ok(ask !== undefined)
-  assert.match(ask.description, /1–2000 Unicode characters/u)
-  assert.match(ask.description, /at most 6 items, each 1–400 characters/u)
+  assert.match(ask.description, new RegExp(`1–${QUESTION_TEXT_MAX} Unicode characters`, "u"))
+  assert.match(ask.description, new RegExp(`at most ${QUESTION_OPTIONS_MAX} items, each 1–${QUESTION_OPTION_MAX} characters`, "u"))
   assert.match(ask.description, /never truncated/u)
   const schema = ask.parameters as { properties?: Record<string, Record<string, unknown>> }
-  assert.match(String(schema.properties?.question?.description), /2000/u)
-  assert.match(String(schema.properties?.options?.description), /6 options/u)
-  assert.equal(schema.properties?.options?.maxItems, 6)
+  assert.match(String(schema.properties?.question?.description), new RegExp(String(QUESTION_TEXT_MAX), "u"))
+  assert.match(String(schema.properties?.options?.description), new RegExp(`${QUESTION_OPTIONS_MAX} options`, "u"))
+  assert.equal(schema.properties?.options?.maxItems, QUESTION_OPTIONS_MAX)
 })
 
-test("answer_question rejects oversized or empty answers with length, max and fix hint", async () => {
+test("answer_question advertises the nominal limit, accepts up to hard and rejects hard+1 with length, max and fix hint", async () => {
   const db = openMemoryDb(":memory:")
   try {
     const tool = createAnswerQuestionTool({ db })
-    const long = await tool.execute({ answer: "答".repeat(4001) }, CTX)
+    assert.ok(tool.description.includes(`at most ${QUESTION_ANSWER_MAX} characters`), tool.description)
+    for (const length of [QUESTION_ANSWER_MAX + 1, QUESTION_ANSWER_MAX_HARD]) {
+      const accepted = await tool.execute({ answer: "答".repeat(length) }, CTX)
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const answerOver = QUESTION_ANSWER_MAX_HARD + 1
+    const long = await tool.execute({ answer: "答".repeat(answerOver) }, CTX)
     assert.equal(long.ok, false)
-    assert.match(long.output, /answer_question: answer 当前 4001 字，超过上限 4000 字/u)
-    assert.match(long.output, /has 4001 characters, max 4000/u)
-    assert.match(long.output, /≤4000 字/u)
+    assert.ok(long.output.includes(`answer_question: answer 当前 ${answerOver} 字，超过上限（提示上限 ${QUESTION_ANSWER_MAX} 字，实际可接受至 ${QUESTION_ANSWER_MAX_HARD} 字；超出 1 字）`), long.output)
+    assert.ok(long.output.includes(`has ${answerOver} characters, hint max ${QUESTION_ANSWER_MAX}, hard max ${QUESTION_ANSWER_MAX_HARD}`), long.output)
+    assert.ok(long.output.includes(`≤${QUESTION_ANSWER_MAX} 字`), long.output)
+    assert.ok(long.output.includes(`容错上限 ${QUESTION_ANSWER_MAX_HARD} 字`), long.output)
     const empty = await tool.execute({ answer: "   " }, CTX)
     assert.equal(empty.ok, false)
     assert.match(empty.output, /non-empty answer/u)
@@ -119,47 +174,111 @@ test("answer_question rejects oversized or empty answers with length, max and fi
   }
 })
 
-test("remember enforces text, tag, salience and entries limits without silently clipping", async () => {
+test("remember advertises nominal limits, accepts the hard text buffer and rejects hard+1 without silently clipping", async () => {
   const db = openMemoryDb(":memory:")
   try {
     const tool = createSharedRememberTool({ db })
-    assert.match(tool.description, /2000/u)
+    assert.ok(tool.description.includes(`1–${MAX_MEMORY_TEXT} Unicode characters`), tool.description)
+    assert.ok(tool.description.includes(`at most ${MAX_MEMORY_TAGS} unique tags, each 1–${REMEMBER_TAG_MAX} characters`), tool.description)
+    assert.ok(tool.description.includes(`up to ${REMEMBER_BATCH_MAX} memories`), tool.description)
     assert.match(tool.description, /tags/u)
     assert.match(tool.description, /salience/u)
     const props = tool.parameters.properties as Record<string, Record<string, unknown>>
-    assert.match(String(props.text?.description), /2000/u)
-    assert.match(String(props.tags?.description), /12/u)
+    assert.match(String(props.text?.description), new RegExp(`1–${MAX_MEMORY_TEXT} Unicode`, "u"))
+    assert.match(String(props.tags?.description), new RegExp(`at most ${MAX_MEMORY_TAGS} unique tags`, "u"))
+    assert.equal(props.tags?.maxItems, MAX_MEMORY_TAGS)
+    assert.equal(props.refs?.maxItems, MAX_MEMORY_POINTER_REFS)
+    assert.equal(props.entries?.maxItems, REMEMBER_BATCH_MAX)
     assert.match(String(props.salience?.description), /0–1/u)
 
-    const longText = await tool.execute({ kind: "fact", text: "长".repeat(2001) }, CTX)
+    for (const length of [MAX_MEMORY_TEXT + 1, MAX_MEMORY_TEXT_HARD]) {
+      const accepted = await tool.execute({ kind: "fact", text: "长".repeat(length) }, CTX)
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const textOver = MAX_MEMORY_TEXT_HARD + 1
+    const longText = await tool.execute({ kind: "fact", text: "长".repeat(textOver) }, CTX)
     assert.equal(longText.ok, false)
-    assert.match(longText.output, /remember: text 当前 2001 字，超过上限 2000 字/u)
-    assert.match(longText.output, /has 2001 characters, max 2000/u)
-    assert.match(longText.output, /≤2000 字/u)
+    assert.ok(longText.output.includes(`remember: text 当前 ${textOver} 字，超过上限（提示上限 ${MAX_MEMORY_TEXT} 字，实际可接受至 ${MAX_MEMORY_TEXT_HARD} 字；超出 1 字）`), longText.output)
+    assert.ok(longText.output.includes(`has ${textOver} characters, hint max ${MAX_MEMORY_TEXT}, hard max ${MAX_MEMORY_TEXT_HARD}`), longText.output)
+    assert.ok(longText.output.includes(`≤${MAX_MEMORY_TEXT} 字`), longText.output)
+    assert.ok(longText.output.includes(`容错上限 ${MAX_MEMORY_TEXT_HARD} 字`), longText.output)
+    assert.ok(longText.output.includes("拆成多条 entries"), longText.output)
 
     const badTags = await tool.execute({ kind: "fact", text: "bad tags", tags: "a,b" }, CTX)
     assert.equal(badTags.ok, false)
     assert.match(badTags.output, /tags must be an array of strings/u)
-    assert.match(badTags.output, /最多 12 个不重复标签/u)
+    assert.ok(badTags.output.includes(`提示上限 ${MAX_MEMORY_TAGS} 个不重复标签`), badTags.output)
+    assert.ok(badTags.output.includes(`容错上限 ${MAX_MEMORY_TAGS_HARD} 个`), badTags.output)
+    assert.ok(badTags.output.includes(`每个 1–${REMEMBER_TAG_MAX} 字，容错上限 ${REMEMBER_TAG_MAX_HARD} 字`), badTags.output)
 
     const mixedTags = await tool.execute({ kind: "fact", text: "mixed tags", tags: ["ok", 7] }, CTX)
     assert.equal(mixedTags.ok, false)
     assert.match(mixedTags.output, /tags\[1\]（第 2 个）必须是字符串/u)
+  } finally {
+    db.close()
+  }
+})
 
-    const longTag = await tool.execute({ kind: "fact", text: "long tag", tags: ["标".repeat(65)] }, CTX)
+test("remember accepts buffered tag lengths and counts up to hard and rejects hard+1", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const tool = createSharedRememberTool({ db })
+    for (const length of [REMEMBER_TAG_MAX + 1, REMEMBER_TAG_MAX_HARD]) {
+      const accepted = await tool.execute({ kind: "fact", text: `tag length ${length}`, tags: ["标".repeat(length)] }, CTX)
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const tagOver = REMEMBER_TAG_MAX_HARD + 1
+    const longTag = await tool.execute({ kind: "fact", text: "long tag", tags: ["标".repeat(tagOver)] }, CTX)
     assert.equal(longTag.ok, false)
-    assert.match(longTag.output, /当前 65 字，超过上限 64 字/u)
-    assert.match(longTag.output, /has 65 characters, max 64/u)
-    assert.match(longTag.output, /≤64 字/u)
+    assert.ok(longTag.output.includes(`remember: tags[0]（第 1 个）`), longTag.output)
+    assert.ok(longTag.output.includes(`当前 ${tagOver} 字，超过上限（提示上限 ${REMEMBER_TAG_MAX} 字，实际可接受至 ${REMEMBER_TAG_MAX_HARD} 字；超出 1 字）`), longTag.output)
+    assert.ok(longTag.output.includes(`has ${tagOver} characters, hint max ${REMEMBER_TAG_MAX}, hard max ${REMEMBER_TAG_MAX_HARD}`), longTag.output)
+    assert.ok(longTag.output.includes(`≤${REMEMBER_TAG_MAX} 字`), longTag.output)
+    assert.ok(longTag.output.includes(`容错上限 ${REMEMBER_TAG_MAX_HARD} 字`), longTag.output)
 
+    for (const count of [MAX_MEMORY_TAGS + 1, MAX_MEMORY_TAGS_HARD]) {
+      const accepted = await tool.execute(
+        { kind: "fact", text: `many tags ${count}`, tags: Array.from({ length: count }, (_, index) => `t${index}`) },
+        CTX,
+      )
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const tagsOver = MAX_MEMORY_TAGS_HARD + 1
     const manyTags = await tool.execute(
-      { kind: "fact", text: "many tags", tags: Array.from({ length: 13 }, (_, index) => `t${index}`) },
+      { kind: "fact", text: "many tags", tags: Array.from({ length: tagsOver }, (_, index) => `t${index}`) },
       CTX,
     )
     assert.equal(manyTags.ok, false)
-    assert.match(manyTags.output, /tags 收到 13 个不重复标签，超过上限 12 个/u)
-    assert.match(manyTags.output, /unique tags, max 12/u)
-    assert.match(manyTags.output, /≤12 个标签/u)
+    assert.ok(manyTags.output.includes(`remember: tags 当前 ${tagsOver} 项，超过上限（提示上限 ${MAX_MEMORY_TAGS} 项，实际可接受至 ${MAX_MEMORY_TAGS_HARD} 项；超出 1 项）`), manyTags.output)
+    assert.ok(manyTags.output.includes(`has ${tagsOver} entries, hint max ${MAX_MEMORY_TAGS}, hard max ${MAX_MEMORY_TAGS_HARD}`), manyTags.output)
+    assert.ok(manyTags.output.includes(`≤${MAX_MEMORY_TAGS} 个标签`), manyTags.output)
+    assert.ok(manyTags.output.includes(`容错上限 ${MAX_MEMORY_TAGS_HARD} 个`), manyTags.output)
+  } finally {
+    db.close()
+  }
+})
+
+test("remember bounds refs, salience and entry batches with hard limits", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const tool = createSharedRememberTool({ db })
+    for (const count of [MAX_MEMORY_POINTER_REFS + 1, MAX_MEMORY_POINTER_REFS_HARD]) {
+      const accepted = await tool.execute(
+        { refs: Array.from({ length: count }, (_, index) => index), note: `ptr ${count}` },
+        CTX,
+      )
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const refsOver = MAX_MEMORY_POINTER_REFS_HARD + 1
+    const tooManyRefs = await tool.execute(
+      { refs: Array.from({ length: refsOver }, (_, index) => index), note: "too many refs" },
+      CTX,
+    )
+    assert.equal(tooManyRefs.ok, false)
+    assert.ok(tooManyRefs.output.includes(`remember: refs 当前 ${refsOver} 项，超过上限（提示上限 ${MAX_MEMORY_POINTER_REFS} 项，实际可接受至 ${MAX_MEMORY_POINTER_REFS_HARD} 项；超出 1 项）`), tooManyRefs.output)
+    assert.ok(tooManyRefs.output.includes(`has ${refsOver} entries, hint max ${MAX_MEMORY_POINTER_REFS}, hard max ${MAX_MEMORY_POINTER_REFS_HARD}`), tooManyRefs.output)
+    assert.ok(tooManyRefs.output.includes(`≤${MAX_MEMORY_POINTER_REFS} 个 seq`), tooManyRefs.output)
+    assert.ok(tooManyRefs.output.includes(`容错上限 ${MAX_MEMORY_POINTER_REFS_HARD} 个`), tooManyRefs.output)
 
     for (const salience of [2, -1, "0.5"]) {
       const bad = await tool.execute({ kind: "fact", text: `salience ${String(salience)}`, salience }, CTX)
@@ -169,17 +288,31 @@ test("remember enforces text, tag, salience and entries limits without silently 
       assert.match(bad.output, /默认 0\.5/u)
     }
 
+    for (const count of [REMEMBER_BATCH_MAX + 1, REMEMBER_BATCH_MAX_HARD]) {
+      const accepted = await tool.execute(
+        { entries: Array.from({ length: count }, (_, index) => ({ kind: "fact", text: `entry accept ${count} ${index}` })) },
+        CTX,
+      )
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const entriesOver = REMEMBER_BATCH_MAX_HARD + 1
     const manyEntries = await tool.execute(
-      { entries: Array.from({ length: 11 }, (_, index) => ({ kind: "fact", text: `entry ${index}` })) },
+      { entries: Array.from({ length: entriesOver }, (_, index) => ({ kind: "fact", text: `entry ${index}` })) },
       CTX,
     )
     assert.equal(manyEntries.ok, false)
-    assert.match(manyEntries.output, /remember entries takes 1 to 10 items \(got 11\)/u)
-    assert.match(manyEntries.output, /当前 11 项，上限 10 项/u)
-    assert.match(manyEntries.output, /≤10 条/u)
+    assert.ok(manyEntries.output.includes(`remember: entries 当前 ${entriesOver} 项，超过上限（提示上限 ${REMEMBER_BATCH_MAX} 项，实际可接受至 ${REMEMBER_BATCH_MAX_HARD} 项；超出 1 项）`), manyEntries.output)
+    assert.ok(manyEntries.output.includes(`has ${entriesOver} entries, hint max ${REMEMBER_BATCH_MAX}, hard max ${REMEMBER_BATCH_MAX_HARD}`), manyEntries.output)
+    assert.ok(manyEntries.output.includes(`≤${REMEMBER_BATCH_MAX} 条`), manyEntries.output)
+    assert.ok(manyEntries.output.includes(`容错上限 ${REMEMBER_BATCH_MAX_HARD} 条`), manyEntries.output)
 
     const valid = await tool.execute(
-      { kind: "fact", text: "合".repeat(2000), tags: Array.from({ length: 12 }, (_, i) => `t${i}`), salience: 0 },
+      {
+        kind: "fact",
+        text: "合".repeat(MAX_MEMORY_TEXT),
+        tags: Array.from({ length: MAX_MEMORY_TAGS }, (_, i) => `t${i}`),
+        salience: 0,
+      },
       CTX,
     )
     assert.equal(valid.ok, true, valid.output)
@@ -189,45 +322,126 @@ test("remember enforces text, tag, salience and entries limits without silently 
   }
 })
 
-test("recall advertises strict ranges and rejects out-of-range values instead of clamping", async () => {
+test("recall advertises nominal ranges and bounds limit and context with hard limits", async () => {
   const db = openMemoryDb(":memory:")
   try {
     const tool = createRecallTool({ db })
     const props = tool.parameters.properties as Record<string, Record<string, unknown>>
-    assert.match(RECALL_TOOL_DESCRIPTION, /limit 1–100/u)
-    assert.match(RECALL_TOOL_DESCRIPTION, /context 0–200/u)
+    assert.ok(RECALL_TOOL_DESCRIPTION.includes(`limit 1–${RECALL_MAX_LIMIT}`), RECALL_TOOL_DESCRIPTION)
+    assert.ok(RECALL_TOOL_DESCRIPTION.includes(`context 0–${RECALL_MAX_CONTEXT}`), RECALL_TOOL_DESCRIPTION)
+    assert.ok(RECALL_TOOL_DESCRIPTION.includes(`patterns ≤${RECALL_GREP_MAX_PATTERNS}`), RECALL_TOOL_DESCRIPTION)
+    assert.ok(RECALL_TOOL_DESCRIPTION.includes(`ids ≤${RECALL_READ_MAX_IDS}`), RECALL_TOOL_DESCRIPTION)
     assert.match(RECALL_TOOL_DESCRIPTION, /never clamped/u)
-    assert.match(String(props.limit?.description), /1–100/u)
-    assert.match(String(props.context?.description), /0–200/u)
-    assert.equal(props.patterns?.maxItems, 6)
-    assert.equal(props.ids?.maxItems, 20)
-    const limit = await tool.execute({ mode: "ls", limit: 101 }, CTX)
+    assert.match(String(props.limit?.description), new RegExp(`1–${RECALL_MAX_LIMIT}`, "u"))
+    assert.match(String(props.context?.description), new RegExp(`0–${RECALL_MAX_CONTEXT}`, "u"))
+    assert.equal(props.limit?.maximum, RECALL_MAX_LIMIT)
+    assert.equal(props.context?.maximum, RECALL_MAX_CONTEXT)
+    assert.equal(props.patterns?.maxItems, RECALL_GREP_MAX_PATTERNS)
+    assert.equal(props.ids?.maxItems, RECALL_READ_MAX_IDS)
+
+    for (const limitValue of [RECALL_MAX_LIMIT + 1, RECALL_MAX_LIMIT_HARD]) {
+      const accepted = await tool.execute({ mode: "ls", limit: limitValue }, CTX)
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const limitOver = RECALL_MAX_LIMIT_HARD + 1
+    const limit = await tool.execute({ mode: "ls", limit: limitOver }, CTX)
     assert.equal(limit.ok, false)
-    assert.match(limit.output, /recall: limit 当前 101，超出范围 1–100/u)
-    assert.match(limit.output, /got 101, range 1–100/u)
-    assert.match(limit.output, /默认 20/u)
-    const context = await tool.execute({ mode: "grep", pattern: "x", context: -1 }, CTX)
-    assert.equal(context.ok, false)
-    assert.match(context.output, /recall: context 当前 -1，超出范围 0–200/u)
-    assert.match(context.output, /got -1, range 0–200/u)
+    assert.ok(limit.output.includes(`recall: limit 当前 ${limitOver} 项，超过上限（提示上限 ${RECALL_MAX_LIMIT} 项，实际可接受至 ${RECALL_MAX_LIMIT_HARD} 项；超出 1 项）`), limit.output)
+    assert.ok(limit.output.includes(`has ${limitOver} entries, hint max ${RECALL_MAX_LIMIT}, hard max ${RECALL_MAX_LIMIT_HARD}`), limit.output)
+    assert.ok(limit.output.includes(`≤${RECALL_MAX_LIMIT}`), limit.output)
+    assert.ok(limit.output.includes(`容错上限 ${RECALL_MAX_LIMIT_HARD}`), limit.output)
+    assert.ok(limit.output.includes(`例如 limit:${RECALL_DEFAULT_LIMIT}`), limit.output)
+
+    const contextLow = await tool.execute({ mode: "grep", pattern: "x", context: -1 }, CTX)
+    assert.equal(contextLow.ok, false)
+    assert.ok(contextLow.output.includes("recall: context 当前 -1，低于下限 0"), contextLow.output)
+    assert.ok(contextLow.output.includes("got -1, min 0"), contextLow.output)
+    assert.ok(contextLow.output.includes(`≤${RECALL_MAX_CONTEXT}`), contextLow.output)
+
+    for (const contextValue of [RECALL_MAX_CONTEXT + 1, RECALL_MAX_CONTEXT_HARD]) {
+      const accepted = await tool.execute({ mode: "grep", pattern: "x", context: contextValue }, CTX)
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const contextOver = RECALL_MAX_CONTEXT_HARD + 1
+    const contextHigh = await tool.execute({ mode: "grep", pattern: "x", context: contextOver }, CTX)
+    assert.equal(contextHigh.ok, false)
+    assert.ok(contextHigh.output.includes(`recall: context 当前 ${contextOver} 字，超过上限（提示上限 ${RECALL_MAX_CONTEXT} 字，实际可接受至 ${RECALL_MAX_CONTEXT_HARD} 字；超出 1 字）`), contextHigh.output)
+    assert.ok(contextHigh.output.includes(`has ${contextOver} characters, hint max ${RECALL_MAX_CONTEXT}, hard max ${RECALL_MAX_CONTEXT_HARD}`), contextHigh.output)
+    assert.ok(contextHigh.output.includes(`≤${RECALL_MAX_CONTEXT} 字`), contextHigh.output)
+    assert.ok(contextHigh.output.includes(`容错上限 ${RECALL_MAX_CONTEXT_HARD} 字`), contextHigh.output)
   } finally {
     db.close()
   }
 })
 
-test("checks reject 13 items, 401-char fields, bad timeout and unknown fields with index and fix", () => {
-  const thirteen = focusChecksRefusal(Array.from({ length: 13 }, () => ({ kind: "command", run: "npm test" })))
-  assert.match(String(thirteen), /checks 收到 13 项，超过上限 12 条/u)
-  assert.match(String(thirteen), /has 13 entries, max 12/u)
-  assert.match(String(thirteen), /≤12 条/u)
+test("recall accepts buffered patterns and ids up to hard and rejects hard+1 instead of clamping", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const tool = createRecallTool({ db })
+    for (const count of [RECALL_GREP_MAX_PATTERNS + 1, RECALL_GREP_MAX_PATTERNS_HARD]) {
+      const accepted = await tool.execute(
+        { mode: "grep", patterns: Array.from({ length: count }, (_, index) => `pat${index}`) },
+        CTX,
+      )
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const patternsOver = RECALL_GREP_MAX_PATTERNS_HARD + 1
+    const patterns = Array.from({ length: patternsOver }, (_, index) => `p${index}`)
+    const tooManyPatterns = await tool.execute({ mode: "grep", patterns }, CTX)
+    assert.equal(tooManyPatterns.ok, false)
+    assert.ok(tooManyPatterns.output.includes(`recall: patterns 当前 ${patternsOver} 项，超过上限（提示上限 ${RECALL_GREP_MAX_PATTERNS} 项，实际可接受至 ${RECALL_GREP_MAX_PATTERNS_HARD} 项；超出 1 项）`), tooManyPatterns.output)
+    assert.ok(tooManyPatterns.output.includes(`has ${patternsOver} entries, hint max ${RECALL_GREP_MAX_PATTERNS}, hard max ${RECALL_GREP_MAX_PATTERNS_HARD}`), tooManyPatterns.output)
+    assert.ok(tooManyPatterns.output.includes(`≤${RECALL_GREP_MAX_PATTERNS} 项`), tooManyPatterns.output)
+    assert.ok(tooManyPatterns.output.includes(`容错上限 ${RECALL_GREP_MAX_PATTERNS_HARD} 项`), tooManyPatterns.output)
+
+    for (const count of [RECALL_READ_MAX_IDS + 1, RECALL_READ_MAX_IDS_HARD]) {
+      const accepted = await tool.execute(
+        { mode: "read", ids: Array.from({ length: count }, (_, index) => `mem-${index}`) },
+        CTX,
+      )
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const idsOver = RECALL_READ_MAX_IDS_HARD + 1
+    const ids = Array.from({ length: idsOver }, (_, index) => `mem-${index}`)
+    const tooManyIds = await tool.execute({ mode: "read", ids }, CTX)
+    assert.equal(tooManyIds.ok, false)
+    assert.ok(tooManyIds.output.includes(`recall read: ids 当前 ${idsOver} 项，超过上限（提示上限 ${RECALL_READ_MAX_IDS} 项，实际可接受至 ${RECALL_READ_MAX_IDS_HARD} 项；超出 1 项）`), tooManyIds.output)
+    assert.ok(tooManyIds.output.includes(`has ${idsOver} entries, hint max ${RECALL_READ_MAX_IDS}, hard max ${RECALL_READ_MAX_IDS_HARD}`), tooManyIds.output)
+    assert.ok(tooManyIds.output.includes(`请保留最关键的前 ${RECALL_READ_MAX_IDS} 个 id`), tooManyIds.output)
+    assert.ok(tooManyIds.output.includes(`容错上限 ${RECALL_READ_MAX_IDS_HARD} 个`), tooManyIds.output)
+    assert.ok(tooManyIds.output.includes('["mem-xxx","mem-yyy"]'), tooManyIds.output)
+  } finally {
+    db.close()
+  }
+})
+
+test("checks advertise nominal limits, accept the buffer up to hard and reject hard+1 with index and fix", () => {
+  const checksOver = MAX_FOCUS_CHECKS_HARD + 1
+  const thirteen = focusChecksRefusal(Array.from({ length: checksOver }, () => ({ kind: "command", run: "npm test" })))
+  assert.ok(String(thirteen).includes(`checks 收到 当前 ${checksOver} 项，超过上限（提示上限 ${MAX_FOCUS_CHECKS} 项，实际可接受至 ${MAX_FOCUS_CHECKS_HARD} 项；超出 1 项）`), String(thirteen))
+  assert.ok(String(thirteen).includes(`has ${checksOver} entries, hint max ${MAX_FOCUS_CHECKS}, hard max ${MAX_FOCUS_CHECKS_HARD}`), String(thirteen))
+  assert.ok(String(thirteen).includes(`≤${MAX_FOCUS_CHECKS} 条`), String(thirteen))
+  assert.ok(String(thirteen).includes(`容错上限 ${MAX_FOCUS_CHECKS_HARD} 条`), String(thirteen))
+  for (const count of [MAX_FOCUS_CHECKS + 1, MAX_FOCUS_CHECKS_HARD]) {
+    const buffered = Array.from({ length: count }, () => ({ kind: "command", run: "npm test" }))
+    assert.equal(focusChecksRefusal(buffered), undefined)
+    assert.notEqual(normalizeFocusChecks(buffered), undefined)
+  }
+  const runOver = MAX_FOCUS_CHECK_TEXT_HARD + 1
   const longRun = focusChecksRefusal([
     { kind: "command", run: "npm test" },
-    { kind: "command", run: "x".repeat(401) },
+    { kind: "command", run: "x".repeat(runOver) },
   ])
-  assert.match(String(longRun), /^checks\[1\]（第 2 项）：run 当前 401 字，超过上限 400 字/u)
-  assert.match(String(longRun), /has 401 characters, max 400/u)
-  assert.match(String(longRun), /≤400 字/u)
-  assert.match(String(longRun), /401/u)
+  assert.ok(String(longRun).startsWith(`checks[1]（第 2 项）：run 当前 ${runOver} 字，超过上限（提示上限 ${MAX_FOCUS_CHECK_TEXT} 字，实际可接受至 ${MAX_FOCUS_CHECK_TEXT_HARD} 字；超出 1 字）`), String(longRun))
+  assert.ok(String(longRun).includes(`has ${runOver} characters, hint max ${MAX_FOCUS_CHECK_TEXT}, hard max ${MAX_FOCUS_CHECK_TEXT_HARD}`), String(longRun))
+  assert.ok(String(longRun).includes(`≤${MAX_FOCUS_CHECK_TEXT} 字`), String(longRun))
+  assert.ok(String(longRun).includes(`容错上限 ${MAX_FOCUS_CHECK_TEXT_HARD} 字`), String(longRun))
+  assert.ok(String(longRun).includes(`当前值 ${JSON.stringify("x".repeat(runOver))}`), String(longRun))
+  for (const length of [MAX_FOCUS_CHECK_TEXT + 1, MAX_FOCUS_CHECK_TEXT_HARD]) {
+    const buffered = [{ kind: "command", run: "x".repeat(length), timeoutMs: 600_000 }]
+    assert.equal(focusChecksRefusal(buffered), undefined)
+    assert.notEqual(normalizeFocusChecks(buffered), undefined)
+  }
   for (const bad of [999, 600_001, 1.5, "1000"]) {
     const problem = focusCheckProblem({ kind: "command", run: "npm test", timeoutMs: bad })
     assert.match(String(problem), /^timeoutMs 当前/u)
@@ -238,8 +452,8 @@ test("checks reject 13 items, 401-char fields, bad timeout and unknown fields wi
     String(focusCheckProblem({ kind: "command", run: "npm test", extra: true })),
     /不支持的字段 extra/u,
   )
-  assert.equal(normalizeFocusChecks(Array.from({ length: 13 }, () => ({ kind: "command", run: "npm test" }))), undefined)
-  assert.equal(focusChecksRefusal([{ kind: "command", run: "x".repeat(400), timeoutMs: 600_000 }]), undefined)
+  assert.equal(normalizeFocusChecks(Array.from({ length: checksOver }, () => ({ kind: "command", run: "npm test" }))), undefined)
+  assert.equal(focusChecksRefusal([{ kind: "command", run: "x".repeat(MAX_FOCUS_CHECK_TEXT), timeoutMs: 600_000 }]), undefined)
 })
 
 test("example engine tools advertise hard limits and reject empty or non-string paths", async () => {
@@ -265,38 +479,59 @@ test("example engine tools advertise hard limits and reject empty or non-string 
   assert.match(emptyBash.output, /command 必须是非空字符串且 ≤4096 字符/u)
 })
 
-test("preview, job, view_image and focus bridge schemas state their hard limits", async () => {
+test("preview schema states its hard limits and enforces name and content buffers", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "ctrl-tool-limits-preview-"))
   try {
     const preview = createPreviewTool({ previewDir: path.join(root, "preview") })
     const previewProps = preview.parameters.properties as Record<string, Record<string, unknown>>
-    assert.match(preview.description, /1048576/u)
-    assert.match(preview.description, /1–120/u)
+    assert.ok(preview.description.includes(`${PREVIEW_TOOL_MAX_BYTES}`), preview.description)
+    assert.ok(preview.description.includes(`1–${PREVIEW_TOOL_NAME_MAX_CHARS}`), preview.description)
     assert.match(preview.description, /exactly one of content or file/u)
-    assert.match(String(previewProps.content?.description), /1 MB/u)
-    assert.match(String(previewProps.name?.description), /1–120/u)
+    assert.ok(String(previewProps.content?.description).includes("1 MB"))
+    assert.ok(String(previewProps.name?.description).includes(`1–${PREVIEW_TOOL_NAME_MAX_CHARS}`))
     const unexpected = await preview.execute({ content: "# hi", extra: 1 }, { ...CTX, cwd: root })
     assert.equal(unexpected.ok, false)
     assert.match(unexpected.output, /unexpected parameter\(s\): extra; accepted: content, file, format, name/u)
-    const badName = await preview.execute({ content: "# hi", name: "a".repeat(121) }, { ...CTX, cwd: root })
+    for (const length of [PREVIEW_TOOL_NAME_MAX_CHARS + 1, PREVIEW_TOOL_NAME_MAX_HARD]) {
+      const accepted = await preview.execute(
+        { content: "# hi", format: "html", name: "a".repeat(length) },
+        { ...CTX, cwd: root },
+      )
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const nameOver = PREVIEW_TOOL_NAME_MAX_HARD + 1
+    const badName = await preview.execute({ content: "# hi", name: "a".repeat(nameOver) }, { ...CTX, cwd: root })
     assert.equal(badName.ok, false)
-    assert.match(badName.output, /name .* 当前 121 字符，不符合文件名规则/u)
-    assert.match(badName.output, /1–120 chars/u)
-    assert.match(badName.output, /report\.html/u)
+    assert.ok(badName.output.includes(`当前 ${nameOver} 字，超过上限（提示上限 ${PREVIEW_TOOL_NAME_MAX_CHARS} 字，实际可接受至 ${PREVIEW_TOOL_NAME_MAX_HARD} 字；超出 1 字）`), badName.output)
+    assert.ok(badName.output.includes(`has ${nameOver} characters, hint max ${PREVIEW_TOOL_NAME_MAX_CHARS}, hard max ${PREVIEW_TOOL_NAME_MAX_HARD}`), badName.output)
+    assert.ok(badName.output.includes(`≤${PREVIEW_TOOL_NAME_MAX_CHARS} 字符`), badName.output)
+    assert.ok(badName.output.includes(`容错上限 ${PREVIEW_TOOL_NAME_MAX_HARD} 字符`), badName.output)
+    assert.ok(badName.output.includes("report.html"), badName.output)
+    for (const length of [PREVIEW_TOOL_MAX_BYTES + 1, PREVIEW_TOOL_MAX_BYTES_HARD]) {
+      const accepted = await preview.execute(
+        { content: "a".repeat(length), format: "html" },
+        { ...CTX, cwd: root },
+      )
+      assert.equal(accepted.ok, true, accepted.output)
+    }
+    const bytesOver = PREVIEW_TOOL_MAX_BYTES_HARD + 1
     const tooBig = await preview.execute(
-      { content: "a".repeat(PREVIEW_TOOL_MAX_BYTES + 1) },
+      { content: "a".repeat(bytesOver), format: "html" },
       { ...CTX, cwd: root },
     )
     assert.equal(tooBig.ok, false)
-    assert.match(tooBig.output, /over the 1048576 byte preview limit/u)
-    assert.match(tooBig.output, /分|split it into a few smaller previews/u)
+    assert.ok(tooBig.output.includes(`content 当前 ${bytesOver} 字节，超过上限（提示上限 ${PREVIEW_TOOL_MAX_BYTES} 字节，实际可接受至 ${PREVIEW_TOOL_MAX_BYTES_HARD} 字节；超出 1 字节）`), tooBig.output)
+    assert.ok(tooBig.output.includes(`has ${bytesOver} bytes, hint max ${PREVIEW_TOOL_MAX_BYTES}, hard max ${PREVIEW_TOOL_MAX_BYTES_HARD}`), tooBig.output)
+    assert.ok(tooBig.output.includes("split it into a few smaller previews"), tooBig.output)
     const notString = await preview.execute({ content: 42 }, { ...CTX, cwd: root })
     assert.equal(notString.ok, false)
     assert.match(notString.output, /content must be a string/u)
   } finally {
     rmTreeSync(root)
   }
+})
 
+test("job, view_image and focus bridge schemas state their hard limits", async () => {
   const jobs = createJobTools({ agentHome: "/tmp", runner: {} as JobRunner })
   const status = findTool(jobs, "job_status")
   const stop = findTool(jobs, "job_stop")

@@ -4,6 +4,7 @@ import { applyCompactionOp } from "../../src/memory/compaction-exec.ts"
 import type { MemorySnapshot } from "../../src/memory/compaction-ops.ts"
 import { opTargets, parseCompactionOp } from "../../src/memory/compaction-request.ts"
 import { addMemoryEdge, edgesFor } from "../../src/memory/edges.ts"
+import { MAX_MEMORY_TEXT, MAX_MEMORY_TEXT_HARD } from "../../src/memory/domain.ts"
 import { addMemory } from "../../src/memory/memories.ts"
 import { getMemory } from "../../src/memory/memories.ts"
 import { closeFixture, ftsHits, newFixture, opsRows, seedTexts, stateOf, textOf } from "./compaction-fixture.ts"
@@ -280,8 +281,18 @@ test("every op request parses into targets and refuses malformed arguments with 
   const keep = parseCompactionOp("keep", { ids: ["mem-a", "mem-a", " "] })
   assert.deepEqual(keep, { op: "keep", ids: ["mem-a"] })
   assert.equal(opTargets(keep as never).length, 1)
-  const badMerge = parseCompactionOp("merge", { ids: ["mem-a"], text: "x".repeat(2001) })
-  assert.match(String((badMerge as { error: string }).error), /over 2000 characters/)
+  for (const length of [MAX_MEMORY_TEXT + 1, MAX_MEMORY_TEXT_HARD]) {
+    const buffered = parseCompactionOp("merge", { ids: ["mem-a"], text: "x".repeat(length) })
+    assert.equal("error" in buffered, false, JSON.stringify(buffered))
+  }
+  const textOver = MAX_MEMORY_TEXT_HARD + 1
+  const badMerge = parseCompactionOp("merge", { ids: ["mem-a"], text: "x".repeat(textOver) })
+  assert.ok("error" in badMerge)
+  assert.ok((badMerge as { error: string }).error.includes(`merge: text 当前 ${textOver} 字，超过上限（提示上限 ${MAX_MEMORY_TEXT} 字，实际可接受至 ${MAX_MEMORY_TEXT_HARD} 字；超出 1 字）`), (badMerge as { error: string }).error)
+  assert.ok((badMerge as { error: string }).error.includes(`has ${textOver} characters, hint max ${MAX_MEMORY_TEXT}, hard max ${MAX_MEMORY_TEXT_HARD}`), (badMerge as { error: string }).error)
+  assert.ok((badMerge as { error: string }).error.includes(`≤${MAX_MEMORY_TEXT} 字`), (badMerge as { error: string }).error)
+  assert.ok((badMerge as { error: string }).error.includes(`容错上限 ${MAX_MEMORY_TEXT_HARD} 字`), (badMerge as { error: string }).error)
+  assert.ok((badMerge as { error: string }).error.includes(`拆成多条记忆再 merge`), (badMerge as { error: string }).error)
   const badEdge = parseCompactionOp("edge", { from: "mem-a", to: "mem-b", kind: "likes" })
   assert.match(String((badEdge as { error: string }).error), /kind must be/)
   const badPromote = parseCompactionOp("promote", { target: "readme", text: "hello" })

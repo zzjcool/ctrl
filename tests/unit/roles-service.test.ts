@@ -3,7 +3,19 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
-import { RoleError, createRoleService, resolveRoleRef } from "../../src/focus/roles.ts"
+import {
+  ROLE_DESCRIPTION_MAX,
+  ROLE_DESCRIPTION_MAX_HARD,
+  ROLE_LIST_MAX,
+  ROLE_LIST_MAX_HARD,
+  ROLE_NAME_MAX,
+  ROLE_NAME_MAX_HARD,
+  ROLE_SYSTEM_PROMPT_MAX,
+  ROLE_SYSTEM_PROMPT_MAX_HARD,
+  RoleError,
+  createRoleService,
+  resolveRoleRef,
+} from "../../src/focus/roles.ts"
 import type { RoleService } from "../../src/focus/roles.ts"
 import { createActorFocus, getActorFocus } from "../../src/memory/focus-actor-ledger.ts"
 import { DatabaseSync } from "node:sqlite"
@@ -234,9 +246,9 @@ test("createRole validates fields, resources, lengths and duplicate names", asyn
     await rejectsStatus(h.service.createRole({}), 400)
     await rejectsStatus(h.service.createRole({ name: 3 }), 400)
     await rejectsStatus(h.service.createRole({ name: "   " }), 400)
-    await rejectsStatus(h.service.createRole({ name: "a".repeat(81) }), 400)
-    await rejectsStatus(h.service.createRole({ name: "ok", description: "d".repeat(2001) }), 400)
-    await rejectsStatus(h.service.createRole({ name: "ok", systemPrompt: "p".repeat(32001) }), 400)
+    await rejectsStatus(h.service.createRole({ name: "a".repeat(ROLE_NAME_MAX_HARD + 1) }), 400)
+    await rejectsStatus(h.service.createRole({ name: "ok", description: "d".repeat(ROLE_DESCRIPTION_MAX_HARD + 1) }), 400)
+    await rejectsStatus(h.service.createRole({ name: "ok", systemPrompt: "p".repeat(ROLE_SYSTEM_PROMPT_MAX_HARD + 1) }), 400)
     await rejectsStatus(h.service.createRole({ name: "ok", workdir: 3 }), 400)
     await rejectsStatus(h.service.createRole({ name: "ok", workdir: "relative/dir" }), 400)
     await rejectsStatus(h.service.createRole({ name: "ok", workdir: path.join(h.home, "missing") }), 400)
@@ -250,7 +262,7 @@ test("createRole validates fields, resources, lengths and duplicate names", asyn
     await rejectsStatus(h.service.createRole({ name: "ok", mcpServers: ["disabled-server"] }), 400)
     await rejectsStatus(h.service.createRole({ name: "ok", extensions: ["ghost-ext"] }), 400)
     await rejectsStatus(
-      h.service.createRole({ name: "ok", skills: Array.from({ length: 65 }, () => "alpha") }),
+      h.service.createRole({ name: "ok", skills: Array.from({ length: ROLE_LIST_MAX_HARD + 1 }, () => "alpha") }),
       400,
     )
     const created = await h.service.createRole({ name: "  unique  " })
@@ -316,7 +328,7 @@ test("updateRole patches partially, validates and deleteRole removes only the ro
     await rejectsStatus(h.service.updateRole(created.id, { nope: 1 }), 400)
     await rejectsStatus(h.service.updateRole(created.id, { name: " " }), 400)
     await rejectsStatus(h.service.updateRole(created.id, { skills: ["ghost"] }), 400)
-    await rejectsStatus(h.service.updateRole(created.id, { description: "x".repeat(2001) }), 400)
+    await rejectsStatus(h.service.updateRole(created.id, { description: "x".repeat(ROLE_DESCRIPTION_MAX_HARD + 1) }), 400)
     await rejectsStatus(h.service.updateRole(created.id, { workdir: "/definitely/missing/ctrl-dir" }), 400)
     await rejectsStatus(h.service.updateRole(created.id, { workdir: h.alphaPath }), 400)
     await rejectsStatus(h.service.updateRole(created.id, { workdir: "relative" }), 400)
@@ -330,6 +342,130 @@ test("updateRole patches partially, validates and deleteRole removes only the ro
     assert.equal(h.service.getRole(other.id), undefined)
     assert.equal(h.service.resolveRole("other"), undefined)
     await rejectsStatus(h.service.deleteRole(other.id), 404)
+  } finally {
+    h.close()
+  }
+})
+
+test("role limits accept hard boundaries for every field", async () => {
+  const h = fixture()
+  try {
+    const hardName = "n".repeat(ROLE_NAME_MAX_HARD)
+    const hardDescription = "d".repeat(ROLE_DESCRIPTION_MAX_HARD)
+    const hardPrompt = "p".repeat(ROLE_SYSTEM_PROMPT_MAX_HARD)
+    const hardSkills = Array.from({ length: ROLE_LIST_MAX_HARD }, () => "alpha")
+    const created = await h.service.createRole({
+      name: hardName,
+      description: hardDescription,
+      systemPrompt: hardPrompt,
+      skills: hardSkills,
+    })
+    assert.equal(created.name.length, ROLE_NAME_MAX_HARD)
+    assert.equal(created.description.length, ROLE_DESCRIPTION_MAX_HARD)
+    assert.equal(created.systemPrompt.length, ROLE_SYSTEM_PROMPT_MAX_HARD)
+    assert.deepEqual(created.skills, ["alpha"], "the hard-level name list is accepted and deduplicated")
+  } finally {
+    h.close()
+  }
+})
+
+test("role limits report hint, hard, current and fix for name and description errors", async () => {
+  const h = fixture()
+  try {
+    const nameError = await h.service
+      .createRole({ name: "a".repeat(ROLE_NAME_MAX_HARD + 1) })
+      .then(() => undefined, (error: unknown) => error)
+    assert.ok(nameError instanceof RoleError)
+    assert.equal(nameError.status, 400)
+    assert.ok(
+      nameError.message.includes(
+        `role name 当前 ${ROLE_NAME_MAX_HARD + 1} 字，超过上限（提示上限 ${ROLE_NAME_MAX} 字，实际可接受至 ${ROLE_NAME_MAX_HARD} 字；超出 1 字）`,
+      ),
+      nameError.message,
+    )
+    assert.ok(
+      nameError.message.includes(
+        `has ${ROLE_NAME_MAX_HARD + 1} characters, hint max ${ROLE_NAME_MAX}, hard max ${ROLE_NAME_MAX_HARD}`,
+      ),
+      nameError.message,
+    )
+    assert.ok(nameError.message.includes(`请缩短到 ≤${ROLE_NAME_MAX} 字（示例 api-role）`), nameError.message)
+
+    const descriptionError = await h.service
+      .createRole({ name: "role-desc-error", description: "d".repeat(ROLE_DESCRIPTION_MAX_HARD + 1) })
+      .then(() => undefined, (error: unknown) => error)
+    assert.ok(descriptionError instanceof RoleError)
+    assert.equal(descriptionError.status, 400)
+    assert.ok(
+      descriptionError.message.includes(
+        `role description 当前 ${ROLE_DESCRIPTION_MAX_HARD + 1} 字，超过上限（提示上限 ${ROLE_DESCRIPTION_MAX} 字，实际可接受至 ${ROLE_DESCRIPTION_MAX_HARD} 字；超出 1 字）`,
+      ),
+      descriptionError.message,
+    )
+    assert.ok(
+      descriptionError.message.includes(
+        `has ${ROLE_DESCRIPTION_MAX_HARD + 1} characters, hint max ${ROLE_DESCRIPTION_MAX}, hard max ${ROLE_DESCRIPTION_MAX_HARD}`,
+      ),
+      descriptionError.message,
+    )
+    assert.ok(
+      descriptionError.message.includes(`请缩短到 ≤${ROLE_DESCRIPTION_MAX} 字（示例 只做代码审查，先给证据）`),
+      descriptionError.message,
+    )
+  } finally {
+    h.close()
+  }
+})
+
+test("role limits report hint, hard, current and fix for prompt and list errors", async () => {
+  const h = fixture()
+  try {
+    const promptError = await h.service
+      .createRole({ name: "role-prompt-error", systemPrompt: "p".repeat(ROLE_SYSTEM_PROMPT_MAX_HARD + 1) })
+      .then(() => undefined, (error: unknown) => error)
+    assert.ok(promptError instanceof RoleError)
+    assert.equal(promptError.status, 400)
+    assert.ok(
+      promptError.message.includes(
+        `role systemPrompt 当前 ${ROLE_SYSTEM_PROMPT_MAX_HARD + 1} 字，超过上限（提示上限 ${ROLE_SYSTEM_PROMPT_MAX} 字，实际可接受至 ${ROLE_SYSTEM_PROMPT_MAX_HARD} 字；超出 1 字）`,
+      ),
+      promptError.message,
+    )
+    assert.ok(
+      promptError.message.includes(
+        `has ${ROLE_SYSTEM_PROMPT_MAX_HARD + 1} characters, hint max ${ROLE_SYSTEM_PROMPT_MAX}, hard max ${ROLE_SYSTEM_PROMPT_MAX_HARD}`,
+      ),
+      promptError.message,
+    )
+    assert.ok(
+      promptError.message.includes(`请缩短到 ≤${ROLE_SYSTEM_PROMPT_MAX} 字（示例 分段列出关键指令）`),
+      promptError.message,
+    )
+
+    const listError = await h.service
+      .createRole({
+        name: "role-list-error",
+        skills: Array.from({ length: ROLE_LIST_MAX_HARD + 1 }, () => "alpha"),
+      })
+      .then(() => undefined, (error: unknown) => error)
+    assert.ok(listError instanceof RoleError)
+    assert.equal(listError.status, 400)
+    assert.ok(
+      listError.message.includes(
+        `skills 当前 ${ROLE_LIST_MAX_HARD + 1} 项，超过上限（提示上限 ${ROLE_LIST_MAX} 项，实际可接受至 ${ROLE_LIST_MAX_HARD} 项；超出 1 项）`,
+      ),
+      listError.message,
+    )
+    assert.ok(
+      listError.message.includes(
+        `has ${ROLE_LIST_MAX_HARD + 1} entries, hint max ${ROLE_LIST_MAX}, hard max ${ROLE_LIST_MAX_HARD}`,
+      ),
+      listError.message,
+    )
+    assert.ok(
+      listError.message.includes(`请只保留最关键的前 ${ROLE_LIST_MAX} 个名称（示例 ["my-skill"]）`),
+      listError.message,
+    )
   } finally {
     h.close()
   }

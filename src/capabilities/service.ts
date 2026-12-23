@@ -19,14 +19,17 @@ import { maskConfigForApi, pruneCapabilitySecrets, resolveConfigSecrets, secureM
 import { probeMcp } from "./deep-probe.ts"
 import { copyExtensionToManaged, managedCapabilityDir, removeManagedCapabilityDir } from "./managed-files.ts"
 import {
+  CAPABILITY_DESCRIPTION_LIMIT,
   validateDraftInput,
   validateMcpDraft,
   validateSkillDraft,
   validateStoredCapability,
   type DraftResult,
 } from "./validate.ts"
+import { limitExceededMessage } from "../shared/limits.ts"
+import type { LimitSpec } from "../shared/limits.ts"
 
-const DESCRIPTION_MAX = 2000
+export { CAPABILITY_DESCRIPTION_MAX, CAPABILITY_DESCRIPTION_LIMIT, CAPABILITY_DESCRIPTION_MAX_HARD } from "./validate.ts"
 
 const CREATE_FIELDS: ReadonlySet<string> = new Set([
   "kind",
@@ -108,16 +111,22 @@ function has(body: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(body, key) && body[key] !== undefined
 }
 
-function parseText(body: Record<string, unknown>, key: string, max: number): string | undefined {
+function parseText(body: Record<string, unknown>, key: string, spec: LimitSpec): string | undefined {
   if (!has(body, key)) return undefined
   const value = body[key]
   if (typeof value !== "string") throw new CapabilityError(400, `${key} must be a string`, { field: key })
   const trimmed = value.trim()
   const length = Array.from(trimmed).length
-  if (length > max) {
+  if (length > spec.hard) {
     throw new CapabilityError(
       400,
-      `capability ${key} 当前 ${length} 字，超过上限 ${max} 字（has ${length} characters, max ${max}）；请缩短到 ≤${max} 字`,
+      limitExceededMessage({
+        label: `capability ${key}`,
+        current: length,
+        spec,
+        kind: "char",
+        fix: `请缩短到 ≤${spec.nominal} 字（示例：一句话说明能力用途）`,
+      }),
       { field: key },
     )
   }
@@ -248,7 +257,7 @@ function skillPatchInput(
   const resolvedPath = rawPath === "" ? "" : path.resolve(config.ctrlRoot, rawPath)
   const pathChanged = resolvedPath !== "" && resolvedPath !== path.resolve(existingPath)
   const contentChanged = rawContent !== undefined || pathChanged
-  const description = parseText(body, "description", DESCRIPTION_MAX)
+  const description = parseText(body, "description", CAPABILITY_DESCRIPTION_LIMIT)
   if (!contentChanged && description === undefined) return { changed: false, write: false }
   const existingContent = existsSync(existingPath) ? readFileSync(existingPath, "utf8") : ""
   const draftInput: Record<string, unknown> = {
@@ -278,7 +287,7 @@ function buildMcpConfig(
   existing: CapabilityRow | undefined,
 ): { config: Record<string, unknown>; description: string; changed: boolean } {
   const configChanged = has(body, "config")
-  const description = parseText(body, "description", DESCRIPTION_MAX)
+  const description = parseText(body, "description", CAPABILITY_DESCRIPTION_LIMIT)
   if (!configChanged && description === undefined && existing !== undefined) {
     return { config: existing.config, description: existing.description, changed: false }
   }
@@ -310,7 +319,7 @@ function buildExtensionConfig(
   const existingPath = typeof existing?.config.path === "string" ? path.resolve(existing.config.path) : ""
   const candidatePath = typeof rawPathInput === "string" && rawPathInput.trim() !== "" ? path.resolve(config.ctrlRoot, rawPathInput) : ""
   const pathChanged = existing === undefined || (candidatePath !== "" && candidatePath !== existingPath)
-  const description = parseText(body, "description", DESCRIPTION_MAX)
+  const description = parseText(body, "description", CAPABILITY_DESCRIPTION_LIMIT)
   if (!pathChanged && description === undefined && existing !== undefined) {
     return {
       config: existing.config,
@@ -460,7 +469,7 @@ async function createCapability(opts: CapabilityServiceOptions, raw: unknown): P
   const db = requireDb(opts.db)
   const input = inputObject(raw, CREATE_FIELDS, "capability")
   await ensureLegacyCapabilityImport(db, opts.config)
-  if (has(input, "description")) parseText(input, "description", DESCRIPTION_MAX)
+  if (has(input, "description")) parseText(input, "description", CAPABILITY_DESCRIPTION_LIMIT)
   const draft = validateDraftInput(input, opts.config.ctrlRoot)
   if (!draft.ok || draft.normalized === undefined) {
     throw new CapabilityError(400, draft.error ?? "invalid capability", draft.field === undefined ? undefined : { field: draft.field })

@@ -1,3 +1,4 @@
+import { countLimit } from "../shared/limits.ts"
 import { oneLine } from "../shared/strings.ts"
 import { formatBatchSummary, parseStringBatch } from "../shared/tool-batch.ts"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
@@ -48,6 +49,10 @@ interface MemoryPinOptions {
 
 export const MEMORY_PIN_BATCH_MAX = 20
 
+export const MEMORY_PIN_BATCH_LIMIT = countLimit(MEMORY_PIN_BATCH_MAX)
+
+export const MEMORY_PIN_BATCH_MAX_HARD = MEMORY_PIN_BATCH_LIMIT.hard
+
 type PinOutcome = { ok: true; kind: "memory"; row: MemoryRow } | { ok: true; kind: "pointer"; pointer: MemoryPointer } | { ok: false; output: string }
 
 function pinMemoryRow(db: MemoryDb, id: string, pinned: boolean): PinOutcome {
@@ -95,7 +100,9 @@ export function createMemoryPinTool(opts: MemoryPinOptions): ToolSpec {
         singleKey: "id",
         batchKey: "ids",
         maxItems: MEMORY_PIN_BATCH_MAX,
+        hardMaxItems: MEMORY_PIN_BATCH_MAX_HARD,
         rejectOverflow: true,
+        prefix: "memory_pin: ",
         emptyError: "memory_pin requires an id or ids",
       })
       if (!parsed.ok) return { ok: false, output: parsed.error }
@@ -127,7 +134,7 @@ export function createMemoryPinTool(opts: MemoryPinOptions): ToolSpec {
   }
 }
 
-export { createSearchContextTool, eventKind, formatEventTime, MAX_SEARCH_QUERIES, MAX_SEARCH_CHARS } from "./search-context-tool.ts"
+export { createSearchContextTool, eventKind, formatEventTime, MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES, MAX_SEARCH_QUERIES_HARD } from "./search-context-tool.ts"
 
 export function renderFocus(item: FocusItem): string {
   const seq = item.seq !== undefined ? ` seq ${item.seq}` : ""

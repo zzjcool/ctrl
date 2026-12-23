@@ -1,9 +1,31 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import { isCapabilityKind, isRecord, type CapabilityKind } from "../shared/capability-types.ts"
+import { charLimit, limitExceededMessage } from "../shared/limits.ts"
+import type { LimitSpec } from "../shared/limits.ts"
 
 export const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
 export const MCP_NAME_PATTERN = /^[A-Za-z0-9_-]+$/u
+
+export const SKILL_NAME_MAX = 64
+export const SKILL_NAME_LIMIT = charLimit(SKILL_NAME_MAX)
+export const SKILL_NAME_MAX_HARD = SKILL_NAME_LIMIT.hard
+
+export const MCP_NAME_MAX = 80
+export const MCP_NAME_LIMIT = charLimit(MCP_NAME_MAX)
+export const MCP_NAME_MAX_HARD = MCP_NAME_LIMIT.hard
+
+export const EXTENSION_NAME_MAX = 80
+export const EXTENSION_NAME_LIMIT = charLimit(EXTENSION_NAME_MAX)
+export const EXTENSION_NAME_MAX_HARD = EXTENSION_NAME_LIMIT.hard
+
+export const CAPABILITY_DESCRIPTION_MAX = 2000
+export const CAPABILITY_DESCRIPTION_LIMIT = charLimit(CAPABILITY_DESCRIPTION_MAX)
+export const CAPABILITY_DESCRIPTION_MAX_HARD = CAPABILITY_DESCRIPTION_LIMIT.hard
+
+export const SKILL_DESCRIPTION_MAX = 1024
+export const SKILL_DESCRIPTION_LIMIT = charLimit(SKILL_DESCRIPTION_MAX)
+export const SKILL_DESCRIPTION_MAX_HARD = SKILL_DESCRIPTION_LIMIT.hard
 const EXPOSURES = new Set(["codemode", "deferred", "direct", "hidden"])
 const MCP_TYPES = new Set(["stdio", "http", "streamable-http"])
 
@@ -48,15 +70,15 @@ export function draftError(error: string, field: string, warnings: string[] = []
 }
 
 export function isSkillName(name: string): boolean {
-  return name.length <= 64 && SKILL_NAME_PATTERN.test(name)
+  return name.length <= SKILL_NAME_MAX_HARD && SKILL_NAME_PATTERN.test(name)
 }
 
 export function isMcpName(name: string): boolean {
-  return name.length <= 80 && MCP_NAME_PATTERN.test(name)
+  return name.length <= MCP_NAME_MAX_HARD && MCP_NAME_PATTERN.test(name)
 }
 
 export function isExtensionName(name: string): boolean {
-  return name.length <= 80 && !/[\u0000-\u001f\u007f]/u.test(name)
+  return name.length <= EXTENSION_NAME_MAX_HARD && !/[\u0000-\u001f\u007f]/u.test(name)
 }
 
 function stripQuotes(value: string): string {
@@ -132,6 +154,63 @@ function readSkillSource(pathValue: string): { ok: true; content: string; file: 
   }
 }
 
+function descriptionLimitProblem(label: string, description: string, spec: LimitSpec, max: number): string | undefined {
+  const length = Array.from(description).length
+  if (length <= spec.hard) return undefined
+  return limitExceededMessage({
+    label, current: length, spec, kind: "char",
+    fix: `请缩短到 ≤${max} 字（示例：一句话说明能力用途）`,
+  })
+}
+
+function skillNameProblem(name: string): DraftResult | undefined {
+  const length = Array.from(name).length
+  if (length > SKILL_NAME_MAX_HARD) {
+    return draftError(limitExceededMessage({
+      label: "skill name", current: length, spec: SKILL_NAME_LIMIT, kind: "char",
+      fix: `请改成 ≤${SKILL_NAME_MAX} 字的小写字母/数字/连字符（示例 alpha-skill）`,
+      detail: `当前值 ${JSON.stringify(name)}`,
+    }), "name")
+  }
+  if (SKILL_NAME_PATTERN.test(name)) return undefined
+  return draftError(
+    `skill name 当前 ${JSON.stringify(name)}（${length} 字），必须是 ≤${SKILL_NAME_MAX} 字的小写字母/数字/连字符（提示上限 ${SKILL_NAME_MAX} 字，实际可接受至 ${SKILL_NAME_MAX_HARD} 字；^[a-z0-9]+(?:-[a-z0-9]+)*$，示例 alpha-skill）`,
+    "name",
+  )
+}
+
+function mcpNameProblem(name: string): DraftResult | undefined {
+  const length = Array.from(name).length
+  if (length > MCP_NAME_MAX_HARD) {
+    return draftError(limitExceededMessage({
+      label: "MCP name", current: length, spec: MCP_NAME_LIMIT, kind: "char",
+      fix: `请改成 ≤${MCP_NAME_MAX} 字的字母/数字/下划线/连字符（示例 my-mcp）`,
+      detail: `当前值 ${JSON.stringify(name)}`,
+    }), "name")
+  }
+  if (MCP_NAME_PATTERN.test(name)) return undefined
+  return draftError(
+    `MCP name 当前 ${JSON.stringify(name)}（${length} 字），必须 ≤${MCP_NAME_MAX} 字且只含字母/数字/下划线/连字符（提示上限 ${MCP_NAME_MAX} 字，实际可接受至 ${MCP_NAME_MAX_HARD} 字；^[A-Za-z0-9_-]+$，示例 my-mcp）`,
+    "name",
+  )
+}
+
+function extensionNameProblem(name: string): DraftResult | undefined {
+  const length = Array.from(name).length
+  if (length > EXTENSION_NAME_MAX_HARD) {
+    return draftError(limitExceededMessage({
+      label: "extension name", current: length, spec: EXTENSION_NAME_LIMIT, kind: "char",
+      fix: `请改成 ≤${EXTENSION_NAME_MAX} 字且不含控制字符的名称（示例 my-extension）`,
+      detail: `当前值 ${JSON.stringify(name)}`,
+    }), "name")
+  }
+  if (!/[\u0000-\u001f\u007f]/u.test(name)) return undefined
+  return draftError(
+    `extension name 当前 ${JSON.stringify(name)}（${length} 字），必须 ≤${EXTENSION_NAME_MAX} 字且不含控制字符（提示上限 ${EXTENSION_NAME_MAX} 字，实际可接受至 ${EXTENSION_NAME_MAX_HARD} 字；示例 my-extension）`,
+    "name",
+  )
+}
+
 export function validateSkillDraft(input: Record<string, unknown>, ctrlRoot: string): DraftResult {
   const warnings: string[] = []
   const rawPath = typeof input.path === "string" ? input.path.trim() : ""
@@ -158,24 +237,16 @@ export function validateSkillDraft(input: Record<string, unknown>, ctrlRoot: str
   const requestedName = typeof input.name === "string" ? input.name.trim() : ""
   let name = requestedName !== "" ? requestedName : fmName ?? baseName ?? ""
   if (name === "") return draftError("skill name is required", "name")
-  if (!isSkillName(name)) {
-    return draftError(
-      `skill name 当前 ${JSON.stringify(name)}（${Array.from(name).length} 字），必须是 ≤64 字的小写字母/数字/连字符（^[a-z0-9]+(?:-[a-z0-9]+)*$，示例 alpha-skill）`,
-      "name",
-    )
-  }
+  const nameProblem = skillNameProblem(name)
+  if (nameProblem !== undefined) return nameProblem
   if (requestedName !== "" && fmName !== undefined && fmName !== "" && fmName !== requestedName) {
     return draftError(`skill name does not match frontmatter name: ${fmName}`, "name")
   }
   const requestedDescription = typeof input.description === "string" ? input.description.trim() : ""
   const description = requestedDescription !== "" ? requestedDescription : fmDescription ?? ""
   if (description === "") return draftError("skill description is required", "description")
-  if (description.length > 1024) {
-    return draftError(
-      `skill description 当前 ${description.length} 字，超过上限 1024 字（has ${description.length} characters, max 1024）；请缩短到 ≤1024 字`,
-      "description",
-    )
-  }
+  const descriptionProblem = descriptionLimitProblem("skill description", description, SKILL_DESCRIPTION_LIMIT, SKILL_DESCRIPTION_MAX)
+  if (descriptionProblem !== undefined) return draftError(descriptionProblem, "description")
   const finalContent = withFrontmatter(split.head, split.body, name, description)
   const scriptRefs = [...split.body.matchAll(/(?:scripts|references|assets)\/[\w./-]+/gu)].map((match) => match[0])
   for (const ref of [...new Set(scriptRefs)]) {
@@ -356,12 +427,8 @@ function validateMcpOAuth(record: Record<string, unknown>): DraftResult {
 export function validateMcpDraft(input: Record<string, unknown>): DraftResult {
   const name = typeof input.name === "string" ? input.name.trim() : ""
   if (name === "") return draftError("MCP name is required", "name")
-  if (!isMcpName(name)) {
-    return draftError(
-      `MCP name 当前 ${JSON.stringify(name)}（${Array.from(name).length} 字），必须 ≤80 字且只含字母/数字/下划线/连字符（^[A-Za-z0-9_-]+$，示例 my-mcp）`,
-      "name",
-    )
-  }
+  const nameProblem = mcpNameProblem(name)
+  if (nameProblem !== undefined) return nameProblem
   if (!isRecord(input.config)) return draftError("MCP config must be an object", "config")
   const config: Record<string, unknown> = { ...input.config }
   for (const field of ["args"] as const) {
@@ -402,6 +469,8 @@ export function validateMcpDraft(input: Record<string, unknown>): DraftResult {
   const oauthChecked = validateMcpOAuth(config)
   if (!oauthChecked.ok) return oauthChecked
   const description = typeof input.description === "string" ? input.description.trim() : ""
+  const descriptionProblem = descriptionLimitProblem("capability description", description, CAPABILITY_DESCRIPTION_LIMIT, CAPABILITY_DESCRIPTION_MAX)
+  if (descriptionProblem !== undefined) return draftError(descriptionProblem, "description")
   const sourceType = isRecord(input.source) && typeof input.source.type === "string" ? input.source.type : "mcp-form"
   const kind: "stdio" | "http" = typeof config.url === "string" && config.url !== "" ? "http" : "stdio"
   return {
@@ -451,12 +520,8 @@ function hasExtensionExport(files: string[]): boolean {
 export function validateExtensionDraft(input: Record<string, unknown>, ctrlRoot: string): DraftResult {
   const name = typeof input.name === "string" ? input.name.trim() : ""
   if (name === "") return draftError("extension name is required", "name")
-  if (!isExtensionName(name)) {
-    return draftError(
-      `extension name 当前 ${JSON.stringify(name)}（${Array.from(name).length} 字），必须 ≤80 字且不含控制字符（示例 my-extension）`,
-      "name",
-    )
-  }
+  const nameProblem = extensionNameProblem(name)
+  if (nameProblem !== undefined) return nameProblem
   const rawPath = typeof input.path === "string" ? input.path.trim() : ""
   if (rawPath === "") return draftError("extension path is required", "path")
   const resolved = path.resolve(ctrlRoot, rawPath)
@@ -484,6 +549,8 @@ export function validateExtensionDraft(input: Record<string, unknown>, ctrlRoot:
     return draftError("extension entry not found (expected export default or module.exports)", "path")
   }
   const description = typeof input.description === "string" ? input.description.trim() : ""
+  const descriptionProblem = descriptionLimitProblem("capability description", description, CAPABILITY_DESCRIPTION_LIMIT, CAPABILITY_DESCRIPTION_MAX)
+  if (descriptionProblem !== undefined) return draftError(descriptionProblem, "description")
   const sourceType = isRecord(input.source) && typeof input.source.type === "string" ? input.source.type : "local-path"
   return {
     ok: true,

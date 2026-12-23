@@ -9,6 +9,7 @@ import type {
   TruncateMode,
 } from "./types.ts"
 import { errorMessage } from "../shared/strings.ts"
+import { charLimit, limitExceededMessage } from "../shared/limits.ts"
 import {
   parseRememberBatchArgs,
   REMEMBER_TOOL_DESCRIPTION,
@@ -21,6 +22,12 @@ const DEFAULT_TIMEOUT_MS = 10_000
 const DEFAULT_MAX_OUTPUT_CHARS = 8_000
 const READ_FILE_MAX_CHARS = 20_000
 const HEAD_TAIL_HEAD_SHARE = 0.35
+const FILE_PATH_MAX_CHARS = 4_096
+const FILE_PATH_LIMIT = charLimit(FILE_PATH_MAX_CHARS)
+const FILE_PATH_MAX_HARD = FILE_PATH_LIMIT.hard
+const BASH_COMMAND_MAX_CHARS = 4_096
+const BASH_COMMAND_LIMIT = charLimit(BASH_COMMAND_MAX_CHARS)
+const BASH_COMMAND_MAX_HARD = BASH_COMMAND_LIMIT.hard
 
 export const STOPPED_TOOL_OUTPUT = "stopped by the user before the tool finished"
 
@@ -39,8 +46,17 @@ function filePathProblem(tool: string, raw: unknown): string | undefined {
     return `${tool}: path 必须是字符串（got ${typeof raw}）；请传文件路径（如 src/focus/tool-limits.ts）`
   }
   if (raw.trim() === "") return `${tool}: path 不能为空；请传文件路径（如 src/focus/tool-limits.ts）`
-  if (raw.length > 4_096) {
-    return `${tool}: path 当前 ${raw.length} 字符，超过上限 4096 字符（has ${raw.length} characters, max 4096）；请缩短路径或改用相对路径`
+  if (raw.length > FILE_PATH_MAX_HARD) {
+    return limitExceededMessage({
+      prefix: `${tool}: `,
+      label: "path",
+      current: raw.length,
+      spec: FILE_PATH_LIMIT,
+      kind: "char",
+      fix:
+        `请缩短 path 到 ≤${FILE_PATH_MAX_CHARS} 字符（容错上限 ${FILE_PATH_MAX_HARD} 字符；` +
+        "如 src/focus/tool-limits.ts；可改用相对路径）",
+    })
   }
   return undefined
 }
@@ -133,12 +149,27 @@ const tools: ToolSpec[] = [
     hidden: true,
     async execute(args, ctx) {
       if (!ctx.allowBash) return { ok: false, output: "bash is disabled; 当前会话未允许 bash，请改用只读工具或派 worker" }
-      if (typeof args.command !== "string" || args.command.trim() === "" || args.command.length > 4_096) {
+      if (typeof args.command !== "string" || args.command.trim() === "") {
         return {
           ok: false,
           output:
-            `bash: command 必须是非空字符串且 ≤4096 字符（got ${typeof args.command === "string" ? `${args.command.length} chars` : typeof args.command}）；` +
+            `bash: command 必须是非空字符串且 ≤${BASH_COMMAND_MAX_CHARS} 字符（got ${typeof args.command === "string" ? `${args.command.length} chars` : typeof args.command}）；` +
             "请传如 \"npm test\" 的命令",
+        }
+      }
+      if (args.command.length > BASH_COMMAND_MAX_HARD) {
+        return {
+          ok: false,
+          output: limitExceededMessage({
+            prefix: "bash: ",
+            label: "command",
+            current: args.command.length,
+            spec: BASH_COMMAND_LIMIT,
+            kind: "char",
+            fix:
+              `请缩短 command 到 ≤${BASH_COMMAND_MAX_CHARS} 字符（容错上限 ${BASH_COMMAND_MAX_HARD} 字符；` +
+              "把长逻辑写进脚本文件后再运行，如 bash scripts/run.sh；示例 \"npm test\"）",
+          }),
         }
       }
       return runBash(args.command, ctx.cwd, ctx.timeoutMs, ctx)

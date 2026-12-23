@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { FOCUS_STAGE_MAX_NAME_HARD, FOCUS_STAGE_MAX_NAME_LENGTH, FOCUS_STAGE_MAX_STAGES, FOCUS_STAGE_MAX_STAGES_HARD, FOCUS_STAGE_MIN_STAGES } from "../../src/focus/stage.ts"
+import { MAX_FOCUS_CHECKS_HARD, MAX_FOCUS_CHECK_TEXT_HARD } from "../../src/kernel/focus/checks.ts"
+import { MAX_FOCUS_TITLE, MAX_FOCUS_TITLE_HARD } from "../../src/kernel/focus/state.ts"
 import { createAskTool } from "../../src/memory/ask.ts"
 import {
   TOOL_INVENTORY_LEAD,
@@ -77,18 +80,21 @@ test("the persona names the unread ledger as the human's own and offers no way t
   assert.equal(prompt.includes("focus_ack"), false, "no tool acknowledges a delivery for the human")
 })
 
-test("the persona and focus_open summary spell out stage length and count limits", () => {
+test("the persona and focus_open summary spell out nominal stage limits plus the hard buffer", () => {
   const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
-  assert.match(prompt, /required stages \(2–6 unique short names, each 1–24 Unicode characters ≤24/u)
-  assert.match(prompt, /1–24 Unicode characters ≤24/u)
+  assert.ok(prompt.includes(`required stages (${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} unique short names, each 1–${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode characters ≤${FOCUS_STAGE_MAX_NAME_LENGTH}`), prompt)
+  assert.ok(prompt.includes(`1–${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode characters ≤${FOCUS_STAGE_MAX_NAME_LENGTH}`), prompt)
   assert.match(prompt, /中文每字算 1/u)
   assert.match(prompt, /查现状\/改代码\/验证上线\/回报/u)
   assert.equal(prompt.includes("验证上线/报告"), false)
-  assert.match(prompt, /最多 6 个、多了合并/u)
-  assert.match(prompt, /each stage name over 24 characters or more than 6 stages are rejected/u)
-  assert.match(prompt, /stages 2–6 names each ≤24 Unicode chars/u)
+  assert.ok(prompt.includes(`最多 ${FOCUS_STAGE_MAX_STAGES} 个、多了合并`), prompt)
+  assert.ok(prompt.includes(`each stage name over ${FOCUS_STAGE_MAX_NAME_HARD} characters or more than ${FOCUS_STAGE_MAX_STAGES_HARD} stages are rejected`), prompt)
+  assert.ok(prompt.includes(`(the prompt target stays ${FOCUS_STAGE_MAX_NAME_LENGTH} chars / ${FOCUS_STAGE_MAX_STAGES} stages)`), prompt)
+  assert.ok(prompt.includes(`Keep titles short (≤${MAX_FOCUS_TITLE} target, validators accept up to ${MAX_FOCUS_TITLE_HARD}`), prompt)
+  assert.ok(prompt.includes(`validators tolerate a small buffer above them and reject only past the hard limit (title ${MAX_FOCUS_TITLE_HARD}, stage names ${FOCUS_STAGE_MAX_NAME_HARD}, checks ${MAX_FOCUS_CHECKS_HARD}×${MAX_FOCUS_CHECK_TEXT_HARD})`), prompt)
+  assert.ok(prompt.includes(`stages ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} names each ≤${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode chars`), prompt)
   const summary = requireToolSummary("focus_open")
-  assert.match(summary, /stages 2–6 short names ≤24 chars/u)
+  assert.ok(summary.includes(`stages ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} short names ≤${FOCUS_STAGE_MAX_NAME_LENGTH} chars`), summary)
 })
 
 test("the persona defaults to plain-text deliverables and only asks for HTML reports when visualization is needed", () => {

@@ -1,3 +1,4 @@
+import { charLimit, countLimit, limitExceededMessage } from "../shared/limits.ts"
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
 import { MAX_FOCUS_STAGE_LABEL } from "../kernel/focus/types.ts"
 
@@ -7,7 +8,13 @@ export const FOCUS_STAGE_MIN_STAGES = 2
 
 export const FOCUS_STAGE_MAX_STAGES = 6
 
+export const FOCUS_STAGE_MAX_STAGES_HARD = countLimit(FOCUS_STAGE_MAX_STAGES).hard
+
 export const FOCUS_STAGE_MAX_NAME_LENGTH = MAX_FOCUS_STAGE_LABEL
+
+export const FOCUS_STAGE_NAME_LIMIT = charLimit(FOCUS_STAGE_MAX_NAME_LENGTH)
+
+export const FOCUS_STAGE_MAX_NAME_HARD = FOCUS_STAGE_NAME_LIMIT.hard
 
 export const FOCUS_OPEN_STAGES_REQUIRED =
   `stages 必填：${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} 个不重复的短名，每个 1–${FOCUS_STAGE_MAX_NAME_LENGTH} 个 Unicode 字符（中文每字算 1，标点也算；建议 2–6 字，不要写长句），最多 ${FOCUS_STAGE_MAX_STAGES} 个阶段、多了合并；示例 调研/实现/验收 或 查现状/改代码/验证上线/回报；无 markdown 符号（* _ \` # [ ] > | ~）`
@@ -90,11 +97,16 @@ export function validateFocusStageList(
       `stages must be an array of strings; 请传 ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} 个短名的字符串数组（如 ["调研","实现","验收"]）`,
     )
   }
-  if (raw.length < FOCUS_STAGE_MIN_STAGES || raw.length > FOCUS_STAGE_MAX_STAGES) {
-    if (raw.length > FOCUS_STAGE_MAX_STAGES) {
+  if (raw.length < FOCUS_STAGE_MIN_STAGES || raw.length > FOCUS_STAGE_MAX_STAGES_HARD) {
+    if (raw.length > FOCUS_STAGE_MAX_STAGES_HARD) {
       return stageRulesError(
-        `stages 收到 ${raw.length} 项（has ${raw.length} entries, max ${FOCUS_STAGE_MAX_STAGES}）; ` +
-          `最多 ${FOCUS_STAGE_MAX_STAGES} 项，请合并相近阶段（如把「验证上线」「回报」合并，保留 ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} 个短名）`,
+        limitExceededMessage({
+          label: "stages 收到",
+          current: raw.length,
+          spec: countLimit(FOCUS_STAGE_MAX_STAGES),
+          kind: "count",
+          fix: `最多 ${FOCUS_STAGE_MAX_STAGES} 项（容错上限 ${FOCUS_STAGE_MAX_STAGES_HARD} 项），请合并相近阶段（如把「验证上线」「回报」合并，保留 ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} 个短名）`,
+        }),
       )
     }
     return stageRulesError(
@@ -107,7 +119,7 @@ export function validateFocusStageList(
     const position = index + 1
     if (typeof entry !== "string") {
       return stageRulesError(
-        `stages[${index}]（第 ${position} 项）must be a string (1–${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode characters); 请传 1–${FOCUS_STAGE_MAX_NAME_LENGTH} 字的字符串`,
+        `stages[${index}]（第 ${position} 项）must be a string (1–${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode characters, hard max ${FOCUS_STAGE_MAX_NAME_HARD}); 请传 1–${FOCUS_STAGE_MAX_NAME_LENGTH} 字的字符串`,
       )
     }
     if (CONTROL_PATTERN.test(entry)) {
@@ -122,11 +134,16 @@ export function validateFocusStageList(
         `stages[${index}]（第 ${position} 项）is empty after trim; 请填写 1–${FOCUS_STAGE_MAX_NAME_LENGTH} 字的短名（如 调研）`,
       )
     }
-    if (length > FOCUS_STAGE_MAX_NAME_LENGTH) {
+    if (length > FOCUS_STAGE_MAX_NAME_HARD) {
       return stageRulesError(
-        `stages[${index}]（第 ${position} 项）${JSON.stringify(trimmed)} has ${length} Unicode characters, ` +
-          `max ${FOCUS_STAGE_MAX_NAME_LENGTH}（当前 ${length} 字，上限 ${FOCUS_STAGE_MAX_NAME_LENGTH} 字；中文每字算 1，标点也算）; ` +
-          `请缩短到 ≤${FOCUS_STAGE_MAX_NAME_LENGTH} 字或合并相近阶段（缩短示例：「排查APIServer接口与限流配置现状并整理上线报告」→「查接口现状」）`,
+        limitExceededMessage({
+          label: `stages[${index}]（第 ${position} 项）${JSON.stringify(trimmed)}`,
+          current: length,
+          spec: FOCUS_STAGE_NAME_LIMIT,
+          kind: "char",
+          fix:
+            `请缩短到 ≤${FOCUS_STAGE_MAX_NAME_LENGTH} 字（容错上限 ${FOCUS_STAGE_MAX_NAME_HARD} 字；中文每字算 1，标点也算）或合并相近阶段（缩短示例：「排查APIServer接口与限流配置现状并整理上线报告」→「查接口现状」）`,
+        }),
       )
     }
     if (MARKDOWN_PATTERN.test(trimmed)) {

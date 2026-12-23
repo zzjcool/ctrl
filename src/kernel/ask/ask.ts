@@ -1,10 +1,19 @@
 import { focusKeySlugFull } from "../focus/rules.ts"
 import type { BlockedRef, FocusItem } from "../focus/types.ts"
+import { limitExceededMessage } from "../limits.ts"
 import {
+  QUESTION_KEY_LIMIT,
   QUESTION_KEY_MAX,
+  QUESTION_KEY_MAX_HARD,
+  QUESTION_OPTIONS_LIMIT,
   QUESTION_OPTIONS_MAX,
+  QUESTION_OPTIONS_MAX_HARD,
+  QUESTION_OPTION_LIMIT,
   QUESTION_OPTION_MAX,
+  QUESTION_OPTION_MAX_HARD,
+  QUESTION_TEXT_LIMIT,
   QUESTION_TEXT_MAX,
+  QUESTION_TEXT_MAX_HARD,
   questionNote,
 } from "./questions.ts"
 import type { Question } from "./questions.ts"
@@ -62,75 +71,71 @@ export function askRequest(args: Record<string, unknown>): AskRequest {
   }
 }
 
+function askOptionsProblem(toolName: string, rawOptions: unknown): string | undefined {
+  if (rawOptions === undefined || rawOptions === null) return undefined
+  if (!Array.isArray(rawOptions)) {
+    return `${toolName}: options 必须是字符串数组（提示上限 ${QUESTION_OPTIONS_MAX} 项，容错上限 ${QUESTION_OPTIONS_MAX_HARD} 项，每项 1–${QUESTION_OPTION_MAX} 字）；示例 ["方案 A","方案 B"]`
+  }
+  if (rawOptions.length > QUESTION_OPTIONS_MAX_HARD) {
+    return limitExceededMessage({
+      prefix: `${toolName}: `, label: "options 收到", current: rawOptions.length,
+      spec: QUESTION_OPTIONS_LIMIT, kind: "count",
+      fix: `请合并或删除到 ≤${QUESTION_OPTIONS_MAX} 个选项（容错上限 ${QUESTION_OPTIONS_MAX_HARD} 个；保留最关键的选择，其余写进 question）`,
+    })
+  }
+  for (let index = 0; index < rawOptions.length; index += 1) {
+    const raw = rawOptions[index]
+    if (typeof raw !== "string") return `${toolName}: options[${index}]（第 ${index + 1} 项）必须是字符串；请改成 ≤${QUESTION_OPTION_MAX} 字的选项，如 "方案 A"`
+    const trimmed = raw.trim()
+    if (trimmed === "") return `${toolName}: options[${index}]（第 ${index + 1} 项）为空；请删除空选项或填写 1–${QUESTION_OPTION_MAX} 字的选项`
+    const length = Array.from(trimmed).length
+    if (length > QUESTION_OPTION_MAX_HARD) {
+      return limitExceededMessage({
+        prefix: `${toolName}: `, label: `options[${index}]（第 ${index + 1} 项）${JSON.stringify(trimmed)}`,
+        current: length, spec: QUESTION_OPTION_LIMIT, kind: "char",
+        fix: `请缩短该选项到 ≤${QUESTION_OPTION_MAX} 字（容错上限 ${QUESTION_OPTION_MAX_HARD} 字；建议 ≤20 字，说明放进 question）`,
+      })
+    }
+  }
+  return undefined
+}
+
+function askKeyProblem(toolName: string, rawKey: unknown): string | undefined {
+  if (rawKey === undefined || rawKey === null) return undefined
+  if (typeof rawKey !== "string") {
+    return `${toolName}: key must be a string (hint max ${QUESTION_KEY_MAX}, hard max ${QUESTION_KEY_MAX_HARD} chars, e.g. rail-width-persist); 省略 key 可按问题文本去重`
+  }
+  const key = rawKey.trim()
+  if (key === "") return undefined
+  const slug = focusKeySlugFull(key)
+  if (slug === "") return `${toolName}: key 需要包含至少一个字母或数字（示例 rail-width-persist）；省略 key 可避免按 key 去重`
+  const length = Array.from(slug).length
+  if (length <= QUESTION_KEY_MAX_HARD) return undefined
+  return limitExceededMessage({
+    prefix: `${toolName}: `, label: `key 归一化后为 ${JSON.stringify(slug)}`, current: length,
+    spec: QUESTION_KEY_LIMIT, kind: "char",
+    fix: `请缩短 key 到 ≤${QUESTION_KEY_MAX} 字（容错上限 ${QUESTION_KEY_MAX_HARD} 字；示例 rail-width-persist）`,
+  })
+}
+
 export function askArgsValidationError(args: Record<string, unknown>, toolName: string = ASK_USER_TOOL_NAME): string | undefined {
   const rawQuestion = args.question
   if (rawQuestion !== undefined && rawQuestion !== null && typeof rawQuestion !== "string") {
-    return `${toolName}: question must be a string (required, max ${QUESTION_TEXT_MAX} characters); 请传非空问题文本`
+    return `${toolName}: question must be a string (hint max ${QUESTION_TEXT_MAX}, hard max ${QUESTION_TEXT_MAX_HARD} characters); 请传非空问题文本`
   }
   const text = typeof rawQuestion === "string" ? rawQuestion.trim() : ""
   if (text === "") return toolName === ASK_USER_TOOL_NAME ? ASK_EMPTY_TEXT_OUTPUT : `${toolName}: question must be a non-empty string`
   const questionLength = Array.from(text).length
-  if (questionLength > QUESTION_TEXT_MAX) {
-    return (
-      `${toolName}: question 当前 ${questionLength} 字，超过上限 ${QUESTION_TEXT_MAX} 字` +
-      `（has ${questionLength} characters, max ${QUESTION_TEXT_MAX}）；` +
-      `请压缩到 ≤${QUESTION_TEXT_MAX} 字，或拆成多个问题（把背景/细节放进 focus goal）`
-    )
+  if (questionLength > QUESTION_TEXT_MAX_HARD) {
+    return limitExceededMessage({
+      prefix: `${toolName}: `, label: "question", current: questionLength, spec: QUESTION_TEXT_LIMIT, kind: "char",
+      fix: `请压缩到 ≤${QUESTION_TEXT_MAX} 字（容错上限 ${QUESTION_TEXT_MAX_HARD} 字），或拆成多个问题（把背景/细节放进 focus goal）`,
+    })
   }
-  const rawOptions = args.options
-  if (rawOptions !== undefined && rawOptions !== null) {
-    if (!Array.isArray(rawOptions)) {
-      return (
-        `${toolName}: options 必须是字符串数组（最多 ${QUESTION_OPTIONS_MAX} 项，每项 1–${QUESTION_OPTION_MAX} 字）；` +
-        `示例 ["方案 A","方案 B"]`
-      )
-    }
-    if (rawOptions.length > QUESTION_OPTIONS_MAX) {
-      return (
-        `${toolName}: options 收到 ${rawOptions.length} 项，超过上限 ${QUESTION_OPTIONS_MAX} 项` +
-        `（got ${rawOptions.length}, max ${QUESTION_OPTIONS_MAX}）；` +
-        `请合并或删除到 ≤${QUESTION_OPTIONS_MAX} 个选项（保留最关键的选择，其余写进 question）`
-      )
-    }
-    for (let index = 0; index < rawOptions.length; index += 1) {
-      const raw = rawOptions[index]
-      if (typeof raw !== "string") {
-        return `${toolName}: options[${index}]（第 ${index + 1} 项）必须是字符串；请改成 ≤${QUESTION_OPTION_MAX} 字的选项，如 "方案 A"`
-      }
-      const trimmed = raw.trim()
-      if (trimmed === "") {
-        return `${toolName}: options[${index}]（第 ${index + 1} 项）为空；请删除空选项或填写 1–${QUESTION_OPTION_MAX} 字的选项`
-      }
-      const length = Array.from(trimmed).length
-      if (length > QUESTION_OPTION_MAX) {
-        return (
-          `${toolName}: options[${index}]（第 ${index + 1} 项）${JSON.stringify(trimmed)} 当前 ${length} 字，` +
-          `超过上限 ${QUESTION_OPTION_MAX} 字（has ${length} characters, max ${QUESTION_OPTION_MAX}）；` +
-          `请缩短该选项到 ≤${QUESTION_OPTION_MAX} 字（建议 ≤20 字，说明放进 question）`
-        )
-      }
-    }
-  }
-  const rawKey = args.key
-  if (rawKey !== undefined && rawKey !== null) {
-    if (typeof rawKey !== "string") {
-      return `${toolName}: key must be a string (max ${QUESTION_KEY_MAX} chars, e.g. rail-width-persist); 省略 key 可按问题文本去重`
-    }
-    const key = rawKey.trim()
-    if (key !== "") {
-      const slug = focusKeySlugFull(key)
-      if (slug === "") {
-        return `${toolName}: key 需要包含至少一个字母或数字（示例 rail-width-persist）；省略 key 可避免按 key 去重`
-      }
-      const length = Array.from(slug).length
-      if (length > QUESTION_KEY_MAX) {
-        return (
-          `${toolName}: key 归一化后为 ${JSON.stringify(slug)}，当前 ${length} 字，超过上限 ${QUESTION_KEY_MAX} 字` +
-          `（has ${length} characters, max ${QUESTION_KEY_MAX}）；请缩短 key 到 ≤${QUESTION_KEY_MAX} 字（示例 rail-width-persist）`
-        )
-      }
-    }
-  }
+  const optionsProblem = askOptionsProblem(toolName, args.options)
+  if (optionsProblem !== undefined) return optionsProblem
+  const keyProblem = askKeyProblem(toolName, args.key)
+  if (keyProblem !== undefined) return keyProblem
   const rawFocus = args.focus_id
   if (rawFocus !== undefined && rawFocus !== null && typeof rawFocus !== "string") {
     return `${toolName}: focus_id must be a string (an existing focus id)`

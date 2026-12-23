@@ -2,7 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { actorFocusViewState } from "../kernel/focus/actor-state.ts"
 import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
-import { FOCUS_DEPENDS_ON_MAX, evaluateFocusDependencies } from "../kernel/focus/dependencies.ts"
+import { FOCUS_DEPENDS_ON_LIMIT, FOCUS_DEPENDS_ON_MAX, FOCUS_DEPENDS_ON_MAX_HARD, evaluateFocusDependencies } from "../kernel/focus/dependencies.ts"
+import { limitExceededMessage } from "../shared/limits.ts"
 import { FOCUS_OPEN_STAGES_REQUIRED, validateFocusStageList } from "../focus/stage.ts"
 import type { FocusActionResult, FocusActorService } from "../focus/service.ts"
 import { completeFocusActorUsage, focusViewUsage } from "../focus/usage-accounting.ts"
@@ -164,8 +165,17 @@ function openKey(value: unknown): string | undefined {
 function openDependsOn(value: unknown): string[] | undefined {
   if (value === undefined) return undefined
   if (!Array.isArray(value)) throw new HttpError(400, "depends_on must be an array of strings")
-  if (value.length > FOCUS_DEPENDS_ON_MAX) {
-    throw new HttpError(400, `depends_on accepts at most ${FOCUS_DEPENDS_ON_MAX} items`)
+  if (value.length > FOCUS_DEPENDS_ON_MAX_HARD) {
+    throw new HttpError(
+      400,
+      limitExceededMessage({
+        label: "depends_on 收到",
+        current: value.length,
+        spec: FOCUS_DEPENDS_ON_LIMIT,
+        kind: "count",
+        fix: `请只保留最关键的前 ${FOCUS_DEPENDS_ON_MAX} 个前置 focus id/key（容错上限 ${FOCUS_DEPENDS_ON_MAX_HARD} 个）`,
+      }),
+    )
   }
   const seen = new Set<string>()
   const result: string[] = []

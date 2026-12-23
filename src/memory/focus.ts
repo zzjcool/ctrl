@@ -56,6 +56,7 @@ import {
   FOCUS_REQUIREMENTS,
   MAX_FOCUS_TEXT,
   MAX_FOCUS_TITLE,
+  MAX_FOCUS_TITLE_HARD,
   cleanFocusField,
   isFocusDispatchKind,
   isFocusKind,
@@ -705,7 +706,7 @@ export function writeFocus(db: MemoryDb, input: TransitionFocusInput): FocusWrit
   const now = input.now ?? new Date()
   const stamp = now.toISOString()
   const text = input.text === undefined ? undefined : input.text.trim().slice(0, MAX_FOCUS_TEXT)
-  const title = cleanFocusField(input.title)?.slice(0, MAX_FOCUS_TITLE)
+  const title = cleanFocusField(input.title)?.slice(0, MAX_FOCUS_TITLE_HARD)
   const id = typeof input.id === "string" && input.id.trim() !== "" ? input.id.trim() : undefined
   if (id === undefined && (text === undefined || text === "")) throw new Error("focus needs text or an id")
   const parent = cleanFocusField(input.parent)

@@ -7,7 +7,11 @@ import { createSqliteAgentMemory } from "../../src/memory/agent-memory.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import {
   MAX_MEMORY_TAGS,
+  MAX_MEMORY_TAGS_HARD,
+  MAX_MEMORY_TAG_LENGTH,
+  MAX_MEMORY_TAG_LENGTH_HARD,
   MAX_MEMORY_TEXT,
+  MAX_MEMORY_TEXT_HARD,
   addMemory,
   countMemories,
   deleteMemory,
@@ -18,6 +22,7 @@ import {
   updateMemory,
   type MemoryPatch,
 } from "../../src/memory/memories.ts"
+import { REMEMBER_TAG_MAX, REMEMBER_TAG_MAX_HARD } from "../../src/memory/remember-tool.ts"
 import { purgeMemory } from "../../src/memory/memory-tombstone.ts"
 import { memoryBody, memoryHash } from "../../src/memory/memory-text.ts"
 
@@ -59,13 +64,19 @@ test("addMemory defaults to a raw fact at importance 0.5 and stores the hash", (
   }
 })
 
-test("a text longer than MAX_MEMORY_TEXT is clipped instead of refused", () => {
+test("a text up to the hard ceiling is stored whole and longer text is clipped at hard", () => {
   const db = fresh()
   try {
-    const written = addMemory(db, { text: "x".repeat(MAX_MEMORY_TEXT + 500) })
     assert.equal(MAX_MEMORY_TEXT, 2_000)
-    assert.equal(written.memory.text.length, MAX_MEMORY_TEXT)
-    assert.equal(written.memory.text, "x".repeat(MAX_MEMORY_TEXT))
+    assert.equal(MAX_MEMORY_TEXT_HARD, 2_500)
+    const buffered = addMemory(db, { text: "a".repeat(MAX_MEMORY_TEXT + 1) })
+    assert.equal(buffered.memory.text.length, MAX_MEMORY_TEXT + 1, "nominal+1 is accepted without clipping")
+    const written = addMemory(db, { text: "x".repeat(MAX_MEMORY_TEXT_HARD) })
+    assert.equal(written.memory.text.length, MAX_MEMORY_TEXT_HARD)
+    assert.equal(written.memory.text, "x".repeat(MAX_MEMORY_TEXT_HARD))
+    const clipped = addMemory(db, { text: "y".repeat(MAX_MEMORY_TEXT_HARD + 500) })
+    assert.equal(clipped.memory.text.length, MAX_MEMORY_TEXT_HARD)
+    assert.equal(clipped.memory.text, "y".repeat(MAX_MEMORY_TEXT_HARD))
   } finally {
     db.close()
   }
@@ -82,14 +93,31 @@ test("an empty or whitespace-only text is refused", () => {
   }
 })
 
-test("at most twelve unique tags are stored", () => {
+test("at most MAX_MEMORY_TAGS_HARD unique tags are stored", () => {
   const db = fresh()
   try {
-    const tags = Array.from({ length: 15 }, (_, index) => `tag-${index}`)
+    assert.equal(MAX_MEMORY_TAGS, 12)
+    assert.equal(MAX_MEMORY_TAGS_HARD, 15)
+    const tags = Array.from({ length: MAX_MEMORY_TAGS_HARD + 2 }, (_, index) => `tag-${index}`)
     const row = addMemory(db, { text: "a memory with many tags", tags: [...tags, "  ", "tag-0"] }).memory
-    assert.equal(row.tags.length, 12)
-    assert.equal(new Set(row.tags).size, 12, "the tags are unique")
-    assert.deepEqual(row.tags, tags.slice(0, 12), "the first twelve win, in order")
+    assert.equal(row.tags.length, MAX_MEMORY_TAGS_HARD)
+    assert.equal(new Set(row.tags).size, MAX_MEMORY_TAGS_HARD, "the tags are unique")
+    assert.deepEqual(row.tags, tags.slice(0, MAX_MEMORY_TAGS_HARD), "the first hard-limit tags win, in order")
+  } finally {
+    db.close()
+  }
+})
+
+test("tags between the nominal and hard length are kept and longer tags are clipped at hard", () => {
+  const db = fresh()
+  try {
+    assert.equal(MAX_MEMORY_TAG_LENGTH, 64)
+    assert.equal(MAX_MEMORY_TAG_LENGTH_HARD, 80)
+    const bufferedTag = "b".repeat(MAX_MEMORY_TAG_LENGTH + 1)
+    const longTag = "l".repeat(MAX_MEMORY_TAG_LENGTH_HARD + 20)
+    const row = addMemory(db, { text: "tag length clipping", tags: [bufferedTag, longTag] }).memory
+    assert.equal(row.tags[0], bufferedTag, "nominal+1 tag is stored whole")
+    assert.equal(row.tags[1], "l".repeat(MAX_MEMORY_TAG_LENGTH_HARD), "past hard is clipped")
   } finally {
     db.close()
   }
@@ -296,18 +324,35 @@ function wire(db: DatabaseSync): { tool: ToolSpec; ctx: ToolContext; calls: () =
   return { tool: rememberTool(), ctx, calls: () => calls }
 }
 
-test("a text past the ceiling is refused with its length, limit and fix hint", async () => {
+test("text between nominal and hard is accepted and hard+1 is refused with length, limits and fix hint", async () => {
   const db = fresh()
   try {
     const wired = wire(db)
-    const long = "长".repeat(MAX_MEMORY_TEXT + 40)
+    for (const length of [MAX_MEMORY_TEXT + 1, MAX_MEMORY_TEXT_HARD]) {
+      const accepted = await wired.tool.execute({ kind: "fact", text: "文".repeat(length) }, wired.ctx)
+      assert.equal(accepted.ok, true, `length ${length}: ${accepted.output}`)
+      assert.equal(getMemory(db, (JSON.parse(accepted.output) as { id: string }).id)?.text.length, length)
+    }
+    const callsBefore = wired.calls()
+    const long = "长".repeat(MAX_MEMORY_TEXT_HARD + 1)
     const result = await wired.tool.execute({ kind: "fact", text: long }, wired.ctx)
     assert.equal(result.ok, false, result.output)
-    assert.match(result.output, /remember: text 当前 2040 字，超过上限 2000 字/u)
-    assert.match(result.output, /has 2040 characters, max 2000/u)
-    assert.match(result.output, /≤2000 字/u)
-    assert.equal(wired.calls(), 0, "the store was never called")
-    assert.equal(countMemories(db, []), 0, "nothing was written")
+    assert.match(
+      result.output,
+      new RegExp(
+        `remember: text 当前 ${MAX_MEMORY_TEXT_HARD + 1} 字，超过上限（提示上限 ${MAX_MEMORY_TEXT} 字，实际可接受至 ${MAX_MEMORY_TEXT_HARD} 字；超出 1 字）`,
+      ),
+    )
+    assert.match(
+      result.output,
+      new RegExp(`has ${MAX_MEMORY_TEXT_HARD + 1} characters, hint max ${MAX_MEMORY_TEXT}, hard max ${MAX_MEMORY_TEXT_HARD}`),
+    )
+    assert.match(
+      result.output,
+      new RegExp(`请压缩到 ≤${MAX_MEMORY_TEXT} 字（容错上限 ${MAX_MEMORY_TEXT_HARD} 字`),
+    )
+    assert.equal(wired.calls(), callsBefore, "the store was not called for the refused write")
+    assert.equal(countMemories(db, []), 2, "only the two in-limit writes were stored")
   } finally {
     db.close()
   }
@@ -349,7 +394,14 @@ test("malformed tags are refused and valid tags are trimmed, deduped and ordered
     const asCsv = await wired.tool.execute({ kind: "fact", text: "tags sent as a csv", tags: "a,b" }, wired.ctx)
     assert.equal(asCsv.ok, false, asCsv.output)
     assert.match(asCsv.output, /tags must be an array of strings/u)
-    assert.match(asCsv.output, /最多 12 个不重复标签/u)
+    assert.match(
+      asCsv.output,
+      new RegExp(`提示上限 ${MAX_MEMORY_TAGS} 个不重复标签，容错上限 ${MAX_MEMORY_TAGS_HARD} 个`),
+    )
+    assert.match(
+      asCsv.output,
+      new RegExp(`每个 1–${REMEMBER_TAG_MAX} 字，容错上限 ${REMEMBER_TAG_MAX_HARD} 字`),
+    )
     const mixed = await wired.tool.execute({ kind: "fact", text: "tags sent with a number", tags: ["a", 3] }, wired.ctx)
     assert.equal(mixed.ok, false, mixed.output)
     assert.match(mixed.output, /tags\[1\]（第 2 个）必须是字符串/u)
@@ -370,18 +422,85 @@ test("malformed tags are refused and valid tags are trimmed, deduped and ordered
   }
 })
 
-test("more than twelve tags are refused with count, limit and fix hint", async () => {
+test("tags above nominal are accepted through hard and hard+1 is refused with count, limits and fix hint", async () => {
   const db = fresh()
   try {
     const wired = wire(db)
-    const tags = Array.from({ length: 20 }, (_, index) => `t${index}`)
+    assert.equal(MAX_MEMORY_TAGS, 12)
+    assert.equal(MAX_MEMORY_TAGS_HARD, 15)
+    for (let count = MAX_MEMORY_TAGS + 1; count <= MAX_MEMORY_TAGS_HARD; count += 1) {
+      const tags = Array.from({ length: count }, (_, index) => `t${count}-${index}`)
+      const accepted = await wired.tool.execute(
+        { kind: "fact", text: `tag boundary ${count}`, tags },
+        wired.ctx,
+      )
+      assert.equal(accepted.ok, true, `tags=${count}: ${accepted.output}`)
+      assert.equal(listMemories(db, { query: `tag boundary ${count}` })[0]?.tags.length, count)
+    }
+    const overflowCount = MAX_MEMORY_TAGS_HARD + 1
+    const tags = Array.from({ length: overflowCount }, (_, index) => `t${index}`)
     const result = await wired.tool.execute({ kind: "fact", text: "a very tagged memory", tags }, wired.ctx)
     assert.equal(result.ok, false, result.output)
-    assert.equal(MAX_MEMORY_TAGS, 12)
-    assert.match(result.output, /tags 收到 20 个不重复标签，超过上限 12 个/u)
-    assert.match(result.output, /has 20 unique tags, max 12/u)
-    assert.match(result.output, /≤12 个标签/u)
-    assert.equal(countMemories(db, []), 0)
+    assert.match(
+      result.output,
+      new RegExp(
+        `remember: tags 当前 ${overflowCount} 项，超过上限（提示上限 ${MAX_MEMORY_TAGS} 项，实际可接受至 ${MAX_MEMORY_TAGS_HARD} 项；超出 1 项）`,
+      ),
+    )
+    assert.match(
+      result.output,
+      new RegExp(`has ${overflowCount} entries, hint max ${MAX_MEMORY_TAGS}, hard max ${MAX_MEMORY_TAGS_HARD}`),
+    )
+    assert.match(
+      result.output,
+      new RegExp(`请保留最重要的 ≤${MAX_MEMORY_TAGS} 个标签（容错上限 ${MAX_MEMORY_TAGS_HARD} 个`),
+    )
+    assert.equal(countMemories(db, []), MAX_MEMORY_TAGS_HARD - MAX_MEMORY_TAGS, "only the accepted boundary writes were stored")
+  } finally {
+    db.close()
+  }
+})
+
+test("tag length accepts nominal+1 through hard and refuses hard+1 with length, limits and fix hint", async () => {
+  const db = fresh()
+  try {
+    const wired = wire(db)
+    const buffered = "b".repeat(REMEMBER_TAG_MAX + 1)
+    const acceptedBuffer = await wired.tool.execute(
+      { kind: "fact", text: "tag length buffer", tags: [buffered] },
+      wired.ctx,
+    )
+    assert.equal(acceptedBuffer.ok, true, acceptedBuffer.output)
+    const atHard = "h".repeat(REMEMBER_TAG_MAX_HARD)
+    const acceptedHard = await wired.tool.execute(
+      { kind: "fact", text: "tag length hard", tags: [atHard] },
+      wired.ctx,
+    )
+    assert.equal(acceptedHard.ok, true, acceptedHard.output)
+    const callsBefore = wired.calls()
+    const longTag = "l".repeat(REMEMBER_TAG_MAX_HARD + 1)
+    const refused = await wired.tool.execute(
+      { kind: "fact", text: "tag length over", tags: [longTag] },
+      wired.ctx,
+    )
+    assert.equal(refused.ok, false, refused.output)
+    assert.ok(
+      refused.output.includes(
+        `tags[0]（第 1 个）${JSON.stringify(longTag)} 当前 ${REMEMBER_TAG_MAX_HARD + 1} 字，超过上限（提示上限 ${REMEMBER_TAG_MAX} 字，实际可接受至 ${REMEMBER_TAG_MAX_HARD} 字；超出 1 字）`,
+      ),
+      refused.output,
+    )
+    assert.ok(
+      refused.output.includes(
+        `has ${REMEMBER_TAG_MAX_HARD + 1} characters, hint max ${REMEMBER_TAG_MAX}, hard max ${REMEMBER_TAG_MAX_HARD}`,
+      ),
+      refused.output,
+    )
+    assert.ok(
+      refused.output.includes(`请缩短到 ≤${REMEMBER_TAG_MAX} 字（容错上限 ${REMEMBER_TAG_MAX_HARD} 字`),
+      refused.output,
+    )
+    assert.equal(wired.calls(), callsBefore, "the refused tag never reaches the store")
   } finally {
     db.close()
   }

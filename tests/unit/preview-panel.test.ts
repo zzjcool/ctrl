@@ -885,7 +885,11 @@ test("a file over the preview ceiling reports it with a retry and mounts no fram
     assert.equal(ui.body.querySelectorAll("iframe").length, 0, "an oversized file is never mounted")
     const status = ui.body.querySelector(".preview-status")
     assert.ok(status, "the panel says why instead of staying blank")
-    assert.match(String(status.textContent), /1MB/, "the line names the real ceiling in the unit a reader uses")
+    assert.match(
+      String(status.textContent),
+      /文件超过 1\.25MB（1310720 字节，服务端预览上限）/,
+      "the line names the real ceiling in the unit a reader uses",
+    )
     assert.match(
       String(status.textContent),
       new RegExp(String(PREVIEW_FILE_LIMIT)),
@@ -907,7 +911,7 @@ test("a 413 from the preview route shows the ceiling line without a retry", asyn
     await openPreview("/tmp/x/big.html", null)
     await flush()
     assert.equal(ui.body.querySelectorAll("iframe").length, 0, "a refused file mounts nothing")
-    assert.match(ui.body.textContent, /文件超过 1MB/, "413 lands on the ceiling line")
+    assert.match(ui.body.textContent, /文件超过 1\.25MB（1310720 字节，服务端预览上限）/, "413 lands on the ceiling line")
     assert.equal(ui.body.textContent.includes("字节"), true, "the line speaks bytes")
     assert.equal(ui.body.textContent.includes("文件加载失败：413"), false, "it is not a generic failure")
     assert.equal(ui.body.querySelector(".preview-retry"), null, "retrying the same file cannot succeed")

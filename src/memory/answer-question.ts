@@ -1,5 +1,6 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
-import { QUESTION_ANSWER_MAX } from "../kernel/ask/questions.ts"
+import { QUESTION_ANSWER_LIMIT, QUESTION_ANSWER_MAX, QUESTION_ANSWER_MAX_HARD } from "../kernel/ask/questions.ts"
+import { limitExceededMessage } from "../shared/limits.ts"
 import type { FocusItem } from "../kernel/focus/types.ts"
 import { errorMessage, oneLine } from "../shared/strings.ts"
 import type { BlockedRef } from "./focus.ts"
@@ -64,13 +65,17 @@ export function createAnswerQuestionTool(opts: AnswerQuestionOptions): ToolSpec 
       const answer = textArg(args.answer)
       if (answer === "") return { ok: false, output: "answer_question requires a non-empty answer; 请补充回答文本" }
       const answerLength = Array.from(answer).length
-      if (answerLength > QUESTION_ANSWER_MAX) {
+      if (answerLength > QUESTION_ANSWER_MAX_HARD) {
         return {
           ok: false,
-          output:
-            `answer_question: answer 当前 ${answerLength} 字，超过上限 ${QUESTION_ANSWER_MAX} 字` +
-            `（has ${answerLength} characters, max ${QUESTION_ANSWER_MAX}）；` +
-            `请压缩到 ≤${QUESTION_ANSWER_MAX} 字（保留结论和关键证据，长说明写入文件或后续消息）`,
+          output: limitExceededMessage({
+            prefix: "answer_question: ",
+            label: "answer",
+            current: answerLength,
+            spec: QUESTION_ANSWER_LIMIT,
+            kind: "char",
+            fix: `请压缩到 ≤${QUESTION_ANSWER_MAX} 字（容错上限 ${QUESTION_ANSWER_MAX_HARD} 字；保留结论和关键证据，长说明写入文件或后续消息）`,
+          }),
         }
       }
       const located = locate(db, textArg(args.question_id), textArg(args.focus_id))

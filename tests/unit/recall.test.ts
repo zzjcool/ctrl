@@ -12,7 +12,14 @@ import {
 import { META_MEMORIES_FTS_DIRTY, unindexMemory } from "../../src/memory/memory-fts.ts"
 import {
   MEMORY_CATALOGUE_MAX_CHARS,
+  RECALL_GREP_MAX_PATTERNS,
   RECALL_MAX_CHARS,
+  RECALL_MAX_CONTEXT,
+  RECALL_MAX_CONTEXT_HARD,
+  RECALL_MAX_LIMIT,
+  RECALL_MAX_LIMIT_HARD,
+  RECALL_READ_MAX_IDS,
+  RECALL_READ_MAX_IDS_HARD,
   RECALL_UNAVAILABLE,
   createRecallTool,
   memoryCatalogueLine,
@@ -533,13 +540,33 @@ test("read names the ids it could not find and rejects an unusable ids list", as
 
     const empty = await run(tool, { mode: "read", ids: [] })
     assert.equal(empty.ok, false)
-    assert.equal(empty.output, "recall read needs ids (up to 20 memory ids)")
+    assert.equal(empty.output, `recall read needs ids (up to ${RECALL_READ_MAX_IDS} memory ids)`)
 
-    const tooMany = await run(tool, { mode: "read", ids: Array.from({ length: 21 }, (_, index) => `mem-${index}`) })
+    for (let count = RECALL_READ_MAX_IDS + 1; count <= RECALL_READ_MAX_IDS_HARD; count += 1) {
+      const ids = Array.from({ length: count }, (_, index) => `mem-${index}`)
+      const accepted = await run(tool, { mode: "read", ids })
+      assert.equal(accepted.ok, true, `ids=${count} must be accepted: ${accepted.output}`)
+      assert.ok(accepted.output.includes(`mem-${count - 1}`), accepted.output)
+    }
+    const overflowCount = RECALL_READ_MAX_IDS_HARD + 1
+    const tooMany = await run(tool, {
+      mode: "read",
+      ids: Array.from({ length: overflowCount }, (_, index) => `mem-${index}`),
+    })
     assert.equal(tooMany.ok, false)
-    assert.equal(
+    assert.match(
       tooMany.output,
-      "recall read takes at most 20 ids (got 21)；当前 21 个，上限 20 个；请保留最关键的前 20 个 id，或分两次调用 recall read",
+      new RegExp(
+        `recall read: ids 当前 ${overflowCount} 项，超过上限（提示上限 ${RECALL_READ_MAX_IDS} 项，实际可接受至 ${RECALL_READ_MAX_IDS_HARD} 项；超出 1 项）`,
+      ),
+    )
+    assert.match(
+      tooMany.output,
+      new RegExp(`has ${overflowCount} entries, hint max ${RECALL_READ_MAX_IDS}, hard max ${RECALL_READ_MAX_IDS_HARD}`),
+    )
+    assert.match(
+      tooMany.output,
+      new RegExp(`请保留最关键的前 ${RECALL_READ_MAX_IDS} 个 id（容错上限 ${RECALL_READ_MAX_IDS_HARD} 个`),
     )
   } finally {
     db.close()
@@ -615,31 +642,94 @@ test("ls and grep stop at the budget, mark the cut and leave the withheld rows c
   }
 })
 
-test("limit is strictly bounded to 1–100 with an actionable refusal, not clamped", async () => {
+test("limit accepts the buffer above nominal and rejects past hard with actionable refusals", async () => {
   const db = openMemoryDb(":memory:")
   try {
-    fill(db, 120, (index) => `第 ${index} 条`)
+    fill(db, RECALL_MAX_LIMIT_HARD + 5, (index) => `第 ${index} 条`)
     const tool = toolOf(db)
     const two = await run(tool, { mode: "ls", limit: 2 })
     assert.equal(rowLines(two.output).length, 2)
     const zero = await run(tool, { mode: "ls", limit: 0 })
     assert.equal(zero.ok, false)
-    assert.match(zero.output, /limit 当前 0，超出范围 1–100/u)
-    assert.match(zero.output, /range 1–100/u)
-    const hundred = await run(tool, { mode: "ls", limit: 100 })
-    assert.equal(rowLines(hundred.output).length, 100)
+    assert.match(zero.output, /recall: limit 当前 0，低于下限 1/u)
+    assert.match(zero.output, /got 0, min 1/u)
+    assert.match(
+      zero.output,
+      new RegExp(`请改成 ≥1 且 ≤${RECALL_MAX_LIMIT} 的整数（默认 20）`),
+    )
+    const hundred = await run(tool, { mode: "ls", limit: RECALL_MAX_LIMIT })
+    assert.equal(rowLines(hundred.output).length, RECALL_MAX_LIMIT)
+    for (let limit = RECALL_MAX_LIMIT + 1; limit <= RECALL_MAX_LIMIT_HARD; limit += 1) {
+      const accepted = await run(tool, { mode: "ls", limit })
+      assert.equal(accepted.ok, true, `limit=${limit}: ${accepted.output}`)
+      assert.equal(rowLines(accepted.output).length, limit, `limit=${limit} must not be clamped to nominal`)
+    }
+    const overflowLimit = RECALL_MAX_LIMIT_HARD + 1
+    const overLimit = await run(tool, { mode: "ls", limit: overflowLimit })
+    assert.equal(overLimit.ok, false)
+    assert.match(
+      overLimit.output,
+      new RegExp(
+        `recall: limit 当前 ${overflowLimit} 项，超过上限（提示上限 ${RECALL_MAX_LIMIT} 项，实际可接受至 ${RECALL_MAX_LIMIT_HARD} 项；超出 1 项）`,
+      ),
+    )
+    assert.match(
+      overLimit.output,
+      new RegExp(`has ${overflowLimit} entries, hint max ${RECALL_MAX_LIMIT}, hard max ${RECALL_MAX_LIMIT_HARD}`),
+    )
+    assert.match(
+      overLimit.output,
+      new RegExp(`请改成 ≤${RECALL_MAX_LIMIT} 的整数（容错上限 ${RECALL_MAX_LIMIT_HARD}`),
+    )
     const huge = await run(tool, { mode: "ls", limit: 5_000 })
     assert.equal(huge.ok, false)
-    assert.match(huge.output, /limit 当前 5000，超出范围 1–100/u)
-    assert.match(huge.output, /got 5000, range 1–100/u)
+    assert.match(huge.output, /recall: limit 当前 5000 项，超过上限/u)
+    assert.match(
+      huge.output,
+      new RegExp(
+        `提示上限 ${RECALL_MAX_LIMIT} 项，实际可接受至 ${RECALL_MAX_LIMIT_HARD} 项；超出 ${5_000 - RECALL_MAX_LIMIT_HARD} 项`,
+      ),
+    )
+    assert.match(
+      huge.output,
+      new RegExp(`has 5000 entries, hint max ${RECALL_MAX_LIMIT}, hard max ${RECALL_MAX_LIMIT_HARD}`),
+    )
     const fractional = await run(tool, { mode: "ls", limit: 1.5 })
     assert.equal(fractional.ok, false)
     assert.match(fractional.output, /limit 当前 1\.5/u)
-    const contextTooLarge = await run(tool, { mode: "grep", pattern: "第", context: 201 })
-    assert.equal(contextTooLarge.ok, false)
-    assert.match(contextTooLarge.output, /context 当前 201，超出范围 0–200/u)
     const quoted = await run(tool, { mode: "ls", limit: "2" })
     assert.equal(rowLines(quoted.output).length, 2)
+  } finally {
+    db.close()
+  }
+})
+
+test("context accepts the buffer above nominal and rejects past hard with actionable refusals", async () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    fill(db, RECALL_MAX_LIMIT_HARD + 5, (index) => `第 ${index} 条`)
+    const tool = toolOf(db)
+    for (const context of [RECALL_MAX_CONTEXT + 1, RECALL_MAX_CONTEXT_HARD]) {
+      const accepted = await run(tool, { mode: "grep", pattern: "第", context })
+      assert.equal(accepted.ok, true, `context=${context}: ${accepted.output}`)
+    }
+    const overflowContext = RECALL_MAX_CONTEXT_HARD + 1
+    const contextTooLarge = await run(tool, { mode: "grep", pattern: "第", context: overflowContext })
+    assert.equal(contextTooLarge.ok, false)
+    assert.match(
+      contextTooLarge.output,
+      new RegExp(
+        `recall: context 当前 ${overflowContext} 字，超过上限（提示上限 ${RECALL_MAX_CONTEXT} 字，实际可接受至 ${RECALL_MAX_CONTEXT_HARD} 字；超出 1 字）`,
+      ),
+    )
+    assert.match(
+      contextTooLarge.output,
+      new RegExp(`has ${overflowContext} characters, hint max ${RECALL_MAX_CONTEXT}, hard max ${RECALL_MAX_CONTEXT_HARD}`),
+    )
+    assert.match(
+      contextTooLarge.output,
+      new RegExp(`请把 context 降到 ≤${RECALL_MAX_CONTEXT} 字（容错上限 ${RECALL_MAX_CONTEXT_HARD} 字`),
+    )
   } finally {
     db.close()
   }
@@ -679,16 +769,16 @@ test("the tool advertises a schema the model can read for the price of one turn"
   assert.match(String(properties.state?.description), /raw\+live by default/)
   assert.equal(properties.limit?.type, "integer")
   assert.equal(properties.limit?.minimum, 1)
-  assert.equal(properties.limit?.maximum, 100)
+  assert.equal(properties.limit?.maximum, RECALL_MAX_LIMIT)
   assert.equal(properties.pattern?.type, "string")
   assert.equal(properties.patterns?.type, "array")
-  assert.equal(properties.patterns?.maxItems, 6)
+  assert.equal(properties.patterns?.maxItems, RECALL_GREP_MAX_PATTERNS)
   assert.deepEqual(properties.patterns?.items, { type: "string" })
   assert.equal(properties.context?.type, "integer")
   assert.equal(properties.context?.minimum, 0)
-  assert.equal(properties.context?.maximum, 200)
+  assert.equal(properties.context?.maximum, RECALL_MAX_CONTEXT)
   assert.equal(properties.ids?.type, "array")
-  assert.equal(properties.ids?.maxItems, 20)
+  assert.equal(properties.ids?.maxItems, RECALL_READ_MAX_IDS)
   assert.deepEqual(properties.ids?.items, { type: "string" })
   const schemaChars = JSON.stringify(tool.parameters).length
   assert.ok(schemaChars <= 900, `the schema is ${schemaChars} chars of standing context`)

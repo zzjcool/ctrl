@@ -1,3 +1,4 @@
+import { countLimit } from "../shared/limits.ts"
 import { oneLine } from "../shared/strings.ts"
 import { formatBatchSummary, parseStringBatch } from "../shared/tool-batch.ts"
 type JsonSchema = Record<string, unknown>
@@ -65,12 +66,15 @@ function offsetArg(value: unknown): number | undefined {
 }
 
 function requestedQueries(args: Record<string, unknown>) {
+  const nominal = Math.max(1, Math.floor(getIntSetting("maxSearchQueries")))
   const parsed = parseStringBatch(args, {
     singleKey: "query",
     batchKey: "queries",
-    maxItems: getIntSetting("maxSearchQueries"),
+    maxItems: nominal,
+    hardMaxItems: countLimit(nominal).hard,
     rejectOverflow: true,
     allowEmpty: true,
+    prefix: "search_context: ",
   })
   if (!parsed.ok) return { ok: false as const, error: parsed.error }
   return { ok: true as const, queries: parsed.values }
@@ -364,4 +368,4 @@ function archiveNote(archives: boolean | undefined): string[] {
   return archives === false ? [`(${ARCHIVE_SKIPPED_NOTE})`] : []
 }
 
-export { MAX_SEARCH_QUERIES, MAX_SEARCH_CHARS } from "../settings/defaults.ts"
+export { MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES, MAX_SEARCH_QUERIES_HARD } from "../settings/defaults.ts"

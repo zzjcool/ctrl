@@ -2,9 +2,10 @@ import { existsSync } from "node:fs"
 import type { ActorTransitionActor } from "../kernel/focus/actor-state.ts"
 import { REPORT_ONLY_CHECKS_SUMMARY, focusChecksRefusal, focusCheckText } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
-import { FOCUS_DEPENDS_ON_MAX } from "../kernel/focus/dependencies.ts"
-import { FOCUS_KEY_MAX, focusKeySlugFull } from "../kernel/focus/rules.ts"
-import { MAX_FOCUS_TITLE } from "../kernel/focus/state.ts"
+import { FOCUS_DEPENDS_ON_LIMIT, FOCUS_DEPENDS_ON_MAX, FOCUS_DEPENDS_ON_MAX_HARD } from "../kernel/focus/dependencies.ts"
+import { FOCUS_KEY_LIMIT, FOCUS_KEY_MAX, FOCUS_KEY_MAX_HARD, focusKeySlugFull } from "../kernel/focus/rules.ts"
+import { FOCUS_TITLE_LIMIT, MAX_FOCUS_TITLE, MAX_FOCUS_TITLE_HARD } from "../kernel/focus/state.ts"
+import { limitExceededMessage } from "../shared/limits.ts"
 import type { BlockedRef } from "../kernel/focus/types.ts"
 import { appendFocusMessage, getActorFocus, listFocusMessages, updateActorFocusProgress, updateActorFocusStage } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord, FocusMessageRecord } from "../memory/focus-actor-ledger.ts"
@@ -642,13 +643,16 @@ export function buildSpec(record: ActorFocusRecord): FocusActorSpec {
 
 export function focusTitleProblem(title: string): string | undefined {
   const length = Array.from(title).length
-  if (length > MAX_FOCUS_TITLE) {
-    return (
-      `title 当前 ${length} 字，超过上限 ${MAX_FOCUS_TITLE} 字（超出 ${length - MAX_FOCUS_TITLE} 字）` +
-      `（has ${length} characters, max ${MAX_FOCUS_TITLE}）；` +
-      `请缩短 title 到 ≤${MAX_FOCUS_TITLE} 字（把细节放进 goal）；` +
-      "缩短建议：保留「对象 + 动作」，如「RSSYes 调研与角色设计」，删去括号/破折号后的细节"
-    )
+  if (length > MAX_FOCUS_TITLE_HARD) {
+    return limitExceededMessage({
+      label: "title",
+      current: length,
+      spec: FOCUS_TITLE_LIMIT,
+      kind: "char",
+      fix:
+        `请缩短 title 到 ≤${MAX_FOCUS_TITLE} 字（容错上限 ${MAX_FOCUS_TITLE_HARD} 字；把细节放进 goal）；` +
+        "缩短建议：保留「对象 + 动作」，如「RSSYes 调研与角色设计」，删去括号/破折号后的细节",
+    })
   }
   return undefined
 }
@@ -680,11 +684,14 @@ function keyValidationError(key: unknown): string | undefined {
   const slug = focusKeySlugFull(key)
   if (slug === "") return "key must contain at least one letter or digit; 示例 runnel-ui-a"
   const length = Array.from(slug).length
-  if (length > FOCUS_KEY_MAX) {
-    return (
-      `key 归一化后为 ${JSON.stringify(slug)}，当前 ${length} 字，超过上限 ${FOCUS_KEY_MAX} 字` +
-      `（has ${length} characters, max ${FOCUS_KEY_MAX}）；请缩短 key 到 ≤${FOCUS_KEY_MAX} 字（示例 runnel-ui-a）`
-    )
+  if (length > FOCUS_KEY_MAX_HARD) {
+    return limitExceededMessage({
+      label: `key 归一化后为 ${JSON.stringify(slug)}`,
+      current: length,
+      spec: FOCUS_KEY_LIMIT,
+      kind: "char",
+      fix: `请缩短 key 到 ≤${FOCUS_KEY_MAX} 字（容错上限 ${FOCUS_KEY_MAX_HARD} 字；示例 runnel-ui-a）`,
+    })
   }
   return undefined
 }
@@ -694,11 +701,14 @@ export function dependsOnValidationError(dependsOn: unknown): string | undefined
   if (!Array.isArray(dependsOn)) {
     return "dependsOn must be an array of non-empty strings; 示例 [\"foc-a\",\"run-a\"]"
   }
-  if (dependsOn.length > FOCUS_DEPENDS_ON_MAX) {
-    return (
-      `dependsOn 收到 ${dependsOn.length} 项，超过上限 ${FOCUS_DEPENDS_ON_MAX} 项` +
-      `（has ${dependsOn.length} entries, max ${FOCUS_DEPENDS_ON_MAX}）；请只保留最关键的前 ${FOCUS_DEPENDS_ON_MAX} 个前置 focus id/key`
-    )
+  if (dependsOn.length > FOCUS_DEPENDS_ON_MAX_HARD) {
+    return limitExceededMessage({
+      label: "dependsOn 收到",
+      current: dependsOn.length,
+      spec: FOCUS_DEPENDS_ON_LIMIT,
+      kind: "count",
+      fix: `请只保留最关键的前 ${FOCUS_DEPENDS_ON_MAX} 个前置 focus id/key（容错上限 ${FOCUS_DEPENDS_ON_MAX_HARD} 个）`,
+    })
   }
   for (let index = 0; index < dependsOn.length; index += 1) {
     const entry = dependsOn[index]

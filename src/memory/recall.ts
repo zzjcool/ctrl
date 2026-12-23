@@ -1,4 +1,5 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
+import { charLimit, countLimit, limitExceededMessage, type LimitKind, type LimitSpec } from "../shared/limits.ts"
 import { parseStringBatch } from "../shared/tool-batch.ts"
 import { timed } from "../shared/slow-op.ts"
 import { oneLine } from "../shared/strings.ts"
@@ -40,10 +41,14 @@ export const RECALL_TOOL_NAME = "recall"
 
 export const RECALL_MAX_CHARS = 8_000
 export const RECALL_GREP_MAX_PATTERNS = 6
+export const RECALL_GREP_PATTERNS_LIMIT = countLimit(RECALL_GREP_MAX_PATTERNS), RECALL_GREP_MAX_PATTERNS_HARD = RECALL_GREP_PATTERNS_LIMIT.hard
 export const RECALL_MAX_CONTEXT = 200
+export const RECALL_CONTEXT_LIMIT = charLimit(RECALL_MAX_CONTEXT), RECALL_MAX_CONTEXT_HARD = RECALL_CONTEXT_LIMIT.hard
 export const MEMORY_CATALOGUE_MAX_CHARS = 200
 export const RECALL_MAX_LIMIT = 100
+export const RECALL_LIMIT_SPEC = countLimit(RECALL_MAX_LIMIT), RECALL_MAX_LIMIT_HARD = RECALL_LIMIT_SPEC.hard
 export const RECALL_READ_MAX_IDS = 20
+export const RECALL_READ_IDS_LIMIT = countLimit(RECALL_READ_MAX_IDS), RECALL_READ_MAX_IDS_HARD = RECALL_READ_IDS_LIMIT.hard
 export const RECALL_DEFAULT_LIMIT = 20
 export const RECALL_DEFAULT_CONTEXT = 40
 
@@ -470,13 +475,13 @@ function indexOfPoints(haystack: readonly string[], needle: readonly string[]): 
 function clampRecallLimit(value: unknown): number {
   const parsed = integerArg(value)
   if (parsed === undefined) return RECALL_DEFAULT_LIMIT
-  return Math.max(1, Math.min(parsed, RECALL_MAX_LIMIT))
+  return Math.max(1, Math.min(parsed, RECALL_MAX_LIMIT_HARD))
 }
 
 function clampRecallContext(value: unknown): number {
   const parsed = integerArg(value)
   if (parsed === undefined) return RECALL_DEFAULT_CONTEXT
-  return Math.max(0, Math.min(parsed, RECALL_MAX_CONTEXT))
+  return Math.max(0, Math.min(parsed, RECALL_MAX_CONTEXT_HARD))
 }
 
 export const RECALL_TOOL_DESCRIPTION =
@@ -561,7 +566,9 @@ function parseGrepPatterns(args: Record<string, unknown>) {
     singleKey: "pattern",
     batchKey: "patterns",
     maxItems: RECALL_GREP_MAX_PATTERNS,
+    hardMaxItems: RECALL_GREP_MAX_PATTERNS_HARD,
     rejectOverflow: true,
+    prefix: "recall: ",
     emptyError: "recall grep needs pattern or patterns",
   })
 }
@@ -690,7 +697,7 @@ function runRecallRead(
   const hidden: string[] = []
   const missing: string[] = []
   const seen = new Set<string>()
-  for (const id of ids.slice(0, RECALL_READ_MAX_IDS)) {
+  for (const id of ids.slice(0, RECALL_READ_MAX_IDS_HARD)) {
     if (seen.has(id)) continue
     const pointer = findRecallPointer(db, id)
     if (pointer !== undefined) {
@@ -729,28 +736,23 @@ function recallIds(args: Record<string, unknown>): string[] {
   return raw.filter((id): id is string => typeof id === "string" && id.trim() !== "").map((id) => id.trim())
 }
 
-function recallRangeError(field: string, raw: unknown, min: number, max: number, fallback: number): string | undefined {
+function recallLimitProblem(field: string, raw: unknown, min: number, spec: LimitSpec, fallback: number, kind: LimitKind, fix: string): string | undefined {
   if (raw === undefined || raw === null) return undefined
-  if (typeof raw === "number" && !Number.isInteger(raw)) {
-    return `recall: ${field} 当前 ${JSON.stringify(raw)}，必须是 ${min}–${max} 之间的整数（got ${JSON.stringify(raw)}, range ${min}–${max}）；请传整数（默认 ${fallback}）`
-  }
   const parsed = integerArg(raw)
-  if (parsed === undefined || !Number.isInteger(parsed)) {
-    return `recall: ${field} 当前 ${JSON.stringify(raw)}，必须是 ${min}–${max} 之间的整数（got ${JSON.stringify(raw)}, range ${min}–${max}）；请传整数（默认 ${fallback}）`
+  if (typeof raw === "number" && !Number.isInteger(raw) || parsed === undefined || !Number.isInteger(parsed)) {
+    return `recall: ${field} 当前 ${JSON.stringify(raw)}，必须是 ${min}–${spec.nominal} 之间的整数（got ${JSON.stringify(raw)}, range ${min}–${spec.nominal}, hard max ${spec.hard}）；请传整数（默认 ${fallback}）`
   }
-  if (parsed < min || parsed > max) {
-    return (
-      `recall: ${field} 当前 ${parsed}，超出范围 ${min}–${max}（got ${parsed}, range ${min}–${max}）；` +
-      `请改成 ${min}–${max} 之间的整数（默认 ${fallback}）`
-    )
-  }
+  if (parsed < min) return `recall: ${field} 当前 ${parsed}，低于下限 ${min}（got ${parsed}, min ${min}）；请改成 ≥${min} 且 ≤${spec.nominal} 的整数（默认 ${fallback}）`
+  if (parsed > spec.hard) return limitExceededMessage({ prefix: "recall: ", label: field, current: parsed, spec, kind, fix })
   return undefined
 }
 
 function recallArgumentError(mode: string, args: Record<string, unknown>): string | undefined {
-  const limitProblem = recallRangeError("limit", args.limit, 1, RECALL_MAX_LIMIT, RECALL_DEFAULT_LIMIT)
+  const limitProblem = recallLimitProblem("limit", args.limit, 1, RECALL_LIMIT_SPEC, RECALL_DEFAULT_LIMIT, "count",
+    `请改成 ≤${RECALL_MAX_LIMIT} 的整数（容错上限 ${RECALL_MAX_LIMIT_HARD}；例如 limit:${RECALL_DEFAULT_LIMIT}，需要更多结果用 kind/state 缩小范围）`)
   if (limitProblem !== undefined) return limitProblem
-  const contextProblem = recallRangeError("context", args.context, 0, RECALL_MAX_CONTEXT, RECALL_DEFAULT_CONTEXT)
+  const contextProblem = recallLimitProblem("context", args.context, 0, RECALL_CONTEXT_LIMIT, RECALL_DEFAULT_CONTEXT, "char",
+    `请把 context 降到 ≤${RECALL_MAX_CONTEXT} 字（容错上限 ${RECALL_MAX_CONTEXT_HARD} 字；例如 context:${RECALL_DEFAULT_CONTEXT}）`)
   if (contextProblem !== undefined) return contextProblem
   if (mode === "grep") {
     const parsed = parseGrepPatterns(args)
@@ -759,7 +761,7 @@ function recallArgumentError(mode: string, args: Record<string, unknown>): strin
   if (mode !== "read") return undefined
   const rawIds = args.ids
   if (rawIds !== undefined && !Array.isArray(rawIds)) {
-    return `recall read: ids 必须是字符串数组（最多 ${RECALL_READ_MAX_IDS} 个 id；示例 ["mem-xxx"]）`
+    return `recall read: ids 必须是字符串数组（提示上限 ${RECALL_READ_MAX_IDS} 个 id，容错上限 ${RECALL_READ_MAX_IDS_HARD} 个；示例 ["mem-xxx"]）`
   }
   if (Array.isArray(rawIds)) {
     for (let index = 0; index < rawIds.length; index += 1) {
@@ -771,12 +773,9 @@ function recallArgumentError(mode: string, args: Record<string, unknown>): strin
   }
   const ids = recallIds(args)
   if (ids.length === 0) return `recall read needs ids (up to ${RECALL_READ_MAX_IDS} memory ids)`
-  if (ids.length > RECALL_READ_MAX_IDS) {
-    return (
-      `recall read takes at most ${RECALL_READ_MAX_IDS} ids (got ${ids.length})；` +
-      `当前 ${ids.length} 个，上限 ${RECALL_READ_MAX_IDS} 个；` +
-      `请保留最关键的前 ${RECALL_READ_MAX_IDS} 个 id，或分两次调用 recall read`
-    )
+  if (ids.length > RECALL_READ_MAX_IDS_HARD) {
+    return limitExceededMessage({ prefix: "recall read: ", label: "ids", current: ids.length, spec: RECALL_READ_IDS_LIMIT, kind: "count",
+      fix: `请保留最关键的前 ${RECALL_READ_MAX_IDS} 个 id（容错上限 ${RECALL_READ_MAX_IDS_HARD} 个；如 ["mem-xxx","mem-yyy"]），或分两次调用 recall read` })
   }
   return undefined
 }

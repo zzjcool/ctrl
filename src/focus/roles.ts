@@ -10,11 +10,24 @@ import { cloneRole } from "../shared/role-types.ts"
 import type { Role, RoleOptions } from "../shared/role-types.ts"
 import { listRoleFocuses } from "./role-focuses.ts"
 import type { RoleFocusList } from "./role-focuses.ts"
+import { charLimit, countLimit, limitExceededMessage } from "../shared/limits.ts"
+import type { LimitSpec } from "../shared/limits.ts"
 
-const ROLE_NAME_MAX = 80
-const ROLE_DESCRIPTION_MAX = 2000
-const ROLE_SYSTEM_PROMPT_MAX = 32000
-const ROLE_LIST_MAX = 64
+export const ROLE_NAME_MAX = 80
+export const ROLE_NAME_LIMIT = charLimit(ROLE_NAME_MAX)
+export const ROLE_NAME_MAX_HARD = ROLE_NAME_LIMIT.hard
+
+export const ROLE_DESCRIPTION_MAX = 2000
+export const ROLE_DESCRIPTION_LIMIT = charLimit(ROLE_DESCRIPTION_MAX)
+export const ROLE_DESCRIPTION_MAX_HARD = ROLE_DESCRIPTION_LIMIT.hard
+
+export const ROLE_SYSTEM_PROMPT_MAX = 32000
+export const ROLE_SYSTEM_PROMPT_LIMIT = charLimit(ROLE_SYSTEM_PROMPT_MAX)
+export const ROLE_SYSTEM_PROMPT_MAX_HARD = ROLE_SYSTEM_PROMPT_LIMIT.hard
+
+export const ROLE_LIST_MAX = 64
+export const ROLE_LIST_LIMIT = countLimit(ROLE_LIST_MAX)
+export const ROLE_LIST_MAX_HARD = ROLE_LIST_LIMIT.hard
 const ROLE_FIELDS: ReadonlySet<string> = new Set([
   "name",
   "description",
@@ -154,23 +167,35 @@ function parseName(value: unknown): string {
   const name = value.trim()
   if (name === "") throw new RoleError(400, "name must be a non-empty string")
   const length = Array.from(name).length
-  if (length > ROLE_NAME_MAX) {
+  if (length > ROLE_NAME_MAX_HARD) {
     throw new RoleError(
       400,
-      `role name 当前 ${length} 字，超过上限 ${ROLE_NAME_MAX} 字（has ${length} characters, max ${ROLE_NAME_MAX}）；请缩短到 ≤${ROLE_NAME_MAX} 字（示例 api-role）`,
+      limitExceededMessage({
+        label: "role name",
+        current: length,
+        spec: ROLE_NAME_LIMIT,
+        kind: "char",
+        fix: `请缩短到 ≤${ROLE_NAME_MAX} 字（示例 api-role）`,
+      }),
     )
   }
   return name
 }
 
-function parseText(value: unknown, field: string, max: number): string {
+function parseText(value: unknown, field: string, spec: LimitSpec, fixExample: string): string {
   if (typeof value !== "string") throw new RoleError(400, `${field} must be a string`)
   const text = value.trim()
   const length = Array.from(text).length
-  if (length > max) {
+  if (length > spec.hard) {
     throw new RoleError(
       400,
-      `role ${field} 当前 ${length} 字，超过上限 ${max} 字（has ${length} characters, max ${max}）；请缩短到 ≤${max} 字`,
+      limitExceededMessage({
+        label: `role ${field}`,
+        current: length,
+        spec,
+        kind: "char",
+        fix: `请缩短到 ≤${spec.nominal} 字（示例 ${fixExample}）`,
+      }),
     )
   }
   return text
@@ -194,12 +219,18 @@ function parseWorkdir(value: unknown): string {
 
 function parseNameList(value: unknown, field: string, available: ReadonlySet<string>): string[] {
   if (!Array.isArray(value)) {
-    throw new RoleError(400, `${field} must be an array of registered capability names（最多 ${ROLE_LIST_MAX} 项；示例 [\"my-skill\"]）`)
+    throw new RoleError(400, `${field} must be an array of registered capability names（提示上限 ${ROLE_LIST_MAX} 项，实际可接受至 ${ROLE_LIST_MAX_HARD} 项；示例 [\"my-skill\"]）`)
   }
-  if (value.length > ROLE_LIST_MAX) {
+  if (value.length > ROLE_LIST_MAX_HARD) {
     throw new RoleError(
       400,
-      `${field} 收到 ${value.length} 项，超过上限 ${ROLE_LIST_MAX} 项（has ${value.length} entries, max ${ROLE_LIST_MAX}）；请只保留最关键的前 ${ROLE_LIST_MAX} 个名称`,
+      limitExceededMessage({
+        label: field,
+        current: value.length,
+        spec: ROLE_LIST_LIMIT,
+        kind: "count",
+        fix: `请只保留最关键的前 ${ROLE_LIST_MAX} 个名称（示例 [\"my-skill\"]）`,
+      }),
     )
   }
   const seen = new Set<string>()
@@ -255,10 +286,10 @@ function parseCreateInput(input: unknown): Omit<CreateInput, "skills" | "mcpServ
   if (!hasProvided(body, "name")) throw new RoleError(400, "name is required")
   const name = parseName(body.name)
   const description = hasProvided(body, "description")
-    ? parseText(body.description, "description", ROLE_DESCRIPTION_MAX)
+    ? parseText(body.description, "description", ROLE_DESCRIPTION_LIMIT, "只做代码审查，先给证据")
     : ""
   const systemPrompt = hasProvided(body, "systemPrompt")
-    ? parseText(body.systemPrompt, "systemPrompt", ROLE_SYSTEM_PROMPT_MAX)
+    ? parseText(body.systemPrompt, "systemPrompt", ROLE_SYSTEM_PROMPT_LIMIT, "分段列出关键指令")
     : ""
   const workdir = hasProvided(body, "workdir") ? parseWorkdir(body.workdir) : ""
   const needsRegistry =
@@ -280,10 +311,10 @@ function parseUpdateInput(patch: unknown): UpdateInput & { needsRegistry: boolea
   const result: UpdateInput & { needsRegistry: boolean } = { needsRegistry: false }
   if (hasProvided(body, "name")) result.name = parseName(body.name)
   if (hasProvided(body, "description")) {
-    result.description = parseText(body.description, "description", ROLE_DESCRIPTION_MAX)
+    result.description = parseText(body.description, "description", ROLE_DESCRIPTION_LIMIT, "只做代码审查，先给证据")
   }
   if (hasProvided(body, "systemPrompt")) {
-    result.systemPrompt = parseText(body.systemPrompt, "systemPrompt", ROLE_SYSTEM_PROMPT_MAX)
+    result.systemPrompt = parseText(body.systemPrompt, "systemPrompt", ROLE_SYSTEM_PROMPT_LIMIT, "分段列出关键指令")
   }
   if (hasProvided(body, "workdir")) {
     result.workdir = parseWorkdir(body.workdir)

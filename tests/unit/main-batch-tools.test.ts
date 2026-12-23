@@ -10,6 +10,7 @@ import {
   FOCUS_DROP_BATCH_LIMIT,
   FOCUS_INSPECT_BATCH_LIMIT,
   FOCUS_OPEN_BATCH_LIMIT,
+  FOCUS_OPEN_BATCH_LIMIT_HARD,
   createMainFocusTools,
 } from "../../src/focus/main-tools.ts"
 import { createMainRoleCapabilityTools } from "../../src/focus/main-role-capability-tools.ts"
@@ -193,15 +194,34 @@ test("focus_open rejects mixed single fields with items and batch overflow", asy
     )
     assert.equal(mixed.ok, false)
     assert.match(mixed.output, /either single-focus fields or items, not both/u)
-    const overflowItems = Array.from({ length: FOCUS_OPEN_BATCH_LIMIT + 1 }, (_, index) => ({
+    const overflowCount = FOCUS_OPEN_BATCH_LIMIT_HARD + 1
+    const overflowItems = Array.from({ length: overflowCount }, (_, index) => ({
       title: `job-${index}`,
       goal: `goal-${index}`,
       stages: ["计划", "实现"],
     }))
     const overflow = await h.tool("focus_open").execute({ items: overflowItems }, CTX)
-    assert.equal(overflow.ok, false)
-    assert.match(overflow.output, new RegExp(`between 1 and ${FOCUS_OPEN_BATCH_LIMIT}`, "u"))
+    assert.equal(overflow.ok, false, overflow.output)
+    assert.ok(overflow.output.includes(`items 收到 当前 ${overflowCount} 项，超过上限（提示上限 ${FOCUS_OPEN_BATCH_LIMIT} 项，实际可接受至 ${FOCUS_OPEN_BATCH_LIMIT_HARD} 项；超出 1 项）`), overflow.output)
+    assert.ok(overflow.output.includes(`has ${overflowCount} entries, hint max ${FOCUS_OPEN_BATCH_LIMIT}, hard max ${FOCUS_OPEN_BATCH_LIMIT_HARD}`), overflow.output)
+    assert.ok(overflow.output.includes(`每批 ≤${FOCUS_OPEN_BATCH_LIMIT} 个`), overflow.output)
+    assert.ok(overflow.output.includes(`容错上限 ${FOCUS_OPEN_BATCH_LIMIT_HARD} 个`), overflow.output)
     assert.equal(h.service.inspectFocus().length, 0)
+    for (const count of [FOCUS_OPEN_BATCH_LIMIT + 1, FOCUS_OPEN_BATCH_LIMIT_HARD]) {
+      const buffered = await h.tool("focus_open").execute(
+        {
+          items: Array.from({ length: count }, (_, index) => ({
+            title: `buffered-${count}-${index}`,
+            goal: `goal-${count}-${index}`,
+            stages: ["计划", "实现"],
+          })),
+        },
+        CTX,
+      )
+      assert.equal(buffered.ok, true, buffered.output)
+      assert.match(buffered.output, new RegExp(`batch ${count} focus_open: ${count} ok, 0 failed`, "u"))
+    }
+    assert.equal(h.service.inspectFocus().length, FOCUS_OPEN_BATCH_LIMIT + 1 + FOCUS_OPEN_BATCH_LIMIT_HARD)
   } finally {
     h.close()
   }

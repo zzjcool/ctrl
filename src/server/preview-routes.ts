@@ -5,6 +5,7 @@ import { attachmentPreviewKind, bareExtension } from "../media/extensions.ts"
 import type { AttachmentPreviewKind } from "../media/extensions.ts"
 import { imageMimeType, mediaPath } from "../media/images.ts"
 import { containedStrict } from "../util/path.ts"
+import { PREVIEW_TOOL_MAX_BYTES_HARD } from "../tools/preview.ts"
 import { errnoStatus, statusWord } from "./errno.ts"
 import { sendJson, sendText } from "./http.ts"
 import { methodNotAllowed } from "./route-shared.ts"
@@ -13,7 +14,7 @@ import type { AppContext } from "./route-shared.ts"
 export const PREVIEW_PATH = "/api/preview"
 export const PREVIEW_DIR = "preview"
 export const PREVIEW_WORKSPACE_DIR = ".previews"
-export const PREVIEW_MAX_BYTES = 1024 * 1024
+export const PREVIEW_MAX_BYTES = PREVIEW_TOOL_MAX_BYTES_HARD
 export const ATTACHMENT_PREVIEW_PARAM = "attachment"
 
 export const ATTACHMENT_PDF_MAX_BYTES = 25 * 1024 * 1024

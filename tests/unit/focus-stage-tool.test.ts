@@ -11,7 +11,7 @@ import { createFocusActorService } from "../../src/focus/service.ts"
 import { createActorFocus, getActorFocus, updateActorFocusStage } from "../../src/memory/focus-actor-ledger.ts"
 import { SCHEMA_VERSION, openMemoryDb, schemaVersion } from "../../src/memory/db.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
-import { FOCUS_STAGE_TOOL_NAME } from "../../src/focus/stage.ts"
+import { FOCUS_STAGE_MAX_NAME_HARD, FOCUS_STAGE_MAX_NAME_LENGTH, FOCUS_STAGE_MAX_STAGES, FOCUS_STAGE_MAX_STAGES_HARD, FOCUS_STAGE_MIN_STAGES, FOCUS_STAGE_TOOL_NAME } from "../../src/focus/stage.ts"
 import { createRemoteFocusTools } from "../../src/runtime/focus-tool-bridge.ts"
 import { actorViewPatch } from "../../src/server/focus-actor-routes.ts"
 import { rmTreeSync } from "../support/scratch.ts"
@@ -148,10 +148,12 @@ test("focus_stage rejects invalid stage lists with constraints and valid-stage e
   try {
     const id = await h.open("invalid")
     await h.stage(id, { stages: ["调研", "验收"] })
+    const tooManyStages = Array.from({ length: FOCUS_STAGE_MAX_STAGES_HARD + 1 }, (_, index) => `阶段${index}`)
+    const tooLongStage = "限".repeat(FOCUS_STAGE_MAX_NAME_HARD + 1)
     const invalid: Array<Record<string, unknown>> = [
       { stages: ["只有一个"] },
-      { stages: ["一", "二", "三", "四", "五", "六", "七"] },
-      { stages: ["好", "查APIServer接口现状与限流策略以及部署上线与验收报告总结"] },
+      { stages: tooManyStages },
+      { stages: ["好", tooLongStage] },
       { stages: ["好", "a*b"] },
       { stages: ["好", "a_b"] },
       { stages: ["好", "a`b"] },
@@ -167,9 +169,9 @@ test("focus_stage rejects invalid stage lists with constraints and valid-stage e
     for (const args of invalid) {
       const result = await h.stage(id, args)
       assert.equal(result.ok, false, JSON.stringify(args))
-      assert.match(result.output, /2–6/u)
-      assert.match(result.output, /1–24 Unicode characters/u)
-      assert.match(result.output, /≤24/u)
+      assert.match(result.output, new RegExp(`${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES}`, "u"))
+      assert.match(result.output, new RegExp(`1–${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode characters`, "u"))
+      assert.match(result.output, new RegExp(`≤${FOCUS_STAGE_MAX_NAME_LENGTH}`, "u"))
       assert.match(result.output, /markdown/u)
       assert.match(result.output, /valid stages/u)
     }
@@ -180,31 +182,37 @@ test("focus_stage rejects invalid stage lists with constraints and valid-stage e
   }
 })
 
-test("focus_stage schema and validation errors spell out stage limits and fixes", async () => {
+test("focus_stage schema and validation errors spell out nominal stage limits and hard fixes", async () => {
   const h = harness()
   try {
     const id = await h.open("actionable")
     const tool = h.tool(id, "focus_stage")
     const properties = tool.parameters.properties as Record<string, Record<string, unknown>>
     const description = `${tool.description} ${String(properties.stages?.description ?? "")}`
-    assert.match(description, /2–6/u)
-    assert.match(description, /1–24 Unicode characters/u)
+    assert.match(description, new RegExp(`${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES}`, "u"))
+    assert.match(description, new RegExp(`1–${FOCUS_STAGE_MAX_NAME_LENGTH} Unicode characters`, "u"))
     assert.match(description, /中文每字算 1/u)
     assert.match(description, /查现状\/改代码\/验证上线\/回报/u)
     assert.doesNotMatch(description, /验证上线\/报告/u)
     assert.match(description, /合并/u)
-    const long = await h.stage(id, { stages: ["查现状", "查tdmq-cloud 1.8 限流配置验证报告!"] })
-    assert.equal(long.ok, false)
+    const longName = "查".repeat(FOCUS_STAGE_MAX_NAME_HARD + 1)
+    const long = await h.stage(id, { stages: ["查现状", longName] })
+    assert.equal(long.ok, false, long.output)
     assert.match(long.output, /stages\[1\].*第 2 项/u)
-    assert.match(long.output, /查tdmq-cloud 1.8 限流配置验证报告!/u)
-    assert.match(long.output, /25 Unicode characters/u)
-    assert.match(long.output, /当前 25 字，上限 24 字/u)
-    assert.match(long.output, /请缩短到 ≤24 字/u)
+    assert.ok(long.output.includes(longName), long.output)
+    assert.ok(long.output.includes(`当前 ${FOCUS_STAGE_MAX_NAME_HARD + 1} 字，超过上限（提示上限 ${FOCUS_STAGE_MAX_NAME_LENGTH} 字，实际可接受至 ${FOCUS_STAGE_MAX_NAME_HARD} 字；超出 1 字）`), long.output)
+    assert.ok(long.output.includes(`has ${FOCUS_STAGE_MAX_NAME_HARD + 1} characters, hint max ${FOCUS_STAGE_MAX_NAME_LENGTH}, hard max ${FOCUS_STAGE_MAX_NAME_HARD}`), long.output)
+    assert.ok(long.output.includes(`请缩短到 ≤${FOCUS_STAGE_MAX_NAME_LENGTH} 字`), long.output)
+    assert.ok(long.output.includes(`容错上限 ${FOCUS_STAGE_MAX_NAME_HARD} 字`), long.output)
     assert.match(long.output, /查接口现状/u)
-    const many = await h.stage(id, { stages: ["一", "二", "三", "四", "五", "六", "七"] })
-    assert.equal(many.ok, false)
-    assert.match(many.output, /收到 7 项/u)
-    assert.match(many.output, /最多 6 项/u)
+    const countOver = FOCUS_STAGE_MAX_STAGES_HARD + 1
+    const many = await h.stage(id, {
+      stages: Array.from({ length: countOver }, (_, index) => `阶段${index}`),
+    })
+    assert.equal(many.ok, false, many.output)
+    assert.ok(many.output.includes(`stages 收到 当前 ${countOver} 项，超过上限（提示上限 ${FOCUS_STAGE_MAX_STAGES} 项，实际可接受至 ${FOCUS_STAGE_MAX_STAGES_HARD} 项；超出 1 项）`), many.output)
+    assert.ok(many.output.includes(`has ${countOver} entries, hint max ${FOCUS_STAGE_MAX_STAGES}, hard max ${FOCUS_STAGE_MAX_STAGES_HARD}`), many.output)
+    assert.ok(many.output.includes(`最多 ${FOCUS_STAGE_MAX_STAGES} 项`), many.output)
     assert.match(many.output, /合并相近阶段/u)
     const duplicate = await h.stage(id, { stages: ["调研", "调研"] })
     assert.equal(duplicate.ok, false)
@@ -215,29 +223,54 @@ test("focus_stage schema and validation errors spell out stage limits and fixes"
   }
 })
 
-test("focus_stage accepts names up to 24 Unicode characters and rejects 25 at the boundary", async () => {
+test("focus_stage accepts names and counts through the hard buffer and rejects hard+1 at the boundary", async () => {
   const h = harness()
   try {
     const id = await h.open("boundary")
-    const atLimit = "查tdmq-cloud 1.8 限流配置验证报告"
-    assert.equal(Array.from(atLimit).length, 24)
-    const accepted = stagePayload(await h.stage(id, { stages: ["查tdmq-cloud 1.8", atLimit] }))
-    assert.deepEqual(accepted.stages, ["查tdmq-cloud 1.8", atLimit])
+    const atNominal = "查tdmq-cloud 1.8 限流配置验证报告"
+    const overNominal = `${atNominal}!`
+    const atHard = `${atNominal}${"验".repeat(FOCUS_STAGE_MAX_NAME_HARD - Array.from(atNominal).length)}`
+    const overHard = `${atHard}!`
+    assert.equal(Array.from(atNominal).length, FOCUS_STAGE_MAX_NAME_LENGTH)
+    assert.equal(Array.from(overNominal).length, FOCUS_STAGE_MAX_NAME_LENGTH + 1)
+    assert.equal(Array.from(atHard).length, FOCUS_STAGE_MAX_NAME_HARD)
+    assert.equal(Array.from(overHard).length, FOCUS_STAGE_MAX_NAME_HARD + 1)
+    const acceptedNominal = stagePayload(await h.stage(id, { stages: ["查tdmq-cloud 1.8", atNominal] }))
+    assert.deepEqual(acceptedNominal.stages, ["查tdmq-cloud 1.8", atNominal])
     const emojiAtLimit = `${"查".repeat(23)}😀`
-    assert.equal(Array.from(emojiAtLimit).length, 24)
+    assert.equal(Array.from(emojiAtLimit).length, FOCUS_STAGE_MAX_NAME_LENGTH)
     const emojiAccepted = await h.stage(id, { stages: ["查现状", emojiAtLimit] })
     assert.equal(emojiAccepted.ok, true, emojiAccepted.output)
-    const over = `${atLimit}!`
-    assert.equal(Array.from(over).length, 25)
-    const rejected = await h.stage(id, { stages: ["查现状", over] })
-    assert.equal(rejected.ok, false)
+    const buffered = stagePayload(await h.stage(id, { stages: ["查现状", overNominal] }))
+    assert.deepEqual(buffered.stages, ["查现状", overNominal])
+    const atHardAccepted = stagePayload(await h.stage(id, { stages: ["查现状", atHard] }))
+    assert.deepEqual(atHardAccepted.stages, ["查现状", atHard])
+    const rejected = await h.stage(id, { stages: ["查现状", overHard] })
+    assert.equal(rejected.ok, false, rejected.output)
     assert.match(rejected.output, /stages\[1\].*第 2 项/u)
-    assert.match(rejected.output, /25 Unicode characters/u)
-    assert.match(rejected.output, /当前 25 字，上限 24 字/u)
-    assert.match(rejected.output, /请缩短到 ≤24 字/u)
+    assert.ok(rejected.output.includes(overHard), rejected.output)
+    assert.ok(rejected.output.includes(`当前 ${FOCUS_STAGE_MAX_NAME_HARD + 1} 字，超过上限（提示上限 ${FOCUS_STAGE_MAX_NAME_LENGTH} 字，实际可接受至 ${FOCUS_STAGE_MAX_NAME_HARD} 字；超出 1 字）`), rejected.output)
+    assert.ok(rejected.output.includes(`has ${FOCUS_STAGE_MAX_NAME_HARD + 1} characters, hint max ${FOCUS_STAGE_MAX_NAME_LENGTH}, hard max ${FOCUS_STAGE_MAX_NAME_HARD}`), rejected.output)
+    assert.ok(rejected.output.includes(`请缩短到 ≤${FOCUS_STAGE_MAX_NAME_LENGTH} 字`), rejected.output)
+    assert.ok(rejected.output.includes(`容错上限 ${FOCUS_STAGE_MAX_NAME_HARD} 字`), rejected.output)
     assert.match(rejected.output, /查接口现状/u)
     assert.match(rejected.output, /合并相近阶段/u)
-    assert.deepEqual(getActorFocus(h.db, id)?.stages, ["查现状", emojiAtLimit])
+    assert.deepEqual(getActorFocus(h.db, id)?.stages, ["查现状", atHard])
+
+    for (const count of [FOCUS_STAGE_MAX_STAGES + 1, FOCUS_STAGE_MAX_STAGES_HARD]) {
+      const stages = Array.from({ length: count }, (_, index) => `阶段${index}`)
+      const accepted = stagePayload(await h.stage(id, { stages }))
+      assert.equal((accepted.stages as string[]).length, count)
+    }
+    const countOver = FOCUS_STAGE_MAX_STAGES_HARD + 1
+    const rejectedCount = await h.stage(id, {
+      stages: Array.from({ length: countOver }, (_, index) => `阶段${index}`),
+    })
+    assert.equal(rejectedCount.ok, false, rejectedCount.output)
+    assert.ok(rejectedCount.output.includes(`stages 收到 当前 ${countOver} 项，超过上限（提示上限 ${FOCUS_STAGE_MAX_STAGES} 项，实际可接受至 ${FOCUS_STAGE_MAX_STAGES_HARD} 项；超出 1 项）`), rejectedCount.output)
+    assert.ok(rejectedCount.output.includes(`has ${countOver} entries, hint max ${FOCUS_STAGE_MAX_STAGES}, hard max ${FOCUS_STAGE_MAX_STAGES_HARD}`), rejectedCount.output)
+    assert.ok(rejectedCount.output.includes(`最多 ${FOCUS_STAGE_MAX_STAGES} 项`), rejectedCount.output)
+    assert.match(rejectedCount.output, /合并相近阶段/u)
   } finally {
     h.close()
   }

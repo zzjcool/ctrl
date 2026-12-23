@@ -1,7 +1,11 @@
+import { limitExceededMessage } from "./limits.ts"
+
 export interface StringBatchOptions {
   singleKey: string
   batchKey: string
   maxItems: number
+  hardMaxItems?: number
+  prefix?: string
   dedupe?: boolean
   rejectOverflow?: boolean
   allowEmpty?: boolean
@@ -62,16 +66,37 @@ export function parseStringBatch(args: Record<string, unknown>, opts: StringBatc
   }
   const maxItems = Math.max(1, Math.floor(opts.maxItems))
   const totalRequested = values.length
-  if (values.length > maxItems) {
+  if (opts.hardMaxItems === undefined) {
+    if (values.length > maxItems) {
+      if (opts.rejectOverflow === true) {
+        return {
+          ok: false,
+          error:
+            `${opts.batchKey} accepts at most ${maxItems} items (got ${values.length}); ` +
+            `当前 ${values.length} 项，上限 ${maxItems} 项；请减少到 ≤${maxItems} 项或拆成多次调用`,
+        }
+      }
+      return { ok: true, values: values.slice(0, maxItems), truncated: values.length - maxItems, totalRequested, usedBatch }
+    }
+    return { ok: true, values, truncated: 0, totalRequested, usedBatch }
+  }
+  const hardFloor = Math.floor(opts.hardMaxItems)
+  const hardMaxItems = Number.isFinite(hardFloor) ? Math.max(maxItems, hardFloor) : maxItems
+  if (values.length > hardMaxItems) {
     if (opts.rejectOverflow === true) {
       return {
         ok: false,
-        error:
-          `${opts.batchKey} accepts at most ${maxItems} items (got ${values.length}); ` +
-          `当前 ${values.length} 项，上限 ${maxItems} 项；请减少到 ≤${maxItems} 项或拆成多次调用`,
+        error: limitExceededMessage({
+          prefix: opts.prefix ?? "",
+          label: opts.batchKey,
+          current: values.length,
+          spec: { nominal: maxItems, hard: hardMaxItems },
+          kind: "count",
+          fix: `请保留最重要的 ≤${maxItems} 项（容错上限 ${hardMaxItems} 项；示例 ${opts.batchKey}: ["..."]），或拆成多次调用`,
+        }),
       }
     }
-    return { ok: true, values: values.slice(0, maxItems), truncated: values.length - maxItems, totalRequested, usedBatch }
+    return { ok: true, values: values.slice(0, hardMaxItems), truncated: values.length - hardMaxItems, totalRequested, usedBatch }
   }
   return { ok: true, values, truncated: 0, totalRequested, usedBatch }
 }

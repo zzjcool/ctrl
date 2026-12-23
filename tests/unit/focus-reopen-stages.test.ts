@@ -10,7 +10,7 @@ import { FocusGuardrails } from "../../src/focus/guardrails.ts"
 import { createMainFocusTools } from "../../src/focus/main-tools.ts"
 import { createFocusActorService } from "../../src/focus/service.ts"
 import { buildFocusSystemPrompt } from "../../src/focus/service-helpers.ts"
-import { focusStageResult } from "../../src/focus/stage.ts"
+import { FOCUS_STAGE_MAX_NAME_HARD, FOCUS_STAGE_MAX_NAME_LENGTH, FOCUS_STAGE_MAX_STAGES, FOCUS_STAGE_MAX_STAGES_HARD, focusStageResult } from "../../src/focus/stage.ts"
 import { getActorFocus } from "../../src/memory/focus-actor-ledger.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
@@ -190,7 +190,7 @@ test("focus_message reopen without stages keeps the list and resets to the first
   }
 })
 
-test("focus_message rejects stages without reopen and rejects invalid stage lists", async () => {
+test("focus_message rejects stages without reopen and rejects hard+1 stage lists", async () => {
   const h = harness()
   try {
     const id = await h.open("reject stages", ["走查", "实现", "部署"])
@@ -210,8 +210,6 @@ test("focus_message rejects stages without reopen and rejects invalid stage list
     assert.match(explicitFalse.output, /stages requires reopen=true/u)
     const invalidLists: unknown[] = [
       ["只有一个"],
-      ["一", "二", "三", "四", "五", "六", "七"],
-      ["好", "查tdmq-cloud 1.8 限流配置验证报告!"],
       ["好", "a*b"],
       ["好", "好"],
     ]
@@ -223,6 +221,31 @@ test("focus_message rejects stages without reopen and rejects invalid stage list
       assert.equal(result.ok, false, JSON.stringify(stages))
       assert.match(result.output, /valid stages/u)
     }
+    const countOver = FOCUS_STAGE_MAX_STAGES_HARD + 1
+    const many = await h.tool("focus_message").execute(
+      {
+        focus_id: id,
+        text: "x",
+        reopen: true,
+        stages: Array.from({ length: countOver }, (_, index) => `阶段${index}`),
+      },
+      CTX,
+    )
+    assert.equal(many.ok, false, many.output)
+    assert.ok(many.output.includes(`stages 收到 当前 ${countOver} 项，超过上限（提示上限 ${FOCUS_STAGE_MAX_STAGES} 项，实际可接受至 ${FOCUS_STAGE_MAX_STAGES_HARD} 项；超出 1 项）`), many.output)
+    assert.ok(many.output.includes(`has ${countOver} entries, hint max ${FOCUS_STAGE_MAX_STAGES}, hard max ${FOCUS_STAGE_MAX_STAGES_HARD}`), many.output)
+    assert.ok(many.output.includes(`最多 ${FOCUS_STAGE_MAX_STAGES} 项`), many.output)
+    const overName = "限".repeat(FOCUS_STAGE_MAX_NAME_HARD + 1)
+    const long = await h.tool("focus_message").execute(
+      { focus_id: id, text: "x", reopen: true, stages: ["好", overName] },
+      CTX,
+    )
+    assert.equal(long.ok, false, long.output)
+    assert.match(long.output, /stages\[1\].*第 2 项/u)
+    assert.ok(long.output.includes(`当前 ${FOCUS_STAGE_MAX_NAME_HARD + 1} 字，超过上限（提示上限 ${FOCUS_STAGE_MAX_NAME_LENGTH} 字，实际可接受至 ${FOCUS_STAGE_MAX_NAME_HARD} 字；超出 1 字）`), long.output)
+    assert.ok(long.output.includes(`has ${FOCUS_STAGE_MAX_NAME_HARD + 1} characters, hint max ${FOCUS_STAGE_MAX_NAME_LENGTH}, hard max ${FOCUS_STAGE_MAX_NAME_HARD}`), long.output)
+    assert.ok(long.output.includes(`请缩短到 ≤${FOCUS_STAGE_MAX_NAME_LENGTH} 字`), long.output)
+    assert.ok(long.output.includes(`容错上限 ${FOCUS_STAGE_MAX_NAME_HARD} 字`), long.output)
     const record = getActorFocus(h.db, id)
     assert.equal(record?.actorState, "active")
     assert.deepEqual(record?.stages, ["走查", "实现", "部署"])

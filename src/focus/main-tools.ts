@@ -1,13 +1,14 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/types.ts"
 import { FOCUS_CHECK_GUIDE, MAX_FOCUS_CHECKS, focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
-import { FOCUS_DEPENDS_ON_MAX } from "../kernel/focus/dependencies.ts"
+import { FOCUS_DEPENDS_ON_LIMIT, FOCUS_DEPENDS_ON_MAX, FOCUS_DEPENDS_ON_MAX_HARD } from "../kernel/focus/dependencies.ts"
 import { FOCUS_KEY_MAX } from "../kernel/focus/rules.ts"
 import { MAX_FOCUS_TITLE } from "../kernel/focus/state.ts"
 import { FOCUS_OPEN_STAGES_REQUIRED, FOCUS_STAGE_GUIDE, validateFocusStageList } from "./stage.ts"
 import { isFocusMessageMode } from "../ports/focus-actor.ts"
 import type { FocusMessageMode } from "../ports/focus-actor.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
+import { countLimit, limitExceededMessage } from "../shared/limits.ts"
 import { formatBatchSummary, parseStringBatch, runBoundedBatch } from "../shared/tool-batch.ts"
 import type { FocusActorService } from "./service.ts"
 import type { FocusOpenInput } from "./service-helpers.ts"
@@ -25,6 +26,8 @@ export const MAIN_FOCUS_TOOL_NAMES = [
 ] as const
 
 export const FOCUS_OPEN_BATCH_LIMIT = 8
+
+export const FOCUS_OPEN_BATCH_LIMIT_HARD = countLimit(FOCUS_OPEN_BATCH_LIMIT).hard
 
 export const FOCUS_INSPECT_BATCH_LIMIT = 20
 
@@ -219,12 +222,16 @@ function parseDependsOn(
 ): { provided: boolean; value?: string[]; problem?: string } {
   if (raw === undefined) return { provided: false }
   if (!Array.isArray(raw)) return { provided: true, problem: `${field} must be an array of strings` }
-  if (raw.length > FOCUS_DEPENDS_ON_MAX) {
+  if (raw.length > FOCUS_DEPENDS_ON_MAX_HARD) {
     return {
       provided: true,
-      problem:
-        `${field} 收到 ${raw.length} 项，超过上限 ${FOCUS_DEPENDS_ON_MAX} 项` +
-        `（accepts at most ${FOCUS_DEPENDS_ON_MAX} items, got ${raw.length}）；请只保留最关键的前 ${FOCUS_DEPENDS_ON_MAX} 个前置 focus id/key`,
+      problem: limitExceededMessage({
+        label: `${field} 收到`,
+        current: raw.length,
+        spec: FOCUS_DEPENDS_ON_LIMIT,
+        kind: "count",
+        fix: `请只保留最关键的前 ${FOCUS_DEPENDS_ON_MAX} 个前置 focus id/key（容错上限 ${FOCUS_DEPENDS_ON_MAX_HARD} 个）`,
+      }),
     }
   }
   const seen = new Set<string>()
@@ -404,11 +411,22 @@ async function executeOpenBatch(service: FocusActorService, args: Record<string,
   }
   const raw = args.items
   if (!Array.isArray(raw)) return fail("items must be an array")
-  if (raw.length < 1 || raw.length > FOCUS_OPEN_BATCH_LIMIT) {
+  if (raw.length < 1) {
     return fail(
       `items 收到 ${raw.length} 项，必须在 1–${FOCUS_OPEN_BATCH_LIMIT} 项之间` +
       `（items must contain between 1 and ${FOCUS_OPEN_BATCH_LIMIT} focuses, got ${raw.length}）；` +
-      `请拆成更大/更小的 focus_open(items) 批次或逐个调用 focus_open（每批 ≤${FOCUS_OPEN_BATCH_LIMIT} 个）`,
+      `请传至少 1 个 focus 规格（每批 ≤${FOCUS_OPEN_BATCH_LIMIT} 个，容错上限 ${FOCUS_OPEN_BATCH_LIMIT_HARD} 个）`,
+    )
+  }
+  if (raw.length > FOCUS_OPEN_BATCH_LIMIT_HARD) {
+    return fail(
+      limitExceededMessage({
+        label: "items 收到",
+        current: raw.length,
+        spec: countLimit(FOCUS_OPEN_BATCH_LIMIT),
+        kind: "count",
+        fix: `请拆成更小的 focus_open(items) 批次或逐个调用 focus_open（每批 ≤${FOCUS_OPEN_BATCH_LIMIT} 个，容错上限 ${FOCUS_OPEN_BATCH_LIMIT_HARD} 个）`,
+      }),
     )
   }
   const parsedItems: FocusOpenInput[] = []

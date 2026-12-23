@@ -1,15 +1,41 @@
+import { charLimit, countLimit, limitExceededMessage } from "../shared/limits.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { toEntry } from "./agent-memory.ts"
 import { hasAssertionEvidence, isCountClaim } from "./claims.ts"
-import { MAX_MEMORY_TAGS, MAX_MEMORY_TEXT, addMemory, cleanMemoryOrigin, isMemoryKind, type MemoryKindName } from "./memories.ts"
-import { MAX_MEMORY_POINTER_REFS, addMemoryPointer, memoryPointerEntry } from "./pointers.ts"
+import {
+  MAX_MEMORY_TAGS,
+  MAX_MEMORY_TAGS_HARD,
+  MEMORY_TAGS_LIMIT,
+  MEMORY_TEXT_LIMIT,
+  MAX_MEMORY_TEXT,
+  MAX_MEMORY_TEXT_HARD,
+  addMemory,
+  cleanMemoryOrigin,
+  isMemoryKind,
+  type MemoryKindName,
+} from "./memories.ts"
+import {
+  MAX_MEMORY_POINTER_REFS,
+  MAX_MEMORY_POINTER_REFS_HARD,
+  MEMORY_POINTER_REFS_LIMIT,
+  addMemoryPointer,
+  memoryPointerEntry,
+} from "./pointers.ts"
 import type { MemoryDb } from "./store-sqlite.ts"
 
 export const REMEMBER_TOOL_NAME = "remember"
 
 export const REMEMBER_BATCH_MAX = 10
 
+export const REMEMBER_BATCH_LIMIT = countLimit(REMEMBER_BATCH_MAX)
+
+export const REMEMBER_BATCH_MAX_HARD = REMEMBER_BATCH_LIMIT.hard
+
 export const REMEMBER_TAG_MAX = 64
+
+export const REMEMBER_TAG_LIMIT = charLimit(REMEMBER_TAG_MAX)
+
+export const REMEMBER_TAG_MAX_HARD = REMEMBER_TAG_LIMIT.hard
 
 export const REMEMBER_TOOL_DESCRIPTION =
   "Write a durable memory or pointer to long-term memory. Prefer pointer memories: pass refs (1–32 unique non-negative " +
@@ -28,12 +54,16 @@ const MEMORY_KIND_GUIDE = "fact|preference|decision|event|skill|lesson"
 
 export function rememberTextProblem(label: string, text: string): string | undefined {
   const length = Array.from(text.trim()).length
-  if (length <= MAX_MEMORY_TEXT) return undefined
-  return (
-    `${label} 当前 ${length} 字，超过上限 ${MAX_MEMORY_TEXT} 字` +
-    `（has ${length} characters, max ${MAX_MEMORY_TEXT}）；` +
-    `请压缩到 ≤${MAX_MEMORY_TEXT} 字，或拆成多条 entries（每条记住一个事实/教训）`
-  )
+  if (length <= MAX_MEMORY_TEXT_HARD) return undefined
+  return limitExceededMessage({
+    label,
+    current: length,
+    spec: MEMORY_TEXT_LIMIT,
+    kind: "char",
+    fix:
+      `请压缩到 ≤${MAX_MEMORY_TEXT} 字（容错上限 ${MAX_MEMORY_TEXT_HARD} 字；保留结论和关键证据，长说明写入文件或后续消息），` +
+      `或拆成多条 entries（每条记住一个事实/教训，示例 [{"kind":"fact","text":"…"}]）`,
+  })
 }
 
 export const REMEMBER_TOOL_PARAMETERS = {
@@ -123,7 +153,9 @@ function rememberTags(raw: unknown): { ok: true; value?: string[] } | { ok: fals
   if (!Array.isArray(raw)) {
     return {
       ok: false,
-      output: `remember: tags must be an array of strings（最多 ${MAX_MEMORY_TAGS} 个不重复标签，每个 1–${REMEMBER_TAG_MAX} 字）；示例 ["ui","routing"]`,
+      output:
+        `remember: tags must be an array of strings（提示上限 ${MAX_MEMORY_TAGS} 个不重复标签，容错上限 ${MAX_MEMORY_TAGS_HARD} 个；` +
+        `每个 1–${REMEMBER_TAG_MAX} 字，容错上限 ${REMEMBER_TAG_MAX_HARD} 字）；示例 ["ui","routing"]`,
     }
   }
   const out: string[] = []
@@ -144,24 +176,34 @@ function rememberTags(raw: unknown): { ok: true; value?: string[] } | { ok: fals
       }
     }
     const length = Array.from(trimmed).length
-    if (length > REMEMBER_TAG_MAX) {
+    if (length > REMEMBER_TAG_MAX_HARD) {
       return {
         ok: false,
-        output:
-          `remember: tags[${index}]（第 ${index + 1} 个）${JSON.stringify(trimmed)} 当前 ${length} 字，超过上限 ${REMEMBER_TAG_MAX} 字` +
-          `（has ${length} characters, max ${REMEMBER_TAG_MAX}）；请缩短到 ≤${REMEMBER_TAG_MAX} 字（如 "routing"）`,
+        output: limitExceededMessage({
+          prefix: "remember: ",
+          label: `tags[${index}]（第 ${index + 1} 个）${JSON.stringify(trimmed)}`,
+          current: length,
+          spec: REMEMBER_TAG_LIMIT,
+          kind: "char",
+          fix: `请缩短到 ≤${REMEMBER_TAG_MAX} 字（容错上限 ${REMEMBER_TAG_MAX_HARD} 字；如 "routing"）`,
+        }),
       }
     }
     if (seen.has(trimmed)) continue
     seen.add(trimmed)
     out.push(trimmed)
   }
-  if (out.length > MAX_MEMORY_TAGS) {
+  if (out.length > MAX_MEMORY_TAGS_HARD) {
     return {
       ok: false,
-      output:
-        `remember: tags 收到 ${out.length} 个不重复标签，超过上限 ${MAX_MEMORY_TAGS} 个` +
-        `（has ${out.length} unique tags, max ${MAX_MEMORY_TAGS}）；请保留最重要的 ≤${MAX_MEMORY_TAGS} 个标签，其余写进 text`,
+      output: limitExceededMessage({
+        prefix: "remember: ",
+        label: "tags",
+        current: out.length,
+        spec: MEMORY_TAGS_LIMIT,
+        kind: "count",
+        fix: `请保留最重要的 ≤${MAX_MEMORY_TAGS} 个标签（容错上限 ${MAX_MEMORY_TAGS_HARD} 个；如 ["ui","routing"]），其余写进 text`,
+      }),
     }
   }
   return { ok: true, value: out }
@@ -197,12 +239,25 @@ function rememberRefs(raw: unknown): { ok: true; value: number[] } | { ok: false
         `（got ${JSON.stringify(raw)}, expected array of non-negative integers）；示例 [12, 13]`,
     }
   }
-  if (raw.length < 1 || raw.length > MAX_MEMORY_POINTER_REFS) {
+  if (raw.length < 1) {
     return {
       ok: false,
       output:
-        `remember: refs 当前 ${raw.length} 项，需要 1–${MAX_MEMORY_POINTER_REFS} 个唯一非负整数 seq` +
-        `（got ${raw.length}, range 1–${MAX_MEMORY_POINTER_REFS}）；请保留最重要的 ≤${MAX_MEMORY_POINTER_REFS} 个 seq，示例 [12, 13]`,
+        `remember: refs 当前 ${raw.length} 项，至少需要 1 个唯一非负整数 seq` +
+        `（got ${raw.length}, min 1）；请传事件 seq 数组，示例 [12, 13]`,
+    }
+  }
+  if (raw.length > MAX_MEMORY_POINTER_REFS_HARD) {
+    return {
+      ok: false,
+      output: limitExceededMessage({
+        prefix: "remember: ",
+        label: "refs",
+        current: raw.length,
+        spec: MEMORY_POINTER_REFS_LIMIT,
+        kind: "count",
+        fix: `请保留最重要的 ≤${MAX_MEMORY_POINTER_REFS} 个 seq（容错上限 ${MAX_MEMORY_POINTER_REFS_HARD} 个；示例 [12, 13]）`,
+      }),
     }
   }
   const refs: number[] = []
@@ -241,17 +296,22 @@ function rememberPointerNote(args: Record<string, unknown>): { ok: true; value: 
       ok: false,
       output:
         `remember: ${label} 当前 ${JSON.stringify(source)}，必须是字符串` +
-        `（got ${JSON.stringify(source)}, expected string）；请写一句 ≤${MAX_MEMORY_TEXT} 字的标注，示例 "部署窗口"`,
+        `（got ${JSON.stringify(source)}, expected string）；请写一句 ≤${MAX_MEMORY_TEXT} 字（容错上限 ${MAX_MEMORY_TEXT_HARD} 字）的标注，示例 "部署窗口"`,
     }
   }
   const note = source.trim()
   const length = Array.from(note).length
-  if (length > MAX_MEMORY_TEXT) {
+  if (length > MAX_MEMORY_TEXT_HARD) {
     return {
       ok: false,
-      output:
-        `remember: ${label} 当前 ${length} 字，超过上限 ${MAX_MEMORY_TEXT} 字` +
-        `（has ${length} characters, max ${MAX_MEMORY_TEXT}）；请压缩到 ≤${MAX_MEMORY_TEXT} 字，只写一句标注`,
+      output: limitExceededMessage({
+        prefix: "remember: ",
+        label,
+        current: length,
+        spec: MEMORY_TEXT_LIMIT,
+        kind: "char",
+        fix: `请压缩到 ≤${MAX_MEMORY_TEXT} 字（容错上限 ${MAX_MEMORY_TEXT_HARD} 字），只写一句标注（如 "部署窗口"）`,
+      }),
     }
   }
   return { ok: true, value: note }
@@ -340,13 +400,23 @@ export function parseRememberBatchArgs(args: Record<string, unknown>): SharedRem
     if (!Array.isArray(args.entries)) {
       return { ok: false, output: "remember entries must be an array" }
     }
-    if (args.entries.length < 1 || args.entries.length > REMEMBER_BATCH_MAX) {
+    if (args.entries.length < 1) {
       return {
         ok: false,
-        output:
-          `remember entries takes 1 to ${REMEMBER_BATCH_MAX} items (got ${args.entries.length})；` +
-          `当前 ${args.entries.length} 项，上限 ${REMEMBER_BATCH_MAX} 项；` +
-          `请拆成多次 remember 调用（每批 ≤${REMEMBER_BATCH_MAX} 条）或合并相近条目`,
+        output: `remember entries needs at least 1 item (got ${args.entries.length})；请至少传 1 条记忆（示例 entries: [{"kind":"fact","text":"…"}]）`,
+      }
+    }
+    if (args.entries.length > REMEMBER_BATCH_MAX_HARD) {
+      return {
+        ok: false,
+        output: limitExceededMessage({
+          prefix: "remember: ",
+          label: "entries",
+          current: args.entries.length,
+          spec: REMEMBER_BATCH_LIMIT,
+          kind: "count",
+          fix: `请拆成多次 remember 调用（每批 ≤${REMEMBER_BATCH_MAX} 条，容错上限 ${REMEMBER_BATCH_MAX_HARD} 条；如每次 entries 传 2–5 条）或合并相近条目`,
+        }),
       }
     }
     const inputs: SharedRememberInput[] = []

@@ -3,6 +3,7 @@ import { VIEW_IMAGE_TOOL } from "../shared/media-markers.ts"
 import type { ImageAttachments } from "./attachments.ts"
 import { viewableImage } from "./images.ts"
 import { formatBatchSummary, parseStringBatch } from "../shared/tool-batch.ts"
+import { countLimit, limitExceededMessage } from "../shared/limits.ts"
 
 export { VIEW_IMAGE_TOOL }
 
@@ -17,6 +18,10 @@ function schema(properties: Record<string, unknown>, required: string[] = []): J
 }
 
 export const VIEW_IMAGE_BATCH_MAX = 8
+
+export const VIEW_IMAGE_BATCH_LIMIT = countLimit(VIEW_IMAGE_BATCH_MAX)
+
+export const VIEW_IMAGE_BATCH_MAX_HARD = VIEW_IMAGE_BATCH_LIMIT.hard
 
 export function createViewImageTool(opts: ViewImageOptions): ToolSpec {
   return {
@@ -46,11 +51,24 @@ export function createViewImageTool(opts: ViewImageOptions): ToolSpec {
       const parsed = parseStringBatch(args, {
         singleKey: "path",
         batchKey: "paths",
-        maxItems: VIEW_IMAGE_BATCH_MAX,
+        maxItems: Number.MAX_SAFE_INTEGER,
         rejectOverflow: true,
         emptyError: "view_image requires path or paths",
       })
       if (!parsed.ok) return { ok: false, output: parsed.error }
+      if (parsed.values.length > VIEW_IMAGE_BATCH_MAX_HARD) {
+        return {
+          ok: false,
+          output: limitExceededMessage({
+            prefix: "view_image: ",
+            label: "paths 收到",
+            current: parsed.values.length,
+            spec: VIEW_IMAGE_BATCH_LIMIT,
+            kind: "count",
+            fix: `请减少到 ≤${VIEW_IMAGE_BATCH_MAX} 项（容错上限 ${VIEW_IMAGE_BATCH_MAX_HARD} 项；拆成多次调用，或只挑最关键的几张图）`,
+          }),
+        }
+      }
       if (!parsed.usedBatch && parsed.values.length === 1) {
         const checked = viewableImage(parsed.values[0] as string, opts.agentHome)
         if ("error" in checked) return { ok: false, output: checked.error }

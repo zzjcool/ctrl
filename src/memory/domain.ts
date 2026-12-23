@@ -1,6 +1,7 @@
 import type { SessionEvent } from "../engine/types.ts"
 import { parseTags } from "../kernel/text.ts"
-import { isRecord } from "../shared/strings.ts"
+import { charLimit, countLimit } from "../shared/limits.ts"
+import { clipChars, isRecord } from "../shared/strings.ts"
 import { DEFAULT_MEMORY_STATE, MEMORY_STATES, type MemoryState } from "./state.ts"
 import { asInteger, asNumber, asString, newPrefixedId } from "./values.ts"
 
@@ -19,11 +20,29 @@ export const ACTIVE_MEMORY_STATES: readonly MemoryState[] = ["raw", "live"]
 
 export const MAX_MEMORY_TEXT = 2_000
 
+export const MEMORY_TEXT_LIMIT = charLimit(MAX_MEMORY_TEXT)
+
+export const MAX_MEMORY_TEXT_HARD = MEMORY_TEXT_LIMIT.hard
+
 export const DEFAULT_MEMORY_LIMIT = 20
 
 export const MAX_MEMORY_LIMIT = 100
 
+export const MEMORY_LIST_LIMIT = countLimit(MAX_MEMORY_LIMIT)
+
+export const MAX_MEMORY_LIMIT_HARD = MEMORY_LIST_LIMIT.hard
+
 export const MAX_MEMORY_TAGS = 12
+
+export const MEMORY_TAGS_LIMIT = countLimit(MAX_MEMORY_TAGS)
+
+export const MAX_MEMORY_TAGS_HARD = MEMORY_TAGS_LIMIT.hard
+
+export const MAX_MEMORY_TAG_LENGTH = 64
+
+export const MEMORY_TAG_LENGTH_LIMIT = charLimit(MAX_MEMORY_TAG_LENGTH)
+
+export const MAX_MEMORY_TAG_LENGTH_HARD = MEMORY_TAG_LENGTH_LIMIT.hard
 
 export const PROTECTED_IMPORTANCE = 0.9
 
@@ -251,11 +270,11 @@ export function cleanTags(tags: string[] | undefined): string[] {
   const out: string[] = []
   for (const tag of tags) {
     if (typeof tag !== "string") continue
-    const clean = tag.trim().slice(0, 64)
+    const clean = clipChars(tag.trim(), MAX_MEMORY_TAG_LENGTH_HARD)
     if (clean === "" || seen.has(clean)) continue
     seen.add(clean)
     out.push(clean)
-    if (out.length >= MAX_MEMORY_TAGS) break
+    if (out.length >= MAX_MEMORY_TAGS_HARD) break
   }
   return out
 }

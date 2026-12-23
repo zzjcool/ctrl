@@ -1,3 +1,5 @@
+import { charLimit, countLimit, limitExceededMessage } from "../limits.ts"
+
 type FocusCheckKind = (typeof FOCUS_CHECK_KINDS)[number]
 
 export const MIN_FOCUS_CHECK_TIMEOUT_MS = 1_000
@@ -18,7 +20,15 @@ export interface FocusCheck {
 
 export const MAX_FOCUS_CHECKS = 12
 
+export const FOCUS_CHECK_COUNT_LIMIT = countLimit(MAX_FOCUS_CHECKS)
+
+export const MAX_FOCUS_CHECKS_HARD = FOCUS_CHECK_COUNT_LIMIT.hard
+
 export const MAX_FOCUS_CHECK_TEXT = 400
+
+export const FOCUS_CHECK_TEXT_LIMIT = charLimit(MAX_FOCUS_CHECK_TEXT)
+
+export const MAX_FOCUS_CHECK_TEXT_HARD = FOCUS_CHECK_TEXT_LIMIT.hard
 
 export const FOCUS_CHECK_KINDS = ["command", "file", "url", "git", "deploy"] as const
 
@@ -62,16 +72,19 @@ function checkTextProblem(check: Record<string, unknown>): string | undefined {
     const raw = check[field]
     if (raw === undefined || raw === null) continue
     if (typeof raw !== "string") {
-      return `${field} must be a string (max ${MAX_FOCUS_CHECK_TEXT} characters); 请传 ≤${MAX_FOCUS_CHECK_TEXT} 字的文本或省略该字段`
+      return `${field} must be a string (hint max ${MAX_FOCUS_CHECK_TEXT}, hard max ${MAX_FOCUS_CHECK_TEXT_HARD} characters); 请传 ≤${MAX_FOCUS_CHECK_TEXT} 字的文本或省略该字段`
     }
     const trimmed = raw.trim()
     const length = Array.from(trimmed).length
-    if (length > MAX_FOCUS_CHECK_TEXT) {
-      return (
-        `${field} 当前 ${length} 字，超过上限 ${MAX_FOCUS_CHECK_TEXT} 字` +
-        `（has ${length} characters, max ${MAX_FOCUS_CHECK_TEXT}）；` +
-        `请缩短 ${field} 到 ≤${MAX_FOCUS_CHECK_TEXT} 字（当前值 ${JSON.stringify(trimmed)}；长命令/说明可写入文件后在检查里执行或引用）`
-      )
+    if (length > MAX_FOCUS_CHECK_TEXT_HARD) {
+      return limitExceededMessage({
+        label: field,
+        current: length,
+        spec: FOCUS_CHECK_TEXT_LIMIT,
+        kind: "char",
+        fix: `请缩短 ${field} 到 ≤${MAX_FOCUS_CHECK_TEXT} 字（容错上限 ${MAX_FOCUS_CHECK_TEXT_HARD} 字；长命令/说明可写入文件后在检查里执行或引用）`,
+        detail: `当前值 ${JSON.stringify(trimmed)}`,
+      })
     }
   }
   return undefined
@@ -154,7 +167,7 @@ export function normalizeFocusCheck(value: unknown): FocusCheck | undefined {
 
 export function normalizeFocusChecks(value: unknown): FocusCheck[] | undefined {
   if (value === undefined) return undefined
-  if (!Array.isArray(value) || value.length > MAX_FOCUS_CHECKS) return undefined
+  if (!Array.isArray(value) || value.length > MAX_FOCUS_CHECKS_HARD) return undefined
   const checks: FocusCheck[] = []
   for (const entry of value) {
     const check = normalizeFocusCheck(entry)
@@ -167,14 +180,16 @@ export function normalizeFocusChecks(value: unknown): FocusCheck[] | undefined {
 export function focusChecksRefusal(value: unknown): string | undefined {
   if (value === undefined) return undefined
   if (!Array.isArray(value)) {
-    return `checks 必须是数组（最多 ${MAX_FOCUS_CHECKS} 条检查；示例 [{kind:"command",run:"npm test"}]）`
+    return `checks 必须是数组（提示上限 ${MAX_FOCUS_CHECKS} 条检查，容错上限 ${MAX_FOCUS_CHECKS_HARD} 条；示例 [{kind:"command",run:"npm test"}]）`
   }
-  if (value.length > MAX_FOCUS_CHECKS) {
-    return (
-      `checks 收到 ${value.length} 项，超过上限 ${MAX_FOCUS_CHECKS} 条` +
-      `（has ${value.length} entries, max ${MAX_FOCUS_CHECKS}）；` +
-      `请合并或删除到 ≤${MAX_FOCUS_CHECKS} 条（只保留最关键的验收检查，把说明写进 goal/deliverable）`
-    )
+  if (value.length > MAX_FOCUS_CHECKS_HARD) {
+    return limitExceededMessage({
+      label: "checks 收到",
+      current: value.length,
+      spec: FOCUS_CHECK_COUNT_LIMIT,
+      kind: "count",
+      fix: `请合并或删除到 ≤${MAX_FOCUS_CHECKS} 条（容错上限 ${MAX_FOCUS_CHECKS_HARD} 条；只保留最关键的验收检查，把说明写进 goal/deliverable）`,
+    })
   }
   for (const [index, entry] of value.entries()) {
     const problem = focusCheckProblem(entry)

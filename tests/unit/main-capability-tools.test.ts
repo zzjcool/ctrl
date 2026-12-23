@@ -8,7 +8,23 @@ import {
   ROLE_CAPABILITY_TOOL_NAMES,
 } from "../../src/focus/main-role-capability-tools.ts"
 import { createCapabilityService } from "../../src/capabilities/service.ts"
-import { createRoleService } from "../../src/focus/roles.ts"
+import {
+  SKILL_DESCRIPTION_MAX,
+  SKILL_DESCRIPTION_MAX_HARD,
+  SKILL_NAME_MAX,
+  SKILL_NAME_MAX_HARD,
+} from "../../src/capabilities/validate.ts"
+import {
+  ROLE_DESCRIPTION_MAX,
+  ROLE_DESCRIPTION_MAX_HARD,
+  ROLE_LIST_MAX,
+  ROLE_LIST_MAX_HARD,
+  ROLE_NAME_MAX,
+  ROLE_NAME_MAX_HARD,
+  ROLE_SYSTEM_PROMPT_MAX,
+  ROLE_SYSTEM_PROMPT_MAX_HARD,
+  createRoleService,
+} from "../../src/focus/roles.ts"
 import type { ToolContext, ToolSpec } from "../../src/engine/types.ts"
 import { createMemoryIndex } from "../../src/memory/index.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
@@ -649,47 +665,109 @@ test("createTools wires role_capability and drops the old eleven tools", async (
   }
 })
 
-test("role_capability enforces role and capability limits with actionable errors and valid boundaries", async () => {
+test("role_capability advertises role limits and rejects role fields past hard limits", async () => {
   const h = harness()
   try {
     const tool = h.tool()
     const props = tool.parameters.properties as Record<string, Record<string, unknown>>
-    assert.match(tool.description, /role name ≤80/u)
-    assert.match(tool.description, /description ≤2000/u)
-    assert.match(tool.description, /systemPrompt ≤32000/u)
-    assert.match(tool.description, /≤64 registered names/u)
-    assert.match(tool.description, /skill name ≤64/u)
-    assert.match(String(props.name?.description), /role ≤80/u)
-    assert.match(String(props.description?.description), /≤2000/u)
-    assert.match(String(props.systemPrompt?.description), /32000/u)
-    assert.match(String(props.skills?.description), /64/u)
+    assert.match(tool.description, new RegExp(`role name ≤${ROLE_NAME_MAX}`))
+    assert.match(tool.description, new RegExp(`description ≤${ROLE_DESCRIPTION_MAX}`))
+    assert.match(tool.description, new RegExp(`systemPrompt ≤${ROLE_SYSTEM_PROMPT_MAX}`))
+    assert.match(tool.description, new RegExp(`≤${ROLE_LIST_MAX} registered names`))
+    assert.match(tool.description, new RegExp(`skill name ≤${SKILL_NAME_MAX}`))
+    assert.match(String(props.name?.description), new RegExp(`role ≤${ROLE_NAME_MAX}`))
+    assert.match(String(props.description?.description), new RegExp(`≤${ROLE_DESCRIPTION_MAX}`))
+    assert.match(String(props.systemPrompt?.description), new RegExp(`${ROLE_SYSTEM_PROMPT_MAX}`))
+    assert.match(String(props.skills?.description), new RegExp(`${ROLE_LIST_MAX}`))
 
-    const longName = await h.role("create", { name: "a".repeat(81) })
+    const longName = await h.role("create", { name: "a".repeat(ROLE_NAME_MAX_HARD + 1) })
     assert.equal(longName.ok, false, longName.output)
-    assert.match(longName.output, /role name 当前 81 字，超过上限 80 字/u)
-    assert.match(longName.output, /has 81 characters, max 80/u)
-    assert.match(longName.output, /≤80 字/u)
+    assert.match(
+      longName.output,
+      new RegExp(
+        `role name 当前 ${ROLE_NAME_MAX_HARD + 1} 字，超过上限（提示上限 ${ROLE_NAME_MAX} 字，实际可接受至 ${ROLE_NAME_MAX_HARD} 字；超出 1 字）`,
+      ),
+    )
+    assert.match(
+      longName.output,
+      new RegExp(
+        `has ${ROLE_NAME_MAX_HARD + 1} characters, hint max ${ROLE_NAME_MAX}, hard max ${ROLE_NAME_MAX_HARD}`,
+      ),
+    )
+    assert.match(longName.output, new RegExp(`请缩短到 ≤${ROLE_NAME_MAX} 字（示例 api-role）`))
 
-    const longDescription = await h.role("create", { name: "role-desc", description: "描".repeat(2001) })
+    const longDescription = await h.role("create", {
+      name: "role-desc",
+      description: "描".repeat(ROLE_DESCRIPTION_MAX_HARD + 1),
+    })
     assert.equal(longDescription.ok, false, longDescription.output)
-    assert.match(longDescription.output, /role description 当前 2001 字，超过上限 2000 字/u)
-    assert.match(longDescription.output, /has 2001 characters, max 2000/u)
-    assert.match(longDescription.output, /≤2000 字/u)
+    assert.match(
+      longDescription.output,
+      new RegExp(
+        `role description 当前 ${ROLE_DESCRIPTION_MAX_HARD + 1} 字，超过上限（提示上限 ${ROLE_DESCRIPTION_MAX} 字，实际可接受至 ${ROLE_DESCRIPTION_MAX_HARD} 字；超出 1 字）`,
+      ),
+    )
+    assert.match(
+      longDescription.output,
+      new RegExp(
+        `has ${ROLE_DESCRIPTION_MAX_HARD + 1} characters, hint max ${ROLE_DESCRIPTION_MAX}, hard max ${ROLE_DESCRIPTION_MAX_HARD}`,
+      ),
+    )
+    assert.match(
+      longDescription.output,
+      new RegExp(`请缩短到 ≤${ROLE_DESCRIPTION_MAX} 字（示例 只做代码审查，先给证据）`),
+    )
 
-    const longPrompt = await h.role("create", { name: "role-prompt", systemPrompt: "p".repeat(32001) })
+    const longPrompt = await h.role("create", {
+      name: "role-prompt",
+      systemPrompt: "p".repeat(ROLE_SYSTEM_PROMPT_MAX_HARD + 1),
+    })
     assert.equal(longPrompt.ok, false, longPrompt.output)
-    assert.match(longPrompt.output, /role systemPrompt 当前 32001 字，超过上限 32000 字/u)
-    assert.match(longPrompt.output, /has 32001 characters, max 32000/u)
-    assert.match(longPrompt.output, /≤32000 字/u)
+    assert.match(
+      longPrompt.output,
+      new RegExp(
+        `role systemPrompt 当前 ${ROLE_SYSTEM_PROMPT_MAX_HARD + 1} 字，超过上限（提示上限 ${ROLE_SYSTEM_PROMPT_MAX} 字，实际可接受至 ${ROLE_SYSTEM_PROMPT_MAX_HARD} 字；超出 1 字）`,
+      ),
+    )
+    assert.match(
+      longPrompt.output,
+      new RegExp(
+        `has ${ROLE_SYSTEM_PROMPT_MAX_HARD + 1} characters, hint max ${ROLE_SYSTEM_PROMPT_MAX}, hard max ${ROLE_SYSTEM_PROMPT_MAX_HARD}`,
+      ),
+    )
+    assert.match(
+      longPrompt.output,
+      new RegExp(`请缩短到 ≤${ROLE_SYSTEM_PROMPT_MAX} 字（示例 分段列出关键指令）`),
+    )
+  } finally {
+    h.close()
+  }
+})
 
+test("role_capability rejects over-limit role lists and invalid skills or workdirs", async () => {
+  const h = harness()
+  try {
     const tooManySkills = await h.role("create", {
       name: "role-skills",
-      skills: Array.from({ length: 65 }, (_, index) => `skill-${index}`),
+      skills: Array.from({ length: ROLE_LIST_MAX_HARD + 1 }, (_, index) => `skill-${index}`),
     })
     assert.equal(tooManySkills.ok, false, tooManySkills.output)
-    assert.match(tooManySkills.output, /skills 收到 65 项，超过上限 64 项/u)
-    assert.match(tooManySkills.output, /has 65 entries, max 64/u)
-    assert.match(tooManySkills.output, /前 64 个/u)
+    assert.match(
+      tooManySkills.output,
+      new RegExp(
+        `skills 当前 ${ROLE_LIST_MAX_HARD + 1} 项，超过上限（提示上限 ${ROLE_LIST_MAX} 项，实际可接受至 ${ROLE_LIST_MAX_HARD} 项；超出 1 项）`,
+      ),
+    )
+    assert.match(
+      tooManySkills.output,
+      new RegExp(
+        `has ${ROLE_LIST_MAX_HARD + 1} entries, hint max ${ROLE_LIST_MAX}, hard max ${ROLE_LIST_MAX_HARD}`,
+      ),
+    )
+    assert.ok(
+      tooManySkills.output.includes(`请只保留最关键的前 ${ROLE_LIST_MAX} 个名称（示例 ["my-skill"]）`),
+      tooManySkills.output,
+    )
 
     const unknownSkill = await h.role("create", { name: "role-unknown", skills: ["ghost-skill"] })
     assert.equal(unknownSkill.ok, false, unknownSkill.output)
@@ -711,32 +789,75 @@ test("role_capability enforces role and capability limits with actionable errors
   }
 })
 
-test("role_capability validates capability skill limits and accepts exact role boundaries", async () => {
+test("role_capability validates capability skill limits and accepts hard boundaries", async () => {
   const h = harness()
   try {
     const longSkillName = await h.capability("create", {
       kind: "skill",
-      content: skillContent("a".repeat(65), "desc"),
+      content: skillContent("a".repeat(SKILL_NAME_MAX_HARD + 1), "desc"),
     })
     assert.equal(longSkillName.ok, false, longSkillName.output)
-    assert.match(longSkillName.output, /skill name 当前/u)
-    assert.match(longSkillName.output, /64/u)
-    assert.match(longSkillName.output, /alpha-skill/u)
+    assert.ok(longSkillName.output.includes("skill name"), longSkillName.output)
+    assert.ok(
+      longSkillName.output.includes(
+        `当前 ${SKILL_NAME_MAX_HARD + 1} 字，超过上限（提示上限 ${SKILL_NAME_MAX} 字，实际可接受至 ${SKILL_NAME_MAX_HARD} 字；超出 1 字）`,
+      ),
+      longSkillName.output,
+    )
+    assert.ok(
+      longSkillName.output.includes(
+        `has ${SKILL_NAME_MAX_HARD + 1} characters, hint max ${SKILL_NAME_MAX}, hard max ${SKILL_NAME_MAX_HARD}`,
+      ),
+      longSkillName.output,
+    )
+    assert.ok(
+      longSkillName.output.includes(`请改成 ≤${SKILL_NAME_MAX} 字的小写字母/数字/连字符（示例 alpha-skill）`),
+      longSkillName.output,
+    )
 
     const longSkillDescription = await h.capability("create", {
       kind: "skill",
-      content: skillContent("desc-skill", "d".repeat(1025)),
+      content: skillContent("desc-skill", "d".repeat(SKILL_DESCRIPTION_MAX_HARD + 1)),
     })
     assert.equal(longSkillDescription.ok, false, longSkillDescription.output)
-    assert.match(longSkillDescription.output, /skill description 当前 1025 字，超过上限 1024 字/u)
-    assert.match(longSkillDescription.output, /≤1024 字/u)
+    assert.match(
+      longSkillDescription.output,
+      new RegExp(
+        `skill description 当前 ${SKILL_DESCRIPTION_MAX_HARD + 1} 字，超过上限（提示上限 ${SKILL_DESCRIPTION_MAX} 字，实际可接受至 ${SKILL_DESCRIPTION_MAX_HARD} 字；超出 1 字）`,
+      ),
+    )
+    assert.match(
+      longSkillDescription.output,
+      new RegExp(
+        `has ${SKILL_DESCRIPTION_MAX_HARD + 1} characters, hint max ${SKILL_DESCRIPTION_MAX}, hard max ${SKILL_DESCRIPTION_MAX_HARD}`,
+      ),
+    )
+    assert.match(
+      longSkillDescription.output,
+      new RegExp(`请缩短到 ≤${SKILL_DESCRIPTION_MAX} 字（示例：一句话说明能力用途）`),
+    )
 
-    const created = await h.role("create", {
-      name: "r".repeat(80),
-      description: "d".repeat(2000),
-      systemPrompt: "p".repeat(32000),
-    })
-    assert.equal(created.ok, true, created.output)
+    const hardSkill = parse(
+      await h.capability("create", {
+        kind: "skill",
+        content: skillContent("a".repeat(SKILL_NAME_MAX_HARD), "d".repeat(SKILL_DESCRIPTION_MAX_HARD)),
+      }),
+    )
+    assert.equal(hardSkill.name.length, SKILL_NAME_MAX_HARD)
+    assert.equal(hardSkill.description.length, SKILL_DESCRIPTION_MAX_HARD)
+
+    const created = parse(
+      await h.role("create", {
+        name: "r".repeat(ROLE_NAME_MAX_HARD),
+        description: "d".repeat(ROLE_DESCRIPTION_MAX_HARD),
+        systemPrompt: "p".repeat(ROLE_SYSTEM_PROMPT_MAX_HARD),
+        skills: Array.from({ length: ROLE_LIST_MAX_HARD }, () => hardSkill.name),
+      }),
+    )
+    assert.equal(created.name.length, ROLE_NAME_MAX_HARD)
+    assert.equal(created.description.length, ROLE_DESCRIPTION_MAX_HARD)
+    assert.equal(created.systemPrompt.length, ROLE_SYSTEM_PROMPT_MAX_HARD)
+    assert.deepEqual(created.skills, [hardSkill.name])
   } finally {
     h.close()
   }

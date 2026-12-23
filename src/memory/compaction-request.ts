@@ -1,5 +1,15 @@
+import { limitExceededMessage } from "../shared/limits.ts"
+import { clipChars } from "../shared/strings.ts"
 import { DEFAULT_MEMORY_EDGE_KIND, cleanEdgeKind } from "./edges.ts"
-import { MAX_MEMORY_TAGS, MAX_MEMORY_TEXT, MEMORY_KINDS, isMemoryKind } from "./memories.ts"
+import {
+  MAX_MEMORY_TAGS_HARD,
+  MAX_MEMORY_TAG_LENGTH_HARD,
+  MAX_MEMORY_TEXT,
+  MAX_MEMORY_TEXT_HARD,
+  MEMORY_TEXT_LIMIT,
+  MEMORY_KINDS,
+  isMemoryKind,
+} from "./memories.ts"
 import { PROFILE_PATCH_MAX_CHARS, PROFILE_PATCH_MODES, PROFILE_SECTIONS, isProfileSectionName, type ProfilePatchMode } from "./profile.ts"
 import { asNumber, asString } from "./values.ts"
 
@@ -78,11 +88,11 @@ export function foldTags(base: readonly string[], extra: readonly string[]): str
   const seen = new Set<string>()
   const out: string[] = []
   for (const tag of [...base, ...extra]) {
-    const clean = typeof tag === "string" ? tag.trim().slice(0, 64) : ""
+    const clean = typeof tag === "string" ? clipChars(tag.trim(), MAX_MEMORY_TAG_LENGTH_HARD) : ""
     if (clean === "" || seen.has(clean)) continue
     seen.add(clean)
     out.push(clean)
-    if (out.length >= MAX_MEMORY_TAGS) break
+    if (out.length >= MAX_MEMORY_TAGS_HARD) break
   }
   return out
 }
@@ -130,8 +140,21 @@ function parsePromoteRequest(args: Record<string, unknown>): CompactionOpRequest
   }
   const text = asString(args.text)?.trim() ?? ""
   if (text === "") return { error: "memory_promote needs text" }
-  const limit = target === "profile" ? PROFILE_PATCH_MAX_CHARS : MAX_MEMORY_TEXT
-  if (Array.from(text).length > limit) return { error: `memory_promote text is over ${limit} characters` }
+  const length = Array.from(text).length
+  if (target === "profile") {
+    if (length > PROFILE_PATCH_MAX_CHARS) return { error: `memory_promote text is over ${PROFILE_PATCH_MAX_CHARS} characters` }
+  } else if (length > MAX_MEMORY_TEXT_HARD) {
+    return {
+      error: limitExceededMessage({
+        prefix: "memory_promote: ",
+        label: "text",
+        current: length,
+        spec: MEMORY_TEXT_LIMIT,
+        kind: "char",
+        fix: `请压缩到 ≤${MAX_MEMORY_TEXT} 字（容错上限 ${MAX_MEMORY_TEXT_HARD} 字；如只保留结论和关键命令），或拆成更短的说明`,
+      }),
+    }
+  }
   const section = parsePromoteSection(args, target)
   if (typeof section !== "string") return section
   const mode = parsePromoteMode(args, target)
@@ -170,8 +193,20 @@ function parseTextOp(op: "merge" | "supersede", args: Record<string, unknown>): 
   if (ids.length === 0) return { error: `${op === "merge" ? "memory_merge needs ids" : "memory_supersede needs olds"}` }
   const text = asString(args.text)?.trim() ?? ""
   if (text === "") return { error: `${op} needs text` }
-  if (Array.from(text).length > MAX_MEMORY_TEXT) return { error: `${op} text is over ${MAX_MEMORY_TEXT} characters` }
-  const tags = cleanIdList(args.tags, MAX_MEMORY_TAGS + 1)
+  const length = Array.from(text).length
+  if (length > MAX_MEMORY_TEXT_HARD) {
+    return {
+      error: limitExceededMessage({
+        prefix: `${op}: `,
+        label: "text",
+        current: length,
+        spec: MEMORY_TEXT_LIMIT,
+        kind: "char",
+        fix: `请压缩到 ≤${MAX_MEMORY_TEXT} 字（容错上限 ${MAX_MEMORY_TEXT_HARD} 字），或拆成多条记忆再 ${op}（如每条聚焦一个事实）`,
+      }),
+    }
+  }
+  const tags = cleanIdList(args.tags, MAX_MEMORY_TAGS_HARD)
   const importance = clampImportance(asNumber(args.importance))
   if (op === "merge") {
     const into = asString(args.into)?.trim()

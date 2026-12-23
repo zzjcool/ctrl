@@ -9,6 +9,7 @@ import type { Capability, CapabilityKind } from "../shared/capability-types.ts"
 import type { CtrlPiLocation } from "../shared/ctrl-pi.ts"
 import type { Role } from "../shared/role-types.ts"
 import type { ToolResult, ToolSpec } from "../engine/types.ts"
+import { countLimit, limitExceededMessage } from "../shared/limits.ts"
 import type { RoleService } from "./roles.ts"
 
 export const INSTALL_CAPABILITY_TOOL_NAMES = ["install_capability"] as const
@@ -41,12 +42,11 @@ const INSTALL_KEYS = [
 const MCP_FLAT_KEYS = ["type", "url", "headers", "oauth", "auth", "command", "args", "env", "cwd", "exposure", "timeout"] as const
 
 const STRING_KEYS = ["name", "description", "path", "content", "url", "command", "cwd", "role", "type"] as const
-
 const OBJECT_KEYS = ["headers", "oauth", "auth", "env", "config", "source"] as const
-
 const MAX_SOURCE_ENTRIES = 4000
 const MAX_SOURCE_BYTES = 20 * 1024 * 1024
-const ROLE_BINDING_MAX = 64
+export const ROLE_BINDING_MAX = 64
+export const ROLE_BINDING_LIMIT = countLimit(ROLE_BINDING_MAX), ROLE_BINDING_MAX_HARD = ROLE_BINDING_LIMIT.hard
 
 const INSTALL_CAPABILITY_DESCRIPTION =
   "Install or update a ctrl capability in one command: kind=mcp (remote url https/loopback + headers/oauth, or stdio command/args/env/cwd), kind=skill (path with SKILL.md or content with YAML frontmatter), kind=extension (plugin path with index.*, package.json or exported entry). Same kind+name updates in place (idempotent, never duplicates); validates and probes automatically (MCP connects and lists tools; unauthorized returns needsAuth + OAuth guidance, never fakes success); optional role binds idempotently; secrets stay masked; new Focus sessions load it without restart. " +
@@ -701,13 +701,11 @@ async function bindInstalledRole(
   const field = roleFieldOf(capability.kind)
   const current = role[field]
   if (current.includes(capability.name)) return { boundRole: role, added: false }
-  if (current.length >= ROLE_BINDING_MAX) {
-    return {
-      added: false,
-      failure: fail(
-        `role "${role.name}" already has ${current.length} ${field} entries, at the limit ${ROLE_BINDING_MAX}（has ${current.length} names, max ${ROLE_BINDING_MAX}）；remove one with role_capability(resource=role,action=update,id:"${role.id}",${field}:[...]) first`,
-      ),
-    }
+  if (current.length >= ROLE_BINDING_MAX_HARD) {
+    return { added: false, failure: fail(limitExceededMessage({
+      prefix: `role "${role.name}" `, label: field, current: current.length + 1, spec: ROLE_BINDING_LIMIT, kind: "count",
+      fix: `请先移除一个绑定再重试（示例 role_capability(resource=role,action=update,id:"${role.id}",${field}:[...]）；原有 ${current.length} 项）`,
+    })) }
   }
   const boundRole = await roleService.updateRole(role.id, { [field]: [...current, capability.name] })
   return { boundRole, added: true }

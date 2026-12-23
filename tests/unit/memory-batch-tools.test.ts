@@ -6,11 +6,16 @@ import { after, test } from "node:test"
 import { buildTools } from "../../src/engine/tools.ts"
 import type { MemoryEntry, RememberInput, ToolContext } from "../../src/engine/types.ts"
 import { ImageAttachments } from "../../src/media/attachments.ts"
-import { VIEW_IMAGE_BATCH_MAX, createViewImageTool } from "../../src/media/tool.ts"
+import { VIEW_IMAGE_BATCH_MAX, VIEW_IMAGE_BATCH_MAX_HARD, createViewImageTool } from "../../src/media/tool.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { createMemoryIndex } from "../../src/memory/index.ts"
 import { addMemory, getMemory, setMemoryState } from "../../src/memory/memories.ts"
-import { RECALL_GREP_MAX_PATTERNS, createRecallTool } from "../../src/memory/recall.ts"
+import {
+  RECALL_GREP_MAX_PATTERNS,
+  RECALL_GREP_MAX_PATTERNS_HARD,
+  createRecallTool,
+} from "../../src/memory/recall.ts"
+import { REMEMBER_BATCH_MAX_HARD } from "../../src/memory/remember-tool.ts"
 import {
   REMEMBER_BATCH_MAX,
   createSharedRememberTool,
@@ -19,7 +24,9 @@ import {
 } from "../../src/memory/shared-memory.ts"
 import {
   MEMORY_PIN_BATCH_MAX,
+  MEMORY_PIN_BATCH_MAX_HARD,
   MAX_SEARCH_QUERIES,
+  MAX_SEARCH_QUERIES_HARD,
   createMemoryPinTool,
   createSearchContextTool,
 } from "../../src/memory/tools.ts"
@@ -172,15 +179,38 @@ test("recall grep rejects overflow, empty calls and malformed patterns", async (
     const emptyList = await tool.execute({ mode: "grep", patterns: [] }, CTX)
     assert.equal(emptyList.ok, false)
     assert.equal(emptyList.output, "recall grep needs pattern or patterns")
+    for (let count = RECALL_GREP_MAX_PATTERNS + 1; count <= RECALL_GREP_MAX_PATTERNS_HARD; count += 1) {
+      const accepted = await tool.execute(
+        { mode: "grep", patterns: Array.from({ length: count }, (_, index) => `pattern-${index}`) },
+        CTX,
+      )
+      assert.equal(accepted.ok, true, `patterns=${count} must be accepted: ${accepted.output}`)
+    }
+    const overflowCount = RECALL_GREP_MAX_PATTERNS_HARD + 1
     const overflow = await tool.execute(
       {
         mode: "grep",
-        patterns: Array.from({ length: RECALL_GREP_MAX_PATTERNS + 1 }, (_, index) => `pattern-${index}`),
+        patterns: Array.from({ length: overflowCount }, (_, index) => `pattern-${index}`),
       },
       CTX,
     )
     assert.equal(overflow.ok, false)
-    assert.match(overflow.output, /at most 6 items \(got 7\)/)
+    assert.match(
+      overflow.output,
+      new RegExp(
+        `recall: patterns 当前 ${overflowCount} 项，超过上限（提示上限 ${RECALL_GREP_MAX_PATTERNS} 项，实际可接受至 ${RECALL_GREP_MAX_PATTERNS_HARD} 项；超出 1 项）`,
+      ),
+    )
+    assert.match(
+      overflow.output,
+      new RegExp(
+        `has ${overflowCount} entries, hint max ${RECALL_GREP_MAX_PATTERNS}, hard max ${RECALL_GREP_MAX_PATTERNS_HARD}`,
+      ),
+    )
+    assert.match(
+      overflow.output,
+      new RegExp(`请保留最重要的 ≤${RECALL_GREP_MAX_PATTERNS} 项（容错上限 ${RECALL_GREP_MAX_PATTERNS_HARD} 项`),
+    )
     const notArray = await tool.execute({ mode: "grep", patterns: "灰发" }, CTX)
     assert.equal(notArray.ok, false)
     assert.equal(notArray.output, "patterns must be an array of strings")
@@ -236,9 +266,27 @@ test("shared remember stores batches, rejects mixed forms, overflow and invalid 
     )
     assert.equal(both.ok, false)
     assert.equal(both.output, "remember takes either kind+text or entries, not both")
+    for (let count = REMEMBER_BATCH_MAX + 1; count <= REMEMBER_BATCH_MAX_HARD; count += 1) {
+      const parsed = parseRememberBatchArgs({
+        entries: Array.from({ length: count }, (_, index) => ({ kind: "fact", text: `批量边界 ${count}-${index}` })),
+      })
+      assert.equal(parsed.ok, true, `entries=${count} must be accepted`)
+    }
+    const atHard = await tool.execute(
+      {
+        entries: Array.from({ length: REMEMBER_BATCH_MAX_HARD }, (_, index) => ({
+          kind: "fact",
+          text: `批量上限 ${index}`,
+        })),
+      },
+      CTX,
+    )
+    assert.equal(atHard.ok, true, atHard.output)
+    assert.equal((JSON.parse(atHard.output) as { count: number }).count, REMEMBER_BATCH_MAX_HARD)
+    const overflowCount = REMEMBER_BATCH_MAX_HARD + 1
     const overflow = await tool.execute(
       {
-        entries: Array.from({ length: REMEMBER_BATCH_MAX + 1 }, (_, index) => ({
+        entries: Array.from({ length: overflowCount }, (_, index) => ({
           kind: "fact",
           text: `批量条目 ${index}`,
         })),
@@ -246,7 +294,20 @@ test("shared remember stores batches, rejects mixed forms, overflow and invalid 
       CTX,
     )
     assert.equal(overflow.ok, false)
-    assert.match(overflow.output, /takes 1 to 10 items \(got 11\)/)
+    assert.match(
+      overflow.output,
+      new RegExp(
+        `remember: entries 当前 ${overflowCount} 项，超过上限（提示上限 ${REMEMBER_BATCH_MAX} 项，实际可接受至 ${REMEMBER_BATCH_MAX_HARD} 项；超出 1 项）`,
+      ),
+    )
+    assert.match(
+      overflow.output,
+      new RegExp(`has ${overflowCount} entries, hint max ${REMEMBER_BATCH_MAX}, hard max ${REMEMBER_BATCH_MAX_HARD}`),
+    )
+    assert.match(
+      overflow.output,
+      new RegExp(`请拆成多次 remember 调用（每批 ≤${REMEMBER_BATCH_MAX} 条，容错上限 ${REMEMBER_BATCH_MAX_HARD} 条`),
+    )
     const empty = await tool.execute({ entries: [] }, CTX)
     assert.equal(empty.ok, false)
     const notArray = await tool.execute({ entries: "nope" }, CTX)
@@ -352,24 +413,43 @@ test("search_context rejects queries overflow with current count, limit and fix 
     { seq: 1, type: "user_message", text: "beta 第二条记录" },
   ])
   try {
+    const accepted = await tool.execute(
+      {
+        queries: [
+          "alpha",
+          ...Array.from({ length: MAX_SEARCH_QUERIES_HARD - 1 }, (_, index) => `only extra ${index}`),
+        ],
+      },
+      CTX,
+    )
+    assert.equal(accepted.ok, true, accepted.output)
+    assert.ok(accepted.output.includes("alpha 第一条记录"), accepted.output)
+    const overflowCount = MAX_SEARCH_QUERIES_HARD + 1
     const plural = await tool.execute(
       {
-        queries: ["alpha", ...Array.from({ length: MAX_SEARCH_QUERIES + 1 }, (_, index) => `extra query ${index}`)],
+        queries: ["alpha", ...Array.from({ length: overflowCount - 1 }, (_, index) => `extra query ${index}`)],
       },
       CTX,
     )
     assert.equal(plural.ok, false, plural.output)
-    assert.match(plural.output, new RegExp(`queries accepts at most ${MAX_SEARCH_QUERIES} items \\(got ${MAX_SEARCH_QUERIES + 2}\\)`))
-    assert.match(plural.output, new RegExp(`当前 ${MAX_SEARCH_QUERIES + 2} 项，上限 ${MAX_SEARCH_QUERIES} 项`))
-    assert.match(plural.output, new RegExp(`减少到 ≤${MAX_SEARCH_QUERIES} 项`))
+    assert.match(
+      plural.output,
+      new RegExp(
+        `search_context: queries 当前 ${overflowCount} 项，超过上限（提示上限 ${MAX_SEARCH_QUERIES} 项，实际可接受至 ${MAX_SEARCH_QUERIES_HARD} 项；超出 1 项）`,
+      ),
+    )
+    assert.match(
+      plural.output,
+      new RegExp(`has ${overflowCount} entries, hint max ${MAX_SEARCH_QUERIES}, hard max ${MAX_SEARCH_QUERIES_HARD}`),
+    )
+    assert.match(plural.output, new RegExp(`请保留最重要的 ≤${MAX_SEARCH_QUERIES} 项（容错上限 ${MAX_SEARCH_QUERIES_HARD} 项`))
     const singular = await tool.execute(
       {
         queries: ["alpha", ...Array.from({ length: MAX_SEARCH_QUERIES }, (_, index) => `only extra ${index}`)],
       },
       CTX,
     )
-    assert.equal(singular.ok, false, singular.output)
-    assert.match(singular.output, new RegExp(`queries accepts at most ${MAX_SEARCH_QUERIES} items \\(got ${MAX_SEARCH_QUERIES + 1}\\)`))
+    assert.equal(singular.ok, true, singular.output)
   } finally {
     index.close()
   }
@@ -442,12 +522,31 @@ test("memory_pin keeps single id output and validates batches", async () => {
     const blank = await tool.execute({ id: "   " }, CTX)
     assert.equal(blank.ok, false)
     assert.equal(blank.output, "memory_pin requires an id or ids")
+    const atHard = await tool.execute(
+      { ids: Array.from({ length: MEMORY_PIN_BATCH_MAX_HARD }, (_, index) => `mem-${index}`) },
+      CTX,
+    )
+    assert.match(
+      atHard.output,
+      new RegExp(`^batch ${MEMORY_PIN_BATCH_MAX_HARD} memory_pin: 0 ok, ${MEMORY_PIN_BATCH_MAX_HARD} failed`),
+    )
+    const overflowCount = MEMORY_PIN_BATCH_MAX_HARD + 1
     const overflow = await tool.execute(
-      { ids: Array.from({ length: MEMORY_PIN_BATCH_MAX + 1 }, (_, index) => `mem-${index}`) },
+      { ids: Array.from({ length: overflowCount }, (_, index) => `mem-${index}`) },
       CTX,
     )
     assert.equal(overflow.ok, false)
-    assert.match(overflow.output, /at most 20 items \(got 21\)/)
+    assert.match(
+      overflow.output,
+      new RegExp(
+        `memory_pin: ids 当前 ${overflowCount} 项，超过上限（提示上限 ${MEMORY_PIN_BATCH_MAX} 项，实际可接受至 ${MEMORY_PIN_BATCH_MAX_HARD} 项；超出 1 项）`,
+      ),
+    )
+    assert.match(
+      overflow.output,
+      new RegExp(`has ${overflowCount} entries, hint max ${MEMORY_PIN_BATCH_MAX}, hard max ${MEMORY_PIN_BATCH_MAX_HARD}`),
+    )
+    assert.match(overflow.output, new RegExp(`请保留最重要的 ≤${MEMORY_PIN_BATCH_MAX} 项（容错上限 ${MEMORY_PIN_BATCH_MAX_HARD} 项`))
     const badPinned = await tool.execute({ ids: [row.id], pinned: "yes" }, CTX)
     assert.equal(badPinned.ok, false)
     assert.equal(badPinned.output, "memory_pin requires pinned to be true or false")
@@ -488,14 +587,37 @@ test("view_image rejects overflow and empty calls while isolating invalid paths"
   const empty = await tool.execute({}, CTX)
   assert.equal(empty.ok, false)
   assert.equal(empty.output, "view_image requires path or paths")
+  const hardPaths = Array.from({ length: VIEW_IMAGE_BATCH_MAX_HARD }, (_, index) =>
+    writePng(home, `edge-${index}.png`),
+  )
+  const atHard = await tool.execute({ paths: hardPaths }, CTX)
+  assert.equal(atHard.ok, true, atHard.output)
+  assert.match(
+    atHard.output,
+    new RegExp(`^batch ${VIEW_IMAGE_BATCH_MAX_HARD} view_image: ${VIEW_IMAGE_BATCH_MAX_HARD} ok, 0 failed`),
+  )
+  const overflowCount = VIEW_IMAGE_BATCH_MAX_HARD + 1
   const overflow = await tool.execute(
     {
-      paths: Array.from({ length: VIEW_IMAGE_BATCH_MAX + 1 }, (_, index) => path.join(home, `${index}.png`)),
+      paths: Array.from({ length: overflowCount }, (_, index) => path.join(home, `${index}.png`)),
     },
     CTX,
   )
   assert.equal(overflow.ok, false)
-  assert.match(overflow.output, /at most 8 items \(got 9\)/)
+  assert.match(
+    overflow.output,
+    new RegExp(
+      `view_image: paths 收到 当前 ${overflowCount} 项，超过上限（提示上限 ${VIEW_IMAGE_BATCH_MAX} 项，实际可接受至 ${VIEW_IMAGE_BATCH_MAX_HARD} 项；超出 1 项）`,
+    ),
+  )
+  assert.match(
+    overflow.output,
+    new RegExp(`has ${overflowCount} entries, hint max ${VIEW_IMAGE_BATCH_MAX}, hard max ${VIEW_IMAGE_BATCH_MAX_HARD}`),
+  )
+  assert.match(
+    overflow.output,
+    new RegExp(`请减少到 ≤${VIEW_IMAGE_BATCH_MAX} 项（容错上限 ${VIEW_IMAGE_BATCH_MAX_HARD} 项`),
+  )
   const result = await tool.execute({ paths: ["relative.png", path.join(home, "missing.png")] }, CTX)
   assert.equal(result.ok, false)
   assert.match(result.output, /^batch 2 view_image: 0 ok, 2 failed/)

@@ -1,6 +1,11 @@
+import { countLimit } from "../limits.ts"
 import type { ActorFocusState } from "./actor-state.ts"
 
 export const FOCUS_DEPENDS_ON_MAX = 16
+
+export const FOCUS_DEPENDS_ON_LIMIT = countLimit(FOCUS_DEPENDS_ON_MAX)
+
+export const FOCUS_DEPENDS_ON_MAX_HARD = FOCUS_DEPENDS_ON_LIMIT.hard
 
 export type FocusDependencyVerdict =
   | { status: "ready"; total: number; doneCount: number }

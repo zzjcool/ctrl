@@ -7,8 +7,8 @@ import {
   DEFAULT_MEMORY_KIND,
   DEFAULT_MEMORY_LIMIT,
   DEFAULT_MEMORY_STATE,
-  MAX_MEMORY_LIMIT,
-  MAX_MEMORY_TEXT,
+  MAX_MEMORY_LIMIT_HARD,
+  MAX_MEMORY_TEXT_HARD,
   type AddMemoryInput,
   type AddMemoryResult,
   type ListMemoriesOptions,
@@ -61,7 +61,7 @@ interface InsertInput {
 
 export function addMemory(db: MemoryDb, input: AddMemoryInput): AddMemoryResult {
   if (typeof input.text !== "string") throw new Error("memory text must be a non-empty string")
-  const text = clipChars(input.text.trim(), MAX_MEMORY_TEXT)
+  const text = clipChars(input.text.trim(), MAX_MEMORY_TEXT_HARD)
   if (text === "") throw new Error("memory text must be a non-empty string")
   const now = input.now ?? new Date()
   const origin = cleanMemoryOrigin(input.origin)
@@ -146,7 +146,7 @@ export function getMemory(db: MemoryDb, id: string): MemoryRow | undefined {
 }
 
 export function listMemories(db: MemoryDb, opts: ListMemoriesOptions = {}): MemoryRow[] {
-  const limit = clampLimit(opts.limit, DEFAULT_MEMORY_LIMIT, MAX_MEMORY_LIMIT)
+  const limit = clampLimit(opts.limit, DEFAULT_MEMORY_LIMIT, MAX_MEMORY_LIMIT_HARD)
   const states = opts.states === undefined ? ACTIVE_MEMORY_STATES : opts.states
   const kind = (opts.kind ?? "").trim()
   const query = normalizeMemoryText(opts.query ?? "")

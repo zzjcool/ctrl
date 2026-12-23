@@ -11,6 +11,8 @@ import { createSqliteAgentMemory } from "../../src/memory/agent-memory.ts"
 import { MEMORY_MIGRATIONS, openMemoryDb } from "../../src/memory/db.ts"
 import { addMemory, countMemories, getMemory, updateMemory } from "../../src/memory/memories.ts"
 import {
+  MAX_MEMORY_POINTER_REFS,
+  MAX_MEMORY_POINTER_REFS_HARD,
   addMemoryPointer,
   countMemoryPointers,
   getMemoryPointer,
@@ -18,6 +20,7 @@ import {
   updateMemoryPointer,
 } from "../../src/memory/pointers.ts"
 import { createRecallTool } from "../../src/memory/recall.ts"
+import { parseRememberArgs } from "../../src/memory/remember-tool.ts"
 import { createSharedRememberTool } from "../../src/memory/shared-memory.ts"
 import { createMemoryPinTool } from "../../src/memory/tools.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
@@ -155,10 +158,43 @@ test("remember refs rejects malformed references with current value, limit and e
     const tool = buildTools().find((entry) => entry.name === "remember")
     assert.ok(tool !== undefined)
     const ctx = { ...CTX, remember: createSqliteAgentMemory({ db }).remember }
-    const tooMany = await tool.execute({ refs: Array.from({ length: 33 }, (_, index) => index), note: "过多" }, ctx)
+    for (let count = MAX_MEMORY_POINTER_REFS + 1; count <= MAX_MEMORY_POINTER_REFS_HARD; count += 1) {
+      const parsed = parseRememberArgs({
+        refs: Array.from({ length: count }, (_, index) => index),
+        note: `边界 ${count}`,
+      })
+      assert.equal(parsed.ok, true, `refs=${count} must be accepted`)
+    }
+    const shared = createSharedRememberTool({ db })
+    const atHard = await shared.execute(
+      { refs: Array.from({ length: MAX_MEMORY_POINTER_REFS_HARD }, (_, index) => index), note: "上限指针" },
+      CTX,
+    )
+    assert.equal(atHard.ok, true, atHard.output)
+    assert.equal(
+      (JSON.parse(atHard.output) as Record<string, any>).refs.length,
+      MAX_MEMORY_POINTER_REFS_HARD,
+    )
+    const overflowCount = MAX_MEMORY_POINTER_REFS_HARD + 1
+    const tooMany = await tool.execute(
+      { refs: Array.from({ length: overflowCount }, (_, index) => index), note: "过多" },
+      ctx,
+    )
     assert.equal(tooMany.ok, false)
-    assert.match(tooMany.output, /refs 当前 33 项/u)
-    assert.match(tooMany.output, /32/u)
+    assert.match(
+      tooMany.output,
+      new RegExp(
+        `remember: refs 当前 ${overflowCount} 项，超过上限（提示上限 ${MAX_MEMORY_POINTER_REFS} 项，实际可接受至 ${MAX_MEMORY_POINTER_REFS_HARD} 项；超出 1 项）`,
+      ),
+    )
+    assert.match(
+      tooMany.output,
+      new RegExp(`has ${overflowCount} entries, hint max ${MAX_MEMORY_POINTER_REFS}, hard max ${MAX_MEMORY_POINTER_REFS_HARD}`),
+    )
+    assert.match(
+      tooMany.output,
+      new RegExp(`请保留最重要的 ≤${MAX_MEMORY_POINTER_REFS} 个 seq（容错上限 ${MAX_MEMORY_POINTER_REFS_HARD} 个`),
+    )
     assert.match(tooMany.output, /示例 \[12, 13\]/u)
     const duplicate = await tool.execute({ refs: [5, 5], note: "重复" }, ctx)
     assert.equal(duplicate.ok, false)
