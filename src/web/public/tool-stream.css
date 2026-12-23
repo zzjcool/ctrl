@@ -134,6 +134,11 @@
   visibility: hidden;
 }
 
+.row-partial,
+.row-partial-frozen {
+  padding-bottom: calc(var(--space-6) + var(--space-3));
+}
+
 .tool-stream {
   position: absolute;
   inset: 0;
@@ -238,6 +243,13 @@
   .tool:not(.job):not(.has-media) > .tool-out > .disclosure-head,
   .tool-stream {
     padding: 0 var(--space-3);
+  }
+}
+
+@media (max-width: 900px) {
+  .row-partial,
+  .row-partial-frozen {
+    padding-bottom: calc(var(--space-7) + var(--space-2));
   }
 }
 

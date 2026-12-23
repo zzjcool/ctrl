@@ -136,6 +136,7 @@ function createEntry(tool, callId, index) {
     args: "",
     chars: 0,
     done: false,
+    sealed: false,
     row,
     card,
     panel: panel.panel,
@@ -180,14 +181,15 @@ export function applyToolStreamFrame(data) {
   if (!tool || typeof tool !== "object") return
   const callId = tool.callId === undefined || tool.callId === null ? "" : String(tool.callId)
   const index = Number.isFinite(Number(tool.index)) ? Math.trunc(Number(tool.index)) : 0
+  if (callId && state.tools instanceof Map) {
+    const official = state.tools.get(callId)
+    if (official && !official.streamEntry) return
+  }
   const list = entries()
   let entry = callId ? list.find((item) => item.callId === callId) : null
   if (!entry) {
-    const byIndex = list.find((item) => item.index === index)
-    if (byIndex) {
-      if (callId && byIndex.callId && byIndex.callId !== callId) removeEntry(byIndex)
-      else entry = byIndex
-    }
+    const sameIndex = list.filter((item) => item.index === index)
+    entry = sameIndex.find((item) => item.callId === callId) || (callId === "" ? sameIndex[0] || null : sameIndex.find((item) => item.callId === "") || null)
   }
   if (tool.cancelled === true) {
     if (entry) removeEntry(entry)
@@ -198,6 +200,7 @@ export function applyToolStreamFrame(data) {
     createEntry(tool, callId, index)
     return
   }
+  entry.sealed = false
   applyFields(entry, tool)
   if (callId) bindCallId(entry, callId)
   syncCard(entry)
@@ -240,6 +243,14 @@ export function claimToolStreamCard(callId, name) {
   if (!entry) return null
   if (wantedId) bindCallId(entry, wantedId)
   return entry.card
+}
+
+export function sealToolStreamStep() {
+  for (const entry of entries()) entry.sealed = true
+}
+
+export function resumeToolStreams() {
+  cancelSettle()
 }
 
 export function settleToolStreams() {

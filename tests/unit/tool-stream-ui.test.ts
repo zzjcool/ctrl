@@ -52,6 +52,7 @@ function reset(): void {
   state.thinkingDedupe = null
   state.toolStreamEntries = []
   state.toolStreamRows = []
+  state.frozenPartials = []
   state.pendingNewCount = 0
   state.stickToBottom = true
   const rows = rowsNode()
@@ -374,3 +375,87 @@ test("identical reasoning in a later step keeps its own block", () => {
     [text, text],
   )
 })
+
+test("a sealed placeholder survives assistant settlement and upgrades the same card through result and error", () => {
+  reset()
+  toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c1", name: "search_context", args: '{"query":', chars: 9 }))
+  const row = rowNodes("row-tool-stream")[0] as FakeElement
+  const card = row.querySelector(".tool") as FakeElement
+  toolStream.sealToolStreamStep()
+  timeline.appendEvents([{ seq: 10, ts: "2026-12-22T13:08:22.000Z", type: "assistant_message", data: { text: "先查一下。" } }])
+  assert.equal(rowNodes("row-tool-stream").length, 1, "assistant settlement keeps the placeholder")
+  assert.equal(row.parentElement, rowsNode())
+  assert.equal(row.querySelector(".tool"), card, "assistant settlement keeps the card node")
+  assert.equal(timelineRows().length, 2, "assistant row sits above the placeholder")
+  assert.equal(timelineRows()[1], row)
+  timeline.appendEvents([{ seq: 11, ts: "2026-12-22T13:08:22.000Z", type: "tool_call", data: { callId: "c1", name: "search_context", args: { query: "x" } } }])
+  assert.equal(rowNodes("row-tool-stream").length, 0)
+  assert.equal(row.querySelector(".tool"), card, "official tool call upgrades the same card")
+  assert.equal(row.dataset.seq, "11")
+  timeline.appendEvents([{ seq: 12, ts: "2026-12-22T13:08:23.000Z", type: "tool_result", data: { callId: "c1", name: "search_context", ok: true, output: "ok" } }])
+  assert.equal(row.querySelector(".tool"), card, "tool result finishes the same card")
+  assert.equal(card.dataset.state, "ok")
+  assert.equal(rowsNode().querySelectorAll(".tool").length, 1)
+  assert.equal(state.rows.length, 2)
+})
+
+test("a sealed step freezes the old partial above the card and puts the next reply below it", () => {
+  reset()
+  state.turn = { running: true, partial: "先查一下。" }
+  queue.syncPartial()
+  const oldPartial = rowNodes("row-partial")[0] as FakeElement
+  toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c1", name: "search_context", args: "{}", chars: 2 }))
+  const toolRow = rowNodes("row-tool-stream")[0] as FakeElement
+  const card = toolRow.querySelector(".tool") as FakeElement
+  queue.freezePartialRow()
+  toolStream.sealToolStreamStep()
+  assert.equal(oldPartial.classList.contains("row-partial-frozen"), true)
+  assert.equal(state.partialEl, null)
+  state.turn = { running: true, partial: "下一步" }
+  queue.syncPartial()
+  const live = rowNodes("row-partial").find((node) => !hasClass(node, "row-partial-frozen")) as FakeElement
+  const order = children()
+  assert.ok(order.indexOf(oldPartial) >= 0 && order.indexOf(oldPartial) < order.indexOf(toolRow))
+  assert.ok(order.indexOf(toolRow) < order.indexOf(live), "the next step bubble lands below the sealed card")
+  timeline.appendEvents([
+    { seq: 10, ts: "2026-12-22T13:08:22.000Z", type: "assistant_message", data: { text: "先查一下。" } },
+    { seq: 11, ts: "2026-12-22T13:08:22.000Z", type: "tool_call", data: { callId: "c1", name: "search_context", args: {} } },
+    { seq: 12, ts: "2026-12-22T13:08:23.000Z", type: "tool_result", data: { callId: "c1", name: "search_context", ok: false, output: "boom" } },
+  ])
+  assert.equal(children().includes(oldPartial), false, "the frozen partial hands off to the committed assistant row")
+  assert.equal(toolRow.querySelector(".tool"), card, "the tool node stays the same across the handoff")
+  assert.equal(card.dataset.state, "fail")
+  assert.deepEqual(state.rows.map((record: any) => record.seq), [10, 11])
+})
+
+test("late streaming frames cannot mount a second placeholder after the official card exists", () => {
+  reset()
+  timeline.appendEvents([{ seq: 7, ts: "2026-12-22T13:08:22.000Z", type: "tool_call", data: { callId: "c1", name: "search_context", args: { query: "x" } } }])
+  const row = rowNodes("row-tool")[0] as FakeElement
+  const card = row.querySelector(".tool") as FakeElement
+  toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c1", name: "search_context", args: '{"query":"x"}', chars: 13, done: true }))
+  assert.equal(rowNodes("row-tool-stream").length, 0)
+  assert.equal(state.toolStreamEntries.length, 0)
+  assert.equal(rowsNode().querySelectorAll(".tool").length, 1)
+  assert.equal(row.querySelector(".tool"), card)
+})
+
+test("a new call reusing an index leaves the previous pending placeholder in place", () => {
+  reset()
+  toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c1", name: "search_context", args: "{}", chars: 2 }))
+  const firstRow = rowNodes("row-tool-stream")[0] as FakeElement
+  toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c2", name: "recall", args: "{}", chars: 2 }))
+  const rows = rowNodes("row-tool-stream")
+  assert.equal(rows.length, 2, "the old pending row is not removed")
+  assert.equal(rows[0], firstRow)
+  assert.equal(state.toolStreamEntries[0].callId, "c1")
+  assert.equal(state.toolStreamEntries[1].callId, "c2")
+  timeline.appendEvents([
+    { seq: 1, ts: "2026-12-22T13:08:22.000Z", type: "tool_call", data: { callId: "c1", name: "search_context", args: {} } },
+    { seq: 2, ts: "2026-12-22T13:08:23.000Z", type: "tool_call", data: { callId: "c2", name: "recall", args: {} } },
+  ])
+  assert.equal(firstRow.dataset.seq, "1")
+  assert.equal(rows[1].dataset.seq, "2")
+  assert.equal(rowNodes("row-tool-stream").length, 0)
+})
+

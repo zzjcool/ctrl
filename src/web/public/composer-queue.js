@@ -292,6 +292,45 @@ function clearPartial(force) {
   invalidatePillAnchor()
 }
 
+function frozenPartials() {
+  if (!Array.isArray(state.frozenPartials)) state.frozenPartials = []
+  return state.frozenPartials
+}
+
+function freezePartialRow() {
+  const node = state.partialEl
+  if (!node || !node.row) return false
+  revealShowAll()
+  const text = partialText() || revealText
+  node.row.classList.add("row-partial-frozen")
+  frozenPartials().push({ row: node.row, text })
+  state.partialEl = null
+  partialHold.release()
+  revealReset()
+  invalidatePillAnchor()
+  scheduleStickToBottom()
+  return true
+}
+
+function completePartialReveal() {
+  if (!state.partialEl) return false
+  revealShowAll()
+  return true
+}
+
+function consumeFrozenPartial(text) {
+  const list = frozenPartials()
+  if (list.length === 0) return false
+  const wanted = typeof text === "string" ? text : ""
+  let at = wanted === "" ? -1 : list.findIndex((item) => item && item.text === wanted)
+  if (at < 0) at = 0
+  const [entry] = list.splice(at, 1)
+  if (entry && entry.row && typeof entry.row.remove === "function") entry.row.remove()
+  invalidatePillAnchor()
+  scheduleStickToBottom()
+  return true
+}
+
 function partialText() {
   if (partialHold.text() !== "") return partialHold.text()
   return streamingText()
@@ -301,8 +340,11 @@ const partialHold = createPartialHold({ text: () => partialText() || revealText,
 
 function toolStreamAnchor() {
   const streamRows = Array.isArray(state.toolStreamRows) ? state.toolStreamRows : []
+  const streamEntries = Array.isArray(state.toolStreamEntries) ? state.toolStreamEntries : []
   for (const row of streamRows) {
     if (!row) continue
+    const entry = streamEntries.find((item) => item && item.row === row) || null
+    if (entry && entry.sealed === true) continue
     if (row.parentNode === els.rows || row.parentElement === els.rows) return row
     const siblings = els.rows.children
     if (siblings && typeof siblings.indexOf === "function" && siblings.indexOf(row) >= 0) return row
@@ -338,4 +380,4 @@ function syncPartial() {
   scheduleStickToBottom()
 }
 
-export { claimOptimisticUser, buildPartial, cancelInboxItem, clearPartial, dropOptimisticUser, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial }
+export { claimOptimisticUser, buildPartial, cancelInboxItem, clearPartial, completePartialReveal, consumeFrozenPartial, dropOptimisticUser, freezePartialRow, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial }

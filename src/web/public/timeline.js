@@ -8,8 +8,8 @@ import { attachmentBytes, splitImageMarkers } from "./images.js"
 import { appendTextWithJobLinks, callInto, createCardFor, imageThumb, resultInto, scheduleTaskMeasure } from "./cards.js"
 import { renderProse } from "./prose.js"
 import { THINKING_LABEL_SETTLED, claimLiveThinking, rememberSettledThinking, thinkingBlock, updateLiveThinkingText } from "./thinking.js"
-import { claimToolStreamCard, clearSettledToolStreams, upgradeToolStreamCard } from "./tool-stream.js"
-import { claimOptimisticUser, clearPartial, partialHold } from "./composer-queue.js"
+import { claimToolStreamCard, upgradeToolStreamCard } from "./tool-stream.js"
+import { claimOptimisticUser, clearPartial, consumeFrozenPartial, partialHold } from "./composer-queue.js"
 import { focusNoticeRow, noticeFields } from "./notice-card.js"
 import { noteFocusNotice } from "./unread-notify.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
@@ -401,11 +401,13 @@ export function noteCursors(events) {
 
 export function appendEvents(events, options) {
   const records = []
+  const frozenTexts = []
   for (const event of events) {
     const record = recordOf(event)
     if (!record) continue
     if (claimOptimisticUser(event, record)) continue
     records.push(record)
+    frozenTexts.push(event && event.type === "assistant_message" && event.data && typeof event.data.text === "string" && event.data.text !== "" ? event.data.text : null)
   }
   noteCursors(events)
   if (!records.length) return
@@ -414,11 +416,12 @@ export function appendEvents(events, options) {
   if (settled && (partialHold.text() !== "" || !(state.turn && state.turn.running))) clearPartial(true)
   const kept = records
   let prevDay = lastTimelineDay()
-  for (const record of kept) {
+  for (let index = 0; index < kept.length; index += 1) {
+    if (frozenTexts[index] !== null && typeof consumeFrozenPartial === "function") consumeFrozenPartial(frozenTexts[index])
+    const record = kept[index]
     if (record.reused !== true) prevDay = placeTimelineRow(record, prevDay)
     insertTimelineRow(record)
   }
-  if (typeof clearSettledToolStreams === "function") clearSettledToolStreams()
   if (options && options.arrive === true) proseArrive(landingArrivals(kept, streamed))
   invalidatePillAnchor()
   if (!state.stickToBottom) {

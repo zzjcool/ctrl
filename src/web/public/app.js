@@ -18,7 +18,7 @@ import { AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_HIDDEN_MS, MEMORY_SEA
 import { oneLine } from "./web-utils.js"
 import { noteSkeleton, bootRow, fillBootRows } from "./skeleton.js"
 import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton, bootPause, revealTimelineStatus, showTimelineProblem, clearTimelineProblem } from "./boot-skeleton.js"
-import { buildPartial, clearPartial, dropOptimisticUser, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial, wireComposerQueue } from "./composer-queue.js"
+import { buildPartial, clearPartial, completePartialReveal, dropOptimisticUser, freezePartialRow, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial, wireComposerQueue } from "./composer-queue.js"
 import { mountComposerShape } from "./composer-shape.js"
 import { abortTurn, attachFiles, autosize, composerKey, droppedImages, pastedImages, sendMessage, stopWork, toggleWide, updateComposer, wireComposer } from "./composer.js"
 import { applyDevMode, refreshDevMode, toggleDevMode } from "./dev-mode.js"
@@ -46,7 +46,7 @@ import "./iui-send.js"
 import { loadSettings } from "./lazy-views.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
 import "./splitter.js"
-import { applyToolStreamFrame, clearToolStreams, settleToolStreams } from "./tool-stream.js"
+import { applyToolStreamFrame, resumeToolStreams, sealToolStreamStep, settleToolStreams } from "./tool-stream.js"
 wireStatusDigits([els.events, els.workers, els.focusStatus, els.speed, els.proposalsValue, els.memoryValue, els.windowValue])
 wireComposerQueue({
   state,
@@ -142,10 +142,12 @@ function applyAgent(data) {
 
 function applyTurn(turn) {
   const incoming = turn && typeof turn === "object" ? turn : { running: false }
+  const wasRunning = Boolean(state.turn && state.turn.running)
   const keepOptimistic = !incoming.running && Date.now() < state.optimisticUntil
   if (incoming.running) state.optimisticUntil = 0
   if (!keepOptimistic) state.turn = incoming
-  if (!incoming.running && typeof settleToolStreams === "function") settleToolStreams()
+  if (incoming.running && typeof resumeToolStreams === "function") resumeToolStreams()
+  if (!incoming.running && wasRunning && typeof settleToolStreams === "function") settleToolStreams()
   if (incoming.running && !partialHold.release(incoming.startedAt ?? "")) clearPartial(true)
 }
 
@@ -877,7 +879,7 @@ async function boot() {
 void boot()
 mountRailMarks(document, window)
 
-wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }), applyToolStream: applyToolStreamFrame, clearToolStreams })
+wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }), applyToolStream: applyToolStreamFrame, completePartial: completePartialReveal, sealToolStreams: sealToolStreamStep, freezePartial: freezePartialRow })
 
 function backToFocus() {
   const pill = document.getElementById("job-detail-focus")

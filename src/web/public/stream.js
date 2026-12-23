@@ -197,7 +197,11 @@ let applySpeed = () => {}
 
 let applyToolStream = () => {}
 
-let clearToolStreams = () => {}
+let sealToolStreams = () => {}
+
+let freezePartial = () => false
+
+let completePartial = () => false
 
 function resetSpeed() {
   if (typeof applySpeed === "function") applySpeed({ tps: 0, reset: true })
@@ -214,6 +218,7 @@ function streamLive() {
 function applyStreamDelta(data) {
   if (data && data.kind === "tool") {
     const base = state.turn && typeof state.turn === "object" ? state.turn : {}
+    if (typeof completePartial === "function") completePartial()
     if (typeof applyToolStream === "function") applyToolStream(data)
     const tool = data.tool && typeof data.tool === "object" ? data.tool : null
     const name = tool && typeof tool.name === "string" ? tool.name : ""
@@ -228,10 +233,12 @@ function applyStreamDelta(data) {
   if (!data || typeof data.text !== "string") return
   const base = state.turn && typeof state.turn === "object" ? state.turn : {}
   const reset = data.reset === true
+  const stepReset = reset && data.resetReason !== "retry"
   if (reset && data.resetReason !== "step") discardThinking()
   const cleared = reset ? { partial: "", thinking: "" } : {}
   if (reset) {
-    typeof clearToolStreams === "function" && clearToolStreams()
+    if (typeof sealToolStreams === "function") sealToolStreams()
+    if (stepReset && typeof freezePartial === "function") freezePartial()
   }
   const kind = data.kind === "thinking" ? "thinking" : "assistant"
   const nextPhase = data.text === "" ? "" : deltaPhaseOf(kind, base.phase)
@@ -241,8 +248,9 @@ function applyStreamDelta(data) {
   } else {
     const prior = reset ? "" : typeof base.partial === "string" ? base.partial : ""
     state.turn = { ...base, ...cleared, running: true, partial: prior + data.text, ...(nextPhase === "" ? {} : { phase: nextPhase }) }
-    if (reset && data.text === "") partialHold.hold()
-    else if (data.text !== "" && !partialHold.release(base.startedAt ?? "")) clearPartial(true)
+    if (reset && data.text === "") {
+      if (!stepReset) partialHold.hold()
+    } else if (data.text !== "" && !partialHold.release(base.startedAt ?? "")) clearPartial(true)
   }
   if (nextPhase !== "") syncRunPanel()
   else {
@@ -365,5 +373,5 @@ function syncStreamVisibility() {
 export { STREAM_SAFETY_MS, streamLive, startStream, stopStream }
 
 export function wireStream(deps) {
-  ({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed, applyToolStream = () => {}, clearToolStreams = () => {} } = deps)
+  ({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed, applyToolStream = () => {}, completePartial = () => false, sealToolStreams = () => {}, freezePartial = () => false } = deps)
 }
