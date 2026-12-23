@@ -134,7 +134,7 @@ export const FOCUS_OPEN_ITEM_PROPERTIES: Record<string, JsonSchema> = {
     type: "string",
     description: `Short focus title; required, 1–${MAX_FOCUS_TITLE} Unicode characters (over ${MAX_FOCUS_TITLE} rejected with a fix hint).`,
   },
-  goal: { type: "string", description: "The task goal given to the focus actor; required non-empty text (put lengthy details here, no fixed length cap)." },
+  goal: { type: "string", description: "The task goal given to the focus actor; required non-empty text (put lengthy details here, no fixed length cap). Default to plain-text deliverables; only require an HTML report (.previews/<name>.html, <300KB self-contained) when the task needs charts/screenshots/visual comparison, long analysis, or the human explicitly asks — small tasks must not write HTML reports." },
   stages: {
     type: "array",
     items: { type: "string" },
@@ -608,6 +608,7 @@ function openTool(service: FocusActorService): ToolSpec {
       "Pass depends_on with prerequisite focus ids or keys (max 16; longer rejected): while any prerequisite is unsettled, the focus queues automatically and starts once every prerequisite lands done. " +
       "Wire downstream integration or verification focuses upfront with key and depends_on so they auto-start on fan-in convergence, even in one focus_open(items) call. " +
       `stages is required on every focus_open: ${FOCUS_STAGE_GUIDE}; a call without valid stages is rejected (long names, more than 6 stages, duplicates or markdown symbols are rejected before opening). ` +
+      "Default to plain-text deliverables in goal: do not add a default .previews/*.html report requirement; only ask for an HTML report when the task needs visualization/charts/screenshots, long analysis, or the human explicitly asks. " +
       `title must be 1–${MAX_FOCUS_TITLE} Unicode characters (over ${MAX_FOCUS_TITLE} rejected with a fix hint). ` +
       `checks is optional: ${FOCUS_CHECK_GUIDE}; omit or pass [] for a report-only focus whose completion is accepted from deliverable and evidence, or pass machine checks for deterministic acceptance. ` +
       "The first stage becomes current so the focus card shows progress from the start; the actor starts running immediately and reports back through notices. " +

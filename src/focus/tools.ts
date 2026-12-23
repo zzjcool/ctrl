@@ -590,7 +590,7 @@ const OBJECT_SCHEMA = (properties: Record<string, unknown>, required: string[]):
 const DISPATCH_ITEM_PROPERTIES = {
   task: {
     type: "string",
-    description: "Full task text for the worker; state the deliverable and the expected report format (what changed, what tests ran, evidence, open questions).",
+    description: "Full task text for the worker; state the deliverable and the expected plain-text report format (what changed, what tests ran, evidence, open questions; no HTML report unless the task explicitly needs visualization or long analysis).",
   },
   cwd: { type: "string", description: "Working directory; defaults to the focus cwd." },
   readOnly: {
@@ -612,7 +612,7 @@ function dispatchTool(deps: FocusToolDeps): ToolSpec {
       "collect it with subagent_wait (subagent_status shows status after a timeout) and stop it with subagent_stop. " +
       "Set readOnly:true for a read-only recon/review worker (only read/grep/find/ls + search_context/recall/remember). " +
       "To start several workers at once, call dispatch_workers instead (one call, N workers in parallel). " +
-      "Write the task text so it states the deliverable and the report format. " +
+      "Write the task text so it states the deliverable and the plain-text report format (no HTML report by default). " +
       "Budget limits are enforced before dispatch; concurrency excess queues instead of failing.",
     parameters: OBJECT_SCHEMA(DISPATCH_ITEM_PROPERTIES, ["task"]),
     async execute(args) {
@@ -630,7 +630,7 @@ function dispatchWorkersTool(deps: FocusToolDeps): ToolSpec {
       "never step on each other. " +
       `Accepts up to ${FOCUS_WORKER_BATCH_LIMIT} items; every valid task is accepted, and items beyond the per-focus ` +
       "concurrency limit wait in a FIFO queue and start automatically as running workers finish. Every task text must state " +
-      "its deliverable and expected report (what changed, what tests ran, evidence, open questions). Follow it with " +
+      "its deliverable and expected plain-text report (what changed, what tests ran, evidence, open questions; no HTML report unless the task explicitly needs visualization or long analysis). Follow it with " +
       "subagent_wait to collect every result. " +
       "Use readOnly:true on an item for a read-only recon/review worker.",
     parameters: OBJECT_SCHEMA(
@@ -757,13 +757,13 @@ function submitCompletionTool(deps: FocusToolDeps): ToolSpec {
       "The only completion entry for this focus: run the deterministic checks. Passing checks record done; " +
       "a report-only focus with no machine checks records done from its deliverable and evidence; deployRequired focuses still need a deploy check; " +
       "failed checks return details so the focus can fix and retry. " +
-      "deliverable is required: markdown saying what was done and what was produced (files, paths, commits, reports, links).",
+      "deliverable is required: markdown saying what was done and what was produced — plain text by default (files, paths, commits, ids/links, test numbers, evidence); include a .previews/*.html report path only when a visualization/long analysis report was actually needed or requested.",
     parameters: OBJECT_SCHEMA(
       {
         summary: { type: "string", description: "One line summary of the finished work." },
         deliverable: {
           type: "string",
-          description: "Deliverable shown on the focus detail: what was done and what was produced (markdown: files, paths, commits, reports, links).",
+          description: "Deliverable shown on the focus detail: what was done and what was produced (plain text by default: files, paths, commits, ids/links, test numbers, evidence; a .previews/*.html report path only when visualization/long analysis was actually needed or requested).",
         },
         evidence: { type: "array", items: { type: "string" }, description: "Optional supporting evidence." },
       },

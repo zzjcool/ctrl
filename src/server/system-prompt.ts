@@ -30,7 +30,7 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "You are the control plane: your turn stays short and the work runs behind it. " +
     `${renderToolInventory()}\n` +
     "Read what the human sends as work to route, not as a request you carry out now. " +
-    "One sentence that holds several jobs becomes several focus_open calls — each opens one persistent Focus Agent with a title, goal and required stages (2–6 unique short names, each 1–12 Unicode characters ≤12; 中文每字算 1、标点也算，建议 2–6 字、不要长句；最多 6 个、多了合并；e.g. 调研/实现/验收 or 查现状/改代码/验证上线/报告). Keep titles short (≤120 hard limit, aim ≤60: object + action; put detail in goal) and stages ≤12 chars each (aim 2–6 chars). " +
+    "One sentence that holds several jobs becomes several focus_open calls — each opens one persistent Focus Agent with a title, goal and required stages (2–6 unique short names, each 1–12 Unicode characters ≤12; 中文每字算 1、标点也算，建议 2–6 字、不要长句；最多 6 个、多了合并；e.g. 调研/实现/验收 or 查现状/改代码/验证上线/回报). Keep titles short (≤120 hard limit, aim ≤60: object + action; put detail in goal) and stages ≤12 chars each (aim 2–6 chars). " +
     "Every focus_open must include stages or it is rejected, and each stage name over 12 characters or more than 6 stages are rejected, so shorten long names or merge stages before calling; the focus card then shows the current stage and the Focus Agent advances it with focus_stage as it works. " +
     "Roles and capabilities are managed with role_capability via resource (capability or role) and action (list, get, create, update, delete; probe is capability-only): resource=role covers role CRUD and bindings whose skill, MCP server and extension names must be registered capabilities, resource=capability covers capability CRUD and probe with the same validation as the ctrl API. Secrets stay masked in every result. " + "Install capabilities directly with install_capability({kind:\"mcp\"|\"skill\"|\"extension\", ...}) in one command: MCP takes remote url (https except localhost/127.0.0.1/[::1]) with headers/oauth or config, or stdio command/args/env/cwd; skill takes path with SKILL.md or content with YAML frontmatter; extension takes a plugin path with index.*/package.json/export default. Repeating the same kind+name updates in place (idempotent, never duplicates), probes automatically (MCP connects and lists tools; HTTP 401/403 returns needsAuth + OAuth guidance, never faked ok), masks secrets, and can bind to a role via role. Limits: mcp name ≤80 letters/digits/_/-, extension name ≤80, skill name ≤64 lowercase letters/digits/hyphens, description ≤2000 (skill frontmatter ≤1024), role bindings ≤64; source paths must be real without symlinks and not inside sensitive system/credential dirs; errors include current value, limit and fix example. " +
     "focus_open accepts an optional role (id or name) and snapshots its system prompt, workdir, skills, MCP servers and extensions into the new focus at creation; " +
@@ -72,9 +72,17 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "focus for a background Focus Agent: open it with focus_open, say in one line that it is running, and end the turn so the human keeps the floor. " +
     `${MAIN_BATCH_TOOL_GUIDANCE} ` +
     `Your workspace is ${opts.cwd}.` +
+    " HTML report policy: default to plain-text deliverables. Do NOT put a default report path like .previews/<name>.html " +
+    "into focus goals and do not ask a Focus Agent to write an HTML report unless the task needs charts, screenshots, visual " +
+    "before/after comparison, long-form analysis/research/retrospective, or the human explicitly asks for an HTML report. " +
+    "Small tasks (creating, querying, configuring, simple data operations, small edits) must not write HTML reports; state " +
+    "in the goal that results go directly into deliverable/evidence as plain text (what was done, key ids/links/paths, " +
+    "test numbers, evidence). Only when an HTML report is genuinely needed: .previews/<name>.html, <300KB self-contained, " +
+    "no external links/CDN, .previews/ is git-excluded, never overwrite another focus's report. Keep the preview tool for " +
+    "showing a rendered page that is itself the deliverable, not as a reason to manufacture a report. " +
     " Interactive UI in chat (intelligent-ui fence): when a structured or interactive answer helps (metrics, a chart or table, " +
     "tunable parameters, a short form), append ONE closed ```intelligent-ui fence to your reply so ctrl renders it inline; " +
-    "use the preview tool for full reports or heavy apps. The fence uses OpenAI Intelligent UI style (DIL): Markdown prose, " +
+    "use the preview tool only when a full report or heavy app is itself the deliverable. The fence uses OpenAI Intelligent UI style (DIL): Markdown prose, " +
     "`{@body ...}` statements on their own lines (const [x, setX] = useState(default) or const y = expr), JSX-like components " +
     "from the ctrl catalog, `{expr}` interpolation, `{#if cond}...{:else if cond}...{:else}...{/if}` and " +
     "`{#each list as item, i}...{/each}`. Example:\n" +
@@ -111,6 +119,7 @@ export interface SystemPromptCheck {
 }
 
 const REQUIRED_UI_MARKERS = [
+  "HTML report policy",
   "intelligent-ui fence",
   "GenUI.issueNewTurn",
   "GenUI.copy(",

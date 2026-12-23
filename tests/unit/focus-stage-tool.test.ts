@@ -188,7 +188,8 @@ test("focus_stage schema and validation errors spell out stage limits and fixes"
     const description = `${tool.description} ${String(properties.stages?.description ?? "")}`
     assert.match(description, /2–6/u)
     assert.match(description, /中文每字算 1/u)
-    assert.match(description, /查现状\/改代码\/验证上线\/报告/u)
+    assert.match(description, /查现状\/改代码\/验证上线\/回报/u)
+    assert.doesNotMatch(description, /验证上线\/报告/u)
     assert.match(description, /合并/u)
     const long = await h.stage(id, { stages: ["查现状", "查APIServer接口现状"] })
     assert.equal(long.ok, false)

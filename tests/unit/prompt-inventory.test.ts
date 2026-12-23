@@ -82,11 +82,32 @@ test("the persona and focus_open summary spell out stage length and count limits
   assert.match(prompt, /required stages \(2–6 unique short names, each 1–12 Unicode characters ≤12/u)
   assert.match(prompt, /1–12 Unicode characters ≤12/u)
   assert.match(prompt, /中文每字算 1/u)
-  assert.match(prompt, /查现状\/改代码\/验证上线\/报告/u)
+  assert.match(prompt, /查现状\/改代码\/验证上线\/回报/u)
+  assert.equal(prompt.includes("验证上线/报告"), false)
   assert.match(prompt, /最多 6 个、多了合并/u)
   assert.match(prompt, /each stage name over 12 characters or more than 6 stages are rejected/u)
   const summary = requireToolSummary("focus_open")
   assert.match(summary, /stages 2–6 short names ≤12 chars/u)
+})
+
+test("the persona defaults to plain-text deliverables and only asks for HTML reports when visualization is needed", () => {
+  const prompt = agentSystemPrompt({ name: "builder", cwd: "/srv/proj" })
+  for (const phrase of [
+    "HTML report policy",
+    "default to plain-text deliverables",
+    "Do NOT put a default report path like .previews/<name>.html",
+    "Small tasks (creating, querying, configuring, simple data operations, small edits) must not write HTML reports",
+    "deliverable/evidence as plain text",
+    "charts, screenshots, visual",
+    "long-form analysis/research/retrospective",
+    ".previews/<name>.html, <300KB self-contained",
+    "no external links/CDN",
+    ".previews/ is git-excluded",
+    "never overwrite another focus's report",
+  ]) {
+    assert.ok(prompt.includes(phrase), `the persona states the HTML report policy phrase: ${phrase}`)
+  }
+  assert.equal(prompt.includes("查现状/改代码/验证上线/报告"), false, "the stage example does not push a report stage")
 })
 
 test("the persona describes reach as what the agent holds, never as what it lacks", () => {

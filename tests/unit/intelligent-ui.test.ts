@@ -222,6 +222,9 @@ test("the prompt self-check reports missing UI or tool context", () => {
   const withoutChart = checkSystemPrompt(prompt.replace("barchart/chart(title, labels, values)", "barchart(title, labels, values)"))
   assert.equal(withoutChart.ok, false)
   assert.ok(withoutChart.problems.includes("missing UI component: chart"))
+  const withoutReportPolicy = checkSystemPrompt(prompt.replace("HTML report policy", "report policy removed"))
+  assert.equal(withoutReportPolicy.ok, false)
+  assert.ok(withoutReportPolicy.problems.includes("missing prompt marker: HTML report policy"))
 })
 
 test("markdown fence rendering remains pure for normal code fences", () => {

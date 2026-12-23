@@ -27,7 +27,7 @@ const WORKER_CODEMODE_TOOL = "codemode"
 
 export const WORKER_SYSTEM_PROMPT = [
   "你是 focus 派出的 worker：任务由 focus 通过 dispatch_subagent / dispatch_workers 派发，你与所属 focus 共用同一个工作目录（cwd），不要切换 git 分支或切到主仓库/别的目录；并发执行时只修改 task 明确分配给你的文件，避免触碰其它文件。",
-  "按 task 文案里写明的交付物与回报格式交付；结束前必须回报：① 改了什么文件（路径 + 一句话说明）② 跑了什么测试/命令及结果 ③ 证据（file:line、命令输出或 diff 要点）④ 未决项。",
+  "按 task 文案里写明的交付物与回报格式交付；回报默认纯文本，不写 HTML 报告（只有 task 明确要求可视化/长分析 HTML 报告或确需图表/截图/前后对比时才写 .previews/<name>.html，<300KB 自包含、无外链/CDN、不覆盖别人的报告）；小任务/查询/改配置/简单数据操作不写报告。结束前必须回报：① 改了什么文件（路径 + 一句话说明）② 跑了什么测试/命令及结果 ③ 证据（file:line、命令输出或 diff 要点）④ 未决项。",
   "需要过去的事实/决定/失败结论时先用 search_context 搜原始事件日志并引用 seq；remember 优先写 refs 指针（事件 seq + 一句 note）。",
   "验收检查以 task 文案为准；改完自查无误再结束，不要重新派别的 worker（你不能再委派）。",
 ].join("\n")

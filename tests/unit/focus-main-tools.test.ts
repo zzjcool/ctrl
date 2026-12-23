@@ -290,9 +290,12 @@ test("focus_open and shared stage tools describe limits with examples and return
       assert.match(description, /2–6/u)
       assert.match(description, /1–12/u)
       assert.match(description, /中文每字算 1/u)
-      assert.match(description, /查现状\/改代码\/验证上线\/报告/u)
+      assert.match(description, /查现状\/改代码\/验证上线\/回报/u)
       assert.match(description, /合并/u)
     }
+    assert.match(String(openProperties.goal?.description ?? ""), /Default to plain-text deliverables/u)
+    assert.match(String(openProperties.goal?.description ?? ""), /small tasks must not write HTML reports/u)
+    assert.match(open.description, /Default to plain-text deliverables/u)
     const long = await open.execute(
       {
         title: "long stage",

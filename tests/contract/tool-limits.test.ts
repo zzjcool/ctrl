@@ -131,6 +131,11 @@ test("the control plane schemas, summaries and system prompt carry consistent ha
     assert.match(prompt, /focus_open\/focus_update title ≤120 Unicode chars/u)
     assert.match(prompt, /checks ≤12 items, each text field ≤400 chars, timeoutMs 1000–600000/u)
     assert.match(prompt, /ask_user question ≤2000 chars and ≤6 options each ≤400 chars/u)
+    assert.match(prompt, /HTML report policy/u)
+    assert.match(prompt, /default to plain-text deliverables/u)
+    assert.match(prompt, /Small tasks \(creating, querying, configuring, simple data operations, small edits\) must not write HTML reports/u)
+    assert.match(prompt, /deliverable\/evidence as plain text/u)
+    assert.match(prompt, /long-form analysis\/research\/retrospective/u)
   } finally {
     index.close()
     rmTreeSync(home)

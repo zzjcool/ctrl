@@ -59,8 +59,8 @@ const DISPATCH_ITEM_PROPERTIES = {
   task: {
     type: "string",
     description:
-      "Full task text for the worker; state the deliverable and the expected report format " +
-      "(what changed, what tests ran, evidence, open questions).",
+      "Full task text for the worker; state the deliverable and the expected plain-text report format " +
+      "(what changed, what tests ran, evidence, open questions; no HTML report unless the task explicitly needs visualization or long analysis).",
   },
   cwd: { type: "string", description: "Working directory for the worker; defaults to the focus cwd." },
   readOnly: {
@@ -145,7 +145,7 @@ const SUBMIT_SCHEMA = objectSchema(
     summary: { type: "string", description: "Concise evidence-backed summary of what was completed." },
     deliverable: {
       type: "string",
-      description: "Deliverable shown on the focus detail: what was done and what was produced (files, paths, commits, reports, links).",
+      description: "Deliverable shown on the focus detail: what was done and what was produced (plain text by default: files, paths, commits, ids/links, test numbers, evidence; a .previews/*.html report path only when visualization/long analysis was actually needed or requested).",
     },
     evidence: { type: "array", items: { type: "string" }, description: "Optional evidence lines." },
   },
@@ -192,16 +192,16 @@ const DISPATCH_SUBAGENT_DESCRIPTION =
   "Use dispatch_workers instead when you have two or more independent tasks. " +
   "Set readOnly:true for a read-only recon/review worker (only read/grep/find/ls + search_context/recall/remember); " +
   "a normal worker has read/bash/edit/write/grep/find/ls + search_context/recall/remember + codemode. " +
-  "Write the task text so it states the deliverable and the report format " +
-  "(what changed, what tests ran, evidence, open questions). Budget limits are enforced before dispatch; excess concurrency queues."
+  "Write the task text so it states the deliverable and the plain-text report format " +
+  "(what changed, what tests ran, evidence, open questions; no HTML report by default). Budget limits are enforced before dispatch; excess concurrency queues."
 
 const DISPATCH_WORKERS_DESCRIPTION =
   "PREFER this over doing the work yourself whenever you have 2 or more independent tasks: dispatch N workers in ONE call, " +
   "each in its own git worktree, job dir and pi session so writers never collide. " +
   `Accepts at most ${FOCUS_WORKER_BATCH_LIMIT} tasks per batch (more rejected with a fix hint); every valid task is accepted and the batch is atomic, ` +
   "with items beyond the per-focus concurrency limit waiting in a FIFO queue and starting automatically as running " +
-  "workers finish (never partially rejected, no retry needed). Every task text must state its deliverable and expected report " +
-  "(what changed, what tests ran, evidence, open questions). Follow with subagent_wait to collect each worker's result summary. " +
+  "workers finish (never partially rejected, no retry needed). Every task text must state its deliverable and expected plain-text report " +
+  "(what changed, what tests ran, evidence, open questions; no HTML report unless the task explicitly needs visualization or long analysis). Follow with subagent_wait to collect each worker's result summary. " +
   "Use readOnly:true on an item for a read-only recon/review worker."
 
 const WAIT_DESCRIPTION =
@@ -240,7 +240,7 @@ export function createRemoteFocusTools(
       ASK_SCHEMA,
       executeRemote,
     ),
-    remoteTool(focusId, "focus_submit_completion", "Submit Completion", "Submit this focus for deterministic acceptance check verification with a deliverable (what was done and what was produced). A report-only focus with no machine checks records done from its deliverable and evidence. Must be called when the goal is finished.", SUBMIT_SCHEMA, executeRemote),
+    remoteTool(focusId, "focus_submit_completion", "Submit Completion", "Submit this focus for deterministic acceptance check verification with a deliverable (what was done and what was produced; plain text by default, HTML report only for visualization/long analysis/explicit request). A report-only focus with no machine checks records done from its deliverable and evidence. Must be called when the goal is finished.", SUBMIT_SCHEMA, executeRemote),
     remoteTool(focusId, SEARCH_CONTEXT_TOOL_NAME, "Search Context", SEARCH_CONTEXT_TOOL_DESCRIPTION, SEARCH_CONTEXT_SCHEMA, executeRemote),
     remoteTool(focusId, RECALL_TOOL_NAME, "Recall", RECALL_TOOL_DESCRIPTION, RECALL_SCHEMA, executeRemote),
     remoteTool(focusId, REMEMBER_TOOL_NAME, "Remember", REMEMBER_TOOL_DESCRIPTION, REMEMBER_SCHEMA, executeRemote),

@@ -9,7 +9,7 @@ const FOCUS_STAGE_MAX_STAGES = 6
 const FOCUS_STAGE_MAX_NAME_LENGTH = 12
 
 export const FOCUS_OPEN_STAGES_REQUIRED =
-  "stages 必填：2–6 个不重复的短名，每个 1–12 个 Unicode 字符（中文每字算 1，标点也算；建议 2–6 字，不要写长句），最多 6 个阶段、多了合并；示例 调研/实现/验收 或 查现状/改代码/验证上线/报告；无 markdown 符号（* _ ` # [ ] > | ~）"
+  "stages 必填：2–6 个不重复的短名，每个 1–12 个 Unicode 字符（中文每字算 1，标点也算；建议 2–6 字，不要写长句），最多 6 个阶段、多了合并；示例 调研/实现/验收 或 查现状/改代码/验证上线/回报；无 markdown 符号（* _ ` # [ ] > | ~）"
 
 const MARKDOWN_PATTERN = /[*_`#\[\]>|~]/u
 
@@ -18,7 +18,7 @@ const CONTROL_PATTERN = /[\u0000-\u001F\u007F-\u009F]/u
 export const FOCUS_STAGE_GUIDE =
   "2–6 unique short names, each 1–12 Unicode characters (≤12; 中文每字算 1，标点也算，建议 2–6 字，不要写长句), " +
   "no control characters/newlines and no markdown symbols (* _ ` # [ ] > | ~); " +
-  "最多 6 个阶段、多了合并 (merge similar stages when more than 6); examples: 调研/实现/验收 or 查现状/改代码/验证上线/报告"
+  "最多 6 个阶段、多了合并 (merge similar stages when more than 6); examples: 调研/实现/验收 or 查现状/改代码/验证上线/回报"
 
 const FOCUS_STAGE_RULES = `stages must be ${FOCUS_STAGE_GUIDE}`
 
@@ -77,7 +77,7 @@ function stageRulesError(detail: string): { ok: false; error: string } {
     error:
       `${detail}; ${FOCUS_STAGE_RULES}; ` +
       "valid stages: 2–6 unique short names, each 1–12 Unicode characters (≤12), no control characters, " +
-      "no markdown symbols (* _ ` # [ ] > | ~), examples: 调研/实现/验收 or 查现状/改代码/验证上线/报告",
+      "no markdown symbols (* _ ` # [ ] > | ~), examples: 调研/实现/验收 or 查现状/改代码/验证上线/回报",
   }
 }
 
@@ -93,7 +93,7 @@ export function validateFocusStageList(
     if (raw.length > FOCUS_STAGE_MAX_STAGES) {
       return stageRulesError(
         `stages 收到 ${raw.length} 项（has ${raw.length} entries, max ${FOCUS_STAGE_MAX_STAGES}）; ` +
-          `最多 ${FOCUS_STAGE_MAX_STAGES} 项，请合并相近阶段（如把「验证上线」「报告」合并，保留 2–6 个短名）`,
+          `最多 ${FOCUS_STAGE_MAX_STAGES} 项，请合并相近阶段（如把「验证上线」「回报」合并，保留 2–6 个短名）`,
       )
     }
     return stageRulesError(
