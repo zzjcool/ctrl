@@ -72,6 +72,12 @@ export function quoteTextForEvent(event, type) {
   const data = eventData(event)
   if (type === "tool_call") return toolCallText(data)
   if (type === "tool_result") return clipSummary(`tool ${String(data.name || "tool")} → ${toolOutputText(data)}`)
+  if (type === "assistant_message") {
+    const text = String(data.text ?? "").trim()
+    if (text !== "") return clipSummary(data.text)
+    const thinking = String(data.thinking ?? "").trim()
+    if (thinking !== "") return clipSummary(thinking)
+  }
   if (type === "error") return clipSummary(String(data.message ?? "错误"))
   if (type === "compaction") {
     const kept = numberOf(data.firstKeptSeq)

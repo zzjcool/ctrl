@@ -53,6 +53,9 @@ test("block events map to readable message quote refs with their own role", asyn
   assert.equal(rowQuote.quoteRefOfRow(error!.el).text, "炸了")
   const compaction = app.buildRow({ seq: 14, ts: "2026-01-02T03:04:04.000Z", type: "compaction", data: { firstKeptSeq: 9 } })
   assert.equal(rowQuote.quoteRefOfRow(compaction!.el).text, "上下文已压缩 · 保留自 seq 9")
+  const thoughtOnly = app.buildRow({ seq: 15, ts: "2026-01-02T03:04:05.000Z", type: "assistant_message", data: { text: "", thinking: "先检查亮暗主题再决定" } })
+  assert.ok(thoughtOnly, "a thinking-only assistant row stays rendered")
+  assert.equal(rowQuote.quoteRefOfRow(thoughtOnly.el).text, "先检查亮暗主题再决定", "a thinking-only row quotes its folded thinking text")
 })
 
 test("focus notices keep the focus quote while thinking rows quote their live text", async () => {
