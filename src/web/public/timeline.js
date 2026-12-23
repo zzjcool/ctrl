@@ -303,7 +303,9 @@ export function recordOf(event, options) {
       return markRowSeq(record, seq)
     }
     const record = markRowSeq(buildRow(event, options), seq)
-    if (options && (options.historical === true || options.history === true) && record && record.el && record.el.classList) record.el.classList.add("is-history")
+    const node = record && record.el
+    if (options && options.historical === true && node && node.classList) node.classList.add("is-history")
+    if (options && options.history === true && node && node.style) node.style.animation = "none"
     noteQuotableEvent(record, event, seq)
     return record
   } catch {
