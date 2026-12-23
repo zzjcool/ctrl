@@ -7,6 +7,7 @@ interface TurnUsageView {
 
 interface TurnEntryView<P extends string> {
   running: boolean
+  rev?: number
   startedAt: string
   requestStartedAt: string
   partial: string
@@ -23,6 +24,7 @@ interface TurnEntryView<P extends string> {
 
 export interface TurnStateView<P extends string> {
   running: boolean
+  rev?: number
   startedAt?: string
   requestStartedAt?: string
   partial?: string
@@ -52,9 +54,11 @@ export function turnUsageView(usage: TurnUsageView): TurnUsageView | undefined {
 
 export function turnStateView<P extends string>(entry: TurnEntryView<P> | undefined): TurnStateView<P> {
   if (entry === undefined) return { running: false }
+  const rev = typeof entry.rev === "number" && Number.isInteger(entry.rev) && entry.rev >= 0 ? entry.rev : undefined
   if (entry.running) {
     return {
       running: true,
+      ...(rev === undefined ? {} : { rev }),
       startedAt: entry.startedAt,
       requestStartedAt: entry.requestStartedAt,
       phase: entry.phase,
@@ -71,6 +75,8 @@ export function turnStateView<P extends string>(entry: TurnEntryView<P> | undefi
   }
   return {
     running: false,
+    ...(rev === undefined ? {} : { rev }),
+    ...(rev !== undefined && typeof entry.startedAt === "string" && entry.startedAt !== "" ? { startedAt: entry.startedAt } : {}),
     phase: entry.phase,
     ...(entry.error !== undefined ? { error: entry.error } : {}),
     ...(entry.aborted ? { aborted: true } : {}),

@@ -6,6 +6,7 @@ import { timeLabel } from "./time-format.js"
 import { proseArrive } from "./arrival.js"
 import { createDisclosure } from "./disclosure.js"
 import { completeThinkingNode, flushThinkingNode, pendingThinkingReveal, revealThinkingNode, stepThinkingNode } from "./thinking-reveal.js"
+import { orderDropNode, orderLiveNext, orderPlaceRow } from "./timeline-order.js"
 let invalidatePillAnchor = () => {}
 let scheduleStickToBottom = () => {}
 let onRowToggle = () => {}
@@ -706,17 +707,15 @@ function claimLiveThinking(text, at) {
   }
   return null
 }
-function discardThinking() {
-  const node = state.thinkingEl
-  state.thinkingEl = null
+function dropThinkingNode(node) {
   if (!node) return
-  node.discarded = true
-  stopThinkingTimers(node)
-  cancelThinkingFrame(node)
-  if (node.row && typeof node.row.remove === "function") node.row.remove()
-  if (Array.isArray(state.thinkingBlocks)) {
-    state.thinkingBlocks = state.thinkingBlocks.filter((entry) => !entry || entry.node !== node)
-  }
+  node.discarded = true; stopThinkingTimers(node); cancelThinkingFrame(node)
+  if (node.row) { orderDropNode(state, node.row); if (typeof node.row.remove === "function") node.row.remove() }
+  if (state.thinkingEl === node) state.thinkingEl = null
+  if (Array.isArray(state.thinkingBlocks)) state.thinkingBlocks = state.thinkingBlocks.filter((entry) => !entry || entry.node !== node)
+}
+function discardThinking() {
+  dropThinkingNode(state.thinkingEl)
 }
 function settleThinking() {
   const node = state.thinkingEl
@@ -763,6 +762,7 @@ function syncThinking() {
     } else {
       state.thinkingEl = buildThinking()
       state.thinkingEl.turnKey = key
+      orderLiveNext(state, state.thinkingEl.row, "thinking", "thinking")
       invalidatePillAnchor()
       fresh = true
     }
@@ -775,16 +775,15 @@ function syncThinking() {
   if (grew) applyThinkingText(node, text, live)
   if (live) resumeThinkingLive(node)
   else beginThinkingExit(node)
-  const anchor = state.partialEl && state.partialEl.row.parentNode === els.rows ? state.partialEl.row : null
   if (node.row.parentNode !== els.rows) {
-    if (anchor !== null) els.rows.insertBefore(node.row, anchor)
-    else els.rows.appendChild(node.row)
+    if (!node.row.__timelineKey) orderLiveNext(state, node.row, "thinking", "thinking")
+    orderPlaceRow(state, els.rows, node.row)
   }
   if (fresh) rememberLiveThinking(node, key)
   if (fresh) proseArrive([node.block])
   if (follow) scheduleStickToBottom()
 }
-export { THINKING_LABEL_LIVE, THINKING_LABEL_SETTLED, THINKING_ENTER_MS, THINKING_EXIT_MS, THINKING_EDGE_FADE_PX, THINKING_DOM_LIMIT, THINKING_DOM_KEEP, thinkingBlock, buildThinking, setThinkingOpen, thinkingOpen, settleThinking, claimLiveThinking, updateLiveThinkingText, rememberSettledThinking, discardThinking, thinkingText, streamingText, syncThinking }
+export { THINKING_LABEL_LIVE, THINKING_LABEL_SETTLED, THINKING_ENTER_MS, THINKING_EXIT_MS, THINKING_EDGE_FADE_PX, THINKING_DOM_LIMIT, THINKING_DOM_KEEP, thinkingBlock, buildThinking, setThinkingOpen, thinkingOpen, settleThinking, claimLiveThinking, dropThinkingNode, updateLiveThinkingText, rememberSettledThinking, discardThinking, thinkingText, streamingText, syncThinking }
 export function wireThinking(deps) {
   ({ invalidatePillAnchor, scheduleStickToBottom, onRowToggle } = deps)
 }

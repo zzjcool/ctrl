@@ -8,6 +8,7 @@ import { createPartialHold } from "./partial-hold.js"
 import { revealReset, revealPush, revealShowAll, revealText } from "./reveal.js"
 import { invalidatePillAnchor, scheduleStickToBottom, updateJumpPill } from "./scroll.js"
 import { streamingText } from "./thinking.js"
+import { orderDropNode, orderLiveNext, orderPlaceRow, orderSeq } from "./timeline-order.js"
 import { el } from "./web-utils.js"
 
 let state
@@ -268,6 +269,7 @@ function claimOptimisticUser(event, record) {
   if (at >= 0) state.rows.splice(at, 0, record)
   else state.rows.push(record)
   els.rows.insertBefore(node, entry.record.el)
+  orderSeq(state, node, record.seq)
   entry.record.el.remove()
   invalidatePillAnchor()
   scheduleTaskMeasure()
@@ -287,6 +289,7 @@ function clearPartial(force) {
   partialHold.release()
   revealReset()
   if (!state.partialEl) return
+  orderDropNode(state, state.partialEl.row)
   state.partialEl.row.remove()
   state.partialEl = null
   invalidatePillAnchor()
@@ -303,7 +306,7 @@ function freezePartialRow() {
   revealShowAll()
   const text = partialText() || revealText
   node.row.classList.add("row-partial-frozen")
-  frozenPartials().push({ row: node.row, text })
+  frozenPartials().push({ row: node.row, text, key: node.row.__timelineKey || "" })
   state.partialEl = null
   partialHold.release()
   revealReset()
@@ -325,10 +328,36 @@ function consumeFrozenPartial(text) {
   let at = wanted === "" ? -1 : list.findIndex((item) => item && item.text === wanted)
   if (at < 0) at = 0
   const [entry] = list.splice(at, 1)
-  if (entry && entry.row && typeof entry.row.remove === "function") entry.row.remove()
+  if (entry && entry.row) {
+    orderDropNode(state, entry.row)
+    if (typeof entry.row.remove === "function") entry.row.remove()
+  }
   invalidatePillAnchor()
   scheduleStickToBottom()
   return true
+}
+
+function dropUnclaimedDrafts() {
+  const removed = []
+  const list = frozenPartials()
+  while (list.length > 0) {
+    const entry = list.pop()
+    if (!entry || !entry.row) continue
+    orderDropNode(state, entry.row)
+    if (typeof entry.row.remove === "function") entry.row.remove()
+    removed.push(entry.row)
+  }
+  if (state.partialEl && state.partialEl.row) {
+    const row = state.partialEl.row
+    orderDropNode(state, row)
+    if (typeof row.remove === "function") row.remove()
+    state.partialEl = null
+    partialHold.release()
+    revealReset()
+    removed.push(row)
+    invalidatePillAnchor()
+  }
+  return removed
 }
 
 function partialText() {
@@ -360,24 +389,14 @@ function syncPartial() {
   }
   if (!state.partialEl) {
     state.partialEl = buildPartial()
+    orderLiveNext(state, state.partialEl.row, "partial", "partial", toolStreamAnchor())
     invalidatePillAnchor()
   }
-  if (partialHold.text() === "" && els.rows.lastElementChild !== state.partialEl.row) {
-    const anchor = toolStreamAnchor()
-    if (anchor && typeof els.rows.insertBefore === "function") {
-      const siblings = els.rows.children
-      const at = siblings && typeof siblings.length === "number" ? Array.prototype.indexOf.call(siblings, state.partialEl.row) : -1
-      const anchorAt = siblings && typeof siblings.length === "number" ? Array.prototype.indexOf.call(siblings, anchor) : -1
-      if (!(at >= 0 && anchorAt >= 0 && at < anchorAt)) {
-        if (at >= 0 && typeof state.partialEl.row.remove === "function") state.partialEl.row.remove()
-        els.rows.insertBefore(state.partialEl.row, anchor)
-      }
-    } else {
-      els.rows.appendChild(state.partialEl.row)
-    }
+  if (partialHold.text() === "" || state.partialEl.row.parentNode !== els.rows) {
+    orderPlaceRow(state, els.rows, state.partialEl.row)
   }
   revealPush(text)
   scheduleStickToBottom()
 }
 
-export { claimOptimisticUser, buildPartial, cancelInboxItem, clearPartial, completePartialReveal, consumeFrozenPartial, dropOptimisticUser, freezePartialRow, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial }
+export { claimOptimisticUser, buildPartial, cancelInboxItem, clearPartial, completePartialReveal, consumeFrozenPartial, dropOptimisticUser, dropUnclaimedDrafts, freezePartialRow, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial }

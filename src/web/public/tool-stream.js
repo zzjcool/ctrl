@@ -3,6 +3,7 @@ import { el, oneLine } from "./web-utils.js"
 import { placeQuoteClock } from "./row-quote.js"
 import { createCard, scheduleTaskMeasure, callInto } from "./cards.js"
 import { invalidatePillAnchor, scheduleStickToBottom } from "./scroll.js"
+import { orderDropNode, orderLiveNext, orderPlaceRow } from "./timeline-order.js"
 
 let settleTimer = 0
 
@@ -108,16 +109,10 @@ function applyFields(entry, tool) {
 function insertEntry(entry) {
   const list = entries()
   const rowList = rows()
-  let at = list.findIndex((item) => item.index > entry.index)
-  if (at < 0) at = list.length
-  list.splice(at, 0, entry)
-  rowList.splice(Math.min(at, rowList.length), 0, entry.row)
-  const next = list[at + 1]
-  const anchor = next && inRows(next.row) ? next.row : null
-  if (els.rows) {
-    if (anchor && typeof els.rows.insertBefore === "function") els.rows.insertBefore(entry.row, anchor)
-    else els.rows.appendChild(entry.row)
-  }
+  list.push(entry)
+  rowList.push(entry.row)
+  orderLiveNext(state, entry.row, "tool", "tool")
+  if (els.rows) orderPlaceRow(state, els.rows, entry.row)
   invalidatePillAnchor()
   scheduleTaskMeasure()
   scheduleStickToBottom()
@@ -175,6 +170,7 @@ function removeEntry(entry) {
     delete entry.card.streamEntry
     unregister(entry.card)
   }
+  orderDropNode(state, entry.row)
   removeNode(entry.row)
   invalidatePillAnchor()
   scheduleTaskMeasure()
@@ -288,9 +284,13 @@ export function clearToolStreams() {
       delete entry.card.streamEntry
       unregister(entry.card)
     }
+    orderDropNode(state, entry.row)
     removeNode(entry.row)
   }
-  for (const row of rowList) removeNode(row)
+  for (const row of rowList) {
+    orderDropNode(state, row)
+    removeNode(row)
+  }
   if (Array.isArray(state.toolStreamEntries)) state.toolStreamEntries.length = 0
   if (Array.isArray(state.toolStreamRows)) state.toolStreamRows.length = 0
   if (list.length || rowList.length) {

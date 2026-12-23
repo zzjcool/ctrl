@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { appSources, moduleSlice, moduleText } from "./app-source.ts"
+import { appSources, moduleSlice, moduleText, webModuleSource } from "./app-source.ts"
 
 const appJs = appSources()
 
@@ -20,7 +20,7 @@ function constantOf(name: string): string {
 
 const scrollerSource = moduleSlice("scroll.js", "let stickObserver", "\nexport {")
 const setBootingSource = moduleSlice("scroll.js", "function setBooting", "\nexport function wireScroll")
-const appendSource = `${sliceFrom("function appendEvents", "function prependEvents")}\n${sliceFrom("function claimOptimisticUser(", "function buildPartial()")}`
+const appendSource = `${webModuleSource("timeline-order.js")}\n${sliceFrom("function appendEvents", "function prependEvents")}\n${sliceFrom("function claimOptimisticUser(", "function buildPartial()")}`
 const tailSource = sliceFrom("async function loadTail", "export function separator")
 const bootSource = sliceFrom("async function tryLoadAgent", "function bind")
 const bootFnSource = sliceFrom("async function boot", "void boot()")

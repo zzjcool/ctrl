@@ -19,6 +19,7 @@ export type TurnAbortReason = "user" | "shutdown" | "timeout"
 const DEFAULT_ABORT_REASON: TurnAbortReason = "user"
 
 interface TurnEntry {
+  rev: number
   controller: AbortController
   startedAt: string
   requestStartedAt: string
@@ -37,7 +38,7 @@ interface TurnEntry {
   done: Promise<void>
 }
 
-type DeltaSink = (sessionId: string, text: string, info?: LlmDeltaInfo) => void
+type DeltaSink = (sessionId: string, text: string, info?: LlmDeltaInfo, rev?: number) => void
 
 export class TurnRegistry {
   private readonly entries = new Map<string, TurnEntry>()
@@ -64,6 +65,7 @@ export class TurnRegistry {
     const controller = new AbortController()
     const startedAt = new Date().toISOString()
     const entry: TurnEntry = {
+      rev: 1,
       controller,
       startedAt,
       requestStartedAt: startedAt,
@@ -86,12 +88,14 @@ export class TurnRegistry {
           if (info?.reset === true) {
             entry.partial = ""
             entry.thinking = ""
-            this.emitDelta(sessionId, text, info)
+            entry.rev += 1
+            this.emitDelta(sessionId, text, info, entry.rev)
             return
           }
           if (info?.kind === "thinking") entry.thinking += text
           else if (info?.kind !== "tool") entry.partial += text
-          this.emitDelta(sessionId, text, info)
+          entry.rev += 1
+          this.emitDelta(sessionId, text, info, entry.rev)
         })
       } catch (error) {
 
@@ -106,6 +110,7 @@ export class TurnRegistry {
         entry.partial = ""
         entry.thinking = ""
         entry.usage = undefined
+        entry.rev += 1
         task.unregister()
         for (const hook of this.settledHooks) {
           try {
@@ -119,11 +124,11 @@ export class TurnRegistry {
     return true
   }
 
-  private emitDelta(sessionId: string, text: string, info?: LlmDeltaInfo): void {
+  private emitDelta(sessionId: string, text: string, info?: LlmDeltaInfo, rev?: number): void {
     const sink = this.deltaSink
     if (sink === undefined) return
     try {
-      sink(sessionId, text, info)
+      sink(sessionId, text, info, rev)
     } catch {
       return
     }
@@ -136,6 +141,7 @@ export class TurnRegistry {
     entry.phase = phase
     entry.tool = phase === "tool" && typeof tool === "string" ? tool : ""
     if (phase !== "thinking" && phase !== "writing") entry.thinking = ""
+    entry.rev += 1
     return true
   }
 
@@ -148,6 +154,7 @@ export class TurnRegistry {
     entry.step += 1
     entry.detail = ""
     entry.thinking = ""
+    entry.rev += 1
     return true
   }
 
@@ -156,6 +163,7 @@ export class TurnRegistry {
     if (entry === undefined || !entry.running) return false
     if (typeof detail !== "string" || entry.detail === detail) return false
     entry.detail = detail
+    entry.rev += 1
     return true
   }
 
@@ -165,6 +173,7 @@ export class TurnRegistry {
     if (!Number.isFinite(tokens) || !Number.isInteger(tokens) || tokens <= 0) return false
     if (entry.contextTokens === tokens) return false
     entry.contextTokens = tokens
+    entry.rev += 1
     return true
   }
 
@@ -174,6 +183,7 @@ export class TurnRegistry {
     const view = turnUsageView(usage)
     if (view === undefined) return false
     entry.usage = view
+    entry.rev += 1
     return true
   }
 

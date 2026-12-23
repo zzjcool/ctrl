@@ -247,8 +247,8 @@ function sliceModule(source: string, marker: string, until: string): string {
   return source.slice(start, end)
 }
 
-const thinkingSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function renderQueue(", "\nfunction buildPartial()")}\n${sliceModule(readFileSync(path.join(repoRoot, "src/web/public/thinking-reveal.js"), "utf8"), "const THINKING_REVEAL_RATE_WINDOW_MS", "\nexport {")}\n${sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")}`
-const appendSource = sliceFrom("function appendEvents", "function prependEvents")
+const thinkingSource = `${webModuleSource("timeline-order.js")}\n${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function renderQueue(", "\nfunction buildPartial()")}\n${sliceModule(readFileSync(path.join(repoRoot, "src/web/public/thinking-reveal.js"), "utf8"), "const THINKING_REVEAL_RATE_WINDOW_MS", "\nexport {")}\n${sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")}`
+const appendSource = `${webModuleSource("timeline-order.js")}\n${sliceFrom("function appendEvents", "function prependEvents")}`
 const arrivalSource = `${webModuleSource("arrival.js")}\n${webModuleSource("partial-hold.js")}`
 
 interface ThinkingNode {
@@ -979,7 +979,7 @@ test("a replayed message without reasoning paints no thinking block", () => {
   assert.deepEqual(probe.rows.flatMap((row) => findAll(row, "thinking")), [])
 })
 
-test("a message that lands under a live block paints no second copy of the same reasoning", () => {
+test("a message that lands under a live block paints one reasoning block in the unified assistant row", () => {
   const live = new FakeNode("div")
   live.className = "row row-agent row-thinking"
   const probe = rebuildTimeline(
@@ -987,7 +987,8 @@ test("a message that lands under a live block paints no second copy of the same 
     live,
   )
   assert.equal(probe.rows.length, 1)
-  assert.deepEqual(probe.rows.flatMap((row) => findAll(row, "disclosure")), [], "the block already on screen owns the reasoning")
+  assert.equal(probe.rows.flatMap((row) => findAll(row, "disclosure")).length, 1)
+  assert.deepEqual(probe.rows.flatMap((row) => findAll(row, "thinking-text")).map((node) => node.textContent), ["先想一步"])
 })
 
 const TIMELINE_WIPES = [
@@ -1078,7 +1079,8 @@ test("a thinking delta reaches the block without waiting for a poll", () => {
   assert.match(applyTurnSource, /partialHold\.release\(/, "a new turn lets go of the answer the previous turn left on screen")
   const syncSource = sliceFrom("function syncThinking()", "\nexport {")
   assert.doesNotMatch(syncSource, /rowFollows/, "a placed block is never moved, so nothing has to ask what follows it")
-  assert.match(syncSource, /if \(node\.row\.parentNode !== els\.rows\) \{\s*if \(anchor !== null\) els\.rows\.insertBefore\(node\.row, anchor\)/)
+  assert.match(syncSource, /if \(node\.row\.parentNode !== els\.rows\) \{/)
+  assert.match(syncSource, /orderPlaceRow\(state, els\.rows, node\.row\)/)
   assert.match(syncSource, /const live = thinkingLivePhase\(turn\) && streamingText\(\) === ""/, "only a thinking phase with no text streaming holds the block live")
 })
 

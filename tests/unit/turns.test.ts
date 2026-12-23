@@ -47,7 +47,12 @@ test("abort reaches the signal the runner was given", async () => {
   assert.equal(turns.abort("s1"), true)
   await turns.settled("s1")
   assert.equal(observed?.aborted, true)
-  assert.deepEqual(turns.state("s1"), { running: false, phase: "done", aborted: true })
+  const aborted = turns.state("s1")
+  assert.equal(aborted.running, false)
+  assert.equal(aborted.phase, "done")
+  assert.equal(aborted.aborted, true)
+  assert.equal(typeof aborted.rev, "number")
+  assert.equal(typeof aborted.startedAt, "string")
 
   assert.equal(turns.abort("s1"), false)
 })
@@ -56,13 +61,22 @@ test("a thrown error is recorded on the turn and the slot is released", async ()
   const turns = new TurnRegistry()
   assert.equal(turns.start("s1", async () => { throw new Error("boom") }), true)
   await turns.settled("s1")
-  assert.deepEqual(turns.state("s1"), { running: false, phase: "done", error: "boom" })
+  const failed = turns.state("s1")
+  assert.equal(failed.running, false)
+  assert.equal(failed.phase, "done")
+  assert.equal(failed.error, "boom")
+  assert.equal(typeof failed.rev, "number")
+  assert.equal(typeof failed.startedAt, "string")
   assert.equal(turns.isRunning("s1"), false)
 
   assert.equal(turns.start("s1", async () => undefined), true)
   await turns.settled("s1")
 
-  assert.deepEqual(turns.state("s1"), { running: false, phase: "done" })
+  const idle = turns.state("s1")
+  assert.equal(idle.running, false)
+  assert.equal(idle.phase, "done")
+  assert.equal(typeof idle.rev, "number")
+  assert.equal(typeof idle.startedAt, "string")
 })
 
 test("shutdown aborts everything that is still running", async () => {
@@ -141,7 +155,11 @@ test("the turn state carries the text of the running turn and drops it on both e
 
   release()
   await turns.settled("s1")
-  assert.deepEqual(turns.state("s1"), { running: false, phase: "done" }, "a finished turn has no partial key")
+  const settled = turns.state("s1")
+  assert.equal(settled.running, false)
+  assert.equal(settled.phase, "done")
+  assert.equal(settled.partial, undefined, "a finished turn has no partial key")
+  assert.equal(typeof settled.rev, "number")
 })
 
 test("the turn state keeps thinking apart from the partial answer and drops both at the end", async () => {
@@ -178,7 +196,12 @@ test("the turn state keeps thinking apart from the partial answer and drops both
 
   release()
   await turns.settled("s1")
-  assert.deepEqual(turns.state("s1"), { running: false, phase: "done" }, "a finished turn keeps neither partial nor thinking")
+  const settled = turns.state("s1")
+  assert.equal(settled.running, false)
+  assert.equal(settled.phase, "done")
+  assert.equal(settled.partial, undefined)
+  assert.equal(settled.thinking, undefined, "a finished turn keeps neither partial nor thinking")
+  assert.equal(typeof settled.rev, "number")
 })
 
 test("the turn state tracks request steps, waiting detail and context tokens, then drops them on settle", async () => {
@@ -213,7 +236,13 @@ test("the turn state tracks request steps, waiting detail and context tokens, th
 
   release()
   await turns.settled("s1")
-  assert.deepEqual(turns.state("s1"), { running: false, phase: "done" }, "settling clears step, detail and contextTokens")
+  const settled = turns.state("s1")
+  assert.equal(settled.running, false)
+  assert.equal(settled.phase, "done")
+  assert.equal(settled.step, undefined)
+  assert.equal(settled.detail, undefined)
+  assert.equal(settled.contextTokens, undefined, "settling clears step, detail and contextTokens")
+  assert.equal(typeof settled.rev, "number")
   assert.equal(turns.setDetail("s1", "x"), false)
   assert.equal(turns.setContextTokens("s1", 1), false)
 })

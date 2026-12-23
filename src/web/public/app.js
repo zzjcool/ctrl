@@ -12,7 +12,7 @@ import { escapeTaken, overlayDepth } from "./overlay.js"
 import { closeJobDetail, openJobDetail } from "./lazy-views.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { wireTimelineSearch } from "./timeline-search.js"
-import { appendEvents, buildRow, jumpToTimelineSeq, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, wireTimeline } from "./timeline.js"
+import { appendEvents, buildRow, jumpToTimelineSeq, loadTail, prependEvents, reconcileLiveTimeline, recordOf, revealTimeline, separator, trimTimeline, wireTimeline } from "./timeline.js"
 import { scheduleEarlierCheck } from "./timeline-earlier.js"
 import { numberOf, pad2, toDate, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration } from "./time-format.js"
 import { AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_HIDDEN_MS, MEMORY_SEARCH_MS } from "./constants.js"
@@ -142,12 +142,18 @@ function applyAgent(data) {
 
 function applyTurn(turn) {
   const incoming = turn && typeof turn === "object" ? turn : { running: false }
+  const current = state.turn && typeof state.turn === "object" ? state.turn : null
+  const incomingRev = typeof incoming.rev === "number" && Number.isFinite(incoming.rev) ? incoming.rev : null, currentRev = current && typeof current.rev === "number" && Number.isFinite(current.rev) ? current.rev : null
+  if (incomingRev !== null && currentRev !== null) {
+    const sameTurn = !incoming.startedAt || !current.startedAt || incoming.startedAt === current.startedAt
+    if (sameTurn ? incomingRev < currentRev : incoming.startedAt < current.startedAt) return
+  }
   const wasRunning = Boolean(state.turn && state.turn.running)
   const keepOptimistic = !incoming.running && Date.now() < state.optimisticUntil
   if (incoming.running) state.optimisticUntil = 0
   if (!keepOptimistic) state.turn = incoming
   if (incoming.running && typeof resumeToolStreams === "function") resumeToolStreams()
-  if (!incoming.running && wasRunning && typeof settleToolStreams === "function") settleToolStreams()
+  if (!incoming.running && wasRunning && typeof settleToolStreams === "function") settleToolStreams(); if (!incoming.running && wasRunning && typeof reconcileLiveTimeline === "function") reconcileLiveTimeline()
   if (incoming.running && !partialHold.release(incoming.startedAt ?? "")) clearPartial(true)
 }
 

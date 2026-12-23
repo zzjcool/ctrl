@@ -710,9 +710,10 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       clearInterval(retryTimer)
     },
   }
-  ctx.turns.setDeltaSink((sessionId, text, info) => {
+  ctx.turns.setDeltaSink((sessionId, text, info, rev) => {
     ctx.eventBus?.publish("turn.delta", {
       sessionId,
+      ...(rev === undefined ? {} : { rev }),
       text,
       kind: info?.kind === "thinking" ? "thinking" : info?.kind === "tool" ? "tool" : "assistant",
       reset: info?.reset === true,

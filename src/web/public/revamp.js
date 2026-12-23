@@ -398,7 +398,7 @@ function copyCode(pre, button) {
 
 function enhanceCodeBlocks() {
   for (const pre of document.querySelectorAll("#rows .row-body pre")) {
-    if (pre.dataset.rvCopy === "1") continue
+    if (typeof pre.querySelector === "function" && pre.querySelector(".rv-code-copy") !== null) continue
     pre.dataset.rvCopy = "1"
     pre.classList.add("rv-code-host")
     const button = element("button", "rv-code-copy", "复制")

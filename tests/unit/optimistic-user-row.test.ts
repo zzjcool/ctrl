@@ -27,6 +27,7 @@ function functionSource(name: string): string {
 }
 
 const appendEventsSource = [
+  webModuleSource("timeline-order.js"),
   functionSource("appendEvents"),
   functionSource("timelineRowsOf"),
   functionSource("timelineIsSep"),

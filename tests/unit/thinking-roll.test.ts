@@ -277,7 +277,7 @@ function rollFactory(state: Record<string, unknown>, els: unknown, win: unknown,
     "invalidatePillAnchor",
     "scheduleStickToBottom",
     "placeQuoteClock",
-    `${arrivalSource}\n${thinkingRevealSource}\n${thinkingSource}\nreturn { buildThinking, thinkingBlock, syncThinking, claimLiveThinking, updateLiveThinkingText, discardThinking }`,
+    `${arrivalSource}\n${webModuleSource("timeline-order.js")}\n${thinkingRevealSource}\n${thinkingSource}\nreturn { buildThinking, thinkingBlock, syncThinking, claimLiveThinking, updateLiveThinkingText, discardThinking }`,
   ) as (
     state: unknown,
     els: unknown,

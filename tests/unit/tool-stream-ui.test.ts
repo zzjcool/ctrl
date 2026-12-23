@@ -284,7 +284,7 @@ test("a late user message goes above live partial and thinking rows", () => {
   state.thinkingEl = null
 })
 
-test("a claimed thinking row stays above the assistant row of the same event and below a late user message", () => {
+test("a persisted thinking answer replaces its live block with one combined row below a late user message", () => {
   reset()
   thinking.wireThinking({ invalidatePillAnchor: () => {}, scheduleStickToBottom: () => {}, onRowToggle: () => {} })
   state.turn = { running: true, startedAt: "2026-12-22T13:08:20.000Z", thinking: "先想想" }
@@ -296,11 +296,14 @@ test("a claimed thinking row stays above the assistant row of the same event and
     { seq: 42, ts: "2026-12-22T13:08:23.000Z", type: "assistant_message", data: { text: "答案", thinking: "先想想" } },
   ])
   const rows = timelineRows()
+  assert.equal(rows.length, 2)
   assert.equal(rows[0]?.dataset.seq, "41")
   assert.equal(rows[0]?.dataset.type, "user_message")
-  assert.equal(rows[1], thoughtRow)
-  assert.equal(rows[2]?.dataset.seq, "42")
-  assert.equal(rows[2]?.dataset.type, "assistant_message")
+  assert.equal(rows[1]?.dataset.seq, "42")
+  assert.equal(rows[1]?.dataset.type, "assistant_message")
+  assert.equal(rows[1]?.querySelectorAll(".thinking-text")[0]?.textContent, "先想想")
+  assert.ok(rows[1]?.querySelector(".row-body"))
+  assert.equal(children().includes(thoughtRow), false)
   state.thinkingEl = null
 })
 
@@ -365,7 +368,7 @@ test("identical reasoning in a later step keeps its own block", () => {
   ])
   state.turn = { running: true, startedAt, requestStartedAt: "2026-12-22T13:08:21.200Z", step: 2, phase: "thinking", thinking: text }
   thinking.syncThinking()
-  assert.equal(rowNodes("row-thinking").length, 2, "the next step opens a second block even for the same text")
+  assert.equal(rowsNode().querySelectorAll(".thinking").length, 2, "the next step opens a second block even for the same text")
   timeline.appendEvents([
     { seq: 3, ts: "2026-12-22T13:08:22.000Z", type: "assistant_message", data: { text: "答案", thinking: text } },
   ])

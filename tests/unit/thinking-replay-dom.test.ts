@@ -396,17 +396,19 @@ test("the live streaming block keeps its placeholder, label and own text", () =>
   assert.equal(settled.text.textContent, "写完了")
 })
 
-test("a step that only reasoned leaves no row while the live block owns its reasoning", () => {
+test("a step that only reasoned renders one persisted row matching replay", () => {
   const live = new FakeNode("div")
   live.turnKey = "2026-11-27T09:50:00.000Z"
   const streaming = renderAssistant({ text: "", thinking: "只推理，没说话" }, { ts: "2026-11-27T09:50:05.000Z", live })
-  assert.equal(streaming.painted(), false, "a bare clock under the tool card is not a row")
+  assert.equal(streaming.painted(), true)
+  assert.deepEqual(findAll(streaming.body, "thinking-text").map((node) => node.textContent), ["只推理，没说话"])
 
   const replayed = renderAssistant({ text: "", thinking: "只推理，没说话" }, { ts: "2026-11-27T09:50:05.000Z" })
-  assert.equal(replayed.painted(), true, "on replay the same step shows its reasoning inline")
+  assert.equal(replayed.painted(), true)
+  assert.deepEqual(findAll(replayed.body, "thinking-text").map((node) => node.textContent), ["只推理，没说话"])
 })
 
-test("a live block only suppresses the turn it is streaming", () => {
+test("a persisted message always carries its own inline reasoning block", () => {
   const live = new FakeNode("div")
   live.className = "row row-agent row-thinking"
   live.turnKey = "2026-11-27T09:50:00.000Z"
@@ -415,19 +417,16 @@ test("a live block only suppresses the turn it is streaming", () => {
     { text: "答案", thinking: "本轮的思考" },
     { ts: "2026-11-27T09:50:05.000Z", live },
   )
-  assert.deepEqual(findAll(sameTurn.body, "thinking"), [], "the live block already owns this turn's reasoning")
+  assert.deepEqual(findAll(sameTurn.body, "thinking-text").map((node) => node.textContent), ["本轮的思考"])
 
   const older = renderAssistant(
     { text: "旧答案", thinking: "更早一轮的思考" },
     { ts: "2026-11-27T09:10:00.000Z", live },
   )
-  const blocks = findAll(older.body, "thinking")
-  assert.equal(blocks.length, 1, "an older replayed turn keeps its own reasoning while another turn streams")
   assert.deepEqual(findAll(older.body, "thinking-text").map((node) => node.textContent), ["更早一轮的思考"])
 })
 
-
-test("a settled live block owns its replayed assistant message and takes the full text", () => {
+test("a settled live block's persisted message carries the complete reasoning inline", () => {
   const live = {
     turnKey: "2026-11-27T09:40:00.000Z",
     text: { textContent: "部分思考" },
@@ -440,11 +439,10 @@ test("a settled live block owns its replayed assistant message and takes the ful
     { ts: "2026-11-27T09:41:00.000Z", state },
   )
   assert.equal(ui.painted(), true)
-  assert.deepEqual(findAll(ui.body, "thinking"), [], "the settled live block already owns this reasoning")
-  assert.equal(live.text.textContent, "部分思考完整版", "the partial attempt is replaced by the complete text")
+  assert.deepEqual(findAll(ui.body, "thinking-text").map((node) => node.textContent), ["部分思考完整版"])
 })
 
-test("two live blocks from two steps each keep their own reasoning without merging", () => {
+test("two steps with reasoning each keep their own inline block without merging", () => {
   const first = { turnKey: "2026-11-27T09:40:00.000Z", text: { textContent: "第一步思考" } }
   const second = { turnKey: "2026-11-27T09:40:00.000Z", text: { textContent: "第二步思考" } }
   const state = newAssistantState({
@@ -457,21 +455,19 @@ test("two live blocks from two steps each keep their own reasoning without mergi
     { text: "", thinking: "第一步思考" },
     { seq: 1, ts: "2026-11-27T09:40:05.000Z", state },
   )
-  assert.equal(stepOne.painted(), false, "a reasoning-only step stays hidden under its live block")
+  assert.equal(stepOne.painted(), true)
+  assert.deepEqual(findAll(stepOne.body, "thinking-text").map((node) => node.textContent), ["第一步思考"])
   const stepTwo = renderAssistant(
     { text: "第二步答案", thinking: "第二步思考" },
     { seq: 2, ts: "2026-11-27T09:40:10.000Z", state },
   )
   assert.equal(stepTwo.painted(), true)
-  assert.deepEqual(findAll(stepTwo.body, "thinking"), [])
-  assert.equal(first.text.textContent, "第一步思考")
-  assert.equal(second.text.textContent, "第二步思考")
-
+  assert.deepEqual(findAll(stepTwo.body, "thinking-text").map((node) => node.textContent), ["第二步思考"])
   const stepThree = renderAssistant(
     { text: "第三步答案", thinking: "第三步思考" },
     { seq: 3, ts: "2026-11-27T09:40:15.000Z", state },
   )
-  assert.equal(findAll(stepThree.body, "thinking").length, 1, "an unrelated new step still renders its own block")
+  assert.deepEqual(findAll(stepThree.body, "thinking-text").map((node) => node.textContent), ["第三步思考"])
 })
 
 test("adjacent duplicate thinking records merge into the complete block", () => {

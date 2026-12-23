@@ -203,6 +203,7 @@ let freezePartial = () => false
 
 let completePartial = () => false
 
+
 function resetSpeed() {
   if (typeof applySpeed === "function") applySpeed({ tps: 0, reset: true })
 }
@@ -216,22 +217,26 @@ function streamLive() {
 }
 
 function applyStreamDelta(data) {
-  if (data && data.kind === "tool") {
-    const base = state.turn && typeof state.turn === "object" ? state.turn : {}
+  if (!data || typeof data !== "object") return
+  const base = state.turn && typeof state.turn === "object" ? state.turn : {}
+  const deltaRev = typeof data.rev === "number" && Number.isFinite(data.rev) ? data.rev : null
+  const baseRev = typeof base.rev === "number" && Number.isFinite(base.rev) ? base.rev : null
+  if (deltaRev !== null && baseRev !== null && deltaRev < baseRev) return
+  const nextRev = deltaRev === null ? {} : { rev: deltaRev }
+  if (data.kind === "tool") {
     if (typeof completePartial === "function") completePartial()
     if (typeof applyToolStream === "function") applyToolStream(data)
     const tool = data.tool && typeof data.tool === "object" ? data.tool : null
     const name = tool && typeof tool.name === "string" ? tool.name : ""
     if (!(tool && tool.cancelled === true)) {
-      state.turn = { ...base, running: true, phase: "tool", ...(name ? { tool: name } : {}) }
+      state.turn = { ...base, ...nextRev, running: true, phase: "tool", ...(name ? { tool: name } : {}) }
     }
     syncRunPanel()
     updateHead()
     updateComposer()
     return
   }
-  if (!data || typeof data.text !== "string") return
-  const base = state.turn && typeof state.turn === "object" ? state.turn : {}
+  if (typeof data.text !== "string") return
   const reset = data.reset === true
   const stepReset = reset && data.resetReason !== "retry"
   if (reset && data.resetReason !== "step") discardThinking()
@@ -244,10 +249,10 @@ function applyStreamDelta(data) {
   const nextPhase = data.text === "" ? "" : deltaPhaseOf(kind, base.phase)
   if (kind === "thinking") {
     const prior = reset ? "" : typeof base.thinking === "string" ? base.thinking : ""
-    state.turn = { ...base, ...cleared, running: true, thinking: prior + data.text, ...(nextPhase === "" ? {} : { phase: nextPhase }) }
+    state.turn = { ...base, ...cleared, ...nextRev, running: true, thinking: prior + data.text, ...(nextPhase === "" ? {} : { phase: nextPhase }) }
   } else {
     const prior = reset ? "" : typeof base.partial === "string" ? base.partial : ""
-    state.turn = { ...base, ...cleared, running: true, partial: prior + data.text, ...(nextPhase === "" ? {} : { phase: nextPhase }) }
+    state.turn = { ...base, ...cleared, ...nextRev, running: true, partial: prior + data.text, ...(nextPhase === "" ? {} : { phase: nextPhase }) }
     if (reset && data.text === "") {
       if (!stepReset) partialHold.hold()
     } else if (data.text !== "" && !partialHold.release(base.startedAt ?? "")) clearPartial(true)

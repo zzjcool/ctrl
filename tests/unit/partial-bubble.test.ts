@@ -29,7 +29,7 @@ function sliceModule(source: string, marker: string, until: string): string {
 
 const thinkingRevealSource = sliceModule(thinkingRevealModule, "const THINKING_REVEAL_RATE_WINDOW_MS", "\nexport {")
 const partialSource = `${sliceModule(pendingModule, "const TURN_PHASES = {", "\nexport {")}\n${sliceFrom("function renderQueue(", "\nexport {")}\n${thinkingRevealSource}\n${sliceModule(thinkingModule, "const THINKING_LABEL_LIVE", "\nexport {")}`
-const appendSource = sliceFrom("function appendEvents", "function prependEvents")
+const appendSource = `${webModuleSource("timeline-order.js")}\n${sliceFrom("function appendEvents", "function prependEvents")}`
 const arrivalSource = `${webModuleSource("arrival.js")}\n${webModuleSource("partial-hold.js")}`
 const revealSource = sliceModule(revealModule, "const REVEAL_RATE_WINDOW_MS", "\nexport {")
 

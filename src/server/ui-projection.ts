@@ -251,6 +251,7 @@ export function proposalList(proposals: readonly Proposal[]): ProposalList {
 
 interface TurnView {
   running: boolean
+  rev?: number
   startedAt?: string
   requestStartedAt?: string
   phase?: string
@@ -283,9 +284,11 @@ export function turnView(turn: unknown): TurnView {
   const entry = turn as Record<string, unknown>
   const running = entry.running === true
   const phase = typeof entry.phase === "string" && TURN_PHASES.includes(entry.phase) ? entry.phase : ""
+  const rev = typeof entry.rev === "number" && Number.isInteger(entry.rev) && entry.rev >= 0 ? entry.rev : undefined
   return {
     running,
-    ...(typeof entry.startedAt === "string" ? { startedAt: entry.startedAt } : {}),
+    ...(rev === undefined ? {} : { rev }),
+    ...(typeof entry.startedAt === "string" && entry.startedAt !== "" && (running || rev !== undefined) ? { startedAt: entry.startedAt } : {}),
     ...(running && typeof entry.requestStartedAt === "string" && entry.requestStartedAt !== ""
       ? { requestStartedAt: entry.requestStartedAt }
       : {}),

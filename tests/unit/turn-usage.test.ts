@@ -177,7 +177,12 @@ test("a settled turn keeps no usage on its state", async () => {
   await turns.settled("s1")
   const settled = turns.state("s1")
   assert.equal(settled.running, false)
-  assert.deepEqual(settled, { running: false, phase: "done" }, "a settled turn carries no usage, like partial and thinking")
+  assert.equal(settled.phase, "done")
+  assert.equal(settled.usage, undefined, "a settled turn carries no usage, like partial and thinking")
+  assert.equal(settled.partial, undefined)
+  assert.equal(settled.thinking, undefined)
+  assert.equal(typeof settled.rev, "number")
+  assert.equal(typeof settled.startedAt, "string")
 })
 
 test("a reading without a generating window is refused instead of published as zero", () => {

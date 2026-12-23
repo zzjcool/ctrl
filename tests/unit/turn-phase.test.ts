@@ -334,7 +334,11 @@ test("a running turn walks waiting, retrying, thinking, writing, tool and back a
   assert.equal(typeof live.requestStartedAt, "string", "the panel learns when the request now in flight began")
 
   const settled = await callAgent(ctx)
-  assert.deepEqual(settled.json.turn, { running: false, phase: "done" }, "a settled turn reports its terminal phase")
+  const settledTurn = settled.json.turn as Record<string, unknown>
+  assert.equal(settledTurn.running, false, "a settled turn reports its terminal phase")
+  assert.equal(settledTurn.phase, "done")
+  assert.equal(typeof settledTurn.rev, "number")
+  assert.equal(typeof settledTurn.startedAt, "string")
 })
 
 test("a turn publishes events.append while it runs, not only once at the end", async () => {

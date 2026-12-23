@@ -7,9 +7,10 @@ import { el } from "./web-utils.js"
 import { attachmentBytes, splitImageMarkers } from "./images.js"
 import { appendTextWithJobLinks, callInto, createCardFor, imageThumb, measureJobTasks, resultInto, scheduleTaskMeasure } from "./cards.js"
 import { renderProse } from "./prose.js"
-import { THINKING_LABEL_SETTLED, claimLiveThinking, rememberSettledThinking, thinkingBlock, updateLiveThinkingText } from "./thinking.js"
+import { THINKING_LABEL_SETTLED, claimLiveThinking, rememberSettledThinking, thinkingBlock } from "./thinking.js"
+import { pruneUnclaimedThinking, retireClaimedThinking } from "./thinking-retire.js"
 import { claimToolStreamCard, upgradeToolStreamCard } from "./tool-stream.js"
-import { claimOptimisticUser, clearPartial, consumeFrozenPartial, partialHold } from "./composer-queue.js"
+import { claimOptimisticUser, clearPartial, consumeFrozenPartial, dropUnclaimedDrafts, partialHold, partialText } from "./composer-queue.js"
 import { focusNoticeRow, noticeFields } from "./notice-card.js"
 import { noteFocusNotice } from "./unread-notify.js"
 import { landingArrivals, proseArrive } from "./arrival.js"
@@ -17,6 +18,7 @@ import { TIMELINE_WINDOW, pruneTimeline } from "./timeline-window.js"
 import { parseIuiActionMessage, renderIuiActionMessage } from "./iui-action.js"
 import { paintQuoteBlock, paintQuoteText, parseQuoteContext, rememberQuotableMessage, resolveQuoteMentions, splitQuoteContext } from "./quote-model.js"
 import { attachEventQuote, refreshEventQuote } from "./row-quote.js"
+import { orderAnchorBefore, orderClaim, orderDropNode, orderSeq } from "./timeline-order.js"
 import { scheduleEarlierCheck, wireEarlier } from "./timeline-earlier.js"
 
 let updateHead = () => {}
@@ -151,12 +153,8 @@ export function buildRow(event) {
     case "assistant_message": {
       const text = String(data.text ?? "")
       const parts = assistantThinkingParts(data, event)
-      const thoughtSeq = event.seq === null || event.seq === undefined || event.seq === "" ? Number.NaN : Number(event.seq)
-      if (parts.owned && parts.claimed && parts.claimed.row && Number.isFinite(thoughtSeq)) parts.claimed.row.__timelineSeq = Math.trunc(thoughtSeq)
-      if (!text.trim() && (parts.thinking === "" || parts.owned)) {
-        if (parts.owned) rememberClaimedThinking(parts)
-        return null
-      }
+      if (parts.claimed && typeof retireClaimedThinking === "function") retireClaimedThinking(parts.claimed)
+      if (!text.trim() && parts.thinking === "") return null
       row.classList.add("row-agent")
       paintMessage(body, text, renderProse)
       paintAssistantThinking(body, parts, event)
@@ -269,36 +267,21 @@ function assistantThinkingParts(data, event) {
   let thinking = raw.trim() === "" ? "" : raw
   const at = toDate(event.ts)
   const claimed = thinking === "" ? null : claimLiveThinking(thinking, at === null ? Number.NaN : at.getTime())
-  const owned = claimed !== null
-  if (thinking !== "" && !owned) {
+  if (thinking !== "" && !claimed) {
     const prev = state.thinkingDedupe && typeof state.thinkingDedupe === "object" ? state.thinkingDedupe : null
-    if (
-      prev &&
-      typeof prev.text === "string" &&
-      (prev.text === thinking || prev.text.startsWith(thinking) || thinking.startsWith(prev.text))
-    ) {
+    if (prev && typeof prev.text === "string" && (prev.text === thinking || prev.text.startsWith(thinking) || thinking.startsWith(prev.text))) {
       if (thinking.length > prev.text.length && thinking.startsWith(prev.text)) {
-        if (prev.node) updateLiveThinkingText(prev.node, thinking)
-        else if (prev.textEl) prev.textEl.textContent = thinking
+        const target = prev.textEl || (prev.node && (prev.node.textEl || prev.node.text))
+        if (target) target.textContent = thinking
         prev.text = thinking
       }
-      const thoughtSeq = event.seq === null || event.seq === undefined || event.seq === "" ? Number.NaN : Number(event.seq)
-      if (prev.node && prev.node.row && Number.isFinite(thoughtSeq)) prev.node.row.__timelineSeq = Math.trunc(thoughtSeq)
       thinking = ""
     }
   }
-  return { raw, thinking, claimed, owned }
-}
-
-function rememberClaimedThinking(parts) {
-  state.thinkingDedupe = { text: liveText(parts.claimed, parts.raw), node: parts.claimed, textEl: null }
+  return { raw, thinking, claimed, owned: false }
 }
 
 function paintAssistantThinking(body, parts, event) {
-  if (parts.owned) {
-    rememberClaimedThinking(parts)
-    return
-  }
   if (parts.thinking === "") return
   const block = thinkingBlock(parts.thinking, THINKING_LABEL_SETTLED)
   body.insertBefore(block.block, body.firstElementChild ?? null)
@@ -364,23 +347,38 @@ export function noteCursors(events) {
 export function appendEvents(events, options) {
   const records = []
   const frozenTexts = []
+  const settledTexts = []
   for (const event of events) {
     const record = recordOf(event)
     if (!record) continue
     if (claimOptimisticUser(event, record)) continue
     records.push(record)
-    frozenTexts.push(event && event.type === "assistant_message" && event.data && typeof event.data.text === "string" && event.data.text !== "" ? event.data.text : null)
+    const text = event && event.type === "assistant_message" && event.data && typeof event.data.text === "string" && event.data.text !== "" ? event.data.text : null
+    frozenTexts.push(text)
+    if (text !== null) settledTexts.push(text)
   }
   noteCursors(events)
   if (!records.length) return
   const streamed = Boolean(state.partialEl)
   const settled = records.some((record) => record.el && record.el.dataset && record.el.dataset.type === "assistant_message")
-  if (settled && (partialHold.text() !== "" || !(state.turn && state.turn.running))) clearPartial(true)
+  if (settled) {
+    const activeText = state.partialEl && typeof partialText === "function" ? partialText() : ""
+    const matchesActive = activeText !== "" && settledTexts.some((text) => text === activeText)
+    if (matchesActive || partialHold.text() !== "" || !(state.turn && state.turn.running)) clearPartial(true)
+  }
   const kept = records
   let prevDay = lastTimelineDay()
   for (let index = 0; index < kept.length; index += 1) {
     if (frozenTexts[index] !== null && typeof consumeFrozenPartial === "function") consumeFrozenPartial(frozenTexts[index])
     const record = kept[index]
+    const seq = timelineSeqOf(record)
+    if (seq !== null) {
+      if (record.reused === true) orderClaim(state, record.el, seq)
+      else orderSeq(state, record.el, seq)
+      prevDay = placeTimelineRow(record, prevDay)
+      insertTimelineRow(record)
+      continue
+    }
     if (record.reused !== true) prevDay = placeTimelineRow(record, prevDay)
     insertTimelineRow(record)
   }
@@ -392,6 +390,22 @@ export function appendEvents(events, options) {
   }
   scheduleTaskMeasure()
   scheduleStickToBottom()
+  if (state.turn && state.turn.running === false && records.some((record) => record.el && record.el.dataset && record.el.dataset.type === "assistant_message")) {
+    reconcileLive()
+  }
+}
+
+function reconcileLive() {
+  if (!state || !state.turn || state.turn.running === true) return 0
+  let removed = 0
+  if (typeof pruneUnclaimedThinking === "function") removed += pruneUnclaimedThinking().length
+  if (typeof dropUnclaimedDrafts === "function") removed += dropUnclaimedDrafts().length
+  if (removed > 0) {
+    invalidatePillAnchor()
+    scheduleTaskMeasure()
+    scheduleStickToBottom()
+  }
+  return removed
 }
 
 function timelineRowsOf(parent) {
@@ -475,27 +489,44 @@ function placeTimelineRow(record, prevDay) {
   if (!node) return prevDay
   if (typeof record.day === "string") node.__timelineDay = record.day
   node.__timelineDate = record.date
-  const rows = timelineRowsOf(els.rows)
   const seq = timelineSeqOf(record)
   let anchor = null
   if (seq !== null) {
-    for (const row of rows) {
-      if (timelineIsSep(row)) continue
-      if (timelineRowKey(row) > seq) {
-        anchor = row
-        break
+    anchor = typeof orderAnchorBefore === "function" ? orderAnchorBefore(state, els.rows, [seq, 0]) : null
+    if (anchor === null && typeof orderAnchorBefore !== "function") {
+      for (const row of timelineRowsOf(els.rows)) {
+        if (timelineIsSep(row)) continue
+        if (timelineRowKey(row) > seq) {
+          anchor = row
+          break
+        }
       }
     }
   } else {
     anchor = timelineStreamAnchor()
   }
-  if (anchor && typeof els.rows.insertBefore === "function") {
-    els.rows.insertBefore(node, anchor)
+  const parent = node.parentNode || node.parentElement || null
+  if (anchor) {
+    const rows = timelineRowsOf(els.rows)
+    const at = rows.indexOf(node)
+    const nextRow = at >= 0 ? rows[at + 1] || null : null
+    if (parent !== els.rows || nextRow !== anchor) {
+      if (parent === els.rows && typeof node.remove === "function" && at < 0) node.remove()
+      if (typeof els.rows.insertBefore === "function") els.rows.insertBefore(node, anchor)
+      else timelineAppendNode(node)
+    }
     rebuildTimelineSeparators()
     return lastTimelineDay()
   }
-  if (record.day !== prevDay) timelineAppendNode(separator(record.date, record.day))
-  timelineAppendNode(node)
+  const rows = timelineRowsOf(els.rows)
+  let lastRow = null
+  for (const row of rows) if (!timelineIsSep(row)) lastRow = row
+  const alreadyLast = lastRow === node
+  if (record.day !== prevDay && !alreadyLast) timelineAppendNode(separator(record.date, record.day))
+  if (!alreadyLast) {
+    if (parent === els.rows && typeof node.remove === "function") node.remove()
+    timelineAppendNode(node)
+  }
   return record.day
 }
 
@@ -529,7 +560,11 @@ export function prependEvents(events, options) {
   const records = []
   for (const event of events) {
     const record = recordOf(event)
-    if (record) records.push(record)
+    if (record) {
+      const seq = timelineSeqOf(record)
+      if (seq !== null) orderSeq(state, record.el, seq)
+      records.push(record)
+    }
   }
   noteCursors(events)
   if (!records.length) return
@@ -568,6 +603,7 @@ export function trimTimeline(limit = TIMELINE_WINDOW) {
   if (!outcome.removed.length) return outcome
   for (const record of outcome.removed) {
     const node = record && record.el
+    if (node) orderDropNode(state, node)
     if (node && (node.parentNode || node.parentElement)) node.remove()
   }
   while (firstElementOf(els.rows) && firstElementOf(els.rows).classList.contains("sep")) {
@@ -578,6 +614,10 @@ export function trimTimeline(limit = TIMELINE_WINDOW) {
   invalidatePillAnchor()
   scheduleEarlierCheck()
   return outcome
+}
+
+export function reconcileLiveTimeline() {
+  return reconcileLive()
 }
 
 export function revealTimeline() {
