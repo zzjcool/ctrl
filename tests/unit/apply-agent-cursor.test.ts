@@ -80,6 +80,7 @@ function loadTailHarness(
     "clearProblem",
     "showProblem",
     "scrollToBottom",
+    "cancelEarlier",
     "TAIL",
     "messageOf",
     `${body}\nreturn loadTail`,
@@ -91,6 +92,7 @@ function loadTailHarness(
     clearProblem: () => void,
     showProblem: (message: string) => void,
     scrollToBottom: () => void,
+    cancelEarlier: () => void,
     TAIL: number,
     messageOf: (error: unknown) => string,
   ) => (options?: { scroll?: boolean }) => Promise<void>
@@ -101,6 +103,7 @@ function loadTailHarness(
     () => {},
     () => {},
     showProblem,
+    () => {},
     () => {},
     100,
     (error) => (error instanceof Error ? error.message : String(error)),
