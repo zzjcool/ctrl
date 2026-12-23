@@ -19,6 +19,8 @@ let notify = () => {}
 
 let quoteFormatter = null
 
+let pasteFormatter = null
+
 const hoverTimers = new Set()
 
 function timerHost() {
@@ -330,12 +332,25 @@ export function absorbMarkers(text) {
 }
 
 export function composeMessage(prose) {
-  const composed = messageText(prose, held)
+  const expanded = typeof pasteFormatter === "function" ? pasteFormatter(String(prose ?? "")) : prose
+  const composed = messageText(expanded, held)
+  return typeof quoteFormatter === "function" ? quoteFormatter(composed) : composed
+}
+
+export function composeMessageExact(prose) {
+  const expanded = typeof pasteFormatter === "function" ? pasteFormatter(String(prose ?? "")) : String(prose ?? "")
+  const markers = held.map(markerOf).join(" ")
+  let composed = expanded
+  if (markers !== "") composed = expanded === "" ? markers : `${markers} ${expanded}`
   return typeof quoteFormatter === "function" ? quoteFormatter(composed) : composed
 }
 
 export function setQuoteFormatter(run) {
   quoteFormatter = typeof run === "function" ? run : null
+}
+
+export function setPasteFormatter(run) {
+  pasteFormatter = typeof run === "function" ? run : null
 }
 
 export function __resetAttachments() {

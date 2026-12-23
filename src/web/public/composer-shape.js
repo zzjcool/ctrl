@@ -8,6 +8,8 @@ export const COMPOSER_WIDE_CLASS = "is-wide"
 
 const COMPOSER_FOCUS_CLASS = "is-focused"
 
+const COMPOSER_PASTE_CLASS = "is-pasted"
+
 const MORPH_TOKENS = {
   desk: {
     box: "--composer-morph-desk-box",
@@ -20,8 +22,8 @@ const MORPH_TOKENS = {
   },
 }
 
-export function composerExpanded(input, dragging, attaching, holding, manual, focused) {
-  if (manual === true || focused === true) return true
+export function composerExpanded(input, dragging, attaching, holding, manual, focused, pasted) {
+  if (manual === true || focused === true || pasted === true) return true
   if (dragging === true || attaching === true || holding === true) return true
   return typeof input.value === "string" && input.value !== ""
 }
@@ -38,7 +40,7 @@ export function createComposerShape(deps) {
       deps.form.classList.contains("is-attaching"),
       deps.form.classList.contains("is-attached"),
       deps.form.classList.contains(COMPOSER_WIDE_CLASS),
-      deps.form.classList.contains(COMPOSER_FOCUS_CLASS),
+      deps.form.classList.contains(COMPOSER_FOCUS_CLASS), deps.form.classList.contains(COMPOSER_PASTE_CLASS),
     )
     if (next === expanded) return false
     const before = expanded !== null && !deps.reducedMotion() ? (held ?? measure()) : null

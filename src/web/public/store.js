@@ -182,6 +182,7 @@ const els = {
   composerBox: document.getElementById("composer-box"),
   composerLine: document.getElementById("composer-line"),
   composerAttach: document.getElementById("composer-attach"),
+  composerPaste: document.getElementById("composer-paste"),
   composerProgress: document.getElementById("composer-progress"),
   composerProgressBar: document.getElementById("composer-progress-bar"),
   composerProgressText: document.getElementById("composer-progress-text"),

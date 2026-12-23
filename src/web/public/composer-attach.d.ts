@@ -38,4 +38,8 @@ export function absorbMarkers(text: unknown): string
 
 export function composeMessage(prose: unknown): string
 
+export function composeMessageExact(prose: unknown): string
+
+export function setPasteFormatter(run: ((text: string) => string) | null): void
+
 export function __resetAttachments(): void

@@ -58,6 +58,7 @@ export function composerExpanded(
   holding?: boolean,
   manual?: boolean,
   focused?: boolean,
+  pasted?: boolean,
 ): boolean
 
 interface ShapeEls {
