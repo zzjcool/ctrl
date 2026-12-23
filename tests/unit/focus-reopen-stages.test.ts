@@ -211,7 +211,7 @@ test("focus_message rejects stages without reopen and rejects invalid stage list
     const invalidLists: unknown[] = [
       ["只有一个"],
       ["一", "二", "三", "四", "五", "六", "七"],
-      ["好", "一二三四五六七八九十甲乙丙"],
+      ["好", "查tdmq-cloud 1.8 限流配置验证报告!"],
       ["好", "a*b"],
       ["好", "好"],
     ]
