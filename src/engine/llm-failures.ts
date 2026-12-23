@@ -97,6 +97,14 @@ export function streamOptionsRefused(error: LlmHttpError): boolean {
   return error.status === 400 && /stream_options|include_usage/i.test(error.body)
 }
 
+export function reasoningFieldRefused(error: LlmHttpError): boolean {
+  if (error.status !== 400) return false
+  const body = error.body
+  if (/reasoning_content/i.test(body)) return true
+  if (/reasoning_effort/i.test(body)) return false
+  return /\breasoning\b|\bthinking\b/i.test(body)
+}
+
 export function clipSnippet(text: string, limit: number = LLM_ERROR_BODY_CHARS): string {
   const characters = Array.from(text)
   if (characters.length <= limit) return text

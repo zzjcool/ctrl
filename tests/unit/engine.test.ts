@@ -388,7 +388,7 @@ test("a turn that reasoned nothing writes no thinking key", async () => {
   }
 })
 
-test("the reasoning never travels back to the model", async () => {
+test("the reasoning travels back to the llm client", async () => {
   const { home, session } = await newSession()
   const { llm, requests } = scriptedLlm([
     { ...reply("", [{ callId: "c1", name: "search_context", args: { text: "x" } }]), thinking: "先想一步" },
@@ -410,12 +410,6 @@ test("the reasoning never travels back to the model", async () => {
   const wire = requests[1]?.messages ?? []
   const assistant = wire.filter((message) => message.role === "assistant")
   assert.equal(assistant.length, 1, "the replay carries the message the turn already answered with")
-  assert.equal(JSON.stringify(wire).includes("先想一步"), false, "the reasoning is not replayed into the prompt")
-  for (const message of wire) {
-    assert.deepEqual(
-      Object.keys(message).filter((key) => /thinking|reasoning/i.test(key)),
-      [],
-      "no wire message carries a reasoning field",
-    )
-  }
+  assert.equal(assistant[0]?.thinking, "先想一步", "history thinking travels with the assistant message")
+  assert.equal(JSON.stringify(requests[0]?.messages ?? []).includes("先想一步"), false, "the first request has no prior thinking")
 })

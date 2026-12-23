@@ -1,20 +1,16 @@
-import { createHash } from "node:crypto"
-import { writeFileSync } from "node:fs"
 import type {
   LlmClient,
   LlmCompleteRequest,
-  LlmContentPart,
   LlmDelta,
   LlmMessage,
   LlmResponse,
   LlmToolCall,
-  LlmToolSpec,
   LlmUsage,
 } from "./types.ts"
-import { parseStreamedToolCall, parseToolArguments } from "./tool-arguments.ts"
+import { parseStreamedToolCall } from "./tool-arguments.ts"
 export { parseToolArguments } from "./tool-arguments.ts"
 import { toolStreamCancel, toolStreamFinish, toolStreamFragment, type ToolCallAccumulator } from "./tool-stream.ts"
-import { beginSlow, timed, type SlowSpan } from "../shared/slow-op.ts"
+import { beginSlow, type SlowSpan } from "../shared/slow-op.ts"
 import { errorMessage, isRecord, oneLine, reasoningTextOf } from "../shared/strings.ts"
 import {
   LlmHttpError,
@@ -22,8 +18,22 @@ import {
   clipSnippet,
   errorDetail,
   parseRetryAfterMs,
+  reasoningFieldRefused,
   streamOptionsRefused,
 } from "./llm-failures.ts"
+import { createThinkingReplayGate } from "../shared/thinking-replay.ts"
+import {
+  messagesHaveThinking,
+  normalizeAttempts,
+  normalizeEffort,
+  parseResponse,
+  parseUsage,
+  requestPolicy,
+  serializeRequest,
+  toRequestBody,
+  type ChatCompletionRequestBody,
+  type ClientTrace,
+} from "./llm-wire.ts"
 import { promptCacheRefused, resolvePromptCache, withCacheHeaders } from "./llm-cache.ts"
 import { defaultLlmFetch } from "./llm-connection.ts"
 import { guardStreamFetch } from "./llm-stream-guard.ts"
@@ -89,6 +99,7 @@ export interface ChatCompletionsClientOptions {
   identity?: { agent?: string; task?: string }
   sessionId?: string
   promptCacheKey?: string
+  replayThinking?: boolean | (() => boolean)
 }
 
 export const CLIENT_NAME = "ctrl"
@@ -111,21 +122,6 @@ export function identityHeaders(identity: { agent?: string; task?: string } | un
 
 const STREAM_DONE = "[DONE]"
 
-interface ClientTrace {
-  task: string
-  head: string
-}
-
-function normalizeEffort(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  const effort = value.trim().toLowerCase()
-  if (effort === "") return undefined
-  if (!(REASONING_EFFORT_VALUES as readonly string[]).includes(effort)) {
-    throw new Error(`Invalid reasoning effort "${value}": expected one of ${REASONING_EFFORT_VALUES.join(", ")}`)
-  }
-  return effort
-}
-
 export function createChatCompletionsClient(
   opts: ChatCompletionsClientOptions = {},
 ): LlmClient {
@@ -133,9 +129,7 @@ export function createChatCompletionsClient(
   const model = opts.model ?? env.PI_DURABLE_MODEL ?? DEFAULT_LLM_MODEL
   const baseUrl = (opts.baseUrl ?? env.PI_DURABLE_BASE_URL ?? DEFAULT_LLM_BASE_URL).replace(/\/+$/, "")
   const apiKey = opts.apiKey ?? resolveApiKey({ env, authPath: opts.authPath })
-  if (!apiKey) {
-    throw new Error("Missing API key: set PI_DURABLE_API_KEY or configure auth.json")
-  }
+  if (!apiKey) throw new Error("Missing API key: set PI_DURABLE_API_KEY or configure auth.json")
   const fetchImpl = guardStreamFetch(opts.fetch ?? defaultLlmFetch(baseUrl), opts)
   const attempts = normalizeAttempts(opts.attempts ?? TURN_RETRY_POLICY.attempts)
   const baseDelayMs = Math.max(0, opts.baseDelayMs ?? TURN_RETRY_POLICY.baseDelayMs)
@@ -143,34 +137,27 @@ export function createChatCompletionsClient(
   const sleep = opts.sleep ?? delay
   const random = opts.random ?? Math.random
   const effortSource = opts.reasoningEffort
-  const staticEffort = normalizeEffort(
-    typeof effortSource === "function"
-      ? env.PI_DURABLE_REASONING_EFFORT
-      : (effortSource ?? env.PI_DURABLE_REASONING_EFFORT),
-  )
-  const currentEffort = (): string | undefined =>
-    typeof effortSource === "function" ? normalizeEffort(effortSource()) : staticEffort
+  const staticEffort = normalizeEffort(typeof effortSource === "function" ? env.PI_DURABLE_REASONING_EFFORT : (effortSource ?? env.PI_DURABLE_REASONING_EFFORT))
+  const currentEffort = (): string | undefined => typeof effortSource === "function" ? normalizeEffort(effortSource()) : staticEffort
   const defaultMaxTokens = opts.maxTokens ?? DEFAULT_MAX_TOKENS
   const streamUsage = opts.streamUsage !== false
   const trace: ClientTrace = { task: opts.identity?.task ?? "turn", head: "" }
+  const replay = createThinkingReplayGate(opts.replayThinking, env)
+  const endpoint = `${baseUrl}/chat/completions`
   return {
     model,
     async complete(req: LlmCompleteRequest): Promise<LlmResponse> {
       const policy = requestPolicy(req, currentEffort(), attempts)
       const cache = resolvePromptCache(req, opts)
       let cacheKey: string | undefined = cache.cacheKey
-      let payload = serializeRequest(toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens, cacheKey), trace)
-      const endpoint = `${baseUrl}/chat/completions`
+      let replayThinking = replay.allowed() && messagesHaveThinking(req.messages)
+      let payload = serializeRequest(toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens, cacheKey, replayThinking), trace)
+      const headers = withCacheHeaders({ ...identityHeaders(opts.identity, env), authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, cache.sessionId)
       let lastError: Error | undefined
       for (let attempt = 1; attempt <= policy.attempts; attempt++) {
         let response: Response | undefined
         try {
-          response = await fetchImpl(endpoint, {
-            method: "POST",
-            headers: withCacheHeaders({ ...identityHeaders(opts.identity, env), authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, cache.sessionId),
-            body: payload,
-            signal: req.signal,
-          })
+          response = await fetchImpl(endpoint, { method: "POST", headers, body: payload, signal: req.signal })
         } catch (error) {
           if (req.signal?.aborted) throw new Error("LLM request aborted")
           lastError = new Error(`LLM network request failed (${errorDetail(error)})`)
@@ -178,9 +165,14 @@ export function createChatCompletionsClient(
         if (response !== undefined) {
           if (!response.ok) {
             const failure = await httpFailure(response, endpoint)
+            if (replayThinking && reasoningFieldRefused(failure)) {
+              replay.reject(); replayThinking = false; attempt -= 1
+              payload = serializeRequest(toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens, cacheKey, false), trace)
+              continue
+            }
             if (cacheKey !== undefined && promptCacheRefused(failure) && attempt < policy.attempts) {
               cacheKey = undefined
-              payload = serializeRequest(toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens), trace)
+              payload = serializeRequest(toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens, undefined, replayThinking), trace)
               continue
             }
             if (!failure.retryable) throw failure
@@ -200,27 +192,18 @@ export function createChatCompletionsClient(
             }
           }
         }
-
-        if (attempt < policy.attempts) {
-          await waitBeforeRetry(attempt, baseDelayMs, maxDelayMs, random, sleep, lastError, req.signal)
-        }
+        if (attempt < policy.attempts) await waitBeforeRetry(attempt, baseDelayMs, maxDelayMs, random, sleep, lastError, req.signal)
       }
-      throw new Error(`LLM request failed after ${policy.attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
-        cause: lastError,
-      })
+      throw new Error(`LLM request failed after ${policy.attempts} attempts: ${lastError?.message ?? "unknown error"}`, { cause: lastError })
     },
     async completeStream(req: LlmCompleteRequest, onDelta: LlmDelta): Promise<LlmResponse> {
       const policy = requestPolicy(req, currentEffort(), attempts)
       const cache = resolvePromptCache(req, opts)
       let cacheKey: string | undefined = cache.cacheKey
-      const withUsage = (includeUsage: boolean): ChatCompletionRequestBody => ({
-        ...toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens, cacheKey),
-        stream: true,
-        ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
-      })
-      let includeUsage = streamUsage
-      let payload = serializeRequest(withUsage(includeUsage), trace)
-      const endpoint = `${baseUrl}/chat/completions`
+      let replayThinking = replay.allowed() && messagesHaveThinking(req.messages)
+      const withUsage = (includeUsage: boolean, includeThinking: boolean): ChatCompletionRequestBody => ({ ...toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens, cacheKey, includeThinking), stream: true, ...(includeUsage ? { stream_options: { include_usage: true } } : {}) })
+      let includeUsage = streamUsage, payload = serializeRequest(withUsage(includeUsage, replayThinking), trace)
+      const headers = withCacheHeaders({ ...identityHeaders(opts.identity, env), authorization: `Bearer ${apiKey}`, "content-type": "application/json", accept: "text/event-stream" }, cache.sessionId)
       let lastError: Error | undefined
       for (let attempt = 1; attempt <= policy.attempts; attempt++) {
         if (attempt > 1) onDelta("", { reset: true, resetReason: "retry" })
@@ -228,12 +211,7 @@ export function createChatCompletionsClient(
         const started = hrNow()
         const ttfb = beginSlow("turn.ttfb")
         try {
-          response = await fetchImpl(endpoint, {
-            method: "POST",
-            headers: withCacheHeaders({ ...identityHeaders(opts.identity, env), authorization: `Bearer ${apiKey}`, "content-type": "application/json", accept: "text/event-stream" }, cache.sessionId),
-            body: payload,
-            signal: req.signal,
-          })
+          response = await fetchImpl(endpoint, { method: "POST", headers, body: payload, signal: req.signal })
         } catch (error) {
           if (req.signal?.aborted) throw new Error("LLM request aborted")
           lastError = new Error(`LLM network request failed (${errorDetail(error)})`)
@@ -243,14 +221,19 @@ export function createChatCompletionsClient(
           if (!response.ok) {
             ttfb.end()
             const failure = await httpFailure(response, endpoint)
+            if (replayThinking && reasoningFieldRefused(failure)) {
+              replay.reject(); replayThinking = false; attempt -= 1
+              payload = serializeRequest(withUsage(includeUsage, false), trace)
+              continue
+            }
             if (cacheKey !== undefined && promptCacheRefused(failure) && attempt < policy.attempts) {
               cacheKey = undefined
-              payload = serializeRequest(withUsage(includeUsage), trace)
+              payload = serializeRequest(withUsage(includeUsage, replayThinking), trace)
               continue
             }
             if (includeUsage && streamOptionsRefused(failure) && attempt < policy.attempts) {
               includeUsage = false
-              payload = serializeRequest(withUsage(false), trace)
+              payload = serializeRequest(withUsage(false, replayThinking), trace)
               continue
             }
             if (!failure.retryable) throw failure
@@ -266,205 +249,11 @@ export function createChatCompletionsClient(
             }
           }
         }
-
-        if (attempt < policy.attempts) {
-          await waitBeforeRetry(attempt, baseDelayMs, maxDelayMs, random, sleep, lastError, req.signal)
-        }
+        if (attempt < policy.attempts) await waitBeforeRetry(attempt, baseDelayMs, maxDelayMs, random, sleep, lastError, req.signal)
       }
-      throw new Error(`LLM request failed after ${policy.attempts} attempts: ${lastError?.message ?? "unknown error"}`, {
-        cause: lastError,
-      })
+      throw new Error(`LLM request failed after ${policy.attempts} attempts: ${lastError?.message ?? "unknown error"}`, { cause: lastError })
     },
   }
-}
-
-interface RequestPolicy {
-  reasoningEffort: string | undefined
-  attempts: number
-}
-
-function requestPolicy(
-  req: LlmCompleteRequest,
-  reasoningEffort: string | undefined,
-  attempts: number,
-): RequestPolicy {
-  return {
-    reasoningEffort: normalizeEffort(req.reasoningEffort) ?? reasoningEffort,
-    attempts: req.attempts === undefined ? attempts : normalizeAttempts(req.attempts),
-  }
-}
-
-interface ChatCompletionRequestBody {
-  model: string
-  messages: Record<string, unknown>[]
-  max_tokens: number
-  temperature?: number
-  tools?: Record<string, unknown>[]
-  reasoning_effort?: string
-  stream?: boolean
-  stream_options?: { include_usage: boolean }
-  prompt_cache_key?: string
-}
-
-function toRequestBody(
-  model: string,
-  req: LlmCompleteRequest,
-  reasoningEffort?: string,
-  defaultMaxTokens: number = DEFAULT_MAX_TOKENS,
-  promptCacheKey?: string,
-): ChatCompletionRequestBody {
-  const body: ChatCompletionRequestBody = {
-    model,
-    messages: req.messages.map(toProviderMessage),
-    max_tokens: req.maxTokens ?? defaultMaxTokens,
-  }
-  if (req.temperature !== undefined) body.temperature = req.temperature
-  if (req.tools !== undefined) body.tools = req.tools.map(toProviderTool)
-  if (reasoningEffort !== undefined) body.reasoning_effort = reasoningEffort
-  if (promptCacheKey !== undefined) body.prompt_cache_key = promptCacheKey
-  return body
-}
-
-function toProviderMessage(message: LlmMessage): Record<string, unknown> {
-  const result: Record<string, unknown> = { role: message.role, content: toProviderContent(message.content) }
-  if (message.toolCallId !== undefined) result.tool_call_id = message.toolCallId
-  if (message.name !== undefined) result.name = message.name
-  if (message.toolCalls !== undefined) {
-    result.tool_calls = message.toolCalls.map((call) => ({
-      id: call.callId,
-      type: "function",
-      function: { name: call.name, arguments: JSON.stringify(call.args) },
-    }))
-  }
-  return result
-}
-
-function toProviderContent(content: string | LlmContentPart[]): string | Record<string, unknown>[] {
-  if (typeof content === "string") return content
-  return content.map((part) =>
-    part.type === "text"
-      ? { type: "text", text: part.text }
-      : { type: "image_url", image_url: { url: `data:${part.mimeType};base64,${part.dataBase64}` } },
-  )
-}
-
-function toProviderTool(tool: LlmToolSpec): Record<string, unknown> {
-  return {
-    type: "function",
-    function: {
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.parameters,
-    },
-  }
-}
-
-function parseResponse(payload: unknown, raw: string | undefined, trace: ClientTrace): LlmResponse {
-  const context = raw === undefined ? "" : `: ${clipBody(raw)}`
-  if (typeof payload !== "object" || payload === null) {
-    throw new Error(`Invalid LLM response: expected an object${context}`)
-  }
-  const response = payload as Record<string, unknown>
-  const firstChoice = Array.isArray(response.choices) ? response.choices[0] : undefined
-  if (typeof firstChoice !== "object" || firstChoice === null) {
-    throw new Error(`Invalid LLM response: missing choice${context}`)
-  }
-  const choice = firstChoice as Record<string, unknown>
-  const rawMessage = choice.message
-  if (typeof rawMessage !== "object" || rawMessage === null) {
-    throw new Error(`Invalid LLM response: missing message${context}`)
-  }
-  const message = rawMessage as Record<string, unknown>
-  const usage = parseUsage(response.usage, trace.task)
-  const finishReason = typeof choice.finish_reason === "string" ? choice.finish_reason : "unknown"
-  const toolCalls = Array.isArray(message.tool_calls)
-    ? message.tool_calls.map((call) => parseToolCall(call, finishReason))
-    : []
-  const thinking = reasoningTextOf(message)
-  return {
-    text: completionText(message.content),
-    ...(thinking !== "" ? { thinking } : {}),
-    toolCalls,
-    usage,
-    finishReason,
-  }
-}
-
-function completionText(content: unknown): string {
-  if (typeof content === "string") return content
-  if (!Array.isArray(content)) return ""
-  return content
-    .filter((part): part is { text: string } =>
-      typeof part === "object" && part !== null && (part as { type?: unknown }).type === "text" &&
-      typeof (part as { text?: unknown }).text === "string",
-    )
-    .map((part) => part.text)
-    .join("")
-}
-
-function parseToolCall(value: unknown, finishReason?: string): LlmToolCall {
-  const call = isRecord(value) ? value : {}
-  const fn = isRecord(call.function) ? call.function : {}
-  const parsed = parseToolArguments(fn.arguments, finishReason)
-  return {
-    callId: typeof call.id === "string" ? call.id : "",
-    name: typeof fn.name === "string" ? fn.name : "",
-    args: parsed.args,
-    ...(parsed.error === undefined ? {} : { argError: parsed.error }),
-  }
-}
-
-function parseUsage(value: unknown, task: string): LlmUsage {
-  if (typeof value !== "object" || value === null) {
-    return { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
-  }
-  const usage = value as Record<string, unknown>
-  const promptTokens = finiteNumber(usage.prompt_tokens)
-  const completionTokens = finiteNumber(usage.completion_tokens)
-  const details = typeof usage.prompt_tokens_details === "object" && usage.prompt_tokens_details !== null ? (usage.prompt_tokens_details as Record<string, unknown>) : {}
-  const cacheRead = finiteNumber(details.cached_tokens, finiteNumber(usage.prompt_cache_hit_tokens, finiteNumber(usage.cached_tokens)))
-  if (process.env.CTRL_CACHE_LOG === "1" && promptTokens > 0) {
-    const pct = ((cacheRead / promptTokens) * 100).toFixed(1)
-    process.stderr.write(`ctrl: llm.cache task=${task} prompt=${promptTokens} cached=${cacheRead} pct=${pct}\n`)
-  }
-  return {
-    promptTokens,
-    completionTokens,
-    ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
-    totalTokens: finiteNumber(usage.total_tokens, promptTokens + completionTokens),
-  }
-}
-
-function finiteNumber(value: unknown, fallback = 0): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback
-}
-
-let dumpSeq = 0
-
-function dumpRequest(payload: string): void {
-  const dir = process.env.CTRL_LLM_DUMP
-  if (dir === undefined || dir === "") return
-  dumpSeq += 1
-  const name = `${dir}/${String(dumpSeq).padStart(4, "0")}.json`
-  try {
-    writeFileSync(name, payload)
-  } catch {
-    return
-  }
-}
-
-function serializeRequest(body: ChatCompletionRequestBody, trace: ClientTrace): string {
-  let payload = ""
-  const out = timed("turn.request", () => {
-    payload = JSON.stringify(body)
-    return payload
-  }, () => ({ bytes: Buffer.byteLength(payload) }))
-  dumpRequest(payload)
-  const head = createHash("sha1").update(payload.slice(0, 4096)).digest("hex").slice(0, 10)
-  const headChanged = head !== trace.head
-  trace.head = head
-  process.env.CTRL_CACHE_LOG === "1" && process.stderr.write(`ctrl: llm.head task=${trace.task} ${head}${headChanged ? " (changed)" : ""}\n`)
-  return out
 }
 
 function hrNow(): number {
@@ -739,10 +528,6 @@ async function sleepWithin(
   } finally {
     if (listener !== undefined) signal.removeEventListener("abort", listener)
   }
-}
-
-function normalizeAttempts(value: number): number {
-  return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 3
 }
 
 async function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {

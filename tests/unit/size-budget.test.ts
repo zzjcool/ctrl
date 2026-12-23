@@ -37,7 +37,7 @@ export const GRANDFATHERED_FILES = new Map<string, number>([
   ["tests/unit/jump-pill.test.ts", 1324],
   ["src/jobs/repo-ledger.ts", 995],
   ["src/memory/index.ts", 725],
-  ["src/engine/llm.ts", 765],
+  ["src/engine/llm.ts", 550],
   ["src/memory/memories.ts", 294],
 ])
 
@@ -87,7 +87,7 @@ export const GRANDFATHERED_FUNCTIONS = new Map<string, number>([
 ])
 
 export const GRANDFATHERED_FILE_ENTRIES = 15
-export const GRANDFATHERED_FILE_TOTAL = 19267
+export const GRANDFATHERED_FILE_TOTAL = 19052
 export const GRANDFATHERED_FUNCTION_ENTRIES = 42
 export const GRANDFATHERED_FUNCTION_TOTAL = 5163
 const SKIPPED_DIRECTORIES = new Set(["vendor", "node_modules", "node_modules", "dist", "coverage"])

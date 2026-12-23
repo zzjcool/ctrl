@@ -151,8 +151,9 @@ async function complete(
   maxTokens: number | undefined,
 ): Promise<LlmResponse> {
   const assemble = beginSlow("turn.context")
-  const wire = wireOf(context.messages, notes)
-  const messages = isSummarizationContext(context) ? omitMarkersInSummary(wire) : wire
+  const summary = isSummarizationContext(context)
+  const wire = wireOf(context.messages, notes, summary ? { replayThinking: false } : undefined)
+  const messages = summary ? omitMarkersInSummary(wire) : wire
   const request: LlmCompleteRequest = {
     messages,
     attempts: CLIENT_ATTEMPTS_PER_TRY,
@@ -199,8 +200,12 @@ function omitMarkersInSummary(messages: readonly LlmMessage[]): LlmMessage[] {
   })
 }
 
-export function wireOf(messages: readonly Message[], notes: CtrlTurnNotes | undefined): LlmMessage[] {
-  const wire = toWire(messages)
+export function wireOf(
+  messages: readonly Message[],
+  notes: CtrlTurnNotes | undefined,
+  options?: { replayThinking?: boolean },
+): LlmMessage[] {
+  const wire = toWire(messages, options)
   if (notes !== undefined) {
     withTail(wire, notes.tail)
     for (const note of notes.notes?.() ?? []) wire.push({ role: "user", content: note })
@@ -247,6 +252,7 @@ function lookedAtBefore(
 function wireChars(wire: readonly LlmMessage[]): number {
   let chars = 0
   for (const message of wire) {
+    if (typeof message.thinking === "string") chars += message.thinking.length
     if (typeof message.content === "string") {
       chars += message.content.length
       continue

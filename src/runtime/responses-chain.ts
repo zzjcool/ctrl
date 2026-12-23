@@ -10,6 +10,7 @@ import type {
 import { streamSimple as openaiResponsesStreamSimple } from "@earendil-works/pi-ai/api/openai-responses"
 import { logLlmHttpEvent } from "../memory/llm-http.ts"
 import { readJsonRecordFile } from "../shared/ctrl-pi.ts"
+import { thinkingReplayEnabled } from "../shared/thinking-replay.ts"
 
 const RESPONSES_CHAIN_ENV = "CTRL_RESPONSES_CHAIN"
 
@@ -68,6 +69,12 @@ interface CallState {
 
 const OFF_VALUES = new Set(["0", "off", "false", "no", "disabled", "disable"])
 
+function thinkingReplaySettingOf(agentDir: string | undefined): unknown {
+  if (agentDir === undefined || agentDir === "") return undefined
+  const settings = readJsonRecordFile(join(agentDir, "settings.json"))
+  return settings?.thinkingReplay
+}
+
 export function responsesChainEnabled(agentDir: string | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env[RESPONSES_CHAIN_ENV]?.trim().toLowerCase()
   if (raw !== undefined && raw !== "") return !OFF_VALUES.has(raw)
@@ -106,10 +113,12 @@ function startResponsesCall(
     throw new Error(`responses chain wrapper cannot stream api: ${model.api}`)
   }
   const enabled = state.chainEnabled?.() ?? responsesChainEnabled(state.agentDir, state.env)
+  const replayThinking = thinkingReplayEnabled(thinkingReplaySettingOf(state.agentDir), state.env)
   const sessionId = typeof options?.sessionId === "string" ? options.sessionId.trim() : ""
   const keyBase = sessionId !== "" ? `${model.provider}\u0000${model.baseUrl}\u0000${sessionId}` : undefined
   let chainActive =
     enabled &&
+    replayThinking &&
     keyBase !== undefined &&
     options?.disableContinuation !== true &&
     options?.cacheRetention !== "none"

@@ -105,7 +105,8 @@ export function isEmptyAnswer(response: { text: string; toolCalls?: readonly unk
   return response.text.trim() === "" && (response.toolCalls ?? []).length === 0
 }
 
-export function toWire(messages: readonly Message[]): LlmMessage[] {
+export function toWire(messages: readonly Message[], options?: { replayThinking?: boolean }): LlmMessage[] {
+  const replayThinking = options?.replayThinking !== false
   const systems: string[] = []
   const wire: LlmMessage[] = []
   let leading = true
@@ -131,13 +132,20 @@ export function toWire(messages: readonly Message[]): LlmMessage[] {
     if (message.role === "assistant") {
       let text = ""
       const calls: LlmToolCall[] = []
+      const thinking: string[] = []
       for (const block of message.content) {
         if (block.type === "text") text += block.text
+        if (block.type === "thinking" && replayThinking && block.thinking.trim() !== "") thinking.push(block.thinking)
         if (block.type === "toolCall") {
           calls.push({ callId: block.id, name: block.name, args: block.arguments as Record<string, unknown> })
         }
       }
-      wire.push({ role: "assistant", content: text, ...(calls.length > 0 ? { toolCalls: calls } : {}) })
+      wire.push({
+        role: "assistant",
+        content: text,
+        ...(calls.length > 0 ? { toolCalls: calls } : {}),
+        ...(thinking.length > 0 ? { thinking: thinking.join("\n") } : {}),
+      })
       continue
     }
     const content = toParts(message.content)

@@ -6,6 +6,7 @@ import { boundCompactionPreviousSummary } from "./compaction-guard.ts"
 import { createResponsesStreamSimple } from "./responses-chain.ts"
 import { retainRecentImages } from "./pi-image-retention.ts"
 import { resolveImageKeepRecent } from "../shared/image-retention.ts"
+import { stripThinkingBlocks, thinkingReplayEnabled } from "../shared/thinking-replay.ts"
 import {
   CTRL_PI_AGENT_ENV,
   CTRL_PI_PROVIDER_ID,
@@ -291,9 +292,11 @@ export function createCtrlProviderExtension(
       applyCtrlIdentityHeaders(event.headers, resolvedIdentity)
     })
     pi.on("tool_call", (event) => enforceBashTimeoutGuard(event))
-    pi.on("context", (event) => ({
-      messages: retainRecentImages(event.messages, resolveImageKeepRecent(env)),
-    }))
+    pi.on("context", (event) => {
+      const messages = retainRecentImages(event.messages, resolveImageKeepRecent(env))
+      const settings = readJsonRecordFile(path.join(agentDir, "settings.json"))
+      return { messages: thinkingReplayEnabled(settings?.thinkingReplay, env) ? messages : stripThinkingBlocks(messages) }
+    })
     pi.on("tool_result", (event) => truncateBashToolResult(event))
     pi.on("session_before_compact", (event) => boundCompactionPreviousSummary(event))
     const saved = savedCredentials(agentDir)

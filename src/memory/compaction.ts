@@ -287,6 +287,7 @@ async function runRound(
       maxSteps: ctx.maxStepsPerRound,
       repeatCallLimit: COMPACTION_REPEAT_CALL_LIMIT,
       isWriteTool: isCompactionWriteTool,
+      replayThinking: false,
       shouldStop: (usage) => {
         const spent =
           ctx.tokensIn + ctx.tokensOut + useCount(usage.promptTokens) + useCount(usage.completionTokens)

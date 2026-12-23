@@ -25,6 +25,8 @@ export interface LlmMessage {
   toolCalls?: LlmToolCall[]
 
   name?: string
+
+  thinking?: string
 }
 
 export interface AttachmentQueue {

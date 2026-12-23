@@ -37,6 +37,7 @@ type MinimalAgentRunOptions = DurableAgentRunOptions & {
   shouldStop?: (usage: LlmUsage) => boolean
   repeatCallLimit?: number
   isWriteTool?: (name: string) => boolean
+  replayThinking?: boolean
 }
 
 export interface RepeatCallTracker {
@@ -335,10 +336,12 @@ function historyMessages(run: RunState, events: readonly SessionEvent[]): LlmMes
     if (event.type === "assistant_message") {
       const calls = event.data.toolCalls ?? []
       for (const call of calls) issued.add(call.callId)
+      const thinking = event.data.thinking
       messages.push({
         role: "assistant",
         content: event.data.text,
         ...(calls.length > 0 ? { toolCalls: calls.map(wireCall) } : {}),
+        ...(run.opts.replayThinking !== false && typeof thinking === "string" && thinking.trim() !== "" ? { thinking } : {}),
       })
       continue
     }
