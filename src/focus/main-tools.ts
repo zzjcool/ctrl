@@ -15,7 +15,7 @@ import type { FocusOpenInput } from "./service-helpers.ts"
 import { focusTitleProblem } from "./service-helpers.ts"
 import { FOCUS_CHECK_ITEM_SCHEMA } from "./tool-limits.ts"
 import { findSimilarSettledFocuses, formatSimilarFocusHint } from "./similar-focus.ts"
-import { executeInspect } from "./inspect-view.ts"
+import { INSPECT_SECTION_DEFAULT_LIMIT, INSPECT_SECTION_MAX_LIMIT, executeInspect } from "./inspect-view.ts"
 
 export const MAIN_FOCUS_TOOL_NAMES = [
   "focus_open",
@@ -735,7 +735,9 @@ function inspectTool(service: FocusActorService): ToolSpec {
       "Inspect one focus, a subset via focus_ids (up to 20), or all focuses (active, waiting_human and the ten most recently done): four-state status, " +
       "roleId and roleName, actor status, repo and cwd, stage summary, stages and stageCurrent progress, checks, active subagents, real usage and limits, and recent messages. " +
       "Use focus_ids to read a specific subset in one call without dumping every focus. " +
-      "List/batch calls return compact summaries by default; single focus_id returns a size-bounded view that keeps deliverable/evidence tails with explicit ellipsis markers instead of getting cut by the 8000-char harness limit; pass detail=full for verbose list/batch views.",
+      "A single focus_id returns a size-bounded view under the 8000-char harness limit: deliverable and evidence stay complete whenever the report fits, otherwise clipped text says how to page and reportPaging carries copyable next args. " +
+      "Never wake a focus just to get a full report: read long deliverable/evidence with focus_id plus section=\"report\"|\"deliverable\"|\"evidence\" (default report), offset (Unicode char offset, default 0) and limit (1–" + INSPECT_SECTION_MAX_LIMIT + " chars, default " + INSPECT_SECTION_DEFAULT_LIMIT + "); pages return totalChars/offset/nextOffset/hasMore/next and concatenate losslessly. " +
+      "List/batch calls return compact summaries by default; pass detail=full for verbose list/batch views (falls back to summaries if too large). detail=summary on single focus_id returns only the compact state summary.",
     parameters: objectSchema(
       {
         focus_id: { type: "string", description: "Optional focus id; omit to inspect all focuses." },
@@ -750,6 +752,9 @@ function inspectTool(service: FocusActorService): ToolSpec {
           enum: ["summary", "full"],
           description: "summary (default for focus_ids/all) returns compact state/stage/usage entries; full returns compact full views for single focus_id or verbose list entries (falls back to summaries if too large).",
         },
+        section: { type: "string", enum: ["report", "deliverable", "evidence"], description: "Paged report read for a single focus_id: report concatenates deliverable then evidence entries, deliverable reads only the deliverable, evidence reads evidence entries in order. Omit to get the normal state view; pass offset/limit alone to page section=report." },
+        offset: { type: "integer", minimum: 0, description: "Unicode character (code point) offset for section paging; default 0. Pass with focus_id; limit alone also pages section=report." },
+        limit: { type: "integer", minimum: 1, maximum: INSPECT_SECTION_MAX_LIMIT, description: `Maximum Unicode characters to return for section paging (1–${INSPECT_SECTION_MAX_LIMIT}, default ${INSPECT_SECTION_DEFAULT_LIMIT}); serialized output is additionally capped under the 8000-char harness budget.` },
       },
       [],
     ),

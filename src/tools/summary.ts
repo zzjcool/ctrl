@@ -26,7 +26,7 @@ export const TOOL_SUMMARY = {
   focus_update:
     `Revise a Focus Agent's title (≤${MAX_FOCUS_TITLE}), stages, checks (≤${MAX_FOCUS_CHECKS}×${MAX_FOCUS_CHECK_TEXT}), goal or budgets in place without losing context.`,
   focus_inspect:
-    "Read one focus (size-bounded), focus_ids/all summaries; detail=full for more; never cuts JSON.",
+    "Read one focus or focus_ids/all; page long deliverable/evidence with section+offset+limit; never cuts JSON.",
   focus_drop: "Give up focuses with a reason: stop subagents, abort and hibernate; focus_ids drops several in one call.",
   role_capability:
     "Manage roles and capabilities by resource + action (list/get/create/update/delete/probe); secrets stay masked.",
