@@ -229,6 +229,12 @@ export interface FocusDaemonSpeedPush {
   tps: number
 }
 
+export interface FocusDaemonWorkerSpeedPush {
+  push: "worker_speed"
+  focusId: string
+  tps: number
+}
+
 export type FocusDaemonFrame =
   | FocusDaemonRequest
   | FocusDaemonResponse
@@ -236,6 +242,7 @@ export type FocusDaemonFrame =
   | FocusDaemonToolCallPush
   | FocusDaemonWorkerSettledPush
   | FocusDaemonSpeedPush
+  | FocusDaemonWorkerSpeedPush
 
 export function focusRuntimeSocketPath(agentHome: string): string {
   const root = path.resolve(agentHome)
@@ -290,6 +297,7 @@ export function parseFocusFrame(line: string): FocusDaemonFrame | undefined {
   if (record.push === "tool_call") return asToolCallPush(record)
   if (record.push === "worker_settled") return asWorkerSettledPush(record)
   if (record.push === "speed") return asSpeedPush(record)
+  if (record.push === "worker_speed") return asWorkerSpeedPush(record)
   if (typeof record.op === "string") return asRequest(record)
   if (typeof record.id === "string" && typeof record.ok === "boolean") return asResponse(record)
   return asRequest(record)
@@ -321,6 +329,10 @@ export function isFocusDaemonWorkerSettledPush(frame: FocusDaemonFrame): frame i
 
 export function isFocusDaemonSpeedPush(frame: FocusDaemonFrame): frame is FocusDaemonSpeedPush {
   return "push" in frame && frame.push === "speed"
+}
+
+export function isFocusDaemonWorkerSpeedPush(frame: FocusDaemonFrame): frame is FocusDaemonWorkerSpeedPush {
+  return "push" in frame && frame.push === "worker_speed"
 }
 
 function isFocusDaemonOp(value: unknown): value is FocusDaemonOp {
@@ -653,6 +665,15 @@ function asSpeedPush(record: Record<string, unknown>): FocusDaemonSpeedPush | un
   const tps = record.tps
   if (typeof tps !== "number" || !Number.isFinite(tps) || tps < 0) return undefined
   return { push: "speed", tps }
+}
+
+function asWorkerSpeedPush(record: Record<string, unknown>): FocusDaemonWorkerSpeedPush | undefined {
+  if (record.push !== "worker_speed") return undefined
+  const focusId = record.focusId
+  const tps = record.tps
+  if (typeof focusId !== "string" || focusId.trim() === "") return undefined
+  if (typeof tps !== "number" || !Number.isFinite(tps) || tps < 0) return undefined
+  return { push: "worker_speed", focusId, tps }
 }
 
 function asToolCallPush(record: Record<string, unknown>): FocusDaemonToolCallPush | undefined {

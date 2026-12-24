@@ -298,7 +298,11 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
   const parts = resolveParts(input)
   if (parts.runtime instanceof DaemonFocusActorRuntime) {
     parts.runtime.setSpeedHandler((tps) => parts.speed?.setRemoteTps(tps))
-    if (parts.focusSpeed !== undefined) parts.runtime.setEventSpeedHandler((event) => parts.focusSpeed?.event(event))
+    if (parts.focusSpeed !== undefined) {
+      parts.runtime.setEventSpeedHandler((event) => parts.focusSpeed?.event(event))
+      parts.runtime.setWorkerSpeedHandler((focusId, tps) => parts.focusSpeed?.setRemoteRate(focusId, tps))
+      parts.runtime.setWorkerSpeedResetHandler(() => parts.focusSpeed?.clearRemoteRates())
+    }
   }
   releaseOnExit(parts.jobs, parts.guardrails)
   const autoSettleOnIdle = input.autoSettleOnIdle ?? defaultAutoSettle(parts.runtime)

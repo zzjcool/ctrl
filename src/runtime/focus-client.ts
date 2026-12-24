@@ -23,6 +23,7 @@ import {
   isFocusDaemonSpeedPush,
   isFocusDaemonToolCallPush,
   isFocusDaemonWorkerSettledPush,
+  isFocusDaemonWorkerSpeedPush,
   parseFocusActorSnapshot,
   parseFocusActorSummary,
   parseFocusFrame,
@@ -127,6 +128,8 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   private daemonReplacedHandler: (() => void | Promise<void>) | undefined
   private speedHandler: ((tps: number) => void) | undefined
   private eventSpeedHandler: ((event: FocusActorEvent) => void) | undefined
+  private workerSpeedHandler: ((focusId: string, tps: number) => void) | undefined
+  private workerSpeedResetHandler: (() => void) | undefined
   private workerCapability: boolean | undefined
   private readonly deferredHibernates = new DeferredHibernateScopes()
 
@@ -168,6 +171,14 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
 
   setEventSpeedHandler(handler: ((event: FocusActorEvent) => void) | undefined): void {
     this.eventSpeedHandler = handler
+  }
+
+  setWorkerSpeedHandler(handler: ((focusId: string, tps: number) => void) | undefined): void {
+    this.workerSpeedHandler = handler
+  }
+
+  setWorkerSpeedResetHandler(handler: (() => void) | undefined): void {
+    this.workerSpeedResetHandler = handler
   }
 
   async workerRequest<T>(op: FocusDaemonOp, fields: Record<string, unknown>): Promise<T> {
@@ -243,6 +254,9 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     this.stopStaleUpgradeWatcher()
     this.deferredHibernates.clear()
     this.rejectPending(new Error("focus actor runtime is closed"))
+    try {
+      this.workerSpeedResetHandler?.()
+    } catch {}
     const socket = this.socket
     this.socket = undefined
     this.connected = false
@@ -480,6 +494,9 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
         } catch {}
       }
       this.rejectPending(new Error("focus daemon was replaced"))
+      try {
+        this.workerSpeedResetHandler?.()
+      } catch {}
       this.stalePing = undefined
     } finally {
       this.suppressCrash = false
@@ -573,6 +590,9 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     try {
       this.speedHandler?.(0)
     } catch {}
+    try {
+      this.workerSpeedResetHandler?.()
+    } catch {}
     if (this.closed || this.suppressCrash) return
     try {
       this.options.onDaemonCrash?.(error)
@@ -619,6 +639,12 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     if (isFocusDaemonSpeedPush(frame)) {
       try {
         this.speedHandler?.(frame.tps)
+      } catch {}
+      return
+    }
+    if (isFocusDaemonWorkerSpeedPush(frame)) {
+      try {
+        this.workerSpeedHandler?.(frame.focusId, frame.tps)
       } catch {}
     }
   }

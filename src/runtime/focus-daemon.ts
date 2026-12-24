@@ -111,6 +111,8 @@ class FocusDaemon implements FocusDaemonServer {
   private readonly clients = new Map<Socket, DaemonClient>()
   private readonly toolHub: ReturnType<typeof createRemoteToolHub>
   private readonly workerSpeed = new TokenSpeedWindow()
+  private readonly workerFocusSpeed = new Map<string, TokenSpeedWindow>()
+  private readonly lastWorkerFocusSpeed = new Map<string, number>()
   private lastWorkerSpeed = 0
   private speedTimer: NodeJS.Timeout | undefined
   private server: net.Server | undefined
@@ -132,7 +134,7 @@ class FocusDaemon implements FocusDaemonServer {
       (frame) => {
         for (const client of [...this.clients.values()]) this.writeFrame(client.socket, { push: "worker_settled", frame })
       },
-      (tokens) => this.workerSpeed.add(tokens, Date.now()),
+      (tokens, focusId) => this.recordWorkerTokens(tokens, focusId),
     )
     this.customToolsFactory =
       options.customToolsFactory ??
@@ -176,6 +178,8 @@ class FocusDaemon implements FocusDaemonServer {
       clearInterval(this.speedTimer)
       this.speedTimer = undefined
     }
+    this.workerFocusSpeed.clear()
+    this.lastWorkerFocusSpeed.clear()
     for (const focus of [...this.focuses.values()]) {
       try {
         await focus.hibernate()
@@ -210,6 +214,9 @@ class FocusDaemon implements FocusDaemonServer {
     const client: DaemonClient = { socket, buffer: "", attached: new Set() }
     this.clients.set(socket, client)
     if (this.lastWorkerSpeed > 0) this.writeFrame(socket, { push: "speed", tps: this.lastWorkerSpeed })
+    for (const [focusId, tps] of this.lastWorkerFocusSpeed) {
+      if (tps > 0) this.writeFrame(socket, { push: "worker_speed", focusId, tps })
+    }
     socket.on("data", (chunk: Buffer) => this.onClientData(client, chunk))
     socket.on("error", () => this.dropClient(client))
     socket.on("close", () => this.dropClient(client))
@@ -333,12 +340,41 @@ class FocusDaemon implements FocusDaemonServer {
     }
   }
 
+  private recordWorkerTokens(tokens: number, focusId: string | undefined): void {
+    const at = Date.now()
+    this.workerSpeed.add(tokens, at)
+    const id = typeof focusId === "string" ? focusId.trim() : ""
+    if (id === "") return
+    const window = this.workerFocusSpeed.get(id) ?? new TokenSpeedWindow()
+    window.add(tokens, at)
+    this.workerFocusSpeed.set(id, window)
+    while (this.workerFocusSpeed.size > 128) {
+      const oldest = this.workerFocusSpeed.keys().next().value
+      if (oldest === undefined) break
+      this.workerFocusSpeed.delete(oldest)
+      this.lastWorkerFocusSpeed.delete(oldest)
+    }
+  }
+
   private tickSpeed(): void {
-    const tps = Math.max(0, Math.round(this.workerSpeed.rate()))
+    const at = Date.now()
+    const tps = Math.max(0, Math.round(this.workerSpeed.rate(at)))
     if (tps > 0 || this.lastWorkerSpeed > 0) {
       for (const client of [...this.clients.values()]) this.writeFrame(client.socket, { push: "speed", tps })
     }
     this.lastWorkerSpeed = tps
+    for (const [focusId, window] of [...this.workerFocusSpeed.entries()]) {
+      const focusTps = Math.max(0, window.rate(at))
+      const previous = this.lastWorkerFocusSpeed.get(focusId) ?? 0
+      if (focusTps > 0 || previous > 0) {
+        if (focusTps > 0) this.lastWorkerFocusSpeed.set(focusId, focusTps)
+        else this.lastWorkerFocusSpeed.delete(focusId)
+        for (const client of [...this.clients.values()]) {
+          this.writeFrame(client.socket, { push: "worker_speed", focusId, tps: focusTps })
+        }
+      }
+      if (focusTps === 0 && previous === 0) this.workerFocusSpeed.delete(focusId)
+    }
   }
 
   private broadcastEvent(event: FocusActorEvent): void {

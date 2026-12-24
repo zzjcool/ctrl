@@ -20,7 +20,7 @@ export class GlobalTokenSpeed {
 
   private readonly tickMs: number
 
-  private readonly remoteStaleMs: number
+  readonly remoteStaleMs: number
 
   private remoteTps = 0
 
@@ -105,6 +105,8 @@ export class FocusSpeedTracker {
 
   private readonly windows = new Map<string, TokenSpeedWindow>()
 
+  private readonly remote = new Map<string, { tps: number; at: number }>()
+
   constructor(speed: GlobalTokenSpeed) {
     this.speed = speed
   }
@@ -114,6 +116,7 @@ export class FocusSpeedTracker {
     if (event.kind === "hibernated") {
       this.meters.delete(event.focusId)
       this.windows.delete(event.focusId)
+      this.remote.delete(event.focusId)
       return
     }
     if (event.kind === "turn_start" || event.kind === "turn_end") {
@@ -137,10 +140,33 @@ export class FocusSpeedTracker {
     }
   }
 
+  setRemoteRate(focusId: string, tps: number): void {
+    if (typeof focusId !== "string" || focusId === "") return
+    if (typeof tps !== "number" || !Number.isFinite(tps)) return
+    const value = Math.max(0, tps)
+    if (value === 0) {
+      this.remote.delete(focusId)
+      return
+    }
+    this.remote.set(focusId, { tps: value, at: this.speed.nowMs() })
+    this.trim()
+  }
+
+  clearRemoteRates(): void {
+    this.remote.clear()
+  }
+
   rateFor(focusId: string): number {
+    const now = this.speed.nowMs()
+    let rate = 0
     const window = this.windows.get(focusId)
-    if (window === undefined) return 0
-    return Math.max(0, window.rate(this.speed.nowMs()))
+    if (window !== undefined) rate += Math.max(0, window.rate(now))
+    const remote = this.remote.get(focusId)
+    if (remote !== undefined) {
+      if (now - remote.at <= this.speed.remoteStaleMs) rate += Math.max(0, remote.tps)
+      else this.remote.delete(focusId)
+    }
+    return Math.max(0, rate)
   }
 
   private meterFor(focusId: string): SpeedMeter {
@@ -177,12 +203,19 @@ export class FocusSpeedTracker {
       if (oldest === undefined) break
       this.windows.delete(oldest)
       this.meters.delete(oldest)
+      this.remote.delete(oldest)
     }
     while (this.meters.size > 128) {
       const oldest = this.meters.keys().next().value
       if (oldest === undefined) break
       this.meters.delete(oldest)
       this.windows.delete(oldest)
+      this.remote.delete(oldest)
+    }
+    while (this.remote.size > 128) {
+      const oldest = this.remote.keys().next().value
+      if (oldest === undefined) break
+      this.remote.delete(oldest)
     }
   }
 }

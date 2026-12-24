@@ -4,7 +4,7 @@ import { createServer } from "node:net"
 import { test } from "node:test"
 import { createChatCompletionsClient } from "../../src/engine/llm.ts"
 import type { LlmClient, LlmResponse } from "../../src/engine/types.ts"
-import { isFocusDaemonSpeedPush, parseFocusFrame } from "../../src/runtime/focus-protocol.ts"
+import { isFocusDaemonSpeedPush, isFocusDaemonWorkerSpeedPush, parseFocusFrame } from "../../src/runtime/focus-protocol.ts"
 import { EventBus } from "../../src/server/event-bus.ts"
 import type { BusFrame } from "../../src/server/event-bus.ts"
 import { DaemonFocusActorRuntime } from "../../src/runtime/focus-client.ts"
@@ -473,9 +473,57 @@ test("FocusSpeedTracker drops a finished focus meter and its window decays to id
   assert.equal(speed.currentTps(), 0)
 })
 
+test("FocusSpeedTracker adds remote worker rates per focus without double counting the global rate", () => {
+  let now = 0
+  const speed = new GlobalTokenSpeed({ now: () => now, windowMs: 2000 })
+  const tracker = new FocusSpeedTracker(speed)
+  tracker.event({ focusId: "f1", kind: "text", data: { delta: "a".repeat(30) } })
+  assert.equal(tracker.rateFor("f1"), 5)
+  assert.equal(speed.totalRate(), 5)
+  tracker.setRemoteRate("f1", 20)
+  tracker.setRemoteRate("f2", 12)
+  assert.equal(tracker.rateFor("f1"), 25, "focus actor and worker rates add per focus")
+  assert.equal(tracker.rateFor("f2"), 12, "worker-only focuses show their own rate")
+  assert.equal(tracker.rateFor("missing"), 0)
+  assert.equal(speed.totalRate(), 5, "remote worker per-focus rates are not double-added to the global local rate")
+  tracker.setRemoteRate("f2", 0)
+  assert.equal(tracker.rateFor("f2"), 0, "zero remote rate clears the focus immediately")
+  now = 1500
+  assert.equal(tracker.rateFor("f1"), 25)
+  now = 1501
+  assert.equal(tracker.rateFor("f1"), 5, "a stale remote worker rate expires even if no zero push arrives")
+  tracker.setRemoteRate("f2", 9)
+  tracker.clearRemoteRates()
+  assert.equal(tracker.rateFor("f2"), 0, "a disconnected daemon clears all remote worker rates")
+  tracker.setRemoteRate("f1", 7)
+  tracker.event({ focusId: "f1", kind: "hibernated", data: {} })
+  assert.equal(tracker.rateFor("f1"), 0, "hibernation drops both actor and remote worker rates")
+  tracker.setRemoteRate("f3", Number.NaN)
+  tracker.setRemoteRate("", 10)
+  assert.equal(tracker.rateFor("f3"), 0)
+})
+
+test("FocusSpeedTracker remote worker rates decay to idle zero after workers stop", () => {
+  let now = 0
+  const speed = new GlobalTokenSpeed({ now: () => now, windowMs: 2000 })
+  const tracker = new FocusSpeedTracker(speed)
+  tracker.setRemoteRate("f1", 30)
+  assert.equal(tracker.rateFor("f1"), 30)
+  now = 1000
+  tracker.setRemoteRate("f1", 30)
+  assert.equal(tracker.rateFor("f1"), 30)
+  tracker.setRemoteRate("f1", 0)
+  assert.equal(tracker.rateFor("f1"), 0)
+  tracker.setRemoteRate("f2", 30)
+  now = 2501
+  assert.equal(tracker.rateFor("f2"), 0, "missing zero pushes still expire after the staleness window")
+})
+
 test("focus client receives worker speed pushes and focus events from the daemon", async () => {
   const socketPath = `/tmp/ctrl-speed-client-${process.pid}-${Math.random().toString(16).slice(2)}.sock`
   const speedSeen: number[] = []
+  const workerSpeeds: Array<{ focusId: string; tps: number }> = []
+  let resets = 0
   const events: Array<{ focusId: string; kind: string; data: Record<string, unknown> }> = []
   const server = createServer((socket) => {
     let buffer = ""
@@ -495,6 +543,7 @@ test("focus client receives worker speed pushes and focus events from the daemon
         if (request.op === "ping") {
           socket.write(JSON.stringify({ id: request.id, ok: true, data: { pid: 1, version: 2, active: 0, workers: true, speed: true, buildId: "speed-client" } }) + "\n")
           socket.write(JSON.stringify({ push: "speed", tps: 42 }) + "\n")
+          socket.write(JSON.stringify({ push: "worker_speed", focusId: "f1", tps: 12.5 }) + "\n")
           socket.write(
             JSON.stringify({
               push: "event",
@@ -510,15 +559,21 @@ test("focus client receives worker speed pushes and focus events from the daemon
   await new Promise<void>((resolve) => server.listen(socketPath, resolve))
   const runtime = new DaemonFocusActorRuntime({ agentHome: "/tmp", socketPath, buildId: "speed-client" })
   runtime.setSpeedHandler((tps) => speedSeen.push(tps))
+  runtime.setWorkerSpeedHandler((focusId, tps) => workerSpeeds.push({ focusId, tps }))
+  runtime.setWorkerSpeedResetHandler(() => { resets += 1 })
   runtime.setEventSpeedHandler((event) => events.push({ focusId: event.focusId, kind: event.kind, data: event.data }))
   try {
     await runtime.listActive()
     await new Promise((resolve) => setTimeout(resolve, 60))
     assert.equal((await runtime.pingDaemon()).speed, true)
     assert.deepEqual(speedSeen, [42])
+    assert.deepEqual(workerSpeeds, [{ focusId: "f1", tps: 12.5 }])
     assert.equal(events.length, 1)
     assert.equal(events[0]?.focusId, "f1")
     assert.equal(events[0]?.data.delta, "abc")
+    await runtime.close()
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.ok(resets >= 1, "closing the daemon socket resets remote worker focus rates")
   } finally {
     await runtime.close()
     await new Promise<void>((resolve) => server.close(() => resolve()))
@@ -534,6 +589,13 @@ test("focus protocol parses and guards speed pushes", () => {
   assert.equal(parseFocusFrame(JSON.stringify({ push: "speed", tps: -1 })), undefined)
   assert.equal(parseFocusFrame(JSON.stringify({ push: "speed", tps: "fast" })), undefined)
   assert.equal(parseFocusFrame(JSON.stringify({ push: "speed" })), undefined)
+  const workerSpeed = parseFocusFrame(JSON.stringify({ push: "worker_speed", focusId: "f1", tps: 12.5 }))
+  assert.notEqual(workerSpeed, undefined)
+  assert.equal(isFocusDaemonWorkerSpeedPush(workerSpeed!), true)
+  assert.deepEqual(workerSpeed, { push: "worker_speed", focusId: "f1", tps: 12.5 })
+  assert.equal(parseFocusFrame(JSON.stringify({ push: "worker_speed", focusId: "", tps: 1 })), undefined)
+  assert.equal(parseFocusFrame(JSON.stringify({ push: "worker_speed", focusId: "f1", tps: -1 })), undefined)
+  assert.equal(parseFocusFrame(JSON.stringify({ push: "worker_speed", focusId: "f1", tps: "fast" })), undefined)
   const toolCall = parseFocusFrame(
     JSON.stringify({ push: "tool_call", callId: "c1", focusId: "f1", name: "read", args: {} }),
   )

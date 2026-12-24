@@ -436,13 +436,58 @@ test("in-process worker streamed tool-call arguments feed the speed meter", asyn
   })
   const workspace = mkdtempSync(path.join(tmpdir(), "ctrl-inproc-work-"))
   const speeds: number[] = []
+  const workerSpeeds: Array<{ focusId: string; tps: number }> = []
   h.runtime.setSpeedHandler((tps) => speeds.push(tps))
+  h.runtime.setWorkerSpeedHandler((focusId, tps) => workerSpeeds.push({ focusId, tps }))
   try {
     const reply = await h.workers.dispatch({ task: "say hi", cwd: workspace, focusId: "foc-1" })
     assert.equal(reply.ok, true, reply.error)
     await waitUntil(() => speeds.some((tps) => tps >= 20), "worker speed push with tool delta", 5_000)
+    await waitUntil(() => workerSpeeds.some((entry) => entry.focusId === "foc-1" && entry.tps >= 20), "per-focus worker speed push", 5_000)
+    assert.equal(workerSpeeds.some((entry) => entry.focusId !== "foc-1"), false, "worker speed is attributed to its focus")
     await waitUntil(() => readJob(h.agentHome, reply.jobId ?? "")?.state === "exited", "in-process worker settle")
+    await waitUntil(
+      () => workerSpeeds.some((entry) => entry.focusId === "foc-1" && entry.tps === 0),
+      "per-focus worker speed decays to zero",
+      4_000,
+    )
   } finally {
+    await h.close()
+    rmTreeSync(workspace)
+  }
+})
+
+test("parallel workers add per-focus speed and a reconnecting client recovers the live worker rate", async () => {
+  const h = await startHarness({
+    behavior: () => ({
+      ms: 1_200,
+      text: "done",
+      toolDelta: "x".repeat(300),
+      usage: { input: 20, output: 100, cacheRead: 0, cacheWrite: 0 },
+    }),
+  })
+  const workspace = mkdtempSync(path.join(tmpdir(), "ctrl-inproc-work-"))
+  const perFocus = new Map<string, number>()
+  h.runtime.setWorkerSpeedHandler((focusId, tps) => {
+    perFocus.set(focusId, Math.max(perFocus.get(focusId) ?? 0, tps))
+  })
+  const reconnected: Array<{ focusId: string; tps: number }> = []
+  const second = new DaemonFocusActorRuntime({ agentHome: h.agentHome, socketPath: h.socketPath })
+  second.setWorkerSpeedHandler((focusId, tps) => reconnected.push({ focusId, tps }))
+  try {
+    const [first, other] = await Promise.all([
+      h.workers.dispatch({ task: "first", cwd: workspace, focusId: "foc-a" }),
+      h.workers.dispatch({ task: "second", cwd: workspace, focusId: "foc-a" }),
+    ])
+    assert.equal(first.ok, true, first.error)
+    assert.equal(other.ok, true, other.error)
+    await waitUntil(() => (perFocus.get("foc-a") ?? 0) >= 90, "two workers add up on one focus", 5_000)
+    assert.equal(perFocus.has("foc-other"), false)
+    await second.pingDaemon()
+    await waitUntil(() => reconnected.some((entry) => entry.focusId === "foc-a" && entry.tps > 0), "reconnected client receives current worker rate", 2_000)
+    await waitUntil(() => reconnected.some((entry) => entry.focusId === "foc-a" && entry.tps === 0), "reconnected client sees worker rate decay", 4_000)
+  } finally {
+    await second.close()
     await h.close()
     rmTreeSync(workspace)
   }

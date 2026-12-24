@@ -590,13 +590,13 @@ export class DaemonWorkerHost {
   private readonly usageDbs = new Map<string, MemoryDb>()
   private closed = false
 
-  private readonly speedSink: ((tokens: number) => void) | undefined
+  private readonly speedSink: ((tokens: number, focusId?: string) => void) | undefined
 
   constructor(
     factory: WorkerSessionFactory,
     resources: FocusPiResources,
     onSettled: (frame: SettledFrame) => void,
-    speedSink?: (tokens: number) => void,
+    speedSink?: (tokens: number, focusId?: string) => void,
   ) {
     this.factory = factory
     this.resources = resources
@@ -617,7 +617,11 @@ export class DaemonWorkerHost {
     if (this.workers.has(spec.jobId)) throw new Error(`worker ${spec.jobId} is already running`)
     const session = await this.factory({ spec, resources: this.resources })
     const memoryDbPath = spec.memoryDbPath?.trim() ?? ""
-    const speed = this.speedSink === undefined ? undefined : createSpeedMeter(this.speedSink)
+    const focusId = spec.focusId?.trim() ?? ""
+    const speed =
+      this.speedSink === undefined
+        ? undefined
+        : createSpeedMeter((tokens) => this.speedSink?.(tokens, focusId === "" ? undefined : focusId))
     const worker = new DaemonWorker({
       spec,
       session,
