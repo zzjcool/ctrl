@@ -1,6 +1,12 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
 import { loadApp, mediaQuery, type FakeElement } from "./app-module.ts"
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+const toolCss = readFileSync(path.join(repoRoot, "src/web/public/tool-stream.css"), "utf8")
 
 await loadApp()
 
@@ -83,11 +89,23 @@ test("the first tool slice mounts a streaming placeholder card immediately", () 
   assert.equal((card.querySelector(".tool-name") as FakeElement).textContent, "tool")
   const label = row.querySelector(".tool-stream-label") as FakeElement
   assert.equal(label.textContent, "正在调用工具…")
-  const dots = row.querySelectorAll(".tool-stream-dot")
-  assert.equal(dots.length, 3)
-  for (const dot of dots) assert.equal(dot.getAttribute("aria-hidden"), "true")
-  assert.equal((row.querySelector(".tool-stream-note") as FakeElement).textContent, "正在生成参数…")
-  assert.equal(fadeText(row.querySelector(".tool-stream-args") as FakeElement), "…")
+  const mark = card.querySelector(".tool-mark") as FakeElement
+  assert.equal((String(mark.innerHTML).match(/tool-stream-dot"/g) ?? []).length, 3)
+  assert.match(String(mark.innerHTML), /class="tool-stream-dots" aria-hidden="true"/)
+  assert.equal((card.querySelector(".tool-out-streaming") as FakeElement).textContent, "正在生成参数…")
+  assert.equal(card.dataset.state, "streaming")
+  assert.equal((card.querySelector(".tool-state") as FakeElement).textContent, "流式中")
+  assert.equal(card.getAttribute("aria-busy"), "true")
+  const args = row.querySelector(".tool-stream-args") as FakeElement
+  assert.ok(args.querySelector(".tool-stream-track"))
+  assert.equal(fadeText(args), "…")
+  const dur = row.querySelector(".tool-dur") as FakeElement
+  assert.equal(dur.getAttribute("data-text"), "0ms")
+  assert.equal(dur.textContent, "0ms")
+  assert.equal(cards.cardOf.get(card).duration.running, true)
+  assert.match(toolCss, /\.tool\.is-streaming \.tool-name \{[^}]*display:\s*none/)
+  assert.match(toolCss, /\.tool\.is-streaming \.tool-stream-label \{[^}]*display:\s*inline-block/)
+  assert.match(toolCss, /\.tool \.tool-stream-label \{[^}]*display:\s*none/)
   assert.equal(state.tools.get("c1"), cards.cardOf.get(card))
   assert.equal(state.toolStreamEntries.length, 1)
   assert.equal(state.toolStreamRows.length, 1)
@@ -142,8 +160,18 @@ test("official tool events reuse the placeholder row and card without a second c
   assert.equal(hasClass(placeholderCard, "is-streaming"), false)
   assert.equal(placeholderCard.dataset.streamState, undefined)
   assert.equal((placeholderCard.querySelector(".tool-name") as FakeElement).textContent, "bash")
-  assert.equal((placeholderCard.querySelector(".tool-arg-val") as FakeElement).textContent, "echo hi")
-  assert.equal(placeholderRow.querySelector(".tool-pre"), placeholderCard.querySelector(".tool-pre"))
+  assert.equal((placeholderCard.querySelector(".tool-args-value") as FakeElement).textContent, "cmd: echo hi")
+  assert.equal((placeholderCard.querySelector(".tool-args-value") as FakeElement).title, "cmd: echo hi")
+  assert.equal((placeholderCard.querySelector(".tool-out-streaming") as FakeElement).textContent, "正在执行…")
+  assert.equal((placeholderCard.querySelector(".tool-state") as FakeElement).textContent, "运行中")
+  assert.equal(placeholderCard.dataset.state, "running")
+  assert.equal((placeholderCard.querySelector(".tool-dur") as FakeElement).getAttribute("data-text"), "0ms")
+  assert.equal(placeholderCard.querySelector(".tool-out"), null)
+  assert.equal(placeholderCard.querySelector(".tool-arg-val"), null)
+  assert.equal(placeholderCard.querySelector(".tool-pre"), null)
+  assert.equal(placeholderCard.querySelector(".tool-args-line") !== null, true)
+  assert.equal(placeholderCard.querySelector(".tool-out-row") !== null, true)
+  assert.equal(placeholderCard.children.length, 3)
   assert.equal(state.tools.get("c1"), cards.cardOf.get(placeholderCard))
   assert.equal(state.toolStreamEntries.length, 0)
   assert.equal(state.toolStreamRows.length, 0)
@@ -155,8 +183,13 @@ test("official tool events reuse the placeholder row and card without a second c
   assert.equal(rowsNode().querySelectorAll(".tool").length, 1)
   timeline.appendEvents([{ seq: 43, ts: "2026-11-21T12:00:01.000Z", type: "tool_result", data: { callId: "c1", name: "bash", ok: true, output: "hi\n" } }])
   assert.equal(state.rows.length, 1)
-  assert.equal((placeholderCard.querySelector(".tool-pre") as FakeElement).textContent, "hi")
+  assert.equal((placeholderCard.querySelector(".tool-out-text") as FakeElement).textContent, "hi")
+  assert.equal(cards.cardOf.get(placeholderCard).outputFullText, "hi")
   assert.equal(placeholderCard.dataset.state, "ok")
+  assert.equal((placeholderCard.querySelector(".tool-state") as FakeElement).textContent, "已完成")
+  assert.equal((placeholderCard.querySelector(".tool-dur") as FakeElement).getAttribute("data-text"), "1.0s")
+  assert.equal((placeholderCard.querySelector(".tool-dur") as FakeElement).textContent, "1.0s")
+  assert.equal(placeholderCard.getAttribute("aria-busy"), "false")
   assert.equal(rowNodes("row-tool-stream").length, 0)
   assert.equal(rowsNode().querySelectorAll(".tool").length, 1)
 })
@@ -196,13 +229,21 @@ test("cancel and clear remove placeholder rows, panels and tool mappings", () =>
   toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c1", name: "bash", args: "", chars: 0 }))
   toolStream.applyToolStreamFrame(toolFrame({ index: 1, callId: "c2", name: "read", args: "", chars: 0 }))
   assert.equal(rowNodes("row-tool-stream").length, 2)
+  const cancelledCard = state.tools.get("c1")
+  assert.equal(cancelledCard.duration.running, true)
   toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c1", name: "bash", args: "", chars: 0, cancelled: true }))
   assert.equal(rowNodes("row-tool-stream").length, 1)
   assert.equal(state.tools.has("c1"), false)
   assert.equal(state.tools.has("c2"), true)
   assert.equal(state.toolStreamEntries.length, 1)
+  assert.equal(cancelledCard.duration.running, false)
+  assert.equal(cancelledCard.duration.text, "")
+  assert.equal(cancelledCard.durEl.getAttribute("data-text"), null)
+  assert.equal(cancelledCard.durEl.getAttribute("aria-label"), null)
+  assert.equal(cancelledCard.durEl.textContent, "")
   const remainingRow = rowNodes("row-tool-stream")[0] as FakeElement
   const remainingCard = remainingRow.querySelector(".tool") as FakeElement
+  const remainingState = state.tools.get("c2")
   toolStream.clearToolStreams()
   assert.equal(rowNodes("row-tool-stream").length, 0)
   assert.equal(rowsNode().children.includes(remainingRow), false)
@@ -213,6 +254,10 @@ test("cancel and clear remove placeholder rows, panels and tool mappings", () =>
   assert.equal(hasClass(remainingCard, "is-streaming"), false)
   assert.equal(remainingCard.dataset.streamState, undefined)
   assert.equal(remainingRow.querySelector(".tool-stream"), null)
+  assert.equal(remainingState.duration.running, false)
+  assert.equal(remainingState.duration.text, "")
+  assert.equal(remainingState.durEl.getAttribute("data-text"), null)
+  assert.equal(remainingState.durEl.textContent, "")
   toolStream.clearToolStreams()
   assert.equal(rowsNode().children.length, 0)
 })
@@ -405,6 +450,10 @@ test("a sealed placeholder survives assistant settlement and upgrades the same c
   timeline.appendEvents([{ seq: 12, ts: "2026-12-22T13:08:23.000Z", type: "tool_result", data: { callId: "c1", name: "search_context", ok: true, output: "ok" } }])
   assert.equal(row.querySelector(".tool"), card, "tool result finishes the same card")
   assert.equal(card.dataset.state, "ok")
+  assert.equal((card.querySelector(".tool-state") as FakeElement).textContent, "已完成")
+  assert.equal((card.querySelector(".tool-out-text") as FakeElement).textContent, "ok")
+  assert.equal((card.querySelector(".tool-dur") as FakeElement).getAttribute("data-text"), "1.0s")
+  assert.equal(card.children.length, 3)
   assert.equal(rowsNode().querySelectorAll(".tool").length, 1)
   assert.equal(state.rows.length, 2)
 })
@@ -517,6 +566,35 @@ test("reduced motion renders static argument text without blur or char track", (
   }
 })
 
+
+test("streaming placeholders mount, upgrade, cancel and clear without console errors", () => {
+  reset()
+  const errors: unknown[][] = []
+  const original = console.error
+  console.error = (...args: unknown[]) => { errors.push(args) }
+  try {
+    toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c1", name: "bash", args: '{"cmd":', chars: 7 }))
+    const card = state.tools.get("c1")
+    assert.ok(card)
+    assert.equal(card.root.classList.contains("is-streaming"), true)
+    assert.ok(card.outRowEl)
+    assert.ok(card.argsStreamEl)
+    assert.equal(card.durEl.getAttribute("data-text"), "0ms")
+    toolStream.applyToolStreamFrame(toolFrame({ index: 0, callId: "c1", name: "bash", args: '{"cmd":"ls"}', chars: 12, done: true }))
+    assert.equal((card.outStreamingEl as FakeElement).textContent, "参数已生成，等待执行…")
+    timeline.appendEvents([{ seq: 50, ts: "2026-11-21T12:00:00.000Z", type: "tool_call", data: { callId: "c1", name: "bash", args: { cmd: "ls" } } }])
+    assert.equal(card.root.classList.contains("is-streaming"), false)
+    timeline.appendEvents([{ seq: 51, ts: "2026-11-21T12:00:01.000Z", type: "tool_result", data: { callId: "c1", name: "bash", ok: true, output: "ok" } }])
+    assert.equal(card.root.dataset.state, "ok")
+    toolStream.applyToolStreamFrame(toolFrame({ index: 1, callId: "c2", name: "read", args: "", chars: 0 }))
+    toolStream.applyToolStreamFrame(toolFrame({ index: 1, callId: "c2", name: "read", args: "", chars: 0, cancelled: true }))
+    toolStream.applyToolStreamFrame(toolFrame({ index: 2, callId: "c3", name: "read", args: "", chars: 0 }))
+    toolStream.clearToolStreams()
+  } finally {
+    console.error = original
+  }
+  assert.deepEqual(errors, [])
+})
 
 test("thinking block and streaming arguments produce identical blur and opacity for the same text", () => {
   reset()

@@ -2,7 +2,7 @@ import { state, els } from "./store.js"
 import { el, oneLine } from "./web-utils.js"
 import { placeQuoteClock } from "./row-quote.js"
 import { createStreamFade } from "./thinking.js"
-import { createCard, scheduleTaskMeasure, callInto } from "./cards.js"
+import { createCard, scheduleTaskMeasure, callInto, setCardStreaming } from "./cards.js"
 import { invalidatePillAnchor, scheduleStickToBottom } from "./scroll.js"
 import { orderDropNode, orderLiveNext, orderPlaceRow } from "./timeline-order.js"
 import { timeLabel } from "./time-format.js"
@@ -80,26 +80,6 @@ function syncCard(entry) {
   else entry.argsEl.textContent = preview
 }
 
-function makePanel(card) {
-  const panel = el("div", "tool-stream")
-  const line = el("div", "tool-stream-line")
-  const dots = el("span", "tool-stream-dots")
-  dots.setAttribute("aria-hidden", "true")
-  for (let index = 0; index < 3; index += 1) {
-    const dot = el("span", "tool-stream-dot")
-    dot.setAttribute("aria-hidden", "true")
-    dots.appendChild(dot)
-  }
-  const label = el("span", "tool-stream-label", labelText(""))
-  line.append(dots, label)
-  const note = el("div", "tool-stream-note")
-  const argsEl = el("pre", "tool-stream-args thinking-viewport")
-  const fade = createStreamFade(argsEl, { trackClass: "tool-stream-track", limit: 520, keep: 500 })
-  panel.append(line, note, argsEl)
-  card.root.insertBefore(panel, card.argsWrap)
-  return { panel, label, note, argsEl, fade }
-}
-
 function applyFields(entry, tool) {
   if (typeof tool.name === "string" && tool.name !== "" && tool.name !== entry.name) {
     entry.name = tool.name
@@ -125,9 +105,8 @@ function insertEntry(entry) {
 
 function createEntry(tool, callId, index) {
   const card = createCard(String(tool.name || "tool"))
-  card.root.classList.add("is-streaming")
-  card.root.dataset.streamState = "streaming"
-  const panel = makePanel(card)
+  setCardStreaming(card, true)
+  const fade = createStreamFade(card.argsStreamEl, { trackClass: "tool-stream-track", limit: 520, keep: 500 })
   const row = el("div", "row row-tool row-tool-stream")
   row.dataset.type = "tool_stream"
   const body = el("div", "row-body")
@@ -145,11 +124,10 @@ function createEntry(tool, callId, index) {
     sealed: false,
     row,
     card,
-    panel: panel.panel,
-    label: panel.label,
-    note: panel.note,
-    argsEl: panel.argsEl,
-    fade: panel.fade,
+    label: card.streamLabelEl,
+    note: card.outStreamingEl,
+    argsEl: card.argsStreamEl,
+    fade,
   }
   card.streamEntry = entry
   card.root.__quoteRow = row
@@ -170,12 +148,12 @@ function removeEntry(entry) {
   const rowAt = rowList.indexOf(entry.row)
   if (rowAt >= 0) rowList.splice(rowAt, 1)
   if (entry.fade) entry.fade.destroy()
-  if (entry.panel) removeNode(entry.panel)
   if (entry.card) {
     entry.card.root.classList.remove("is-streaming")
     delete entry.card.root.dataset.streamState
     delete entry.card.streamEntry
     unregister(entry.card)
+    if (entry.card.duration) entry.card.duration.destroy()
   }
   orderDropNode(state, entry.row)
   removeNode(entry.row)
@@ -231,7 +209,7 @@ export function upgradeToolStreamCard(card, data, ts) {
   const rowAt = rowList.indexOf(entry.row)
   if (rowAt >= 0) rowList.splice(rowAt, 1)
   if (entry.fade) entry.fade.destroy()
-  if (entry.panel) removeNode(entry.panel)
+  if (entry.argsEl && typeof entry.argsEl.replaceChildren === "function") entry.argsEl.replaceChildren()
   card.root.classList.remove("is-streaming")
   delete card.root.dataset.streamState
   entry.row.classList.remove("row-tool-stream")
@@ -284,12 +262,12 @@ export function clearToolStreams() {
   const rowList = Array.isArray(state.toolStreamRows) ? state.toolStreamRows.slice() : []
   for (const entry of list) {
     if (entry.fade) entry.fade.destroy()
-    if (entry.panel) removeNode(entry.panel)
     if (entry.card) {
       entry.card.root.classList.remove("is-streaming")
       delete entry.card.root.dataset.streamState
       delete entry.card.streamEntry
       unregister(entry.card)
+      if (entry.card.duration) entry.card.duration.destroy()
     }
     orderDropNode(state, entry.row)
     removeNode(entry.row)

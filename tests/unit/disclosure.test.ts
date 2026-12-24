@@ -3,11 +3,14 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { appSources } from "./app-source.ts"
+import { appSources, moduleText } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const toolCss = readFileSync(path.join(repoRoot, "src/web/public/tool-stream.css"), "utf8")
 const appJs = appSources()
+const cardsJs = moduleText("cards.js")
+const detailJs = moduleText("tool-card-detail.js")
 const mermaidJs = readFileSync(path.join(repoRoot, "src/web/public/mermaid.js"), "utf8")
 
 interface Rule {
@@ -92,9 +95,9 @@ function glyphFindings(source: string, file: string): string[] {
 
 function sliceIn(source: string, marker: string, until: string): string {
   const start = source.indexOf(marker)
-  assert.ok(start >= 0, `app.js is missing ${marker}`)
+  assert.ok(start >= 0, `source is missing ${marker}`)
   const end = source.indexOf(until, start)
-  assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
+  assert.ok(end > start, `source is missing ${until} after ${marker}`)
   return source.slice(start, end)
 }
 
@@ -173,29 +176,51 @@ test("the shared state attribute never borrows a component's business attribute"
   }
 })
 
-test("the tool card joins the family and loses its text glyph triangle", () => {
+test("the tool card drops the inline disclosure and opens a detail modal from its detail action", () => {
   assert.doesNotMatch(styles, /\.tool-out summary::before/)
   assert.doesNotMatch(styles, /\.tool-out\[open\] summary::before/)
   assert.doesNotMatch(styles, /\.tool-out summary::-webkit-details-marker/)
+  assert.doesNotMatch(toolCss, /summary::before|::-webkit-details-marker/)
+  assert.doesNotMatch(toolCss, /\.tool-out(?![-\w])/)
+  assert.doesNotMatch(toolCss, /\.disclosure/)
 
-  const family = sliceFrom("function createArgsNodes() {", "const cardOf = new WeakMap()")
-  assert.match(family, /el\("div", "tool-out disclosure"\)/)
-  assert.match(family, /el\("button", "disclosure-label disclosure-head"\)/)
-  assert.match(family, /iconMarkup\("chevron-down", "disclosure-mark"\)/)
-  assert.match(family, /el\("pre", "tool-pre disclosure-body disclosure-cap-tool", ""\)/)
-  assert.match(family, /details\.append\(summary, track\)/)
-  assert.match(family, /mode: "track"/)
-  assert.match(family, /el\("div", "disclosure-track"\)/)
-  assert.match(family, /el\("div", "disclosure-clip"\)/)
-  assert.equal(/\.open\s*=/.test(family), false, "the card opens through the shared disclosure, not details.open")
-  assert.deepEqual(glyphFindings(family, "app.js"), [])
+  const shell = sliceIn(cardsJs, "function createActions() {", "const cardOf = new WeakMap()")
+  assert.match(shell, /el\("button", "tool-act", "详情"\)/)
+  assert.match(shell, /detailBtn\.dataset\.toolAct = "detail"/)
+  assert.match(shell, /detailBtn\.addEventListener\("click", \(\) => openToolDetail\(card, shell\.detailBtn\)\)/)
+  assert.match(shell, /el\("div", "tool-body"\)/)
+  assert.match(shell, /el\("div", "tool-out-row"\)/)
+  assert.match(shell, /el\("span", "tool-out-text", ""\)/)
+  assert.match(shell, /root\.append\(head, body, foot\)/)
+  assert.equal(
+    /tool-out disclosure|disclosure-head|disclosure-track|disclosure-clip|disclosure-mark|disclosure-body|createDisclosure|createArgsNodes|createOutputNodes|tool-args-wrap|"pre", "tool-pre"|tool-arg-key|tool-arg-val/.test(shell),
+    false,
+    "cards.js no longer builds the inline disclosure or argument grid",
+  )
+  assert.equal(/details\.open|\.open\s*=/.test(shell), false, "the card opens through the detail modal, not details.open")
+  assert.deepEqual(glyphFindings(shell, "cards.js"), [])
 
-  const job = sliceFrom("function createJobCard(name) {", "function registerJob")
-  assert.match(job, /const output = createOutputNodes\(truncatedEl\)/)
-  assert.match(job, /const \{ details, summary, track, pre \} = output/)
-  assert.match(job, /mode: "track"/)
-  assert.match(job, /root\.append\(head, body, details\)/)
-  assert.deepEqual(glyphFindings(job, "app.js"), [])
+  const job = sliceIn(cardsJs, "function createJobCard(name) {", "function createCardFor(name) {")
+  assert.match(job, /createShell\(name, "job"\)/)
+  assert.equal(/createOutputNodes|disclosure|root\.append\(head, body, details\)/.test(job), false)
+  assert.deepEqual(glyphFindings(job, "cards.js"), [])
+
+  assert.match(detailJs, /makeNode\(doc, "div", "tool-detail-overlay"\)/)
+  assert.match(detailJs, /makeNode\(doc, "div", "tool-detail-dialog"\)/)
+  assert.match(detailJs, /dialog\.setAttribute\("role", "dialog"\)/)
+  assert.match(detailJs, /dialog\.setAttribute\("aria-modal", "true"\)/)
+  assert.match(toolCss, /\.tool-detail-overlay\s*\{[^}]*position:\s*fixed/)
+  assert.match(toolCss, /\.tool-detail-overlay\s*\{[^}]*inset:\s*0/)
+  assert.match(toolCss, /\.tool-detail-dialog\s*\{[^}]*max-height:\s*var\(--clamp-drawer\)/)
+})
+
+test("the B card reduced motion block still drops stream animation and transition", () => {
+  const calm = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/.exec(toolCss)
+  assert.ok(calm !== null, "tool-stream.css keeps a reduced motion block")
+  assert.match(calm[1] as string, /\.tool,\s*\.tool-stream-dot\s*\{[\s\S]*transition:\s*none/)
+  assert.match(calm[1] as string, /\.tool-stream-dot\s*\{[\s\S]*animation:\s*none/)
+  assert.match(calm[1] as string, /\.tool-stream-dot\s*\{[\s\S]*opacity:\s*0\.6/)
+  assert.match(calm[1] as string, /\.tool-stream-dot\s*\{[\s\S]*transform:\s*none/)
 })
 
 test("the mermaid fence keeps its four states and joins through its label row only", () => {
@@ -212,21 +237,20 @@ test("the mermaid fence keeps its four states and joins through its label row on
   assert.equal(/disclosure-track|disclosure-head|disclosure-mark/.test(sliceIn(mermaidJs, "const MERMAID_CDN", "\nexport {")), false)
 })
 
-test("the tool card hands its arguments to a two column grid", () => {
-  assert.deepEqual(valuesOf(".tool-args", "grid-template-columns"), ["max-content minmax(0, 1fr)"])
-  assert.deepEqual(valuesOf(".tool-args", "column-gap"), ["var(--space-2)"])
-  assert.deepEqual(valuesOf(".tool-args", "align-items"), ["baseline"])
-  assert.deepEqual(
-    valuesOf(".tool-arg", "display"),
-    ["contents", "inline"],
-    "the pair flattens into the grid, and becomes inline text behind the two line clamp on a phone",
-  )
-  assert.deepEqual(valuesOf(".tool-arg-key", "margin-right"), ["var(--space-2)"])
-  assert.deepEqual(
-    valuesOf(".tool-arg-val", "font-size"),
-    ["var(--text-small)", "var(--text-micro)"],
-    "the phone keeps the twelve pixel density the clamp was measured against",
-  )
-  assert.deepEqual(valuesOf(".tool-arg-key", "color"), ["var(--fg-faint)"])
-  assert.deepEqual(valuesOf(".tool-arg-val", "color"), ["var(--fg-body)"])
+test("the B tool card replaces the inline argument grid with one single-line value", () => {
+  assert.match(cardsJs, /el\("div", "tool-args-line"\)/)
+  assert.match(cardsJs, /el\("span", "tool-args-value", ""\)/)
+  assert.equal(/"tool-arg"|"tool-arg-key"|"tool-arg-val"|"tool-args-wrap"|"tool-args"|"tool-pre"/.test(cardsJs), false)
+  assert.equal(/\.tool-args(?![-\w])|\.tool-arg(?![-\w])|\.tool-arg-key|\.tool-arg-val/.test(toolCss), false)
+  const argsLine = /\.tool-args-line\s*\{([^}]*)\}/.exec(toolCss)?.[1] ?? ""
+  const argsValue = /\.tool-args-value\s*\{([^}]*)\}/.exec(toolCss)?.[1] ?? ""
+  assert.match(argsLine, /height:\s*20px/)
+  assert.match(argsLine, /overflow:\s*hidden/)
+  assert.match(argsValue, /white-space:\s*nowrap/)
+  assert.match(argsValue, /text-overflow:\s*ellipsis/)
+  assert.match(argsValue, /color:\s*var\(--fg-dim\)/)
+  const body = /\.tool > \.tool-body\s*\{([^}]*)\}/.exec(toolCss)?.[1] ?? ""
+  assert.match(body, /grid-template-columns:\s*44px minmax\(0, 1fr\)/)
+  assert.match(body, /grid-template-rows:\s*20px 20px/)
+  assert.match(body, /row-gap:\s*var\(--space-1\)/)
 })

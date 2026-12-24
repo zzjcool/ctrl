@@ -258,6 +258,7 @@ const PUBLIC_PATHS = new Set([
   "/revamp.css",
   "/role-focuses.css",
   "/speed.css",
+  "/tool-duration.css",
   "/tool-stream.css",
 ])
 

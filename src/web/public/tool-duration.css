@@ -1,0 +1,116 @@
+.tool-dur {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-faint);
+}
+
+.tool-dur .tool-dur-part {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+  height: calc(var(--text-micro) * 1.5);
+  line-height: calc(var(--text-micro) * 1.5);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.tool-dur .tool-dur-part.tool-dur-format-rolling {
+  position: relative;
+  height: calc(var(--text-micro) * 1.5);
+  overflow: hidden;
+}
+
+.tool-dur .tool-dur-cell {
+  position: relative;
+  display: inline-block;
+  flex: 0 0 auto;
+  width: calc(1ch);
+  height: calc(var(--text-micro) * 1.5);
+  line-height: calc(var(--text-micro) * 1.5);
+  overflow: hidden;
+  text-align: center;
+  vertical-align: top;
+  font-size: var(--text-micro);
+}
+
+.tool-dur .tool-dur-cell.tool-dur-empty {
+  width: 0;
+}
+
+.tool-dur .tool-dur-cell.tool-dur-space {
+  width: 4px;
+}
+
+.tool-dur .tool-dur-glyph {
+  display: block;
+  width: 100%;
+  line-height: calc(var(--text-micro) * 1.5);
+  text-align: center;
+}
+
+.tool-dur .tool-dur-wheel {
+  display: block;
+  width: 100%;
+  will-change: transform;
+}
+
+.tool-dur .tool-dur-wheel .tool-dur-digit {
+  display: block;
+  width: 100%;
+  height: calc(var(--text-micro) * 1.5);
+  line-height: calc(var(--text-micro) * 1.5);
+  text-align: center;
+}
+
+.tool-dur .tool-dur-roll-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+  height: calc(var(--text-micro) * 1.5);
+  line-height: calc(var(--text-micro) * 1.5);
+  text-align: right;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tool-dur .tool-dur-roll-layer .tool-dur-glyph {
+  will-change: transform;
+}
+
+.tool-dur .tool-dur-cell.tool-dur-rolling {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, currentColor 30%, currentColor 70%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, currentColor 30%, currentColor 70%, transparent 100%);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-dur .tool-dur-wheel {
+    transform: none;
+  }
+
+  .tool-dur .tool-dur-glyph {
+    transform: none;
+  }
+
+  .tool-dur .tool-dur-cell.tool-dur-rolling {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}

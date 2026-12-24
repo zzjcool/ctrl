@@ -108,10 +108,12 @@ test("a job with a worker session renders turns with roles, times, markdown, thi
   const card = rows[2]?.querySelector(".tool") as FakeElement | null
   assert.ok(card !== null, "the tool call uses the shared conversation card")
   assert.equal(card?.querySelector(".tool-name")?.textContent, "read")
+  assert.equal(card?.querySelector(".tool-args-value")?.textContent, "path: src/tools/index.ts")
   assert.ok(flatText(card).includes("src/tools/index.ts"), "the tool arguments are shown")
-  const output = String(card?.querySelector(".tool-pre")?.textContent ?? "")
-  assert.ok(output.includes("END_TOOL_OUTPUT"), "the full tool output reaches the disclosure")
+  const output = String(card?.querySelector(".tool-out-text")?.textContent ?? "")
+  assert.ok(output.includes("END_TOOL_OUTPUT"), "the full tool output reaches the card output row")
   assert.ok(output.length > 6_000, "the tool output is not clipped in the middle")
+  assert.equal(card?.querySelector(".tool-pre"), null, "the old plain pre is gone")
   const prose = rows[3]?.querySelector(".prose") as FakeElement | null
   const html = String(prose?.innerHTML ?? "")
   assert.match(html, /<h2>结论<\/h2>/, "assistant markdown headings render as headings")
@@ -120,6 +122,41 @@ test("a job with a worker session renders turns with roles, times, markdown, thi
   assert.equal(box().querySelectorAll(".job-detail-line").length, 0, "the clipped plain log text is not painted beside the transcript")
   assert.equal(flatText(box()).includes("n codemode callable list fragment"), false, "the raw log fragment stays out of the conversation")
   assert.equal(flatText(hint()).includes("只显示最近的对话"), false, "a complete transcript offers no truncated-log hint")
+})
+
+test("a preview tool entry in a transcript uses the B artifact card and preview action", async () => {
+  prepare()
+  const transcript = transcriptPage([
+    {
+      seq: 4,
+      role: "tool",
+      kind: "tool",
+      ts: "2026-12-16T16:55:55.000Z",
+      callId: "call-2",
+      name: "preview",
+      args: { name: "report.html" },
+      output: "showing report.html (1234 bytes, md) — /api/preview?path=report.html",
+      resultTs: "2026-12-16T16:55:55.100Z",
+      isError: false,
+      durationMs: 4,
+    },
+  ])
+  respondWith(() => reply(jobReply(transcript)))
+  drawer.openJobDetail(JOB_ID)
+  await settled()
+  const row = box().querySelector(".job-transcript-row") as FakeElement
+  const card = row.querySelector(".tool") as FakeElement
+  assert.equal(card.querySelector(".tool-preview"), null)
+  const artifact = card.querySelector(".tool-artifact")
+  assert.ok(artifact !== null, "the preview transcript card carries an artifact")
+  assert.equal(artifact?.querySelector(".tool-artifact-name")?.textContent, "report.html")
+  const previewBtn = card
+    .querySelectorAll(".tool-act")
+    .find((button) => String(button.dataset.toolAct ?? "") === "preview") as FakeElement | undefined
+  assert.ok(previewBtn !== undefined, "the preview action lives in the card footer")
+  assert.equal(previewBtn?.hidden, false)
+  assert.equal(previewBtn?.disabled, false)
+  assert.equal(previewBtn?.getAttribute("aria-label"), "预览 report.html")
 })
 
 test("loading older transcript pages prepends whole turns and updates the hint", async () => {

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import path from "node:path"
-import { test } from "node:test"
+import { afterEach, test } from "node:test"
 import {
+  documentHandlersOf,
   element,
   ensureElement,
   flatText,
@@ -18,6 +19,8 @@ import {
 import { moduleText, webDir } from "./app-source.ts"
 
 await loadApp()
+
+const cardModule = (await import(new URL("../../src/web/public/cards.js", import.meta.url).href)) as Record<string, any>
 
 const drawerUrl = new URL("../../src/web/public/job-detail.js", import.meta.url).href
 const drawer = (await import(drawerUrl)) as Record<string, any>
@@ -59,17 +62,68 @@ function toolName(card: FakeElement): string {
   return String(card.querySelector(".tool-name")?.textContent ?? "")
 }
 
-function toolPre(card: FakeElement): string {
-  return String(card.querySelector(".tool-pre")?.textContent ?? "")
+function toolOutText(card: FakeElement): string {
+  return String(card.querySelector(".tool-out-text")?.textContent ?? "")
 }
 
-function argKeys(card: FakeElement): string[] {
-  return card.querySelectorAll(".tool-arg-key").map((node) => String(node.textContent))
+function toolArgsText(card: FakeElement): string {
+  return String(card.querySelector(".tool-args-value")?.textContent ?? "")
 }
 
-function argVals(card: FakeElement): string[] {
-  return card.querySelectorAll(".tool-arg-val").map((node) => String(node.textContent))
+function cardModel(card: FakeElement): Record<string, any> {
+  const model = cardModule.cardOf.get(card)
+  assert.ok(model, "the card element belongs to the cards module")
+  return model as Record<string, any>
 }
+
+function actionOf(card: FakeElement, act: string): FakeElement {
+  const found = card.querySelectorAll(".tool-act").find((node) => String(node.dataset.toolAct ?? "") === act)
+  assert.ok(found, `missing tool action ${act}`)
+  return found as FakeElement
+}
+
+function clickNode(node: FakeElement, target: FakeElement = node): void {
+  for (const handler of node.handlers.get("click") ?? []) handler({ target })
+}
+
+function overlay(): FakeElement | undefined {
+  return (element("body")?.querySelector(".tool-detail-overlay") as FakeElement | null) ?? undefined
+}
+
+function detailPre(label: string): string {
+  const root = overlay()
+  assert.ok(root, "the tool detail dialog is open")
+  const blocks = root.querySelectorAll(".tool-detail-block")
+  const block = blocks.find((entry) => String(entry.querySelector(".tool-detail-label")?.textContent ?? "") === label)
+  assert.ok(block, `missing detail block ${label}`)
+  return String(block?.querySelector(".tool-detail-pre")?.textContent ?? "")
+}
+
+function closeDetail(): void {
+  const root = overlay()
+  if (root === undefined) return
+  const close = root.querySelector(".tool-detail-close")
+  if (close !== null) clickNode(close)
+}
+
+function escapeDetail(): boolean {
+  const event = {
+    key: "Escape",
+    cancelable: true,
+    prevented: false,
+    preventDefault() {
+      this.prevented = true
+    },
+  }
+  const handlers = documentHandlersOf("keydown")
+  assert.ok(handlers.length > 0, "the detail dialog listens for Escape")
+  handlers[handlers.length - 1](event)
+  return event.prevented
+}
+
+afterEach(() => {
+  if (overlay() !== undefined) closeDetail()
+})
 
 test("the detail page renders the log as a timeline instead of a raw pre block", () => {
   const html = readFileSync(path.join(webDir, "index.html"), "utf8")
@@ -100,15 +154,41 @@ test("a log with calls and results becomes chronological conversation-style tool
   ].join("\n"))
   const cards = toolCards(box)
   assert.deepEqual(cards.map(toolName), ["bash", "read"], "cards stay in log order, oldest first")
-  assert.deepEqual(argKeys(cards[0] as FakeElement), ["command"], "a bash command is shown as a labelled argument")
-  assert.deepEqual(argVals(cards[0] as FakeElement), ["cd /root && npm test"])
+  for (const card of cards) {
+    for (const selector of [".tool-head", ".tool-name", ".tool-body", ".tool-out-row"]) {
+      assert.ok(card.querySelector(selector) !== null, `the B card has ${selector}`)
+    }
+    assert.equal(card.querySelector(".tool-out"), null, "the old inline disclosure is gone")
+    assert.equal(card.querySelector(".disclosure-head"), null)
+    assert.equal(card.querySelectorAll(".tool-arg-key").length, 0)
+    assert.equal(card.querySelectorAll(".tool-arg-val").length, 0)
+  }
+  assert.equal(toolArgsText(cards[0] as FakeElement), "command: cd /root && npm test", "arguments stay a single summary line")
+  assert.equal(/\n/.test(toolArgsText(cards[0] as FakeElement)), false)
+  assert.equal(
+    cardModel(cards[0] as FakeElement).argsFullText,
+    JSON.stringify({ command: "cd /root && npm test" }, null, 2),
+    "the card model keeps the full arguments for the modal",
+  )
+  assert.equal(toolArgsText(cards[1] as FakeElement), "/tmp/a.js")
   assert.equal((cards[0] as FakeElement).dataset.state, "ok")
-  const details = (cards[0] as FakeElement).querySelector(".tool-out")
-  assert.ok(details !== null, "the output sits inside the card's disclosure")
-  const head = details.querySelector(".disclosure-head")
-  assert.equal(head?.getAttribute("aria-expanded"), "false", "the output stays folded until asked for")
-  assert.equal(toolPre(cards[0] as FakeElement), "all green")
-  assert.equal(toolPre(cards[1] as FakeElement), "file body")
+  assert.equal(toolOutText(cards[0] as FakeElement), "all green")
+  assert.equal(toolOutText(cards[1] as FakeElement), "file body")
+  assert.equal(cardModel(cards[0] as FakeElement).pre, cards[0]?.querySelector(".tool-out-text"))
+  clickNode(actionOf(cards[0] as FakeElement, "detail"))
+  const root = overlay()
+  assert.ok(root !== undefined, "the detail action opens the modal")
+  assert.ok(root?.querySelector(".tool-detail-dialog") !== null)
+  assert.equal(detailPre("参数"), JSON.stringify({ command: "cd /root && npm test" }, null, 2), "the modal shows the full arguments")
+  assert.equal(detailPre("输出"), "all green", "the modal shows the complete output")
+  const close = root?.querySelector(".tool-detail-close")
+  assert.ok(close)
+  clickNode(close)
+  assert.equal(overlay(), undefined, "the close button dismisses the modal")
+  clickNode(actionOf(cards[1] as FakeElement, "detail"))
+  assert.equal(detailPre("输出"), "file body")
+  assert.equal(escapeDetail(), true, "Escape closes the detail modal")
+  assert.equal(overlay(), undefined)
   const kinds = cellsOf(box).map((child) => child.className)
   assert.equal(kinds[0], "job-detail-line", "plain log text stays readable in order")
   assert.equal(kinds[1], "tool")
@@ -116,7 +196,6 @@ test("a log with calls and results becomes chronological conversation-style tool
   const prose = box.querySelector(".row-body")?.querySelector(".prose")
   assert.match(String(prose?.innerHTML ?? ""), /改好了/, "assistant text goes through the markdown renderer")
   assert.equal(cellsOf(box).some((child) => child.tagName.toLowerCase() === "pre"), false, "no raw log pre sits at the top level")
-  assert.equal(cards[1]?.querySelector(".tool-out")?.querySelector(".disclosure-head")?.getAttribute("aria-expanded"), "false")
 })
 
 test("a log with thinking, calls and assistant text keeps every content type in order", async () => {
@@ -162,12 +241,21 @@ test("tool results pair FIFO with calls, and pending calls stay running", async 
   ].join("\n"))
   const cards = toolCards(box)
   assert.deepEqual(cards.map(toolName), ["bash", "bash", "read"])
-  assert.deepEqual(argKeys(cards[0] as FakeElement), ["command", "cwd"], "JSON args keep their labelled keys")
-  assert.deepEqual(argVals(cards[0] as FakeElement), ["pwd", "/tmp"])
-  assert.equal(toolPre(cards[0] as FakeElement), "/tmp", "the first result belongs to the first call")
-  assert.equal(toolPre(cards[1] as FakeElement), "two", "the second result belongs to the second call")
+  assert.match(toolArgsText(cards[0] as FakeElement), /command: pwd/, "JSON args stay one summary line")
+  assert.match(toolArgsText(cards[0] as FakeElement), /cwd: \/tmp/)
+  assert.equal(cards[0]?.querySelector(".tool-args-value")?.title, toolArgsText(cards[0] as FakeElement))
+  assert.equal(toolArgsText(cards[1] as FakeElement), "command: echo two")
+  assert.equal(toolArgsText(cards[2] as FakeElement), "/tmp/wait.js")
+  assert.equal(cardModel(cards[0] as FakeElement).argsFullText, JSON.stringify({ command: "pwd", cwd: "/tmp" }, null, 2))
+  assert.equal(toolOutText(cards[0] as FakeElement), "/tmp", "the first result belongs to the first call")
+  assert.equal(toolOutText(cards[1] as FakeElement), "two", "the second result belongs to the second call")
   assert.equal((cards[2] as FakeElement).dataset.state, "running", "a call without a result is still running")
-  assert.equal(toolPre(cards[2] as FakeElement), "", "a pending call has no fake output")
+  assert.equal(toolOutText(cards[2] as FakeElement), "", "a pending call has no fake output")
+  assert.equal(/\n/.test(toolArgsText(cards[0] as FakeElement)), false)
+  clickNode(actionOf(cards[0] as FakeElement, "detail"))
+  assert.equal(detailPre("参数"), JSON.stringify({ command: "pwd", cwd: "/tmp" }, null, 2))
+  assert.equal(detailPre("输出"), "/tmp")
+  assert.equal(escapeDetail(), true)
 })
 
 test("an unmatched result and an empty log still render readable timeline entries", async () => {
@@ -176,19 +264,42 @@ test("an unmatched result and an empty log still render readable timeline entrie
   assert.equal(cards.length, 1)
   assert.equal(toolName(cards[0] as FakeElement), "tool")
   assert.equal((cards[0] as FakeElement).dataset.state, "ok")
-  assert.equal(toolPre(cards[0] as FakeElement), "stray output")
+  assert.equal(toolOutText(cards[0] as FakeElement), "stray output")
 
   const empty = await openWithLog("")
   assert.equal(toolCards(empty).length, 0)
   assert.equal(empty.querySelector(".job-detail-line")?.textContent, "(还没有输出)")
 })
 
-test("view_image cards reuse the conversation image card", async () => {
+test("view_image cards show the artifact row and preview action instead of an inline image", async () => {
   const box = await openWithLog('→ view_image: {"path":"/tmp/shot.png"}\n← attached /tmp/shot.png — you will see it')
   const card = toolCards(box)[0] as FakeElement
-  const image = card.querySelector(".tool-image")
-  assert.ok(image !== null, "the inline image host comes from cards.js")
-  assert.equal(image.getAttribute("data-image-src"), "/api/v1/image?path=%2Ftmp%2Fshot.png")
+  assert.equal(card.querySelector(".tool-image"), null)
+  assert.equal(card.querySelectorAll("img").length, 0)
+  const artifact = card.querySelector(".tool-artifact")
+  assert.ok(artifact !== null, "the picture is named as an artifact")
+  assert.equal(artifact?.querySelector(".tool-artifact-name")?.textContent, "shot.png")
+  const preview = actionOf(card, "preview")
+  assert.equal(preview.hidden, false)
+  assert.equal(preview.disabled, false)
+  assert.equal(preview.getAttribute("data-preview-image-url"), "/api/v1/image?path=%2Ftmp%2Fshot.png")
+  assert.equal(preview.getAttribute("aria-label"), "预览 shot.png")
+})
+
+test("preview cards in the job log show the artifact row and preview action", async () => {
+  const box = await openWithLog(
+    '→ preview: {"name":"report.html"}\n← showing report.html (1234 bytes, md) — /api/preview?path=report.html',
+  )
+  const card = toolCards(box)[0] as FakeElement
+  assert.equal(card.querySelector(".tool-preview"), null)
+  const artifact = card.querySelector(".tool-artifact")
+  assert.ok(artifact !== null, "the preview result is named as an artifact")
+  assert.equal(artifact?.querySelector(".tool-artifact-name")?.textContent, "report.html")
+  const preview = actionOf(card, "preview")
+  assert.equal(preview.hidden, false)
+  assert.equal(preview.getAttribute("aria-label"), "预览 report.html")
+  assert.equal(cardModel(card).pre.className, "tool-out-text")
+  assert.match(String(cardModel(card).pre.textContent), /showing report\.html/)
 })
 
 test("a multi-line assistant summary renders as one markdown block", async () => {
@@ -266,19 +377,29 @@ test("steer and error lines keep their readable conversation wrappers", async ()
   assert.match(flatText(error), /连接断开/)
 })
 
-test("a running poll with the same log reuses the timeline and keeps an open output open", async () => {
+test("a running poll reuses the timeline and the detail action reopens on the card", async () => {
   const log = ["→ bash: ls", "← ok"].join("\n")
   const box = await openWithLog(log)
   const card = toolCards(box)[0] as FakeElement
-  const details = card.querySelector(".tool-out") as FakeElement
-  const head = details.querySelector(".disclosure-head") as FakeElement
-  for (const handler of head.handlers.get("click") ?? []) handler({ target: head })
-  assert.equal(details.getAttribute("data-disclosure-open"), "true", "the reader opened the output")
+  clickNode(actionOf(card, "detail"))
+  assert.equal(detailPre("输出"), "ok")
+  assert.equal(escapeDetail(), true)
+  assert.equal(overlay(), undefined)
   respondWith(() => reply({ job: { id: JOB_ID, state: "running" }, log, lines: 2 }))
   tick(2000)
   await settled()
   assert.equal(toolCards(box)[0], card, "the same log does not rebuild cards on every poll")
-  assert.equal(toolCards(box)[0]?.querySelector(".tool-out")?.getAttribute("data-disclosure-open"), "true", "an output the reader opened stays open")
+  clickNode(actionOf(toolCards(box)[0] as FakeElement, "detail"))
+  assert.equal(detailPre("输出"), "ok", "the detail action opens the output again")
+  assert.equal(escapeDetail(), true)
+  const nextLog = ["→ bash: ls", "← ok", "→ read: /tmp/x", "← next"].join("\n")
+  respondWith(() => reply({ job: { id: JOB_ID, state: "running" }, log: nextLog, lines: 4 }))
+  tick(2000)
+  await settled()
+  assert.equal(toolCards(box).length, 2, "a changed log renders the new cards")
+  clickNode(actionOf(toolCards(box)[1] as FakeElement, "detail"))
+  assert.equal(detailPre("输出"), "next", "the freshly rendered card opens its own output")
+  assert.equal(escapeDetail(), true)
 })
 
 test("opening a job clears the last head and hangs skeletons over meta and log", async () => {

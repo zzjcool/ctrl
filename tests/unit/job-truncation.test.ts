@@ -133,58 +133,131 @@ test("the job summary keeps the documented key set and nothing more", () => {
 })
 
 interface JobCard {
-  details: FakeElement
-  truncatedEl: FakeElement
+  root: FakeElement
+  taskEl: FakeElement
+  outTextEl: FakeElement
+  outDoneEl: FakeElement
   pre: FakeElement
+  truncatedEl: FakeElement
+  stateEl: FakeElement
+  idEl: FakeElement
+  metaWrap: FakeElement
+  metaEl: FakeElement
+  footEl: FakeElement
+  state: string
+  toggle: unknown
+  details: unknown
+  badgeState: unknown
+  [key: string]: any
 }
 
 const app = await loadApp()
+const cards = (await import(new URL("../../src/web/public/cards.js", import.meta.url).href)) as Record<string, any>
 
 function makeCard(name: string): JobCard {
   return app.createJobCard(name) as JobCard
-}
-
-function truncatedBadge(card: JobCard): FakeElement | undefined {
-  const summary = card.details.children[0] as FakeElement | undefined
-  const children = summary?.children ?? []
-  return children.find(
-    (child) => typeof child === "object" && child !== null && (child as FakeElement).className === "job-truncated",
-  ) as FakeElement | undefined
 }
 
 function applyCard(card: JobCard, job: Record<string, unknown>): void {
   app.applyJobToCard(card, job)
 }
 
-test("the truncation badge lives on the summary and starts hidden", () => {
+test("a job card renders task, output, footer id and truncation badge in the fixed B card", () => {
   const card = makeCard("delegate")
-  const summary = card.details.children[0] as FakeElement
-  assert.equal(summary.tagName, "BUTTON")
-  assert.equal(summary.children[0], "输出")
-  const badge = truncatedBadge(card)
-  assert.ok(badge, "the badge is a child of the summary")
-  assert.equal(badge.textContent, "· 已截断")
-  assert.equal(badge.hidden, true)
-  assert.equal(badge.title, "只显示了输出的末尾，完整内容请查看 job 日志")
+  assert.equal(card.root.className, "tool job")
+  assert.equal(card.root.dataset.state, "running")
+  assert.ok(card.root.querySelector(".tool-head") !== null)
+  assert.equal(card.root.querySelector(".tool-name")?.textContent, "delegate")
+  assert.equal(card.root.querySelector(".tool-state"), card.stateEl)
+  assert.equal(card.taskEl.className, "tool-args-value job-task")
+  assert.equal(card.root.querySelector(".job-task"), card.taskEl)
+  assert.equal(card.outTextEl.className, "tool-out-text job-output")
+  assert.equal(card.root.querySelector(".tool-out-text"), card.outTextEl)
+  assert.equal(card.pre, card.outTextEl)
+  assert.equal(card.outDoneEl.className, "tool-out-done")
+  assert.equal(card.truncatedEl.className, "job-truncated")
+  assert.equal(card.truncatedEl.parentElement, card.outDoneEl)
+  assert.equal(card.truncatedEl.textContent, "· 已截断")
+  assert.equal(card.truncatedEl.hidden, true)
+  assert.equal(card.truncatedEl.title, "只显示了输出的末尾，完整内容请查看 job 日志")
+  assert.equal(card.idEl.className.includes("job-id"), true)
+  assert.equal(card.idEl.parentElement, card.metaWrap)
+  assert.equal(card.metaWrap.className, "tool-meta")
+  assert.equal(card.footEl.querySelector(".tool-meta"), card.metaWrap)
+  assert.equal(card.metaEl.className, "job-meta")
+  assert.equal(card.metaEl.parentElement, card.metaWrap)
+  assert.equal(card.root.querySelector(".job-toggle"), null)
+  assert.equal(card.root.querySelector(".job-body"), null)
+  assert.equal(card.root.querySelector(".tool-out"), null)
+  assert.equal(card.root.querySelector("details"), null)
+  assert.equal(card.toggle, null)
+  assert.equal(card.details, undefined)
+  assert.equal(card.badgeState, undefined)
 })
 
-test("applying a job shows the badge only when output starts with the mark", () => {
+test("applying a job updates output, truncation badge and footer id while empty output does not overwrite", () => {
   const card = makeCard("delegate")
-  const badge = truncatedBadge(card) as FakeElement
-
-  applyCard(card, { id: JOB_ID, state: "exited", output: "…last 15 lines" })
-  assert.equal(badge.hidden, false)
+  applyCard(card, { id: JOB_ID, state: "exited", output: "…last 15 lines", task: "long task" })
+  assert.equal(card.truncatedEl.hidden, false)
+  assert.equal(card.outTextEl.textContent, "…last 15 lines")
   assert.equal(card.pre.textContent, "…last 15 lines")
-  assert.doesNotMatch(card.pre.textContent, /截断/)
+  assert.doesNotMatch(card.outTextEl.textContent, /截断/)
+  assert.equal(card.taskEl.textContent, "long task")
+  assert.equal(card.taskEl.title, "long task")
+  assert.equal(card.idEl.textContent, JOB_ID)
+  assert.equal(card.idEl.title, JOB_ID)
+  assert.equal(card.idEl.dataset.jobId, JOB_ID)
+  assert.equal(card.idEl.classList.contains("is-link"), true)
+  assert.equal(card.root.dataset.state, "ok")
+  assert.equal(card.stateEl.textContent, "已完成")
 
   applyCard(card, { id: JOB_ID, state: "exited", output: "full text" })
-  assert.equal(badge.hidden, true)
-  assert.doesNotMatch(card.pre.textContent, /截断/)
+  assert.equal(card.truncatedEl.hidden, true)
+  assert.equal(card.outTextEl.textContent, "full text")
+  assert.doesNotMatch(card.outTextEl.textContent, /截断/)
 
   applyCard(card, { id: JOB_ID, state: "exited", output: "" })
-  assert.equal(badge.hidden, true)
+  assert.equal(card.truncatedEl.hidden, true)
+  assert.equal(card.outTextEl.textContent, "full text", "empty output leaves the last output in place")
 
   applyCard(card, { id: JOB_ID, state: "exited" })
-  assert.equal(badge.hidden, true)
-  assert.equal(card.pre.textContent, "full text")
+  assert.equal(card.truncatedEl.hidden, true)
+  assert.equal(card.outTextEl.textContent, "full text", "missing output leaves the last output in place")
+})
+
+test("job states show Chinese words while the root maps to running, ok or fail", () => {
+  for (const [state, rootState, word] of [
+    ["running", "running", "运行中"],
+    ["queued", "running", "排队中"],
+    ["exited", "ok", "已完成"],
+    ["failed", "fail", "失败"],
+    ["killed", "fail", "已停止"],
+    ["lost", "fail", "已丢失"],
+  ] as const) {
+    const card = makeCard("delegate")
+    applyCard(card, { id: JOB_ID, state, output: "ok" })
+    assert.equal(card.root.dataset.state, rootState, `${state} maps to ${rootState}`)
+    assert.equal(card.stateEl.textContent, word)
+    assert.equal(card.root.querySelector(".tool-state")?.textContent, word)
+    assert.equal(card.idEl.textContent, JOB_ID)
+  }
+})
+
+test("measureJobTask has no side effects and the card keeps its fixed 120px box", () => {
+  const card = makeCard("delegate")
+  applyCard(card, { id: JOB_ID, state: "exited", task: "do work", output: "line", elapsedMs: 1000 })
+  const classes = card.root.className
+  const children = card.root.children.length
+  assert.equal(cards.measureJobTask(card), undefined)
+  assert.equal(cards.measureJobTask(card), undefined)
+  assert.equal(card.root.className, classes)
+  assert.equal(card.root.children.length, children)
+  assert.equal(card.taskEl.textContent, "do work")
+  assert.equal(card.taskEl.title, "do work")
+  assert.equal(card.root.querySelector(".job-toggle"), null)
+  assert.equal(card.truncatedEl.hidden, true)
+  const css = readFileSync(path.join(repoRoot, "src/web/public/tool-stream.css"), "utf8")
+  const tool = /\.tool \{([^}]*)\}/.exec(css)
+  assert.ok(tool !== null)
+  assert.match(String(tool[1]), /height:\s*120px;/)
 })

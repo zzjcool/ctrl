@@ -25,11 +25,12 @@ function painted(path = SHOT, output = RECEIPT, ok = true): Record<string, any> 
   return card
 }
 
-function imageHost(card: Record<string, any>): Record<string, any> | undefined {
-  const children = card.root.children as Record<string, any>[]
-  return children.find(
-    (child) => child && typeof child.getAttribute === "function" && child.getAttribute("data-image-src") !== null,
-  )
+function artifactName(card: Record<string, any>): string | null {
+  return card.outDoneEl.querySelector(".tool-artifact-name")?.textContent ?? null
+}
+
+function click(node: Record<string, any>): void {
+  for (const handler of node.handlers.get("click") ?? []) handler({ target: node })
 }
 
 function tagged(node: unknown, tag: string, found: Record<string, any>[] = []): Record<string, any>[] {
@@ -40,123 +41,149 @@ function tagged(node: unknown, tag: string, found: Record<string, any>[] = []): 
   return found
 }
 
-test("the picture a view_image call looked at is painted into its own card", () => {
+function ruleBody(css: string, selector: string): string {
+  for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (String(match[1]).trim() === selector) return String(match[2])
+  }
+  assert.fail(`missing CSS rule ${selector}`)
+}
+
+test("a successful view_image card shows a filename artifact and preview action instead of an inline picture", () => {
   const card = painted()
-  const host = imageHost(card)
-  assert.ok(host, "a successful view_image result paints a picture, not a file-name chip")
-  assert.equal(host.className, "tool-image")
-  const children = card.root.children as Record<string, any>[]
-  assert.ok(
-    children.indexOf(host) < children.indexOf(card.details),
-    "the picture sits above the output row, so it is visible with the output folded",
-  )
-  const frame = host.querySelector(".tool-image-frame")
-  assert.ok(frame, "the picture lives in one clickable frame")
-  assert.equal(frame.tagName, "BUTTON", "the frame is a real button, so it is reachable by keyboard")
-  assert.equal(frame.getAttribute("data-preview-image-url"), sourceOf(SHOT), "the frame opens the routing image url")
-  assert.equal(frame.getAttribute("aria-label"), "放大查看 ctrl-live-shot-2.png")
-  const img = tagged(frame, "img")[0]
-  assert.ok(img, "the frame holds the picture itself")
-  assert.equal(img.src, sourceOf(SHOT), "the picture asks the image route for the exact path the tool read")
-  assert.equal(img.alt, "ctrl-live-shot-2.png")
-  assert.notEqual(img.loading, "lazy", "the picture loads with the row, not when it scrolls into view")
-  const caption = host.querySelector(".tool-image-name")
-  assert.ok(caption, "the file name stays as the caption")
-  assert.equal(caption.textContent, "ctrl-live-shot-2.png")
-  assert.equal(caption.title, SHOT, "the caption keeps the whole path in its title")
-  assert.equal(card.pre.textContent, RECEIPT, "the output row still carries the tool receipt")
-  assert.equal(card.details.hidden, false, "the output row is not hidden by the picture")
+  assert.equal(card.root.className, "tool")
+  assert.equal(card.root.classList.contains("has-media"), false)
+  assert.equal(card.root.querySelector(".tool-image"), null)
+  assert.equal(card.root.querySelector(".tool-preview"), null)
+  assert.equal(tagged(card.root, "img").length, 0, "the card holds no inline image node")
+  const artifact = card.outDoneEl.querySelector(".tool-artifact")
+  assert.ok(artifact, "the result names the picture as an artifact")
+  assert.match(String(artifact.innerHTML), /tool-artifact-icon/)
+  assert.match(String(artifact.innerHTML), /<svg/)
+  assert.equal(artifactName(card), "ctrl-live-shot-2.png")
+  assert.equal(card.pre.className, "tool-out-text")
+  assert.equal(card.pre.textContent, RECEIPT, "the output row still carries the receipt")
+  const previewBtn = card.previewBtn
+  assert.equal(previewBtn.hidden, false)
+  assert.equal(previewBtn.disabled, false)
+  assert.equal(previewBtn.dataset.toolAct, "preview")
+  assert.equal(previewBtn.textContent, "预览")
+  assert.equal(previewBtn.getAttribute("data-preview-image-url"), sourceOf(SHOT))
+  assert.equal(previewBtn.getAttribute("aria-label"), "预览 ctrl-live-shot-2.png")
 })
 
 test("a result whose call row was never seen still names the picture it attached", () => {
   const card = cards.createCard("view_image")
   cards.finishCard(card, { name: "view_image", ok: true, output: RECEIPT }, "2026-01-01T00:00:01.000Z")
-  const host = imageHost(card)
-  assert.ok(host, "the receipt names the path when no tool call row arrived")
-  const img = tagged(host, "img")[0]
-  assert.equal(img.src, sourceOf(SHOT))
-})
-
-test("a picture that cannot load keeps the file name and states the reason", () => {
-  const card = painted()
-  const host = imageHost(card)
-  assert.ok(host, "the picture was painted before it failed")
-  const img = tagged(host, "img")[0]
-  for (const handler of img.handlers.get("error") ?? []) handler()
-  assert.equal(host.querySelector(".tool-image-frame"), null, "the broken picture frame is dropped")
-  const note = host.querySelector(".tool-image-failed")
-  assert.ok(note, "the fallback is one line, not a torn icon")
-  assert.match(String(note.textContent), /^图片加载失败/)
-  assert.equal(tagged(host, "img").length, 0, "no broken image node survives")
-  assert.equal(host.querySelector(".tool-image-name").textContent, "ctrl-live-shot-2.png", "the file name stays")
-  assert.equal(card.root.dataset.state, "ok", "a missing picture does not turn the tool result into a failure")
+  assert.equal(artifactName(card), "ctrl-live-shot-2.png")
   assert.equal(card.pre.textContent, RECEIPT)
+  assert.equal(card.previewBtn.hidden, false)
+  assert.equal(card.previewBtn.getAttribute("data-preview-image-url"), sourceOf(SHOT))
+  assert.equal(card.root.querySelector(".tool-image"), null)
 })
 
-test("only a successful view_image of an image gets a picture", () => {
-  const refused = painted(SHOT, "view_image refuses /tmp/secret.txt: only PNG, JPEG and WebP are supported", false)
-  assert.equal(imageHost(refused), undefined, "a failed result paints no picture")
+test("view_image accepts only absolute png jpeg and webp paths", () => {
+  for (const file of ["/tmp/a.png", "/tmp/a.jpg", "/tmp/a.jpeg", "/tmp/a.webp", "/tmp/a.PNG"]) {
+    const card = painted(file)
+    const name = file.split("/").pop() ?? file
+    assert.equal(artifactName(card), name, `${file} is accepted`)
+    assert.equal(card.previewBtn.hidden, false)
+    assert.equal(card.previewBtn.getAttribute("data-preview-image-url"), sourceOf(file))
+  }
+  for (const [label, file] of [
+    ["a text file", "/tmp/notes.txt"],
+    ["a gif", "/tmp/notes.gif"],
+    ["a relative path", "shots/ctrl.png"],
+    ["an empty path", ""],
+    ["a multiline path", "/tmp/a\n.png"],
+    ["an overlong path", `/tmp/${"a".repeat(1024)}.png`],
+  ] as const) {
+    const card = painted(file, "attached", true)
+    assert.equal(card.outDoneEl.querySelector(".tool-artifact"), null, `${label} draws no artifact`)
+    assert.equal(card.previewBtn.hidden, true, `${label} hides the preview action`)
+    assert.equal(tagged(card.root, "img").length, 0, `${label} draws no inline image`)
+  }
+  const receipt = cards.createCard("view_image")
+  cards.finishCard(
+    receipt,
+    { name: "view_image", ok: true, output: "attached /tmp/notes.gif — you will see it" },
+    "2026-01-01T00:00:01.000Z",
+  )
+  assert.equal(receipt.outDoneEl.querySelector(".tool-artifact"), null)
+  assert.equal(receipt.previewBtn.hidden, true)
+})
+
+test("a failed view_image result keeps its text and hides the preview action", () => {
+  const card = painted(SHOT, RECEIPT, false)
+  assert.equal(card.root.dataset.state, "fail")
+  assert.equal(card.root.classList.contains("has-media"), false)
+  assert.equal(card.outDoneEl.querySelector(".tool-artifact"), null)
+  assert.equal(card.root.querySelector(".tool-image"), null)
+  assert.equal(tagged(card.root, "img").length, 0)
+  assert.equal(card.pre.textContent, RECEIPT)
+  assert.equal(card.pre.className, "tool-out-text")
+  assert.equal(card.previewBtn.hidden, true)
+  assert.equal(card.previewBtn.disabled, true)
+})
+
+test("only a successful view_image result gets an artifact and preview action", () => {
   const other = cards.createCard("bash")
   cards.fillCall(other, { name: "bash", args: { path: SHOT } }, "2026-01-01T00:00:00.000Z")
   cards.finishCard(other, { name: "bash", ok: true, output: "ok" }, "2026-01-01T00:00:01.000Z")
-  assert.equal(imageHost(other), undefined, "another tool never borrows the picture card")
-  for (const [label, path] of [
-    ["a text file", "/tmp/notes.txt"],
-    ["a relative path", "shots/ctrl.png"],
-    ["an empty path", ""],
-  ] as const) {
-    assert.equal(imageHost(painted(path, "attached", true)), undefined, `${label} is never requested as a picture`)
-  }
+  assert.equal(other.outDoneEl.querySelector(".tool-artifact"), null)
+  assert.equal(other.previewBtn.hidden, true)
+  assert.equal(tagged(other.root, "img").length, 0)
 })
 
-test("a replayed result keeps the one picture instead of stacking a second", () => {
+test("a replayed result keeps one artifact and does not stack preview actions", () => {
   const card = painted()
-  const first = imageHost(card)
+  const previewBtn = card.previewBtn
   cards.finishCard(card, { name: "view_image", ok: true, output: RECEIPT }, "2026-01-01T00:00:02.000Z")
-  const cards2 = (card.root.children as Record<string, any>[]).filter(
-    (child) => child && typeof child.getAttribute === "function" && child.getAttribute("data-image-src") !== null,
-  )
-  assert.equal(cards2.length, 1)
-  assert.equal(cards2[0], first)
+  const artifacts = card.outDoneEl.querySelectorAll(".tool-artifact")
+  assert.equal(artifacts.length, 1)
+  assert.equal(artifactName(card), "ctrl-live-shot-2.png")
+  assert.equal(card.outDoneEl.children.length, 1)
+  assert.equal(card.previewBtn, previewBtn)
+  assert.equal(card.previewBtn.hidden, false)
+  assert.equal(card.root.querySelector(".tool-image"), null)
+  assert.equal(tagged(card.root, "img").length, 0)
 })
 
-test("clicking the picture opens the one preview panel on that same picture", () => {
+test("clicking the preview action opens the one preview panel on that picture", () => {
   const card = painted()
-  const host = imageHost(card)
-  assert.ok(host, "the picture was painted before it was clicked")
-  const frame = host.querySelector(".tool-image-frame")
-  for (const handler of frame.handlers.get("click") ?? []) handler()
+  assert.equal(card.previewBtn.hidden, false)
+  click(card.previewBtn)
   const body = element("preview-panel-body")
   assert.ok(body, "the preview panel body exists")
   const box = body.querySelector(".preview-image")
   assert.ok(box, "the panel mounts its image container")
   const img = tagged(box, "img")[0]
   assert.ok(img, "the panel draws the picture")
-  assert.equal(img.getAttribute("src"), sourceOf(SHOT), "the panel asks for the same path the card shows")
+  assert.equal(img.getAttribute("src"), sourceOf(SHOT), "the panel asks for the same path the card names")
   assert.equal(element("preview-panel-name")?.textContent, "ctrl-live-shot-2.png", "the panel names the file, not the url")
-  assert.equal(element("preview-panel")?.hidden, false, "the panel is open")
+  const panel = element("preview-panel")
+  assert.equal(panel?.hidden, false, "the panel is open")
+  assert.equal(panel?.classList.contains("is-open"), true)
+  assert.equal(card.previewBtn.getAttribute("aria-expanded"), "true")
 })
 
-test("the picture fills the card's column and stops at the media clamp in both widths", () => {
-  const css = readFileSync(path.join(webDir, "preview.css"), "utf8")
-  const block = (selector: string): string => {
-    const at = css.indexOf(`${selector} {`)
-    assert.notEqual(at, -1, `preview.css has no ${selector} rule`)
-    return css.slice(at, css.indexOf("}", at))
-  }
-  const image = block(".tool-image img")
-  assert.match(image, /width: auto;/, "the picture keeps its own ratio instead of stretching")
-  assert.match(image, /max-width: 100%;/, "a picture wider than the card stops at the column at 390 and 1280 alike")
-  assert.match(image, /max-height: var\(--clamp-shot\);/, "a tall picture stops at the picture clamp")
-  assert.match(image, /object-fit: contain;/, "the picture is contained instead of cropped")
-  assert.equal(/transform/.test(image), false)
-  const styles = readFileSync(path.join(webDir, "styles.css"), "utf8")
-  assert.match(styles, /--clamp-shot: min\(80dvh, 720px\);/, "the picture cap is a clamp token on the shared scale")
-  const design = readFileSync(path.join(webDir, "../../..", "DESIGN.md"), "utf8")
-  assert.match(design, /\| `--clamp-shot` \|/, "the clamp table owns the new token")
-  const frame = block(".tool-image-frame")
-  assert.match(frame, /width: 100%;/)
-  assert.match(frame, /cursor: zoom-in;/, "the frame says it opens larger")
-  assert.match(block(".tool-image"), /padding: 0 var\(--space-4\) var\(--space-3\);/)
-  assert.match(block(".tool-image-name"), /font-size: var\(--text-micro\);/)
+test("the B card CSS fixes view_image at 120px and styles its artifact instead of an inline picture", () => {
+  const streamCss = readFileSync(path.join(webDir, "tool-stream.css"), "utf8")
+  const previewCss = readFileSync(path.join(webDir, "preview.css"), "utf8")
+  const tool = ruleBody(streamCss, ".tool")
+  assert.match(tool, /height:\s*120px;/, "the picture card shares the fixed 120px tool card")
+  assert.match(tool, /grid-template-rows:\s*24px 44px 20px;/)
+  assert.doesNotMatch(streamCss, /\.tool-image\b/)
+  assert.doesNotMatch(previewCss, /\.tool-image\b/)
+  assert.doesNotMatch(previewCss, /\.tool-image-frame\b/)
+  assert.doesNotMatch(streamCss, /\.has-media\b/)
+  assert.doesNotMatch(previewCss, /\.has-media\b/)
+  const artifact = ruleBody(streamCss, ".tool-artifact")
+  assert.match(artifact, /display:\s*inline-flex;/)
+  assert.match(artifact, /align-items:\s*center;/)
+  assert.match(artifact, /gap:\s*var\(--space-2\);/)
+  assert.match(ruleBody(streamCss, ".tool-artifact .icon svg"), /width:\s*16px;/)
+  assert.match(ruleBody(streamCss, ".tool-artifact-name"), /text-overflow:\s*ellipsis;/)
+  assert.match(ruleBody(streamCss, ".tool-artifact-name"), /color:\s*var\(--fg-body\);/)
+  assert.match(ruleBody(streamCss, ".tool-act"), /cursor:\s*pointer;/)
+  assert.match(ruleBody(streamCss, ".tool-act-primary"), /color:\s*var\(--accent\);/)
 })

@@ -7,7 +7,8 @@ import { moduleText } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const cards = moduleText("cards.js")
-const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
+const frameCss = readFileSync(path.join(repoRoot, "src/web/public/tool-stream.css"), "utf8")
+const previewCss = readFileSync(path.join(repoRoot, "src/web/public/preview.css"), "utf8")
 
 function slice(marker: string, until: string): string {
   const start = cards.indexOf(marker)
@@ -17,62 +18,106 @@ function slice(marker: string, until: string): string {
   return cards.slice(start, end)
 }
 
-function rules(selector: RegExp): string[] {
-  const found: string[] = []
-  for (const match of styles.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+function ruleBody(source: string, selector: string): string {
+  for (const match of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const heads = (match[1] ?? "").split(",").map((part) => part.trim())
+    if (heads.includes(selector)) return match[2] ?? ""
+  }
+  assert.fail(`missing rule ${selector}`)
+}
+
+function has(rule: string, property: string, value: string): boolean {
+  const flat = rule.replace(/\s+/g, " ").trim()
+  const pattern = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*${pattern}(?:\\s*;|\\s*$)`).test(flat)
+}
+
+function rules(selector: RegExp): { head: string; body: string }[] {
+  const found: { head: string; body: string }[] = []
+  for (const match of frameCss.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
     const head = (match[1] ?? "").trim()
     if (!selector.test(head)) continue
-    found.push(`${head} {${match[2] ?? ""}}`)
+    found.push({ head, body: match[2] ?? "" })
   }
   return found
 }
 
-test("the output row is hidden by nothing: it is mounted with the card and stays there", () => {
-  assert.equal(
-    /details\.hidden/.test(cards),
-    false,
-    "the row must not be dropped for the whole call, so the card cannot grow when the result lands",
-  )
-  assert.equal(/details\.style\./.test(cards), false, "and it is never taken out of the flow inline either")
+test("the card mounts head, body and foot before any result and never changes layout inline", () => {
+  const shell = slice("function createShell(name, extraClass) {", "function createCard(name) {")
+  assert.match(shell, /const head = el\("div", "tool-head"\)/)
+  assert.match(shell, /const body = el\("div", "tool-body"\)/)
+  assert.match(shell, /const foot = el\("div", "tool-foot"\)/)
+  assert.match(shell, /root\.append\(head, body, foot\)/)
+  assert.match(shell, /const outRow = el\("div", "tool-out-row"\)/)
+  assert.match(shell, /body\.append\(argsLabel, argsLineEl, outLabel, outRow\)/)
+  assert.equal(/resultInto|finishCard|fillCall|scheduleTaskMeasure/.test(shell), false, "the shell needs no result to lay out")
+
   for (const [label, start, until] of [
     ["plain", "function createCard(name) {", "const cardOf = new WeakMap()"],
-    ["job", "function createJobCard(name) {", "function registerJob"],
+    ["job", "function createJobCard(name) {", "function createCardFor(name) {"],
   ] as const) {
     const build = slice(start, until)
-    assert.match(build, /root\.append\([^)]*\bdetails\)/, `the ${label} card mounts the output row with the card`)
-    assert.equal(/scheduleTaskMeasure|resultInto/.test(build), false, `the ${label} card needs no result to lay the row out`)
+    assert.match(build, /createShell\(name,/, `the ${label} card builds from the shared shell`)
+    assert.equal(/resultInto|finishCard|scheduleTaskMeasure|requestAnimationFrame/.test(build), false, `the ${label} card needs no result to lay the skeleton out`)
+    assert.equal(/root\.append\(head, body, details\)|details\.hidden|details\.style/.test(build), false, `the ${label} card has no separate disclosure to open`)
   }
+  assert.equal(/\.style\./.test(cards), false, "cards.js never writes an inline style or display change")
+  assert.equal(/has-media/.test(cards), false, "media cards stay in the one fixed frame")
+  assert.match(slice("function createCard(name) {", "const cardOf = new WeakMap()"), /createShell\(name, ""\)/)
+  assert.match(slice("function createJobCard(name) {", "function createCardFor(name) {"), /createShell\(name, "job"\)/)
 })
 
-test("no rule or state resizes the output row, so one label rule sizes it in both states", () => {
-  const collapsed = rules(/\.tool-out/).filter((rule) => /display:\s*none|height:\s*(?:0|0px)/.test(rule))
-  assert.deepEqual(collapsed, [], "no rule may take the output row out of the flow")
-  const stated = rules(/\.tool-out/)
-    .map((rule) => rule.slice(0, rule.indexOf("{")))
-    .filter((selector) => /data-state|\[hidden\]|\[open\]/.test(selector))
-  assert.deepEqual(stated, [], "the row carries no state selector, so running and finished share its height")
-  assert.match(
-    styles,
-    /\.disclosure-label \{\n  padding: var\(--space-2\) var\(--space-3\);/,
-    "the row height is the shared label row: one padding rule, no per-state height",
-  )
+test("the B card is a fixed 120px grid with 24/44/20 rows and 20px output rows in every state", () => {
+  const frame = ruleBody(frameCss, ".tool")
+  assert.ok(has(frame, "height", "120px"))
+  assert.ok(has(frame, "display", "grid"))
+  assert.ok(has(frame, "grid-template-columns", "minmax(0, 1fr)"))
+  assert.ok(has(frame, "grid-template-rows", "24px 44px 20px"))
+  assert.ok(has(frame, "row-gap", "var(--space-2)"))
+  assert.ok(has(frame, "padding", "var(--space-2) var(--space-4)"))
+  assert.ok(has(frame, "overflow", "hidden"))
+  assert.ok(has(ruleBody(frameCss, ".tool > .tool-head"), "height", "24px"))
+  assert.ok(has(ruleBody(frameCss, ".tool > .tool-body"), "grid-template-rows", "20px 20px"))
+  assert.ok(has(ruleBody(frameCss, ".tool > .tool-body"), "grid-template-columns", "44px minmax(0, 1fr)"))
+  assert.ok(has(ruleBody(frameCss, ".tool > .tool-body"), "row-gap", "var(--space-1)"))
+  assert.ok(has(ruleBody(frameCss, ".tool > .tool-foot"), "height", "20px"))
+
+  const outRows = rules(/\.tool-out-row/)
+  assert.equal(outRows.length, 1, "the output row has one base rule and no state override")
+  assert.ok(has(outRows[0]?.body ?? "", "height", "20px"))
+  assert.ok(has(outRows[0]?.body ?? "", "overflow", "hidden"))
+  assert.equal(/data-state|\[hidden\]|\[open\]|height:\s*auto/.test(outRows[0]?.head ?? ""), false)
+  assert.equal(/\.tool-out(?![-\w])/.test(frameCss), false, "the old collapsing output disclosure is gone")
+  assert.equal(/\[data-detail-open|\.tool-out\[open\]|\.tool-out\s+summary/.test(frameCss), false)
+  const rootRules = rules(/^\.tool(?:\[[^\]]*\])?(?:\.[\w-]+)?$/)
+  for (const rule of rootRules) {
+    if (rule.head === ".tool") continue
+    assert.equal(has(rule.body, "height", "auto"), false, `${rule.head} cannot grow the card`)
+    assert.equal(/grid-template-rows/.test(rule.body), false, `${rule.head} cannot rewrite the fixed rows`)
+  }
+  const narrow = /@media \(max-width: 620px\) \{([\s\S]*?)\n\}/.exec(frameCss)
+  assert.ok(narrow !== null)
+  assert.equal(/\.tool\s*\{[^}]*height:/.test(narrow[1] as string), false, "the phone keeps the 120px frame")
 })
 
-test("the job toggle holds its row before anything is measured", () => {
-  const build = slice("function createJobCard(name) {", "function registerJob")
-  assert.match(build, /toggle\.style\.visibility = "hidden"/, "the builder reserves the toggle row itself")
-  assert.equal(/scheduleTaskMeasure|measureJobTask/.test(build), false, "and needs no mounted measurement to do it")
-  assert.equal(
-    /card\.toggle\.hidden = !card\.taskOverflows/.test(cards),
-    false,
-    "the toggle is never dropped from the flow when the task fits",
-  )
-  assert.equal(/toggle\.style\.display/.test(cards), false, "and never leaves the flow by display either")
-  const measure = slice("function measureJobTask(card) {", "function measureJobTasks()")
-  assert.match(
-    measure,
-    /card\.toggle\.style\.visibility = card\.taskOverflows \? "" : "hidden"/,
-    "measurement only uncovers the reserved row",
-  )
-  assert.equal(/requestAnimationFrame|scheduleTaskMeasure/.test(measure), false, "and it neither waits nor schedules")
+test("preview and image cards have no has-media escape hatch", () => {
+  assert.equal(frameCss.includes("has-media"), false)
+  assert.equal(frameCss.includes(".tool-preview"), false)
+  assert.equal(frameCss.includes(".tool-image"), false)
+  assert.equal(/\.tool:not\(/.test(frameCss), false)
+  assert.equal(/\.tool-preview|\.tool-image/.test(previewCss), false, "preview.css no longer paints card-specific media layouts")
+  assert.match(previewCss, /\.preview-panel\s*\{/, "preview.css still carries the panel rules")
+})
+
+test("the job card reserves no toggle row and never measures height", () => {
+  const build = slice("function createJobCard(name) {", "function createCardFor(name) {")
+  assert.match(build, /toggle: null/)
+  assert.equal(/toggle\.style|toggle\.hidden|measureJobTask|scheduleTaskMeasure/.test(build), false)
+  assert.equal(/\.style\.visibility|\.style\.display/.test(cards), false)
+  assert.match(cards, /function measureJobTask\(\) \{\}/)
+  assert.equal(/card\.toggle/.test(cards), false)
+  const toggle = slice("function toggleJobTask(card, force) {", "function outputIsTruncated(output) {")
+  assert.match(toggle, /openToolDetail\(card, card\.taskEl\)/)
+  assert.equal(/\.style|classList|card\.toggle|toggle\.style|toggle\.hidden/.test(toggle), false)
+  assert.equal(/toggle/.test(frameCss), false)
 })

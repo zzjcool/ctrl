@@ -3,19 +3,11 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { appSources } from "./app-source.ts"
+import { loadApp } from "./app-module.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const appJs = appSources()
+const toolCss = readFileSync(path.join(repoRoot, "src/web/public/tool-stream.css"), "utf8")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
-
-function sliceFrom(marker: string, until: string): string {
-  const start = appJs.indexOf(marker)
-  assert.ok(start >= 0, `app.js is missing ${marker}`)
-  const end = appJs.indexOf(until, start)
-  assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
-  return appJs.slice(start, end)
-}
 
 function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, "")
@@ -24,7 +16,7 @@ function stripComments(source: string): string {
 function mediaBody(source: string, query: string): string {
   const opener = new RegExp(`@media\\s*\\(\\s*${query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\)\\s*\\{`)
   const match = opener.exec(source)
-  assert.ok(match, `styles.css has no @media (${query}) block`)
+  assert.ok(match, `tool-stream.css has no @media (${query}) block`)
   const start = match.index + match[0].length
   let depth = 1
   let index = start
@@ -57,10 +49,11 @@ function withoutMedia(source: string): string {
 }
 
 function ruleBody(source: string, selector: string): string {
-  const pattern = new RegExp(`(?:^|[}\\n])\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^{}]*)\\}`)
-  const match = pattern.exec(source)
-  assert.ok(match, `styles.css is missing the ${selector} rule`)
-  return match[1]
+  for (const match of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const heads = (match[1] ?? "").split(",").map((part) => part.trim())
+    if (heads.includes(selector)) return match[2] ?? ""
+  }
+  assert.fail(`missing rule ${selector}`)
 }
 
 function declarations(rule: string): string {
@@ -68,113 +61,156 @@ function declarations(rule: string): string {
 }
 
 function has(rule: string, property: string, value: string): boolean {
-  return new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*${value}(?:\\s*;|\\s*$)`).test(declarations(rule))
+  const pattern = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*${pattern}(?:\\s*;|\\s*$)`).test(declarations(rule))
 }
 
-const narrowStyles = stripComments(styles)
-const narrowArgs = ruleBody(mediaBody(narrowStyles, "max-width: 620px"), ".tool-args")
-const desktopArgs = ruleBody(withoutMedia(narrowStyles), ".tool-args")
+await loadApp()
+const cards = (await import(new URL("../../src/web/public/cards.js", import.meta.url).href)) as Record<string, any>
 
-const argsSource = sliceFrom("const ARG_PRIORITY = [", "\nfunction createCard(")
-const fillCallSource = sliceFrom("function fillCall(card, data, ts) {", "function finishCard(card, data, ts) {")
+const cleanTool = stripComments(toolCss)
+const baseTool = withoutMedia(cleanTool)
+const narrowTool = mediaBody(cleanTool, "max-width: 620px")
+const cleanStyles = stripComments(styles)
+const narrowArgs = ruleBody(mediaBody(cleanStyles, "max-width: 620px"), ".tool-args")
+const desktopArgs = ruleBody(withoutMedia(cleanStyles), ".tool-args")
 
-class FakeNode {
-  tagName: string
-  className = ""
-  textContent = ""
-  title = ""
-  hidden = false
-  children: FakeNode[] = []
-
-  constructor(tag: string) {
-    this.tagName = tag
-  }
-
-  append(...nodes: FakeNode[]): void {
-    for (const node of nodes) this.children.push(node)
-  }
-
-  replaceChildren(...nodes: FakeNode[]): void {
-    this.children = nodes
-  }
-}
-
-function fakeEl(tag: string, className?: string, text?: string): FakeNode {
-  const node = new FakeNode(tag)
-  if (className) node.className = className
-  if (text !== undefined && text !== null) node.textContent = String(text)
-  return node
-}
-
-const makeFillCall = new Function(
-  "el",
-  "oneLine",
-  "toDate",
-  "updateDuration",
-  `${argsSource}\n${fillCallSource}\nreturn fillCall`,
-) as (
-  el: (tag: string, className?: string, text?: string) => FakeNode,
-  oneLine: (text: unknown) => string,
-  toDate: (value: unknown) => Date | null,
-  updateDuration: (card: unknown) => void,
-) => (card: unknown, data: unknown, ts: unknown) => void
-
-type FakeCard = {
-  nameEl: { textContent: string }
-  argsEl: FakeNode
-  callTs: number | null
-  resultTs: number | null
-}
-
-function fakeCard(): FakeCard {
-  const card: FakeCard = { nameEl: { textContent: "" }, argsEl: new FakeNode("div"), callTs: null, resultTs: null }
-  card.argsEl.hidden = true
+function fakeToolCard(name: string): Record<string, any> {
+  const card = cards.createCard(name) as Record<string, any>
   return card
 }
 
-const fillCall = makeFillCall(fakeEl, (text: unknown) => String(text ?? "").replace(/\s+/g, " ").trim(), () => null, () => {})
+test("the B card argument row is one fixed 20px single-line row with ellipsis", () => {
+  const line = ruleBody(baseTool, ".tool-args-line")
+  assert.ok(has(line, "height", "20px"), `args line height got ${line}`)
+  assert.ok(has(line, "line-height", "20px"), `args line height got ${line}`)
+  assert.ok(has(line, "overflow", "hidden"), `args line clip got ${line}`)
+  assert.ok(has(line, "min-width", "0"), `args line shrink got ${line}`)
+  assert.ok(has(line, "position", "relative"), `args line position got ${line}`)
+  const value = ruleBody(baseTool, ".tool-args-value")
+  assert.ok(has(value, "height", "20px"), `args value height got ${value}`)
+  assert.ok(has(value, "line-height", "20px"), `args value line-height got ${value}`)
+  assert.ok(has(value, "overflow", "hidden"), `args value clip got ${value}`)
+  assert.ok(has(value, "text-overflow", "ellipsis"), `args value ellipsis got ${value}`)
+  assert.ok(has(value, "white-space", "nowrap"), `args value nowrap got ${value}`)
+  assert.ok(has(value, "min-width", "0"), `args value shrink got ${value}`)
+  assert.ok(has(value, "font-family", "var(--font-mono)"), `args value font got ${value}`)
+  assert.ok(has(value, "font-size", "var(--text-micro)"), `args value size got ${value}`)
+  assert.ok(has(value, "color", "var(--fg-dim)"), `args value color got ${value}`)
+  assert.doesNotMatch(declarations(value), /height:\s*auto|white-space:\s*(?:normal|pre-wrap)|-webkit-line-clamp/)
+  assert.equal(has(ruleBody(baseTool, ".tool"), "height", "120px"), true)
+  assert.equal(has(ruleBody(baseTool, ".tool"), "overflow", "hidden"), true)
+  assert.equal(/\.tool-args-(?:line|value)\s*\{[^}]*height:\s*auto/.test(baseTool), false)
+  assert.equal(/\.tool-args-(?:line|value)\s*\{[^}]*white-space:\s*(?:normal|pre-wrap)/.test(baseTool), false)
+})
 
-test("fillCall fills the arguments node with key and value pairs", () => {
-  const card = fakeCard()
-  fillCall(card, { name: "bash", args: { cmd: "ls -la", path: "/tmp", id: "abc", extra: "z" } }, 1_700_000_000_000)
+test("the B card streams arguments in the same fixed 20px row", () => {
+  const streamArgs = ruleBody(baseTool, ".tool-stream-args")
+  assert.ok(has(streamArgs, "display", "none"), `stream args display got ${streamArgs}`)
+  assert.ok(has(streamArgs, "height", "20px"), `stream args height got ${streamArgs}`)
+  assert.ok(has(streamArgs, "line-height", "20px"), `stream args line-height got ${streamArgs}`)
+  assert.ok(has(streamArgs, "overflow", "hidden"), `stream args clip got ${streamArgs}`)
+  assert.ok(has(streamArgs, "white-space", "nowrap"), `stream args nowrap got ${streamArgs}`)
+  assert.ok(has(streamArgs, "font-family", "var(--font-mono)"), `stream args font got ${streamArgs}`)
+  assert.ok(has(streamArgs, "font-size", "var(--text-micro)"), `stream args size got ${streamArgs}`)
+  assert.ok(has(streamArgs, "color", "var(--fg-dim)"), `stream args color got ${streamArgs}`)
+  assert.ok(has(ruleBody(baseTool, ".tool.is-streaming .tool-args-value"), "display", "none"))
+  assert.ok(has(ruleBody(baseTool, ".tool.is-streaming .tool-stream-args"), "display", "block"))
+  const track = ruleBody(baseTool, ".tool-stream-track")
+  assert.ok(has(track, "height", "20px"), `stream track height got ${track}`)
+  assert.ok(has(track, "white-space", "nowrap"), `stream track nowrap got ${track}`)
+  assert.ok(has(track, "font-family", "var(--font-mono)"), `stream track font got ${track}`)
+  assert.ok(has(track, "color", "var(--fg-dim)"), `stream track color got ${track}`)
+})
 
+test("the B card body is a two-row 20px grid with a 4px row gap and 44px label column", () => {
+  assert.match(cleanStyles, /--space-1:\s*4px;/)
+  const body = ruleBody(baseTool, ".tool > .tool-body")
+  assert.ok(has(body, "display", "grid"), `body display got ${body}`)
+  assert.ok(has(body, "grid-template-columns", "44px minmax(0, 1fr)"), `body columns got ${body}`)
+  assert.ok(has(body, "grid-template-rows", "20px 20px"), `body rows got ${body}`)
+  assert.ok(has(body, "row-gap", "var(--space-1)"), `body gap got ${body}`)
+  assert.ok(has(body, "column-gap", "var(--space-3)"), `body column gap got ${body}`)
+  assert.ok(has(body, "align-items", "center"), `body align got ${body}`)
+  const label = ruleBody(baseTool, ".tool-row-label")
+  assert.ok(has(label, "line-height", "20px"), `label line got ${label}`)
+  assert.ok(has(label, "font-family", "var(--font-mono)"), `label font got ${label}`)
+  assert.ok(has(label, "font-size", "var(--text-micro)"), `label size got ${label}`)
+  assert.ok(has(label, "color", "var(--fg-faint)"), `label color got ${label}`)
+  assert.ok(has(label, "white-space", "nowrap"), `label nowrap got ${label}`)
+  const outLabel = ruleBody(baseTool, ".tool-row-label-out")
+  assert.ok(has(outLabel, "border-top", "1px solid var(--line)"), `output label got ${outLabel}`)
+  assert.ok(has(outLabel, "line-height", "19px"), `output label line got ${outLabel}`)
+  const card = ruleBody(baseTool, ".tool")
+  assert.ok(has(card, "height", "120px"), `card height got ${card}`)
+  assert.ok(has(card, "grid-template-rows", "24px 44px 20px"), `card rows got ${card}`)
+  assert.ok(has(card, "row-gap", "var(--space-2)"), `card gap got ${card}`)
+  assert.ok(has(card, "overflow", "hidden"), `card clip got ${card}`)
+})
+
+test("the narrow B card keeps a 40px label column and single-line argument rows", () => {
+  const body = ruleBody(narrowTool, ".tool > .tool-body")
+  assert.ok(has(body, "grid-template-columns", "40px minmax(0, 1fr)"), `narrow columns got ${body}`)
+  assert.ok(has(body, "column-gap", "var(--space-2)"), `narrow gap got ${body}`)
+  const card = ruleBody(narrowTool, ".tool")
+  assert.ok(has(card, "padding", "var(--space-2) var(--space-3)"), `narrow padding got ${card}`)
+  assert.equal(/\.tool\s*\{[^}]*height:/.test(narrowTool), false)
+  assert.equal(/\.tool-args-(?:line|value)\s*\{[^}]*height:\s*auto/.test(narrowTool), false)
+  assert.equal(/\.tool-args-(?:line|value)\s*\{[^}]*white-space:\s*(?:normal|pre-wrap)/.test(narrowTool), false)
+})
+
+test("fillCall applies the sorted priority argument line and caps values", () => {
+  const args = { zeta: "z", extra: "e", url: "u", id: "i", task: "t", query: "q", path: "/p", cmd: "c" }
+  const card = fakeToolCard("bash")
+  cards.fillCall(card, { name: "bash", args }, "2026-01-01T00:00:00.000Z")
   assert.equal(card.nameEl.textContent, "bash")
+  assert.equal(card.argsEl.textContent, "cmd: c  ·  path: /p  ·  query: q  ·  task: t  ·  id: i  ·  +3")
+  assert.equal(card.argsEl.title, card.argsEl.textContent)
   assert.equal(card.argsEl.hidden, false)
-  assert.equal(card.argsEl.title, "cmd: ls -la  ·  path: /tmp  ·  id: abc  ·  extra: z")
-  assert.equal(card.argsEl.children.length, 4, "three keys and a counter")
-
-  const first = card.argsEl.children[0]
-  assert.equal(first?.className, "tool-arg")
-  assert.equal(first?.children[0]?.className, "tool-arg-key")
-  assert.equal(first?.children[0]?.textContent, "cmd")
-  assert.equal(first?.children[1]?.className, "tool-arg-val")
-  assert.equal(first?.children[1]?.textContent, "ls -la")
-})
-
-test("the title carries every key even though the grid shows three", () => {
-  const card = fakeCard()
-  const long = "x".repeat(400)
-  fillCall(card, { name: "bash", args: { cmd: long, path: "/a", id: "b", extra: "c", url: "d" } }, 1_700_000_000_000)
-
-  assert.equal(card.argsEl.children.length, 4, "three keys and a counter")
-  assert.match(card.argsEl.title, /url: d/, "the clamped keys still survive on the title")
-  assert.match(card.argsEl.title, new RegExp(`cmd: ${"x".repeat(220)}`))
-  assert.doesNotMatch(card.argsEl.title, /x{221}/)
-
-  const value = card.argsEl.children[0]?.children[1]?.textContent ?? ""
-  assert.equal(value.length, 220, "the value column keeps the same character budget")
-
-  const counter = card.argsEl.children[3]
-  assert.equal(counter?.children[0]?.textContent, "", "the counter leaves the key column empty so values stay aligned")
-  assert.equal(counter?.children[1]?.textContent, "+2")
-})
-
-test("a call without arguments leaves the arguments node hidden", () => {
-  const card = fakeCard()
-  fillCall(card, { name: "bash", args: {} }, 1_700_000_000_000)
-
-  assert.equal(card.argsEl.hidden, true)
   assert.equal(card.argsEl.children.length, 0)
+
+  const unknown = fakeToolCard("bash")
+  cards.fillCall(unknown, { name: "bash", args: { zeta: "z", alpha: "a", cmd: "c" } }, "2026-01-01T00:00:00.000Z")
+  assert.equal(unknown.argsEl.textContent, "cmd: c  ·  alpha: a  ·  zeta: z")
+})
+
+test("argsLine and fillCall collapse newlines and cap values at 220 and scalar args at 300", () => {
+  const long = "x".repeat(400)
+  const card = fakeToolCard("bash")
+  cards.fillCall(card, { name: "bash", args: { cmd: long, note: "line one\nline two" } }, "2026-01-01T00:00:00.000Z")
+  assert.equal(card.argsEl.textContent, `cmd: ${"x".repeat(220)}  ·  note: line one line two`)
+  assert.equal(card.argsEl.title, card.argsEl.textContent)
+  assert.doesNotMatch(card.argsEl.title, /x{221}/)
+  assert.equal(card.argsLineEl.children[0], card.argsEl)
+
+  const scalar = fakeToolCard("bash")
+  cards.fillCall(scalar, { name: "bash", args: "y".repeat(400) }, "2026-01-01T00:00:00.000Z")
+  assert.equal(scalar.argsEl.textContent, "y".repeat(300))
+  assert.equal(scalar.argsEl.textContent.length, 300)
+})
+
+test("fillCall stores pretty full arguments, keeps raw args and leaves empty args empty", () => {
+  const args = { cmd: "ls", nested: { all: true, depth: 2 }, note: "line one\nline two" }
+  const card = fakeToolCard("bash")
+  cards.fillCall(card, { name: "bash", args }, "2026-01-01T00:00:00.000Z")
+  assert.equal(card.argsEl.textContent, 'cmd: ls  ·  nested: {"all":true,"depth":2}  ·  note: line one line two')
+  assert.equal(card.argsRaw, args)
+  assert.equal(card.argsFullText, JSON.stringify(args, null, 2))
+  assert.ok(card.argsFullText.includes('\n  "cmd": "ls"'))
+  assert.ok(card.argsFullText.includes('\n  "nested": {'))
+  assert.deepEqual(JSON.parse(card.argsFullText), args)
+
+  const empty = fakeToolCard("bash")
+  cards.fillCall(empty, { name: "bash", args: {} }, "2026-01-01T00:00:00.000Z")
+  assert.equal(empty.argsEl.textContent, "")
+  assert.equal(empty.argsEl.title, "")
+  assert.equal(empty.argsFullText, "{}")
+
+  const none = fakeToolCard("bash")
+  cards.fillCall(none, { name: "bash", args: null }, "2026-01-01T00:00:00.000Z")
+  assert.equal(none.argsEl.textContent, "")
+  assert.equal(none.argsEl.title, "")
+  assert.equal(none.argsFullText, "")
 })
 
 test("the narrow tool argument rule wraps instead of ellipsizing on a single line", () => {

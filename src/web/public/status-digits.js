@@ -781,4 +781,4 @@ export function wireStatusDigits(elements, options = {}) {
     .filter(Boolean)
 }
 
-export { DIGIT_ROLL_MS, STATUS_SAMPLE_MS }
+export { DIGIT_ROLL_MS, STATUS_SAMPLE_MS, easeOutCubic, tweenDuration }
