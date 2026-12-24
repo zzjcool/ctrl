@@ -34,7 +34,7 @@ const send = async (page: any, text: string) => {
 
 const settled = (page: any): Promise<any[]> => page.evaluate(SNAP)
 
-test("a settled thinking draft from an aborted turn cannot reorder the next live exchange", { timeout: 120_000 }, async () => {
+test("an aborted thinking turn cannot reorder the next live exchange", { timeout: 120_000 }, async () => {
   const llm = await startFakeLlm()
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-order-abort-root-"))
   const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-order-abort-work-"))
@@ -60,7 +60,9 @@ test("a settled thinking draft from an aborted turn cannot reorder the next live
     await fetch(`${running.url}/api/v1/agent/abort`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
     await page.waitFor(`document.getElementById('run-panel').hidden === true && document.querySelector('.row-error') !== null`, 10_000)
     await sleep(400)
-    assert.ok((await settled(page)).some((row: any) => String(row.cls).includes("row-thinking")), "the aborted turn leaves a live thinking draft on screen")
+    const aborted = await settled(page)
+    assert.deepEqual(persisted(aborted), ["user_message:2", "error:3"])
+    assert.deepEqual(seqs(aborted), [...seqs(aborted)].sort((left, right) => left - right), "the aborted turn still ends ordered by seq")
 
     llm.push({ stream: true, reasoning: "第二轮先想想", content: "第二轮回复，用来验证顺序。", delayMs: 60 })
     await send(page, "第二条消息")
