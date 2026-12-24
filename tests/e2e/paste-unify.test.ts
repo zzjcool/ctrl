@@ -261,6 +261,9 @@ function stageFacts(page: PageContext): Promise<Record<string, any>> {
       const name = card.querySelector('.composer-chip-text')
       const size = card.querySelector('.composer-chip-size')
       const remove = card.querySelector('.composer-chip-x')
+      const media = card.querySelector('.composer-chip-media')
+      const thumb = card.querySelector('.composer-chip-thumb')
+      const icon = card.querySelector('.composer-chip-icon')
       const style = getComputedStyle(card)
       return {
         kind: card.dataset.kind || '',
@@ -270,23 +273,14 @@ function stageFacts(page: PageContext): Promise<Record<string, any>> {
         text: name ? name.textContent : '',
         textTitle: name ? name.title : '',
         size: size ? size.textContent : '',
-        mainLabel: main ? main.getAttribute('aria-label') : '',
-        mainTag: main ? main.tagName : '',
+        mainLabel: main ? main.getAttribute('aria-label') : '', mainTag: main ? main.tagName : '',
         previewKindAttr: main ? main.getAttribute('data-preview-kind') : '',
-        previewText: main ? main.getAttribute('data-preview-text') : null,
-        previewMeta: main ? main.getAttribute('data-preview-meta') : null,
-        previewTitle: main ? main.getAttribute('data-preview-title') : null,
+        previewText: main ? main.getAttribute('data-preview-text') : null, previewMeta: main ? main.getAttribute('data-preview-meta') : null, previewTitle: main ? main.getAttribute('data-preview-title') : null,
         removeLabel: remove ? remove.getAttribute('aria-label') : '',
-        rect: rect(card),
-        mainRect: rect(main),
-        removeRect: rect(remove),
-        style: {
-          background: style.backgroundColor,
-          radius: style.borderRadius,
-          borderWidth: style.borderTopWidth,
-          borderColor: style.borderTopColor,
-          font: style.fontFamily,
-        },
+        rect: rect(card), mainRect: rect(main), removeRect: rect(remove), mediaRect: rect(media),
+        hasThumb: Boolean(thumb), hasIcon: Boolean(icon),
+        thumbLoaded: Boolean(thumb && thumb.complete && thumb.naturalWidth > 0),
+        style: { background: style.backgroundColor, radius: style.borderRadius, borderWidth: style.borderTopWidth, borderColor: style.borderTopColor, font: style.fontFamily },
       }
     })
     const trayStyle = getComputedStyle(attach)
@@ -298,12 +292,14 @@ function stageFacts(page: PageContext): Promise<Record<string, any>> {
       timeline: rect(document.getElementById('timeline')),
       attach: rect(attach),
       attachHidden: attach.hidden,
-      attachOverflowX: trayStyle.overflowX,
-      attachOverflowY: trayStyle.overflowY,
-      attachScrollWidth: attach.scrollWidth,
-      attachClientWidth: attach.clientWidth,
-      attachScrollHeight: attach.scrollHeight,
-      attachClientHeight: attach.clientHeight,
+      attachParent: attach.parentElement ? attach.parentElement.id : "",
+      attachNext: attach.nextElementSibling ? attach.nextElementSibling.id : "",
+      attachOverflowX: trayStyle.overflowX, attachOverflowY: trayStyle.overflowY,
+      attachScrollWidth: attach.scrollWidth, attachClientWidth: attach.clientWidth,
+      attachScrollHeight: attach.scrollHeight, attachClientHeight: attach.clientHeight,
+      attachStyle: { position: trayStyle.position, zIndex: trayStyle.zIndex, background: trayStyle.backgroundColor,
+        borderWidth: trayStyle.borderTopWidth, radius: trayStyle.borderRadius, shadow: trayStyle.boxShadow,
+        marginBottom: trayStyle.marginBottom, maxHeight: trayStyle.maxHeight, pointerEvents: trayStyle.pointerEvents },
       cards,
       legacy: Boolean(document.querySelector('#composer-paste') || document.querySelector('.paste-block')),
       rootOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -317,8 +313,8 @@ function stageFacts(page: PageContext): Promise<Record<string, any>> {
   })()`)
 }
 
-function assertSameStageRects(before: Record<string, any>, after: Record<string, any>, label: string): void {
-  for (const key of ["composer", "box", "line", "input", "timeline"]) {
+function assertFieldRects(before: Record<string, any>, after: Record<string, any>, label: string): void {
+  for (const key of ["box", "line", "input"]) {
     for (const edge of ["top", "bottom", "left", "right", "width", "height"]) {
       assert.ok(
         Math.abs(after[key][edge] - before[key][edge]) < 0.05,
@@ -351,18 +347,36 @@ function assertUnifiedLayout(facts: Record<string, any>, kinds: string[], label:
   assert.deepEqual(cards.map((card) => card.kind), kinds, `${label}: unified strip order`)
   assert.equal(cards.every((card) => card.previewKind === "paste" || card.previewKind === "text" || card.previewKind === "image"), true)
   assert.equal(cards.every((card) => card.mainTag === "BUTTON" && card.text !== "" && card.size !== "" && card.removeLabel !== ""), true)
-  assert.ok(attach.bottom <= box.top + 0.5, `${label}: strip hangs above the box (${attach.bottom} <= ${box.top})`)
-  assert.ok(box.top - attach.bottom >= 4, `${label}: strip keeps a gap above the box`)
+  const style = facts.attachStyle
+  assert.equal(style.position, "static", `${label}: attachment strip stays in normal composer flow`)
+  assert.equal(style.zIndex, "auto", `${label}: attachment strip never floats above the page`)
+  assert.equal(style.background, "rgba(0, 0, 0, 0)", `${label}: no outer floating tray card`)
+  assert.equal(style.borderWidth, "0px", `${label}: no outer tray border`)
+  assert.equal(style.radius, "0px", `${label}: no outer tray radius`)
+  assert.equal(style.shadow, "none", `${label}: no outer tray shadow`)
+  assert.equal(style.maxHeight, "none", `${label}: old flow strip is not capped`)
+  assert.equal(facts.attachParent, "composer", `${label}: strip is a child of the composer form`)
+  assert.equal(facts.attachNext, "composer-box", `${label}: strip sits directly before the composer box in DOM order`)
+  assert.ok(attach.bottom <= box.top + 0.5, `${label}: strip sits above the box (${attach.bottom} <= ${box.top})`)
+  assert.ok(box.top - attach.bottom >= 4, `${label}: strip keeps its old margin above the box`)
+  assert.ok(attach.top >= facts.timeline.bottom - 0.5, `${label}: strip never overlaps the timeline (${attach.top} >= ${facts.timeline.bottom})`)
   assert.ok(attach.left >= box.left - 1 && attach.right <= box.right + 1, `${label}: strip stays inside the composer width`)
   assert.equal(cards.every((card) => card.rect.top >= attach.top - 1 && card.rect.bottom <= attach.bottom + 1), true, `${label}: cards stay inside the strip`)
   assert.equal(cards.every((card) => Math.abs(card.rect.height - 50) <= 2), true, `${label}: every card shares one row height`)
+  assert.equal(cards.every((card) => Math.abs(card.rect.width - 240) <= 1), true, `${label}: every card keeps the old 240px width`)
   assert.equal(cards.every((card) => card.rect.height >= 44 && card.removeRect.height >= 44 && card.removeRect.width >= 40), true)
+  assert.equal(cards.every((card) => card.mediaRect && Math.abs(card.mediaRect.width - 40) <= 1 && Math.abs(card.mediaRect.height - 40) <= 1), true, `${label}: media squares stay 40px`)
+  assert.equal(cards.every((card) => (card.kind === "image" ? card.hasThumb && card.thumbLoaded : card.hasIcon)), true, `${label}: image keeps its loaded thumbnail, files and paste keep the icon`)
   assertNoOverlap(facts, label)
   const base = cards[0].style
   assert.equal(cards.every((card) => JSON.stringify(card.style) === JSON.stringify(base)), true, `${label}: every card shares one visual style`)
   if (facts.narrow) {
-    assert.ok(facts.attachScrollWidth > facts.attachClientWidth, `${label}: phone strip scrolls horizontally`)
+    if (cards.length * 248 > facts.attachClientWidth) assert.ok(facts.attachScrollWidth > facts.attachClientWidth, `${label}: phone strip scrolls horizontally`)
     assert.equal(facts.attachOverflowX, "auto")
+    assert.equal(facts.attachOverflowY, "hidden")
+  } else {
+    assert.equal(facts.attachOverflowX, "visible")
+    assert.equal(facts.attachOverflowY, "visible")
   }
 }
 
@@ -431,8 +445,8 @@ function assertMotionStable(
   valueLength: number,
   caret: number,
 ): void {
-  for (const [key, delta] of Object.entries(motion.maxDelta)) {
-    assert.ok((delta as number) < 0.05, `${label}: ${key} never jumps (max delta ${delta})`)
+  for (const key of ["ih", "it", "bh", "bt", "lh", "lt"]) {
+    assert.ok((motion.maxDelta[key] as number) < 0.05, `${label}: ${key} never jumps (max delta ${motion.maxDelta[key]})`)
   }
   assert.equal(motion.activeAlways, true, `${label}: input stays active on every frame`)
   assert.deepEqual(motion.starts, [caret], `${label}: selection start never moves`)
@@ -576,15 +590,17 @@ async function pasteAndAttach(
     }
   })
   const afterPaste = await stageFacts(page)
-  assertSameStageRects(before, afterPaste, `${config.label} paste`)
+  assertFieldRects(before, afterPaste, `${config.label} paste`)
+  assertUnifiedLayout(afterPaste, config.pastes.map(() => "paste"), `${config.label} paste`)
   const baseCount = config.pastes.length
   await recordStable(page, `${config.label} attachments`, config.input.length, config.caret, async () => {
     await uploadCanvas(page, `shot-${config.label}.png`, baseCount + 1)
     await uploadText(page, `notes-${config.label}.txt`, baseCount + 2)
     await pasteImage(page, `clip-${config.label}.png`, baseCount + 3)
   })
+  await page.waitFor("[...document.querySelectorAll('.composer-chip-thumb')].every((img) => img.complete && img.naturalWidth > 0)", 5_000)
   const after = await stageFacts(page)
-  assertSameStageRects(before, after, `${config.label} attachments`)
+  assertFieldRects(before, after, `${config.label} attachments`)
   assert.equal(after.value, config.input)
   assert.equal(after.start, config.caret)
   assert.equal(after.end, config.caret)
@@ -839,7 +855,7 @@ async function deletePastedImage(
   assert.equal(after.end, config.caret)
   assert.equal(after.active, true, `${config.label}: deleting one chip keeps input focused`)
   assert.equal(after.cards.some((card: any) => card.path === target.path), false)
-  assertSameStageRects(before, after, `${config.label} delete`)
+  assertFieldRects(before, after, `${config.label} delete`)
   const expectedKinds = [...config.pastes.map(() => "paste"), "image", "file"]
   assertUnifiedLayout(after, expectedKinds, `${config.label} mobile`)
   return after
@@ -956,7 +972,7 @@ async function desktopShortPaste(fixture: Fixture, page: PageContext, config: Sc
   assert.equal(after.cards.length, 0)
   assert.equal(after.attachHidden, true)
   assert.equal(after.active, true)
-  assertSameStageRects(before, after, `${config.label} short paste`)
+  assertFieldRects(before, after, `${config.label} short paste`)
   await clearComposer(page)
 }
 
