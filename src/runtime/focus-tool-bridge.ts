@@ -79,8 +79,9 @@ const DISPATCH_WORKERS_SCHEMA = objectSchema(
   {
     tasks: {
       type: "array",
+      minItems: 1,
       maxItems: FOCUS_WORKER_BATCH_LIMIT,
-      description: `The workers to start in parallel (1–${FOCUS_WORKER_BATCH_LIMIT} items; more rejected); each item is { task, cwd?, readOnly?, model?, thinking? }.`,
+      description: `The workers to start in parallel (1–${FOCUS_WORKER_BATCH_LIMIT} items; more rejected); each item is { task, cwd?, readOnly?, role?, model?, thinking? }.`,
       items: objectSchema(DISPATCH_ITEM_PROPERTIES, ["task"]),
     },
   },
@@ -89,10 +90,12 @@ const DISPATCH_WORKERS_SCHEMA = objectSchema(
 
 const WAIT_SCHEMA = objectSchema({
   jobIds: { type: "array", items: { type: "string" }, description: "Optional specific worker job ids." },
-  all: { type: "boolean", description: "Wait for all targets (default true)." },
-  any: { type: "boolean", description: "Return as soon as any one target settles." },
+  all: { type: "boolean", description: "Wait for all targets (default true); mutually exclusive with any." },
+  any: { type: "boolean", description: "Return as soon as any one target settles; mutually exclusive with all." },
   timeoutMs: {
-    type: "number",
+    type: "integer",
+    minimum: 1,
+    maximum: FOCUS_WAIT_MAX_MS,
     description: `Maximum wait in integer milliseconds, range 1–${FOCUS_WAIT_MAX_MS}; default ${FOCUS_WAIT_DEFAULT_MS}, max ${FOCUS_WAIT_MAX_MS} (above max rejected with a fix hint).`,
   },
 })
@@ -187,7 +190,7 @@ function remoteTool(
 
 const DISPATCH_SUBAGENT_DESCRIPTION =
   "Dispatch ONE worker for this focus: prefer delegating independent or multi-file work instead of doing it yourself. " +
-  "It starts immediately in its own git worktree (when the cwd is a git work tree) when a slot is free and returns its job id. " +
+  "It shares the focus cwd (no separate worktree) and starts immediately when a slot is free and returns its job id; assign non-overlapping files for concurrent writers. " +
   "Over the per-focus concurrency limit it queues automatically and starts when a slot frees up. " +
   "Use dispatch_workers instead when you have two or more independent tasks. " +
   "Set readOnly:true for a read-only recon/review worker (only read/grep/find/ls + search_context/recall/remember); " +
@@ -197,8 +200,8 @@ const DISPATCH_SUBAGENT_DESCRIPTION =
 
 const DISPATCH_WORKERS_DESCRIPTION =
   "PREFER this over doing the work yourself whenever you have 2 or more independent tasks: dispatch N workers in ONE call, " +
-  "each in its own git worktree, job dir and pi session so writers never collide. " +
-  `Accepts at most ${FOCUS_WORKER_BATCH_LIMIT} tasks per batch (more rejected with a fix hint); every valid task is accepted and the batch is atomic, ` +
+  "each in its own job dir and pi session, but workers share the focus cwd: give concurrent writers non-overlapping files in their tasks or run them serially. " +
+  `Accepts at most ${FOCUS_WORKER_BATCH_LIMIT} tasks per batch (1–${FOCUS_WORKER_BATCH_LIMIT}; more rejected with a fix hint); every valid task is accepted and the batch is atomic, ` +
   "with items beyond the per-focus concurrency limit waiting in a FIFO queue and starting automatically as running " +
   "workers finish (never partially rejected, no retry needed). Every task text must state its deliverable and expected plain-text report " +
   "(what changed, what tests ran, evidence, open questions; no HTML report unless the task explicitly needs visualization or long analysis). Follow with subagent_wait to collect each worker's result summary. " +
@@ -207,7 +210,7 @@ const DISPATCH_WORKERS_DESCRIPTION =
 const WAIT_DESCRIPTION =
   "Wait for this focus's workers and return each worker's result summary (settled/running lists plus per-worker state, " +
   "worktree, branch and output tail). With no jobIds it waits for all active workers of this focus; all:true waits for " +
-  `every target and any:true returns as soon as any one settles. Pass integer timeoutMs (default ${FOCUS_WAIT_DEFAULT_MS}, max ${FOCUS_WAIT_MAX_MS}; above max rejected): on timeout the ` +
+  `every target and any:true returns as soon as any one settles (all and any are mutually exclusive). Pass integer timeoutMs (default ${FOCUS_WAIT_DEFAULT_MS}, max ${FOCUS_WAIT_MAX_MS}; above max rejected): on timeout the ` +
   "still-running workers keep working and are reported as running — call subagent_status to inspect them instead of " +
   "polling, or subagent_wait again to keep waiting."
 
@@ -240,7 +243,7 @@ export function createRemoteFocusTools(
       ASK_SCHEMA,
       executeRemote,
     ),
-    remoteTool(focusId, "focus_submit_completion", "Submit Completion", "Submit this focus for deterministic acceptance check verification with a deliverable (what was done and what was produced; plain text by default, HTML report only for visualization/long analysis/explicit request). A report-only focus with no machine checks records done from its deliverable and evidence. Must be called when the goal is finished.", SUBMIT_SCHEMA, executeRemote),
+    remoteTool(focusId, "focus_submit_completion", "Submit Completion", "Submit this focus for deterministic acceptance check verification (summary and deliverable are required; deliverable says what was done and what was produced; plain text by default, HTML report only for visualization/long analysis/explicit request). A report-only focus with no machine checks records done from its deliverable and evidence. Must be called when the goal is finished.", SUBMIT_SCHEMA, executeRemote),
     remoteTool(focusId, SEARCH_CONTEXT_TOOL_NAME, "Search Context", SEARCH_CONTEXT_TOOL_DESCRIPTION, SEARCH_CONTEXT_SCHEMA, executeRemote),
     remoteTool(focusId, RECALL_TOOL_NAME, "Recall", RECALL_TOOL_DESCRIPTION, RECALL_SCHEMA, executeRemote),
     remoteTool(focusId, REMEMBER_TOOL_NAME, "Remember", REMEMBER_TOOL_DESCRIPTION, REMEMBER_SCHEMA, executeRemote),

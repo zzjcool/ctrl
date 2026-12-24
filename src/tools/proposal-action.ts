@@ -27,7 +27,7 @@ const inFlight = new Map<string, ProposalAction>()
 const lastFailure = new Map<string, string>()
 
 const PROPOSAL_ACTION_DESCRIPTION =
-  "Move one self-edit proposal along without holding the turn: `apply` merges the branch and restarts ctrl, " +
+  "Move one self-edit proposal along without holding the turn; requires `id` and `action`: `apply` merges the branch and restarts ctrl, " +
   "`discard` throws the branch away, and `reverify` runs the four verification slots again in a fresh worktree. " +
   "`apply` and `reverify` are accepted at once and finish in the background — the diff, the checks and the merge cost " +
   "far more than a turn may hold, so this answers `已受理` and the completion wakes you. Their result lands on the " +

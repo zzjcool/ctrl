@@ -165,9 +165,10 @@ function parseSearchTime(raw: unknown, label: string, endOfDay: boolean): number
     return Math.trunc(raw)
   }
   if (typeof raw !== "string" || raw.trim() === "") {
-    return { error: `search_context: ${label} must be an ISO date/time string or millisecond timestamp (got ${JSON.stringify(raw)})；请传如 2026-12-01 或 2026-12-01T10:00:00Z` }
+    return { error: `search_context: ${label} must be an ISO date/time string or millisecond timestamp (got ${JSON.stringify(raw)})；请传如 2026-12-01、2026-12-01T10:00:00Z 或毫秒时间戳 1767225600000` }
   }
   const text = raw.trim()
+  if (/^-?\d+$/.test(text)) return Math.trunc(Number(text))
   const parsed = /^\d{4}-\d{2}-\d{2}$/.test(text) ? Date.parse(`${text}T00:00:00.000Z`) : Date.parse(text)
   if (!Number.isFinite(parsed)) return { error: `search_context: ${label} could not parse ${JSON.stringify(raw)}；请传如 2026-12-01 或 2026-12-01T10:00:00Z` }
   return /^\d{4}-\d{2}-\d{2}$/.test(text) && endOfDay ? parsed + 86_399_999 : parsed
@@ -273,8 +274,8 @@ export function searchContextParameters(defaultLimit: number): Record<string, un
       type: { type: "string", description: "Optional event type filter, e.g. user, assistant, tool_call, tool_result, error, memory_write, compaction, focus_notice." },
       types: { type: "array", items: { type: "string" }, description: "Optional list of event types/roles to include (OR)." },
       role: { type: "string", description: "Optional role filter: user, assistant, tool, system, worker, memory or error." },
-      since: { type: "string", description: "Optional lower time bound: ISO date/time (YYYY-MM-DD or ISO 8601) or millisecond timestamp string." },
-      until: { type: "string", description: "Optional upper time bound: ISO date/time (date-only includes that whole UTC day) or millisecond timestamp string." },
+      since: { type: "string", description: "Optional lower time bound: ISO date/time (YYYY-MM-DD or ISO 8601) or millisecond epoch timestamp string (e.g. \"1767225600000\")." },
+      until: { type: "string", description: "Optional upper time bound: ISO date/time (date-only includes that whole UTC day) or millisecond epoch timestamp string (e.g. \"1767312000000\")." },
       sort: { type: "string", enum: ["relevant", "recent"], description: "Result order: relevant (default full-text rank) or recent (newest first)." },
       snippetChars: { type: "integer", minimum: 50, maximum: 2000, description: "Snippet window size per hit, 50–2000 chars (default 400)." },
     },

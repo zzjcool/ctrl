@@ -1,5 +1,6 @@
 import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { charLimit, countLimit, limitExceededMessage, type LimitKind, type LimitSpec } from "../shared/limits.ts"
+import { RECALL_MODES, recallModeArg } from "./recall-mode.ts"
 import { parseStringBatch } from "../shared/tool-batch.ts"
 import { timed } from "../shared/slow-op.ts"
 import { oneLine } from "../shared/strings.ts"
@@ -54,7 +55,6 @@ export const RECALL_DEFAULT_CONTEXT = 40
 
 export const RECALL_UNAVAILABLE = "recall is unavailable: the memory database is not open"
 
-const RECALL_MODES = ["ls", "grep", "read"] as const
 const RECALL_ROW_TEXT_CHARS = 80
 const RECALL_OPS_LIMIT = 5
 const MEMORY_CATALOGUE_KINDS = 4
@@ -485,25 +485,25 @@ function clampRecallContext(value: unknown): number {
 }
 
 export const RECALL_TOOL_DESCRIPTION =
-  "回忆 — read your memory library back, past the window the log replays. " +
-  "ls lists counts then `[id kind state imp N Nd] text`, newest first. " +
-  "grep finds memories holding every word (3+ chars FTS, shorter substring scan) via `pattern` or up to 6 `patterns` merged and de-duplicated. " +
-  "read takes up to 20 `ids` and returns tags, state/into/reason, edges, source seq range and last 5 memory_ops. " +
-  `Strict limits: limit 1–${RECALL_MAX_LIMIT} (default ${RECALL_DEFAULT_LIMIT}), context 0–${RECALL_MAX_CONTEXT} (default ${RECALL_DEFAULT_CONTEXT}), patterns ≤${RECALL_GREP_MAX_PATTERNS}, ids ≤${RECALL_READ_MAX_IDS}; extremes rejected, never clamped. ` +
-  "Reach for it when a past decision, lesson or pitfall should shape this step."
+  "Recall a past decision, lesson or pitfall. " +
+  "mode optional: inferred (ids→read, pattern/patterns→grep, none→ls); pass mode (ls|grep|read) to override. " +
+  "ls lists counts then [id kind state imp N Nd] text, newest first. " +
+  "grep finds memories holding every word (3+ chars FTS, shorter substring scan) via pattern or up to 6 patterns merged and de-duplicated. " +
+  "read takes up to 20 ids and returns tags, state/into/reason, edges, source seq range, last 5 memory_ops. " +
+  `Limits: limit 1–${RECALL_MAX_LIMIT} (default ${RECALL_DEFAULT_LIMIT}), context 0–${RECALL_MAX_CONTEXT} (default ${RECALL_DEFAULT_CONTEXT}), patterns ≤${RECALL_GREP_MAX_PATTERNS}, ids ≤${RECALL_READ_MAX_IDS}; extremes rejected, never clamped.`
 
 export const RECALL_TOOL_PARAMETERS: JsonSchema = schema(
   {
-    mode: { type: "string", enum: [...RECALL_MODES], description: "mode" },
+    mode: { type: "string", enum: [...RECALL_MODES], description: "Optional; inferred: ids→read, pattern/patterns→grep, else ls." },
     kind: { type: "string", enum: [...MEMORY_KINDS], description: "Kind filter." },
     state: { type: "string", description: `raw+live by default; or ${MEMORY_STATES.slice(2).join("|")}|all.` },
     limit: { type: "integer", minimum: 1, maximum: RECALL_MAX_LIMIT, description: `Default ${RECALL_DEFAULT_LIMIT}, 1–${RECALL_MAX_LIMIT}.` },
-    pattern: { type: "string", description: "grep words." },
-    patterns: { type: "array", items: { type: "string" }, maxItems: RECALL_GREP_MAX_PATTERNS, description: `1–${RECALL_GREP_MAX_PATTERNS} non-empty patterns, merged and de-duplicated; overflow rejected.` },
+    pattern: { type: "string", description: "Grep words; implies grep." },
+    patterns: { type: "array", items: { type: "string" }, maxItems: RECALL_GREP_MAX_PATTERNS, description: `1–${RECALL_GREP_MAX_PATTERNS} non-empty patterns, merged and de-duplicated; implies grep.` },
     context: { type: "integer", minimum: 0, maximum: RECALL_MAX_CONTEXT, description: `0–${RECALL_MAX_CONTEXT} side chars (default ${RECALL_DEFAULT_CONTEXT}).` },
-    ids: { type: "array", items: { type: "string" }, maxItems: RECALL_READ_MAX_IDS, description: `1–${RECALL_READ_MAX_IDS} non-empty ids.` },
+    ids: { type: "array", items: { type: "string" }, maxItems: RECALL_READ_MAX_IDS, description: `1–${RECALL_READ_MAX_IDS} non-empty ids; implies read.` },
   },
-  ["mode"],
+  [],
 )
 
 export async function executeRecall(
@@ -512,7 +512,9 @@ export async function executeRecall(
   opts: RecallToolOptions = {},
 ): Promise<ToolResult> {
   if (db === undefined || !recallDbReady(db)) return { ok: true, output: RECALL_UNAVAILABLE }
-  const mode = typeof args.mode === "string" ? args.mode.trim().toLowerCase() : ""
+  const modeResult = recallModeArg(args)
+  if (!modeResult.ok) return { ok: false, output: modeResult.error }
+  const mode = modeResult.mode
   const argumentError = recallArgumentError(mode, args)
   if (argumentError !== undefined) return { ok: false, output: argumentError }
   const scope = recallScope(args.state)
@@ -528,8 +530,7 @@ export async function executeRecall(
   const hits = opts.onHits
   if (mode === "ls") return { ok: true, output: runRecallList(db, scope, options, now, hits) }
   if (mode === "grep") return { ok: true, output: runRecallGrep(db, scope, options, args, now, hits) }
-  if (mode === "read") return { ok: true, output: runRecallRead(db, scope, args, now, hits) }
-  return { ok: false, output: `recall needs mode: ${RECALL_MODES.join(", ")} (got ${JSON.stringify(args.mode)})` }
+  return { ok: true, output: runRecallRead(db, scope, args, now, hits) }
 }
 
 export function createRecallTool(opts: RecallToolOptions): ToolSpec {
@@ -562,15 +563,9 @@ function runRecallList(
 }
 
 function parseGrepPatterns(args: Record<string, unknown>) {
-  return parseStringBatch(args, {
-    singleKey: "pattern",
-    batchKey: "patterns",
-    maxItems: RECALL_GREP_MAX_PATTERNS,
-    hardMaxItems: RECALL_GREP_MAX_PATTERNS_HARD,
-    rejectOverflow: true,
-    prefix: "recall: ",
-    emptyError: "recall grep needs pattern or patterns",
-  })
+  const parsed = parseStringBatch(args, { singleKey: "pattern", batchKey: "patterns", maxItems: RECALL_GREP_MAX_PATTERNS, hardMaxItems: RECALL_GREP_MAX_PATTERNS_HARD, rejectOverflow: true, prefix: "recall: ", emptyError: "recall grep needs pattern or patterns" })
+  if (parsed.ok) return parsed
+  return { ok: false as const, error: `${parsed.error}；请传 pattern 字符串或 patterns 非空字符串数组（最多 ${RECALL_GREP_MAX_PATTERNS} 个，如 recall({pattern:"部署"}) 或 recall({patterns:["部署","回滚"]})；也可省略 mode 自动推断 grep）` }
 }
 
 function quotedPatterns(patterns: readonly string[]): string {
@@ -772,7 +767,7 @@ function recallArgumentError(mode: string, args: Record<string, unknown>): strin
     }
   }
   const ids = recallIds(args)
-  if (ids.length === 0) return `recall read needs ids (up to ${RECALL_READ_MAX_IDS} memory ids)`
+  if (ids.length === 0) return `recall read needs ids（1–${RECALL_READ_MAX_IDS} 个 memory id；示例 recall({ids:["mem-xxx"]})，也可省略 mode 自动推断 read）`
   if (ids.length > RECALL_READ_MAX_IDS_HARD) {
     return limitExceededMessage({ prefix: "recall read: ", label: "ids", current: ids.length, spec: RECALL_READ_IDS_LIMIT, kind: "count",
       fix: `请保留最关键的前 ${RECALL_READ_MAX_IDS} 个 id（容错上限 ${RECALL_READ_MAX_IDS_HARD} 个；如 ["mem-xxx","mem-yyy"]），或分两次调用 recall read` })

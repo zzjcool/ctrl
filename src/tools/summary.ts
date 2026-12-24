@@ -16,18 +16,18 @@ export const TOOL_SUMMARY_MAX_CHARS = 120
 
 export const TOOL_SUMMARY = {
   job_status: "Look at a worker mid-flight: its state, elapsed time, exit code and output tail; ids checks several jobs in one call.",
-  job_stop: "End a stuck or looping worker; ids stops several jobs in one call.",
+  job_stop: "End a stuck or looping worker (id or ids required); ids stops several jobs in one call.",
   proposal_action:
     "Apply, discard or reverify a self-edit proposal; apply and reverify return as soon as they are accepted.",
   focus_open:
     `Open Focus Agent(s): stages ${FOCUS_STAGE_MIN_STAGES}–${FOCUS_STAGE_MAX_STAGES} short names ≤${FOCUS_STAGE_MAX_NAME_LENGTH} chars, items/key/depends_on; new work, reuse focus_message(reopen=true).`,
   focus_message:
-    "Send changes; reopen=true reuses done/dropped focus, resets to first stage and takes stages; redirect overturns.",
+    "Send changes (focus_id+text required); reopen=true reuses done/dropped focus, resets stage; redirect overturns.",
   focus_update:
     `Revise a Focus Agent's title (≤${MAX_FOCUS_TITLE}), stages, checks (≤${MAX_FOCUS_CHECKS}×${MAX_FOCUS_CHECK_TEXT}), goal or budgets in place without losing context.`,
   focus_inspect:
-    "Read one focus or focus_ids/all; page long deliverable/evidence with section+offset+limit; never cuts JSON.",
-  focus_drop: "Give up focuses with a reason: stop subagents, abort and hibernate; focus_ids drops several in one call.",
+    "Read one focus, focus_ids, or all when omitted; page deliverable/evidence with section+offset+limit; never cuts JSON.",
+  focus_drop: "Drop focuses (focus_id/focus_ids + reason required); stop subagents, abort and hibernate; focus_ids drops several.",
   role_capability:
     "Manage roles and capabilities by resource + action (list/get/create/update/delete/probe); secrets stay masked.",
   install_capability:
@@ -37,7 +37,7 @@ export const TOOL_SUMMARY = {
   search_context:
     "Recall a dropped decision, file or phrase by searching the whole log and memories; queries batches several searches.",
   recall:
-    `Recall a past decision, lesson or pitfall: ls the library, grep ≤${RECALL_GREP_MAX_PATTERNS} patterns, read ≤${RECALL_READ_MAX_IDS} ids; limit 1–${RECALL_MAX_LIMIT}, context 0–${RECALL_MAX_CONTEXT}.`,
+    `Recall memories: mode optional (ids→read, pattern/patterns→grep, else ls); limit 1–${RECALL_MAX_LIMIT}, context 0–${RECALL_MAX_CONTEXT}.`,
   remember: `Write durable facts or lessons down to outlive this window (text ≤${MAX_MEMORY_TEXT} chars, ≤${MAX_MEMORY_TAGS} tags ≤${REMEMBER_TAG_MAX}, salience 0–1; entries ≤${REMEMBER_BATCH_MAX}).`,
   memory_pin: "Mark memories as important for the compactor, or clear the mark; ids pins several in one call.",
   memory_rollback:

@@ -76,7 +76,7 @@ export const COMPACTION_CONTRACT = [
   "  target=agents_md only files a proposal for a human, because AGENTS.md belongs to the human.",
   "",
   "The host checks every call and rejects what it cannot verify, and the rejection names what went wrong:",
-  "- Ids must be real: either in the batch below or returned by recall this round. Invented ids are rejected.",
+  "- Ids must be real: either in the batch below or returned by recall this round (recall mode is optional: ids→read, pattern/patterns→grep, none→ls). Invented ids are rejected.",
   "- A merged text must keep every number, every path and every command line its members hold.",
   "  Abstracting 'npm run typecheck fails after 3 retries in src/memory/db.ts' into 'tests are flaky' is rejected.",
   "- A superseding text replaces the olds, so it may carry different numbers and paths; evidence must still name them.",

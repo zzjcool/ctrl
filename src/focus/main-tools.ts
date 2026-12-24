@@ -681,11 +681,11 @@ function updateTool(service: FocusActorService): ToolSpec {
   return {
     name: "focus_update",
     description:
-      "Update an existing Focus Agent in place (title, goal, stages, checks, deploy flag, repo, budgets, depends_on) without losing its " +
+      "Update an existing Focus Agent in place (focus_id is required; optional title, goal, stages, checks, deploy flag, repo, budgets, depends_on) without losing its " +
       "session or hot context. Replacing stages keeps the current stage name or its index; when reopen=true, stages replace " +
       "the list and stage progress resets to the first stage (without stages, reopen resets to the first existing stage). " +
       "Pass depends_on to replace prerequisite focus ids or keys; an empty array clears dependencies and promotes a queued focus. " +
-      "Pass note to wake it with the change, or reopen=true to reuse a done or dropped focus. " +
+      "Pass note to wake it with the change, or reopen=true to reuse a done or dropped focus; at least one change field or reopen=true is required (note alone is not a change). " +
       `Strict limits: title 1–${MAX_FOCUS_TITLE} chars; checks ${FOCUS_CHECK_GUIDE}; stages use focus_stage rules; oversized inputs are rejected with a fix hint.`,
     parameters: objectSchema(
       {
@@ -750,7 +750,7 @@ function inspectTool(service: FocusActorService): ToolSpec {
         detail: {
           type: "string",
           enum: ["summary", "full"],
-          description: "summary (default for focus_ids/all) returns compact state/stage/usage entries; full returns compact full views for single focus_id or verbose list entries (falls back to summaries if too large).",
+          description: "summary (default for focus_ids or all when ids are omitted) returns compact state/stage/usage entries; full returns compact full views for single focus_id or verbose list entries (falls back to summaries if too large).",
         },
         section: { type: "string", enum: ["report", "deliverable", "evidence"], description: "Paged report read for a single focus_id: report concatenates deliverable then evidence entries, deliverable reads only the deliverable, evidence reads evidence entries in order. Omit to get the normal state view; pass offset/limit alone to page section=report." },
         offset: { type: "integer", minimum: 0, description: "Unicode character (code point) offset for section paging; default 0. Pass with focus_id; limit alone also pages section=report." },
@@ -768,7 +768,7 @@ function dropTool(service: FocusActorService): ToolSpec {
   return {
     name: "focus_drop",
     description:
-      "Drop a focus: stop all of its subagents, abort and hibernate its actor, and record the reason. " +
+      "Drop focuses (focus_id or focus_ids is required; reason is required): stop all of their subagents, abort and hibernate their actors, and record the reason. " +
       `Pass focus_ids to drop up to ${FOCUS_DROP_BATCH_LIMIT} focuses with the same reason in one call (more rejected with a fix hint).`,
     parameters: objectSchema(
       {

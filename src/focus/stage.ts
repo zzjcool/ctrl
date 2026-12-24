@@ -70,7 +70,7 @@ export const FOCUS_STAGE_PARAMETERS: JsonSchema = {
     stages: {
       type: "array",
       items: { type: "string" },
-      description: `Replacement ordered stage list: ${FOCUS_STAGE_GUIDE}; the first stage becomes current.`,
+      description: `Replacement ordered stage list: ${FOCUS_STAGE_GUIDE}; keeps the current stage name or its index when it still exists, otherwise the first stage becomes current.`,
     },
     current: { type: "string", description: "Exact name of the stage to set as current." },
     advance: { type: "boolean", description: "Advance to the next stage in the current list." },

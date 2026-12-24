@@ -62,6 +62,7 @@ export const FOCUS_ASK_USER_PARAMETERS: JsonSchema = {
     },
     options: {
       type: "array",
+      maxItems: QUESTION_OPTIONS_MAX,
       items: { type: "string" },
       description: `Optional answer choices: up to ${QUESTION_OPTIONS_MAX} options, each 1–${QUESTION_OPTION_MAX} characters (more or longer rejected with a fix hint).`,
     },

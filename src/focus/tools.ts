@@ -607,8 +607,8 @@ function dispatchTool(deps: FocusToolDeps): ToolSpec {
     name: "dispatch_subagent",
     description:
       "Dispatch ONE worker for this focus: prefer delegating independent or multi-file work instead of doing it yourself. " +
-      "It runs in its own git worktree (when the cwd is a git work tree) and starts immediately when a slot is free; " +
-      "over the per-focus limit it queues automatically and starts when a slot frees up. You get its job id back, " +
+      "It shares the focus cwd (no separate worktree) and starts immediately when a slot is free; " +
+      "over the per-focus limit it queues automatically and starts when a slot frees up. For concurrent writers, assign non-overlapping files in the task or run them serially. You get its job id back, " +
       "collect it with subagent_wait (subagent_status shows status after a timeout) and stop it with subagent_stop. " +
       "Set readOnly:true for a read-only recon/review worker (only read/grep/find/ls + search_context/recall/remember). " +
       "To start several workers at once, call dispatch_workers instead (one call, N workers in parallel). " +
@@ -626,9 +626,9 @@ function dispatchWorkersTool(deps: FocusToolDeps): ToolSpec {
     name: "dispatch_workers",
     description:
       "PREFER this over doing the work yourself whenever you have 2 or more independent tasks: dispatch N workers in ONE call, " +
-      "every item starts concurrently, each worker gets its own git worktree, job directory and pi session, so two writers " +
-      "never step on each other. " +
-      `Accepts up to ${FOCUS_WORKER_BATCH_LIMIT} items; every valid task is accepted, and items beyond the per-focus ` +
+      "every item starts concurrently, each worker gets its own job directory and pi session, but workers share the focus cwd: " +
+      "give concurrent writers non-overlapping files in their tasks or run them serially. " +
+      `Accepts up to ${FOCUS_WORKER_BATCH_LIMIT} items (1–${FOCUS_WORKER_BATCH_LIMIT}); every valid task is accepted, and items beyond the per-focus ` +
       "concurrency limit wait in a FIFO queue and start automatically as running workers finish. Every task text must state " +
       "its deliverable and expected plain-text report (what changed, what tests ran, evidence, open questions; no HTML report unless the task explicitly needs visualization or long analysis). Follow it with " +
       "subagent_wait to collect every result. " +
@@ -637,7 +637,9 @@ function dispatchWorkersTool(deps: FocusToolDeps): ToolSpec {
       {
         tasks: {
           type: "array",
-          description: "The workers to start in parallel; each item is { task, cwd?, readOnly?, model?, thinking? }.",
+          minItems: 1,
+          maxItems: FOCUS_WORKER_BATCH_LIMIT,
+          description: `The workers to start in parallel (1–${FOCUS_WORKER_BATCH_LIMIT} items); each item is { task, cwd?, readOnly?, role?, model?, thinking? }.`,
           items: OBJECT_SCHEMA(DISPATCH_ITEM_PROPERTIES, ["task"]),
         },
       },
@@ -656,7 +658,7 @@ function waitTool(deps: FocusToolDeps): ToolSpec {
       "Wait for this focus's workers and return every worker's result summary (settled/running lists plus per-worker state, " +
       "worktree, branch and output tail). " +
       "With no jobIds it waits for all of this focus's active workers; all:true waits for every target and any:true returns " +
-      "as soon as one settles. " +
+      "as soon as one settles (all and any are mutually exclusive). " +
       "Pass timeoutMs (default 120000, max 600000) to bound the wait: on timeout the still-running workers are " +
       "reported as running and keep working — use subagent_status to inspect them instead of polling, or call " +
       "subagent_wait again to keep waiting.",
@@ -665,7 +667,7 @@ function waitTool(deps: FocusToolDeps): ToolSpec {
         jobIds: { type: "array", items: { type: "string" }, description: "Optional specific job ids owned by this focus." },
         all: { type: "boolean", description: "Wait for all targets (default true)." },
         any: { type: "boolean", description: "Return as soon as any one target settles." },
-        timeoutMs: { type: "number", description: `Maximum wait in integer milliseconds, range 1–${FOCUS_WAIT_MAX_MS}; default ${FOCUS_WAIT_DEFAULT_MS}, max ${FOCUS_WAIT_MAX_MS} (above max rejected with a fix hint).` },
+        timeoutMs: { type: "integer", minimum: 1, maximum: FOCUS_WAIT_MAX_MS, description: `Maximum wait in integer milliseconds, range 1–${FOCUS_WAIT_MAX_MS}; default ${FOCUS_WAIT_DEFAULT_MS}, max ${FOCUS_WAIT_MAX_MS} (above max rejected with a fix hint).` },
       },
       [],
     ),
@@ -757,7 +759,7 @@ function submitCompletionTool(deps: FocusToolDeps): ToolSpec {
       "The only completion entry for this focus: run the deterministic checks. Passing checks record done; " +
       "a report-only focus with no machine checks records done from its deliverable and evidence; deployRequired focuses still need a deploy check; " +
       "failed checks return details so the focus can fix and retry. " +
-      "deliverable is required: markdown saying what was done and what was produced — plain text by default (files, paths, commits, ids/links, test numbers, evidence); include a .previews/*.html report path only when a visualization/long analysis report was actually needed or requested.",
+      "summary and deliverable are required; deliverable is markdown saying what was done and what was produced — plain text by default (files, paths, commits, ids/links, test numbers, evidence); include a .previews/*.html report path only when a visualization/long analysis report was actually needed or requested.",
     parameters: OBJECT_SCHEMA(
       {
         summary: { type: "string", description: "One line summary of the finished work." },

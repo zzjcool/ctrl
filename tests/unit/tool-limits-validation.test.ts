@@ -156,17 +156,17 @@ test("answer_question advertises the nominal limit, accepts up to hard and rejec
     const tool = createAnswerQuestionTool({ db })
     assert.ok(tool.description.includes(`at most ${QUESTION_ANSWER_MAX} characters`), tool.description)
     for (const length of [QUESTION_ANSWER_MAX + 1, QUESTION_ANSWER_MAX_HARD]) {
-      const accepted = await tool.execute({ answer: "答".repeat(length) }, CTX)
+      const accepted = await tool.execute({ question_id: "q-1", answer: "答".repeat(length) }, CTX)
       assert.equal(accepted.ok, true, accepted.output)
     }
     const answerOver = QUESTION_ANSWER_MAX_HARD + 1
-    const long = await tool.execute({ answer: "答".repeat(answerOver) }, CTX)
+    const long = await tool.execute({ question_id: "q-1", answer: "答".repeat(answerOver) }, CTX)
     assert.equal(long.ok, false)
     assert.ok(long.output.includes(`answer_question: answer 当前 ${answerOver} 字，超过上限（提示上限 ${QUESTION_ANSWER_MAX} 字，实际可接受至 ${QUESTION_ANSWER_MAX_HARD} 字；超出 1 字）`), long.output)
     assert.ok(long.output.includes(`has ${answerOver} characters, hint max ${QUESTION_ANSWER_MAX}, hard max ${QUESTION_ANSWER_MAX_HARD}`), long.output)
     assert.ok(long.output.includes(`≤${QUESTION_ANSWER_MAX} 字`), long.output)
     assert.ok(long.output.includes(`容错上限 ${QUESTION_ANSWER_MAX_HARD} 字`), long.output)
-    const empty = await tool.execute({ answer: "   " }, CTX)
+    const empty = await tool.execute({ question_id: "q-1", answer: "   " }, CTX)
     assert.equal(empty.ok, false)
     assert.match(empty.output, /non-empty answer/u)
   } finally {

@@ -323,7 +323,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
       parallel: true,
       truncateMode: "head-tail",
       description:
-        "Read a worker job: its state (running/exited/failed/killed/lost), elapsed time, exit code " +
+        "Read a worker job: its state (queued/running/exited/failed/killed/lost), elapsed time, exit code " +
         "and the tail of its output. Without an id it lists the recent jobs; pass ids to inspect up to 16 jobs in one call (more rejected with a fix hint). " +
         "It returns at once: a finished job wakes you by itself, so this is for a quick look mid-flight. " +
         `While the job runs you get a short status with the last ${RUNNING_TAIL_LINES} lines; lines defaults to ${DEFAULT_TAIL_LINES} (integer ≥1), full returns the whole log capped at ${MAX_OUTPUT_CHARS} characters; the full log is only returned once it exits.`,
@@ -349,7 +349,7 @@ export function createJobTools(opts: JobToolsOptions): ToolSpec[] {
     {
       name: "job_stop",
       description:
-        "Stop a running worker, or drop a queued job before it starts. Pass ids to stop up to 16 jobs in one call (more rejected with a fix hint). Returns once the job is gone.",
+        "Stop running workers or drop queued jobs (id or ids is required). Pass ids to stop up to 16 jobs in one call (more rejected with a fix hint). Returns once the jobs are gone.",
       parameters: schema({
         id: { type: "string", description: "The job id from a focus worker; non-empty string." },
         ids: {

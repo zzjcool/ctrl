@@ -175,10 +175,11 @@ test("recall grep rejects overflow, empty calls and malformed patterns", async (
     const tool = createRecallTool({ db })
     const empty = await tool.execute({ mode: "grep" }, CTX)
     assert.equal(empty.ok, false)
-    assert.equal(empty.output, "recall grep needs pattern or patterns")
+    assert.match(empty.output, /^recall grep needs pattern or patterns/u)
+    assert.ok(empty.output.includes("如 recall({pattern:"), empty.output)
     const emptyList = await tool.execute({ mode: "grep", patterns: [] }, CTX)
     assert.equal(emptyList.ok, false)
-    assert.equal(emptyList.output, "recall grep needs pattern or patterns")
+    assert.match(emptyList.output, /^recall grep needs pattern or patterns/u)
     for (let count = RECALL_GREP_MAX_PATTERNS + 1; count <= RECALL_GREP_MAX_PATTERNS_HARD; count += 1) {
       const accepted = await tool.execute(
         { mode: "grep", patterns: Array.from({ length: count }, (_, index) => `pattern-${index}`) },
@@ -213,13 +214,14 @@ test("recall grep rejects overflow, empty calls and malformed patterns", async (
     )
     const notArray = await tool.execute({ mode: "grep", patterns: "灰发" }, CTX)
     assert.equal(notArray.ok, false)
-    assert.equal(notArray.output, "patterns must be an array of strings")
+    assert.match(notArray.output, /^patterns must be an array of strings/u)
+    assert.ok(notArray.output.includes("如 recall({pattern:"), notArray.output)
     const badItem = await tool.execute({ mode: "grep", patterns: ["灰发", 3] }, CTX)
     assert.equal(badItem.ok, false)
-    assert.equal(badItem.output, "patterns[1] must be a string")
+    assert.match(badItem.output, /^patterns\[1\] must be a string/u)
     const badPattern = await tool.execute({ mode: "grep", pattern: 3 }, CTX)
     assert.equal(badPattern.ok, false)
-    assert.equal(badPattern.output, "pattern must be a string")
+    assert.match(badPattern.output, /^pattern must be a string/u)
   } finally {
     db.close()
   }

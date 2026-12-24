@@ -30,8 +30,8 @@ const ANSWER_QUESTION_DESCRIPTION =
   "Settle a question of yours that the human answered in chat, so the work it was holding starts again. " +
   "`answer` is what they said; `question_id` names the question and is the precise way in. " +
   "`focus_id` names the item instead, and the open question on that item is the one settled. " +
-  "`question_id` takes precedence when both ids are passed; with neither id it lists the open questions. " +
-  `\`answer\` is required, non-empty and at most ${QUESTION_ANSWER_MAX} characters (oversized answers are rejected with a fix hint, never truncated). ` +
+  "`question_id` takes precedence when both ids are passed; with neither id it lists the open questions and does not need `answer`. " +
+  `\`answer\` is required when settling (question_id or focus_id), non-empty and at most ${QUESTION_ANSWER_MAX} characters (oversized answers are rejected with a fix hint, never truncated). ` +
   "Settling closes the question and releases what waited for it: a plain item blocked on the answer returns to open, " +
   "and a decision item opened for the question alone lands done. The scheduler is nudged at once, so the released " +
   "work does not sit until the next tick. Use ask_user when the decision is still open; use this once the human has " +
@@ -40,17 +40,17 @@ const ANSWER_QUESTION_DESCRIPTION =
 const ANSWER_QUESTION_PARAMETERS: JsonSchema = {
   type: "object",
   properties: {
-    question_id: { type: "string", description: "Id of the question to settle, as ask_user returned it (takes precedence over focus_id)." },
+    question_id: { type: "string", description: "Id of the question to settle, as ask_user returned it (takes precedence over focus_id); required with answer unless focus_id is given." },
     focus_id: {
       type: "string",
-      description: "Id of the focus item whose open question should be settled, when the id is not at hand; only its first open question is settled.",
+      description: "Id of the focus item whose open question should be settled, when the id is not at hand; only its first open question is settled. Required with answer unless question_id is given; pass neither to list open questions.",
     },
     answer: {
       type: "string",
-      description: `What the human answered, in their own words; required, 1–${QUESTION_ANSWER_MAX} Unicode characters (over ${QUESTION_ANSWER_MAX} rejected with a fix hint).`,
+      description: `What the human answered, in their own words; required when question_id or focus_id is given, 1–${QUESTION_ANSWER_MAX} Unicode characters (over ${QUESTION_ANSWER_MAX} rejected with a fix hint). Omit when listing open questions.`,
     },
   },
-  required: ["answer"],
+  required: [],
   additionalProperties: false,
 }
 
@@ -62,8 +62,16 @@ export function createAnswerQuestionTool(opts: AnswerQuestionOptions): ToolSpec 
     async execute(args): Promise<ToolResult> {
       const db = opts.db
       if (db === undefined) return { ok: true, output: "answer_question is unavailable: the memory database is not open" }
+      const questionIdArg = textArg(args.question_id)
+      const focusIdArg = textArg(args.focus_id)
+      if (questionIdArg === "" && focusIdArg === "") {
+        const listed = locate(db, "", "")
+        return { ok: true, output: typeof listed === "string" ? listed : "answer_question needs question_id or focus_id" }
+      }
       const answer = textArg(args.answer)
-      if (answer === "") return { ok: false, output: "answer_question requires a non-empty answer; 请补充回答文本" }
+      if (answer === "") {
+        return { ok: false, output: "answer_question requires a non-empty answer when question_id or focus_id is given; 请补充回答文本，如 answer:\"采用方案 A\"" }
+      }
       const answerLength = Array.from(answer).length
       if (answerLength > QUESTION_ANSWER_MAX_HARD) {
         return {
@@ -78,7 +86,7 @@ export function createAnswerQuestionTool(opts: AnswerQuestionOptions): ToolSpec 
           }),
         }
       }
-      const located = locate(db, textArg(args.question_id), textArg(args.focus_id))
+      const located = locate(db, questionIdArg, focusIdArg)
       if (typeof located === "string") return { ok: true, output: located }
       const woken = await wakeFocusFirst(opts, db, located, answer)
       if (woken !== undefined) return { ok: true, output: woken }
