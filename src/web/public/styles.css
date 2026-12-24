@@ -1595,7 +1595,6 @@ body[data-conn="down"] .face-mouth-glow { fill: var(--conn-down); }
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);

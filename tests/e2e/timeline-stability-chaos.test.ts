@@ -301,12 +301,19 @@ async function verifyBanner(page: PageContext, config: Config) {
     t.scrollTop = t.scrollHeight
     t.dispatchEvent(new Event("scroll"))
     await new Promise((resolve) => setTimeout(resolve, 180))
+    const notice = await import("/build-notice.js")
+    notice.applyVersion({ build: "stability-seed" })
+    await new Promise((resolve) => setTimeout(resolve, 180))
+    const seedBanner = document.getElementById("build-banner")
+    if (!seedBanner.hidden) document.getElementById("build-banner-later").click()
+    await new Promise((resolve) => setTimeout(resolve, 180))
+    t.scrollTop = t.scrollHeight
+    t.dispatchEvent(new Event("scroll"))
+    await new Promise((resolve) => setTimeout(resolve, 180))
     const rows = Array.from(document.querySelectorAll("#rows .row[data-seq]"))
     const anchor = rows[rows.length - 1]
     window.__stab.setAnchor(anchor)
-    const notice = await import("/build-notice.js")
-    notice.applyVersion({ build: "stability-a" })
-    const before = { top: anchor.getBoundingClientRect().top, gap: t.scrollHeight - t.clientHeight - t.scrollTop }
+    const before = { top: anchor.getBoundingClientRect().top, gap: t.scrollHeight - t.clientHeight - t.scrollTop, tTop: t.getBoundingClientRect().top }
     window.__stab.begin()
     notice.applyVersion({ build: "stability-b" })
     await new Promise((resolve) => setTimeout(resolve, 280))
@@ -320,7 +327,7 @@ async function verifyBanner(page: PageContext, config: Config) {
     return { before, afterShow, afterDismiss, maxShow: Math.max(...shown.map((f) => Math.abs(f.anchor || 0))), maxDismiss: Math.max(...dismissed.map((f) => Math.abs(f.anchor || 0))) }
   })()`)
   assert.equal(banner.afterShow.hidden, false, `${config.label}: the build banner is visible`)
-  assert.ok(banner.afterShow.tTop > banner.before.top - 1000, `${config.label}: banner occupies the top grid row`)
+  assert.ok(banner.afterShow.tTop > banner.before.tTop + 40, `${config.label}: banner occupies the top grid row`)
   assert.ok(Math.abs(banner.afterShow.top - banner.before.top) <= 0.5, `${config.label}: banner appearance keeps the bottom row at y=${banner.before.top}, got ${banner.afterShow.top}`)
   assert.ok(Math.abs(banner.afterShow.gap) <= 0.5, `${config.label}: banner appearance keeps the bottom pinned, gap ${banner.afterShow.gap}px`)
   assert.ok(banner.maxShow <= 0.5, `${config.label}: per-frame anchor drift during banner appearance is ${banner.maxShow}px`)
