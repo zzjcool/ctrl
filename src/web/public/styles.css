@@ -113,6 +113,7 @@
   --clamp-lines-2: 3.2em;
   --clamp-lines-3: 4.8em;
   --clamp-writes: 240px;
+  --clamp-queue: 80px;
 
   --bg: #FFFCF7;
   --surface: #FFFCF7;
@@ -2413,7 +2414,7 @@ body[data-conn="down"] .face-mouth-glow { fill: var(--conn-down); }
 
 .queue-count { grid-column: 1; grid-row: 1; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
 
-.queue-text { display: grid; grid-column: 1 / -1; grid-row: 2; gap: var(--space-1); min-width: 0; max-height: 80px; overflow-y: auto; scrollbar-gutter: stable; }
+.queue-text { display: grid; grid-column: 1 / -1; grid-row: 2; gap: var(--space-1); min-width: 0; max-height: var(--clamp-queue); overflow-y: auto; scrollbar-gutter: stable; }
 
 .queue-item { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 
