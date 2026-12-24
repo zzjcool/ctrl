@@ -229,12 +229,7 @@ export interface FocusDaemonSpeedPush {
   tps: number
 }
 
-export interface FocusDaemonWorkerSpeedPush {
-  push: "worker_speed"
-  focusId: string
-  tps: number
-}
-
+export type FocusDaemonWorkerSpeedPush = { push: "worker_speed"; focusId: string; tps: number }
 export type FocusDaemonFrame =
   | FocusDaemonRequest
   | FocusDaemonResponse
@@ -331,10 +326,7 @@ export function isFocusDaemonSpeedPush(frame: FocusDaemonFrame): frame is FocusD
   return "push" in frame && frame.push === "speed"
 }
 
-export function isFocusDaemonWorkerSpeedPush(frame: FocusDaemonFrame): frame is FocusDaemonWorkerSpeedPush {
-  return "push" in frame && frame.push === "worker_speed"
-}
-
+export function isFocusDaemonWorkerSpeedPush(frame: FocusDaemonFrame): frame is FocusDaemonWorkerSpeedPush { return "push" in frame && frame.push === "worker_speed" }
 function isFocusDaemonOp(value: unknown): value is FocusDaemonOp {
   return typeof value === "string" && (FOCUS_DAEMON_OPS as readonly string[]).includes(value)
 }
@@ -668,14 +660,9 @@ function asSpeedPush(record: Record<string, unknown>): FocusDaemonSpeedPush | un
 }
 
 function asWorkerSpeedPush(record: Record<string, unknown>): FocusDaemonWorkerSpeedPush | undefined {
-  if (record.push !== "worker_speed") return undefined
-  const focusId = record.focusId
-  const tps = record.tps
-  if (typeof focusId !== "string" || focusId.trim() === "") return undefined
-  if (typeof tps !== "number" || !Number.isFinite(tps) || tps < 0) return undefined
-  return { push: "worker_speed", focusId, tps }
+  const focusId = record.focusId, tps = record.tps
+  return typeof focusId === "string" && focusId.trim() !== "" && typeof tps === "number" && Number.isFinite(tps) && tps >= 0 ? { push: "worker_speed", focusId, tps } : undefined
 }
-
 function asToolCallPush(record: Record<string, unknown>): FocusDaemonToolCallPush | undefined {
   if (!isNonEmptyString(record.callId) || !isNonEmptyString(record.focusId) || !isNonEmptyString(record.name)) {
     return undefined
