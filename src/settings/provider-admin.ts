@@ -393,6 +393,7 @@ async function fetchProviderModels(
   baseUrl: string,
   apiKey: string,
   options: ProviderStoreOptions,
+  allowEmpty = false,
 ): Promise<ProviderModel[]> {
   const fetchImpl = options.fetchImpl ?? fetch
   const timeoutMs = provider.timeoutMs > 0 ? provider.timeoutMs : PROVIDER_DEFAULT_TIMEOUT_MS
@@ -418,14 +419,18 @@ async function fetchProviderModels(
     throw new ProviderError(502, "拉取模型失败：返回内容不是合法 JSON")
   }
   const models = providerModelsFromPayload(payload, provider.protocol, stripSlash(baseUrl))
-  if (models.length === 0) throw new ProviderError(502, "拉取模型失败：返回的模型列表为空")
+  if (models.length === 0 && !allowEmpty) throw new ProviderError(502, "拉取模型失败：返回的模型列表为空")
   return models
 }
 
-export async function testProviderConnection(
-  input: unknown,
-  options: ProviderStoreOptions = {},
-): Promise<{ ok: true; latencyMs: number; modelCount: number }> {
+interface ResolvedConnectionInput {
+  provider: ProviderRecord
+  baseUrl: string
+  apiKey: string
+  timeoutMs: number
+}
+
+function resolveConnectionInput(input: unknown, options: ProviderStoreOptions): ResolvedConnectionInput {
   if (!isRecord(input)) throw new ProviderError(400, "请求体必须是 JSON 对象")
   const loaded = loadInternal(options)
   const env = options.env ?? process.env
@@ -455,11 +460,31 @@ export async function testProviderConnection(
     baseUrl,
     apiKey: "",
     headers,
-    timeoutMs: 0,
+    timeoutMs,
     enabled: true,
     models: [],
     defaultModel: "",
   }
+  return { provider, baseUrl, apiKey, timeoutMs }
+}
+
+export async function discoverProviderModels(
+  input: unknown,
+  options: ProviderStoreOptions = {},
+): Promise<{ models: Array<{ id: string; name: string }>; modelCount: number }> {
+  const { provider, baseUrl, apiKey } = resolveConnectionInput(input, options)
+  const models = await fetchProviderModels(provider, baseUrl, apiKey, options, true)
+  return {
+    models: models.map((model) => ({ id: model.id, name: model.name || model.id })),
+    modelCount: models.length,
+  }
+}
+
+export async function testProviderConnection(
+  input: unknown,
+  options: ProviderStoreOptions = {},
+): Promise<{ ok: true; latencyMs: number; modelCount: number }> {
+  const { provider, baseUrl, apiKey, timeoutMs } = resolveConnectionInput(input, options)
   const request = modelsRequest(provider, baseUrl, apiKey)
   const timeout = AbortSignal.timeout(timeoutMs)
   const signal = options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout])
@@ -483,7 +508,7 @@ export async function testProviderConnection(
   } catch {
     throw new ProviderError(502, "连接测试失败：返回内容不是合法 JSON")
   }
-  const modelCount = providerModelsFromPayload(payload, protocol, baseUrl).length
+  const modelCount = providerModelsFromPayload(payload, provider.protocol, baseUrl).length
   const latencyMs = Math.max(0, Math.round(Date.now() - started))
   return { ok: true, latencyMs, modelCount }
 }

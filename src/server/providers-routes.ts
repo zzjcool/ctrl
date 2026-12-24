@@ -14,6 +14,7 @@ import {
 import {
   createProvider,
   deleteProvider,
+  discoverProviderModels,
   refreshProviderCatalog,
   setDefaultProvider,
   testProviderConnection,
@@ -146,6 +147,24 @@ async function handleTestConnection(
   }
 }
 
+async function handleDiscoverModels(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  method: string,
+): Promise<void> {
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  try {
+    const result = await discoverProviderModels(await readJson(request), storeOptions(ctx))
+    sendJson(response, 200, result)
+  } catch (error) {
+    providerError(error)
+  }
+}
+
 export async function handleProvidersRoute(
   request: IncomingMessage,
   response: ServerResponse,
@@ -163,6 +182,10 @@ export async function handleProvidersRoute(
   }
   if (parts.length === 1 && parts[0] === "test") {
     await handleTestConnection(request, response, ctx, method)
+    return true
+  }
+  if (parts.length === 1 && parts[0] === "discover-models") {
+    await handleDiscoverModels(request, response, ctx, method)
     return true
   }
   let id: string

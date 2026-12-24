@@ -23,6 +23,7 @@ const providersState = {
   initialized: false,
   dialogProviderId: "",
   draftModels: [],
+  modelLoading: false,
 }
 
 let wired = false
@@ -30,6 +31,8 @@ let wired = false
 let editorNode = null
 
 let rowRefs = new Map()
+
+const dialogOpeners = new Map()
 
 function byId(id) {
   if (typeof document === "undefined" || typeof document.getElementById !== "function") return null
@@ -190,12 +193,35 @@ function closeDialog(dialog) {
 
 function openDialog(dialog) {
   if (!dialog) return
+  const active = typeof document !== "undefined" && document.activeElement ? document.activeElement : null
+  if (active && active !== document.body && typeof active.focus === "function") dialogOpeners.set(dialog, active)
   if (typeof dialog.showModal === "function") {
     if (!dialog.open) dialog.showModal()
   } else {
     dialog.hidden = false
     if (dialog.setAttribute) dialog.setAttribute("open", "")
   }
+}
+
+function selectedProviderRowNode() {
+  if (typeof document === "undefined" || typeof document.querySelector !== "function") return null
+  return document.querySelector("#providers-list .provider-row[aria-expanded=\"true\"]")
+}
+
+function dialogFallbackFocus(dialog) {
+  if (dialog.id === "provider-add-dialog") return byId("provider-add")
+  if (dialog.id === "provider-clear-dialog") return byId("provider-key-change") || selectedProviderRowNode()
+  return selectedProviderRowNode() || byId("provider-add")
+}
+
+function restoreDialogFocus(dialog) {
+  const opener = dialogOpeners.get(dialog)
+  dialogOpeners.delete(dialog)
+  setTimeout(() => {
+    const usable = opener && opener.isConnected !== false && typeof opener.focus === "function"
+    const target = usable ? opener : dialogFallbackFocus(dialog)
+    if (target && target.isConnected !== false && typeof target.focus === "function") target.focus()
+  }, 0)
 }
 
 function selectProvider(id) {
@@ -334,36 +360,6 @@ async function toggleProvider(provider) {
     providersState.mode = "default"
     renderAll()
     setStatus(enabled ? `已启用接入点：${provider.name}` : `已停用接入点：${provider.name}`)
-  } catch (error) {
-    editor.setFeedback(messageOf(error), "error")
-    if (editor.hasRefs()) providersState.mode = "error"
-  } finally {
-    providersState.busy = false
-    editor.updateChrome()
-  }
-}
-
-function fetchedCount(data) {
-  if (data && typeof data.fetched === "number" && Number.isFinite(data.fetched)) return data.fetched
-  const provider = data && data.provider
-  if (provider && Array.isArray(provider.models)) return provider.models.length
-  return 0
-}
-
-async function refreshProvider(provider) {
-  if (providersState.busy) return
-  hideError()
-  providersState.busy = true
-  try {
-    const data = await apiRoot(`${PROVIDERS_API}/${encodeURIComponent(provider.id)}/refresh-models`, { method: "POST", body: {} })
-    applyPayload(data)
-    providersState.selectedId = provider.id
-    providersState.editorOpen = true
-    providersState.mode = "default"
-    providersState.feedback = `已拉取 ${fetchedCount(data)} 个模型`
-    providersState.feedbackKind = "ok"
-    renderAll()
-    setStatus(`已拉取 ${fetchedCount(data)} 个模型`)
   } catch (error) {
     editor.setFeedback(messageOf(error), "error")
     if (editor.hasRefs()) providersState.mode = "error"
@@ -596,11 +592,30 @@ const editor = createProviderEditor({
   onCancel: () => cancelEditor(),
   onTest: (provider) => { void testConnection(provider) },
   onDelete: (provider) => openDeleteDialog(provider),
-  onRefresh: (provider) => { void refreshProvider(provider) },
   onMakeDefault: (provider) => { void makeDefault(provider) },
   onToggle: (provider) => { void toggleProvider(provider) },
   onClearKey: (provider) => openClearDialog(provider),
+  discover: (body) => apiRoot(`${PROVIDERS_API}/discover-models`, { method: "POST", body }),
 })
+
+function keepActiveControlVisible() {
+  const active = document.activeElement
+  if (!active || typeof active.scrollIntoView !== "function") return
+  if (typeof active.closest !== "function") return
+  if (!active.closest("#provider-form, #provider-add-dialog")) return
+  active.scrollIntoView({ block: "center", inline: "nearest" })
+}
+
+function wireControlScroll() {
+  if (typeof document.addEventListener !== "function") return
+  document.addEventListener("focusin", () => {
+    keepActiveControlVisible()
+    setTimeout(keepActiveControlVisible, 120)
+  })
+  if (typeof window !== "undefined" && window.visualViewport && typeof window.visualViewport.addEventListener === "function") {
+    window.visualViewport.addEventListener("resize", keepActiveControlVisible)
+  }
+}
 
 export function wireModelProviders() {
   if (wired) return
@@ -609,6 +624,7 @@ export function wireModelProviders() {
   const add = byId("provider-add")
   if (!list && !add) return
   wired = true
+  wireControlScroll()
   editorNode = byId("provider-editor")
   if (add && typeof add.addEventListener === "function") add.addEventListener("click", openAddDialog)
   const addForm = byId("provider-add-form")
@@ -619,12 +635,7 @@ export function wireModelProviders() {
     })
   }
   const addDialog = byId("provider-add-dialog")
-  if (addDialog && typeof addDialog.addEventListener === "function") {
-    addDialog.addEventListener("cancel", resetAddDialog)
-    addDialog.addEventListener("close", () => {
-      if (!addDialog.open) resetAddDialog()
-    })
-  }
+  if (addDialog && typeof addDialog.addEventListener === "function") addDialog.addEventListener("cancel", resetAddDialog)
   const addCancel = byId("provider-add-cancel")
   if (addCancel && typeof addCancel.addEventListener === "function") {
     addCancel.addEventListener("click", () => {
@@ -653,6 +664,10 @@ export function wireModelProviders() {
   for (const id of ["provider-add-dialog", "provider-clear-dialog", "provider-delete-dialog"]) {
     const dialog = byId(id)
     if (!dialog || typeof dialog.addEventListener !== "function") continue
+    dialog.addEventListener("close", () => {
+      restoreDialogFocus(dialog)
+      if (dialog === addDialog) resetAddDialog()
+    })
     dialog.addEventListener("click", (event) => {
       if (event && event.target !== dialog) return
       closeDialog(dialog)

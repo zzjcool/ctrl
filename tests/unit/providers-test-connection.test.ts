@@ -72,6 +72,7 @@ interface RecordedRequest {
   authorization: string | undefined
   xApiKey: string | undefined
   anthropicVersion: string | undefined
+  xTrace: string | undefined
 }
 
 interface ModelServer {
@@ -96,6 +97,7 @@ async function startModelServer(
       xApiKey: typeof request.headers["x-api-key"] === "string" ? request.headers["x-api-key"] : undefined,
       anthropicVersion:
         typeof request.headers["anthropic-version"] === "string" ? request.headers["anthropic-version"] : undefined,
+      xTrace: typeof request.headers["x-trace"] === "string" ? request.headers["x-trace"] : undefined,
     })
     response.writeHead(reply.status, { "content-type": "application/json" })
     response.end(reply.body)
@@ -317,6 +319,199 @@ test("test connection builds anthropic and google authentication", async () => {
     assert.equal(google.text.includes(googleKey), false)
     assert.equal(model.requests[1]?.url, `/v1/models?key=${encodeURIComponent(googleKey)}`)
     assert.equal(model.requests[1]?.authorization, undefined)
+  } finally {
+    await stopModelServer(model)
+    await rmTree(root)
+  }
+})
+
+test("discover models uses a draft key without leaking it and accepts an empty list", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-providers-discover-"))
+  const model = await startModelServer()
+  const key = "sk-discover-draft-5721"
+  try {
+    const discovered = await callRoute(root, "POST", "/api/providers/discover-models", {
+      protocol: "openai-completions",
+      baseUrl: model.baseUrl,
+      apiKey: key,
+      headers: { "X-Trace": "discover" },
+    })
+    assert.equal(discovered.status, 200, discovered.text)
+    assert.deepEqual(discovered.json, {
+      models: [
+        { id: "draft/one", name: "draft/one" },
+        { id: "draft/two", name: "draft/two" },
+      ],
+      modelCount: 2,
+    })
+    assert.equal(discovered.text.includes(key), false)
+    assert.equal(model.requests[0]?.url, "/v1/models")
+    assert.equal(model.requests[0]?.authorization, `Bearer ${key}`)
+    assert.equal(model.requests[0]?.xTrace, "discover")
+    model.reply.body = JSON.stringify({ data: [] })
+    const empty = await callRoute(root, "POST", "/api/providers/discover-models", {
+      protocol: "openai-completions",
+      baseUrl: model.baseUrl,
+      apiKey: key,
+    })
+    assert.equal(empty.status, 200, empty.text)
+    assert.deepEqual(empty.json, { models: [], modelCount: 0 })
+  } finally {
+    await stopModelServer(model)
+    await rmTree(root)
+  }
+})
+
+test("discover models reuses stored keys, env overrides and draft key overrides", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-providers-discover-"))
+  const model = await startModelServer()
+  const key = "sk-discover-stored-7734"
+  const envKey = "sk-discover-env-9951"
+  const draftKey = "sk-discover-draft-2286"
+  try {
+    const created = await callRoute(root, "POST", "/api/providers", {
+      name: "Discovery Gateway",
+      id: "discover",
+      protocol: "openai-completions",
+      baseUrl: model.baseUrl,
+      apiKey: key,
+      enabled: true,
+      default: true,
+    })
+    assert.equal(created.status, 200, created.text)
+    const stored = await callRoute(root, "POST", "/api/providers/discover-models", { id: "discover" })
+    assert.equal(stored.status, 200, stored.text)
+    assert.equal(stored.json.modelCount, 2)
+    assert.equal(stored.text.includes(key), false)
+    assert.equal(model.requests[0]?.authorization, `Bearer ${key}`)
+    const overridden = await callRoute(
+      root,
+      "POST",
+      "/api/providers/discover-models",
+      { id: "discover" },
+      { PI_DURABLE_API_KEY: envKey },
+    )
+    assert.equal(overridden.status, 200, overridden.text)
+    assert.equal(overridden.text.includes(envKey), false)
+    assert.equal(model.requests[1]?.authorization, `Bearer ${envKey}`)
+    const replaced = await callRoute(root, "POST", "/api/providers/discover-models", {
+      id: "discover",
+      apiKey: draftKey,
+    })
+    assert.equal(replaced.status, 200, replaced.text)
+    assert.equal(replaced.text.includes(draftKey), false)
+    assert.equal(model.requests[2]?.authorization, `Bearer ${draftKey}`)
+  } finally {
+    await stopModelServer(model)
+    await rmTree(root)
+  }
+})
+
+test("discover models maps upstream failures to 502 without leaking the key", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-providers-discover-"))
+  const model = await startModelServer()
+  const key = "sk-discover-failure-4417"
+  try {
+    model.reply.status = 500
+    model.reply.body = JSON.stringify({ error: `upstream rejected ${key}` })
+    const failed = await callRoute(root, "POST", "/api/providers/discover-models", {
+      protocol: "openai-completions",
+      baseUrl: model.baseUrl,
+      apiKey: key,
+    })
+    assert.equal(failed.status, 502)
+    assert.equal(failed.json.error.startsWith("拉取模型失败："), true)
+    assert.equal(failed.text.includes(key), false)
+    model.reply.status = 200
+    model.reply.body = `not-json ${key}`
+    const malformed = await callRoute(root, "POST", "/api/providers/discover-models", {
+      protocol: "openai-completions",
+      baseUrl: model.baseUrl,
+      apiKey: key,
+    })
+    assert.equal(malformed.status, 502)
+    assert.equal(malformed.json.error.startsWith("拉取模型失败："), true)
+    assert.equal(malformed.text.includes(key), false)
+  } finally {
+    await stopModelServer(model)
+    await rmTree(root)
+  }
+})
+
+test("discover models validates input and rejects non-POST methods", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-providers-discover-"))
+  try {
+    const badUrl = await callRoute(root, "POST", "/api/providers/discover-models", {
+      protocol: "openai-completions",
+      baseUrl: "ftp://bad.example",
+    })
+    assert.equal(badUrl.status, 400)
+    assert.equal(badUrl.text.includes("http"), true)
+    const badProtocol = await callRoute(root, "POST", "/api/providers/discover-models", {
+      protocol: "mystery-protocol",
+      baseUrl: "https://ok.example/v1",
+    })
+    assert.equal(badProtocol.status, 400)
+    assert.equal(badProtocol.text.includes("协议"), true)
+    const badTimeout = await callRoute(root, "POST", "/api/providers/discover-models", {
+      protocol: "openai-completions",
+      baseUrl: "https://ok.example/v1",
+      timeoutMs: 500,
+    })
+    assert.equal(badTimeout.status, 400)
+    const badHeader = await callRoute(root, "POST", "/api/providers/discover-models", {
+      protocol: "openai-completions",
+      baseUrl: "https://ok.example/v1",
+      headers: { "Bad Header": "yes" },
+    })
+    assert.equal(badHeader.status, 400)
+    const missing = await callRoute(root, "POST", "/api/providers/discover-models", { id: "missing" })
+    assert.equal(missing.status, 404)
+    assert.equal(missing.text.includes("没有这个接入点：missing"), true)
+    const wrongMethod = await callRoute(root, "GET", "/api/providers/discover-models")
+    assert.equal(wrongMethod.status, 405)
+  } finally {
+    await rmTree(root)
+  }
+})
+
+test("discover models never writes provider or auth files", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-providers-discover-"))
+  const model = await startModelServer()
+  const key = "sk-discover-readonly-8365"
+  try {
+    const draft = await callRoute(root, "POST", "/api/providers/discover-models", {
+      protocol: "openai-completions",
+      baseUrl: model.baseUrl,
+      apiKey: key,
+    })
+    assert.equal(draft.status, 200, draft.text)
+    assert.equal(existsSync(path.join(root, "providers.json")), false)
+    assert.equal(existsSync(path.join(root, "pi-agent", "auth.json")), false)
+    assert.equal(existsSync(path.join(root, "pi-agent", "models-store.json")), false)
+    const created = await callRoute(root, "POST", "/api/providers", {
+      name: "Immutable Discovery",
+      id: "immutable-discover",
+      protocol: "openai-completions",
+      baseUrl: model.baseUrl,
+      apiKey: key,
+      models: ["immutable/one"],
+      enabled: true,
+      default: true,
+    })
+    assert.equal(created.status, 200, created.text)
+    const providersFile = path.join(root, "providers.json")
+    const authFile = path.join(root, "pi-agent", "auth.json")
+    const storeFile = path.join(root, "pi-agent", "models-store.json")
+    const providersBefore = readFileSync(providersFile, "utf8")
+    const authBefore = readFileSync(authFile, "utf8")
+    const storeBefore = readFileSync(storeFile, "utf8")
+    const discovered = await callRoute(root, "POST", "/api/providers/discover-models", { id: "immutable-discover" })
+    assert.equal(discovered.status, 200, discovered.text)
+    assert.equal(discovered.json.modelCount, 2)
+    assert.equal(readFileSync(providersFile, "utf8"), providersBefore)
+    assert.equal(readFileSync(authFile, "utf8"), authBefore)
+    assert.equal(readFileSync(storeFile, "utf8"), storeBefore)
   } finally {
     await stopModelServer(model)
     await rmTree(root)

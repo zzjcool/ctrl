@@ -1,5 +1,6 @@
 import { el } from "./web-utils.js"
 import { iconMarkup } from "./icons.js"
+import { createModelPicker } from "./provider-model-picker.js"
 import {
   PROTOCOLS,
   textOf,
@@ -63,51 +64,6 @@ function updateKeyUi(ctx, provider) {
   if (keyChange) keyChange.textContent = configured ? "更换密钥" : "配置密钥"
 }
 
-function modelsUi(ctx, provider) {
-  const { refs, state } = ctx
-  if (!refs) return
-  const { modelChips, modelCount, modelOptions, defaultModelInput } = refs
-  const chips = []
-  for (const id of state.draftModels) {
-    const chip = el("span", "provider-chip")
-    chip.append(el("span", "provider-chip-id", id))
-    const remove = el("button", "provider-chip-remove")
-    remove.type = "button"
-    remove.dataset.model = id
-    remove.setAttribute("aria-label", `移除模型 ${id}`)
-    remove.innerHTML = iconMarkup("x")
-    remove.addEventListener("click", () => {
-      state.draftModels = state.draftModels.filter((model) => model !== id)
-      markEditing(ctx, provider)
-      modelsUi(ctx, provider)
-    })
-    chip.append(remove)
-    chips.push(chip)
-  }
-  if (chips.length === 0) chips.push(el("span", "provider-empty-models", "尚未配置模型"))
-  modelChips.replaceChildren(...chips)
-  modelCount.textContent = `${state.draftModels.length} 个`
-  const options = state.draftModels.map((id) => {
-    const option = el("option")
-    option.value = id
-    return option
-  })
-  modelOptions.replaceChildren(...options)
-  if (defaultModelInput && defaultModelInput.value === "" && state.draftModels[0] !== undefined) {
-    defaultModelInput.placeholder = state.draftModels[0]
-  }
-}
-
-function addDraftModel(ctx, provider) {
-  if (!ctx.refs) return
-  const raw = textOf(ctx.refs.modelAddInput.value).trim()
-  if (raw === "") return
-  if (!ctx.state.draftModels.includes(raw)) ctx.state.draftModels.push(raw)
-  ctx.refs.modelAddInput.value = ""
-  markEditing(ctx, provider)
-  modelsUi(ctx, provider)
-}
-
 function markEditing(ctx, provider) {
   if (ctx.state.mode !== "editing" && ctx.state.mode !== "testing") {
     ctx.state.mode = "editing"
@@ -117,8 +73,8 @@ function markEditing(ctx, provider) {
   if (provider) updateKeyUi(ctx, provider)
 }
 
-function readFields(ctx, provider, requireName) {
-  const { refs, state } = ctx
+function readConnectionFields(ctx, provider, requireName) {
+  const { refs } = ctx
   if (!refs) return { error: "编辑器未打开" }
   const name = refs.name.value.trim()
   if (requireName && name === "") return { error: "请填写接入点名称" }
@@ -129,22 +85,52 @@ function readFields(ctx, provider, requireName) {
   if (timeout.error) return { error: timeout.error }
   const parsedHeaders = parseHeaderLines(refs.headers.value)
   if (parsedHeaders.error) return { error: parsedHeaders.error }
-  const rawKey = refs.apiKey.value.trim()
-  const payload = {
-    id: provider.id,
-    name: requireName ? name : provider.name,
+  return {
+    name,
     protocol: refs.protocol.value,
     baseUrl,
     headers: parsedHeaders.headers,
-    models: state.draftModels.slice(),
-    defaultModel: refs.defaultModel.value.trim(),
-    enabled: refs.enabled.checked === true,
-    default: refs.isDefault.checked === true,
+    timeout,
+    rawKey: refs.apiKey.value.trim(),
   }
-  if (timeout.value !== undefined) payload.timeoutMs = timeout.value
-  if (rawKey !== "") payload.apiKey = rawKey
-  if (state.pendingClearKey) payload.clearApiKey = true
-  return { payload, rawKey }
+}
+
+function connectionBody(ctx, provider) {
+  const connection = readConnectionFields(ctx, provider, false)
+  if (connection.error) return { error: connection.error }
+  const body = {
+    id: provider.id,
+    protocol: connection.protocol,
+    baseUrl: connection.baseUrl,
+    headers: connection.headers,
+  }
+  if (connection.rawKey !== "") body.apiKey = connection.rawKey
+  if (connection.timeout.value !== undefined) body.timeoutMs = connection.timeout.value
+  return { body }
+}
+
+function readFields(ctx, provider, requireName) {
+  const connection = readConnectionFields(ctx, provider, requireName)
+  if (connection.error) return { error: connection.error }
+  const models = ctx.state.draftModels.slice()
+  const selected = textOf(ctx.refs.defaultModel.value).trim()
+  if (models.length === 0 && selected !== "") return { error: "默认模型必须从模型列表中选择" }
+  if (models.length > 0 && !models.includes(selected)) return { error: "请选择模型列表中的默认模型" }
+  const payload = {
+    id: provider.id,
+    name: requireName ? connection.name : provider.name,
+    protocol: connection.protocol,
+    baseUrl: connection.baseUrl,
+    headers: connection.headers,
+    models,
+    defaultModel: models.length > 0 ? selected : "",
+    enabled: ctx.refs.enabled.checked === true,
+    default: ctx.refs.isDefault.checked === true,
+  }
+  if (connection.timeout.value !== undefined) payload.timeoutMs = connection.timeout.value
+  if (connection.rawKey !== "") payload.apiKey = connection.rawKey
+  if (ctx.state.pendingClearKey) payload.clearApiKey = true
+  return { payload, rawKey: connection.rawKey }
 }
 
 function editorDirty(ctx, provider) {
@@ -290,41 +276,12 @@ function buildSwitchFields(fields, provider, api) {
   return { enabledField, enabledLabel, defaultField, defaultLabel }
 }
 
-function buildModelsField(fields, provider) {
-  const modelsField = el("div", "provider-field")
-  const modelHead = el("div", "provider-field-label-row")
-  const modelsLabel = el("span", "provider-field-label", "模型列表")
-  modelsLabel.id = "provider-models-label"
-  const modelCount = el("span", "provider-field-hint", `${provider.models.length} 个`)
-  modelCount.id = "provider-model-count"
-  modelHead.append(modelsLabel, modelCount)
-  const modelChips = el("div", "provider-chips")
-  modelChips.id = "provider-model-chips"
-  modelChips.setAttribute("aria-labelledby", "provider-models-label")
-  const addRow = el("div", "provider-input-row")
-  const modelAddInput = makeInput("provider-model-add", "text", "", { placeholder: "添加模型 ID，如 workbuddy/…" })
-  modelAddInput.setAttribute("aria-label", "添加模型 ID")
-  const addModelButton = el("button", "provider-btn provider-add-model", "添加")
-  addModelButton.type = "button"
-  addModelButton.id = "provider-add-model"
-  addRow.append(modelAddInput, addModelButton)
-  modelsField.append(modelHead, modelChips, addRow)
-  fields.append(modelsField)
-  return { modelChips, modelCount, modelAddInput, addModelButton }
-}
-
-function buildModelOptionFields(fields, provider) {
-  const defaultModelInput = makeInput("provider-default-model", "text", provider.defaultModel, { placeholder: "选择或输入默认模型", list: "provider-model-options" })
-  const defaultFieldWrap = fieldWrap("默认模型", defaultModelInput)
-  const datalist = el("datalist")
-  datalist.id = "provider-model-options"
-  defaultFieldWrap.append(datalist)
-  fields.append(defaultFieldWrap)
+function buildExtraFields(fields, provider) {
   const headersInput = makeTextarea("provider-headers", headerLinesOf(provider.headers), "每行一个：Key: Value")
   fields.append(fieldWrap("请求头（每行 Key: Value）", headersInput))
   const timeoutInput = makeInput("provider-timeout", "number", typeof provider.timeoutMs === "number" ? String(provider.timeoutMs) : "", { placeholder: "1000-600000", min: "1000", max: "600000", step: "1" })
   fields.append(fieldWrap("超时（毫秒，可选）", timeoutInput))
-  return { defaultModelInput, modelOptions: datalist, headers: headersInput, timeout: timeoutInput }
+  return { headers: headersInput, timeout: timeoutInput }
 }
 
 function buildEditorActions(form) {
@@ -354,10 +311,6 @@ function buildEditorActions(form) {
   deleteBtn.dataset.action = "delete"
   actionButtons.append(testBtn, cancelBtn, saveBtn, deleteBtn)
   const secondary = el("div", "provider-secondary-actions")
-  const refreshBtn = el("button", "provider-link", "拉取模型")
-  refreshBtn.type = "button"
-  refreshBtn.id = "provider-refresh"
-  refreshBtn.dataset.action = "refresh"
   const makeDefaultBtn = el("button", "provider-link", "设为默认")
   makeDefaultBtn.type = "button"
   makeDefaultBtn.id = "provider-make-default"
@@ -366,12 +319,12 @@ function buildEditorActions(form) {
   toggleBtn.type = "button"
   toggleBtn.id = "provider-toggle"
   toggleBtn.dataset.action = "toggle"
-  secondary.append(refreshBtn, makeDefaultBtn, toggleBtn)
+  secondary.append(makeDefaultBtn, toggleBtn)
   actions.append(feedback, actionButtons, secondary)
   form.append(actions)
   return {
     feedback, actions, test: testBtn, cancel: cancelBtn, save: saveBtn,
-    del: deleteBtn, refresh: refreshBtn, makeDefault: makeDefaultBtn, toggle: toggleBtn,
+    del: deleteBtn, makeDefault: makeDefaultBtn, toggle: toggleBtn,
   }
 }
 
@@ -384,7 +337,7 @@ function resetEditorFeedback(ctx, provider) {
 
 function bindFieldEvents(ctx, provider, refs, copyBtn) {
   const dirty = () => resetEditorFeedback(ctx, provider)
-  for (const input of [refs.name, refs.protocol, refs.baseUrl, refs.headers, refs.timeout, refs.defaultModel]) {
+  for (const input of [refs.name, refs.protocol, refs.baseUrl, refs.headers, refs.timeout]) {
     input.addEventListener("input", dirty)
     input.addEventListener("change", dirty)
   }
@@ -431,12 +384,6 @@ function bindKeyEvents(ctx, provider, refs) {
 
 function bindActionEvents(ctx, provider, refs) {
   const api = ctx.api
-  refs.addModelButton.addEventListener("click", () => addDraftModel(ctx, provider))
-  refs.modelAddInput.addEventListener("keydown", (event) => {
-    if (!event || event.key !== "Enter") return
-    if (typeof event.preventDefault === "function") event.preventDefault()
-    addDraftModel(ctx, provider)
-  })
   refs.form.addEventListener("submit", (event) => {
     if (event && typeof event.preventDefault === "function") event.preventDefault()
     api.onSave(provider)
@@ -444,7 +391,6 @@ function bindActionEvents(ctx, provider, refs) {
   refs.cancel.addEventListener("click", () => api.onCancel())
   refs.test.addEventListener("click", () => api.onTest(provider))
   refs.del.addEventListener("click", () => api.onDelete(provider))
-  refs.refresh.addEventListener("click", () => api.onRefresh(provider))
   refs.makeDefault.addEventListener("click", () => api.onMakeDefault(provider))
   refs.toggle.addEventListener("click", () => api.onToggle(provider))
 }
@@ -461,8 +407,13 @@ function buildEditor(ctx, provider) {
   const identity = buildIdentityFields(fields, provider)
   const keyNodes = buildKeyField(fields)
   const switches = buildSwitchFields(fields, provider, api)
-  const modelNodes = buildModelsField(fields, provider)
-  const optionNodes = buildModelOptionFields(fields, provider)
+  const picker = createModelPicker(ctx, provider, {
+    markEditing: () => markEditing(ctx, provider),
+    connectionPayload: () => connectionBody(ctx, provider),
+    updateChrome: () => updateChrome(ctx),
+  })
+  fields.append(picker.modelField, picker.defaultField)
+  const optionNodes = buildExtraFields(fields, provider)
   form.append(fields)
   const actionNodes = buildEditorActions(form)
   const refs = {
@@ -482,12 +433,24 @@ function buildEditor(ctx, provider) {
     enabledLabel: switches.enabledLabel,
     isDefault: switches.defaultField.input,
     defaultLabel: switches.defaultLabel,
-    modelChips: modelNodes.modelChips,
-    modelCount: modelNodes.modelCount,
-    modelAddInput: modelNodes.modelAddInput,
-    addModelButton: modelNodes.addModelButton,
-    modelOptions: optionNodes.modelOptions,
-    defaultModel: optionNodes.defaultModelInput,
+    modelChips: picker.refs.modelChips,
+    modelCount: picker.refs.modelCount,
+    modelSearch: picker.refs.modelSearch,
+    refresh: picker.refs.refresh,
+    refreshLabel: picker.refs.refreshLabel,
+    modelStatus: picker.refs.modelStatus,
+    refreshError: picker.refs.refreshError,
+    refreshErrorText: picker.refs.refreshErrorText,
+    retry: picker.refs.retry,
+    options: picker.refs.options,
+    optionsEmpty: picker.refs.optionsEmpty,
+    modelMessage: picker.refs.message,
+    customDetails: picker.refs.customDetails,
+    modelAddInput: picker.refs.modelAddInput,
+    addModelButton: picker.refs.addModelButton,
+    customError: picker.refs.customError,
+    defaultModel: picker.refs.defaultModel,
+    defaultModelHint: picker.refs.defaultModelHint,
     headers: optionNodes.headers,
     timeout: optionNodes.timeout,
     feedback: actionNodes.feedback,
@@ -496,7 +459,6 @@ function buildEditor(ctx, provider) {
     cancel: actionNodes.cancel,
     save: actionNodes.save,
     del: actionNodes.del,
-    refresh: actionNodes.refresh,
     makeDefault: actionNodes.makeDefault,
     toggle: actionNodes.toggle,
     modeNote: headNodes.modeNote,
@@ -508,7 +470,6 @@ function buildEditor(ctx, provider) {
   bindFieldEvents(ctx, provider, refs, identity.copyBtn)
   bindKeyEvents(ctx, provider, refs)
   bindActionEvents(ctx, provider, refs)
-  modelsUi(ctx, provider)
   updateKeyUi(ctx, provider)
   return { form, refs }
 }
@@ -529,7 +490,7 @@ function updateChrome(ctx) {
   refs.test.setAttribute("aria-busy", testing ? "true" : "false")
   refs.test.textContent = testing ? "测试中…" : "测试连接"
   if (refs.del) refs.del.disabled = busy || testing
-  if (refs.refresh) refs.refresh.disabled = busy || testing
+  if (refs.refresh) refs.refresh.disabled = busy || testing || state.modelLoading === true
   if (refs.toggle) {
     refs.toggle.disabled = busy || testing
     refs.toggle.textContent = provider.enabled ? "停用" : "启用"
@@ -555,6 +516,7 @@ function updateChrome(ctx) {
 
 function renderEditor(ctx, provider) {
   const { api, state } = ctx
+  state.modelLoading = false
   const node = api.getNode()
   if (!node) return
   if (!state.editorOpen || !provider) {

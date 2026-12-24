@@ -9,6 +9,10 @@ const PROTOCOLS = [
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
+const MODEL_ID_MAX = 200
+
+const MODEL_ID_BAD = /[\s\u0000-\u001f\u007f]/u
+
 const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 
 function textOf(value) {
@@ -180,6 +184,59 @@ function makeProtocolSelect(value) {
   return select
 }
 
+function validateModelId(raw, models) {
+  const id = textOf(raw).trim()
+  if (id === "") return { error: "请输入模型 ID" }
+  if ([...id].length > MODEL_ID_MAX) return { error: `模型 ID 不能超过 ${MODEL_ID_MAX} 个字符` }
+  if (MODEL_ID_BAD.test(id)) return { error: "模型 ID 不能包含空白或换行" }
+  if (models.includes(id)) return { error: `模型 ${id} 已在列表中` }
+  return { id }
+}
+
+function normalizeChoices(raw) {
+  const choices = []
+  const seen = new Set()
+  if (!Array.isArray(raw)) return choices
+  for (const item of raw) {
+    let id = ""
+    let name = ""
+    if (typeof item === "string") id = item.trim()
+    else if (item && typeof item === "object") {
+      id = textOf(item.id).trim()
+      name = textOf(item.name).trim()
+    }
+    if (id === "" || seen.has(id)) continue
+    seen.add(id)
+    const choice = { id }
+    if (name !== "" && name !== id) choice.name = name
+    choices.push(choice)
+  }
+  return choices
+}
+
+function mergeChoices(primary, secondary, draftModels) {
+  const choices = []
+  const seen = new Set()
+  const push = (id, name) => {
+    const cleanId = textOf(id).trim()
+    if (cleanId === "" || seen.has(cleanId)) return
+    seen.add(cleanId)
+    const choice = { id: cleanId }
+    const cleanName = textOf(name).trim()
+    if (cleanName !== "" && cleanName !== cleanId) choice.name = cleanName
+    choices.push(choice)
+  }
+  for (const item of primary) push(item.id, item.name)
+  for (const item of secondary) push(item.id, item.name)
+  for (const id of draftModels) push(id, "")
+  return choices
+}
+
+function pickDefault(models, desired) {
+  if (desired !== "" && models.includes(desired)) return desired
+  return models[0] ?? ""
+}
+
 function makeSwitchField(labelText, id, checked, disabled, text) {
   const field = el("div", "provider-field provider-switch-field")
   const label = el("span", "provider-field-label", labelText)
@@ -201,6 +258,10 @@ export {
   PROTOCOLS,
   ID_PATTERN,
   textOf,
+  validateModelId,
+  normalizeChoices,
+  mergeChoices,
+  pickDefault,
   readProvider,
   protocolLabel,
   parseHeaderLines,

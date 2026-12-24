@@ -15,6 +15,7 @@ const AGENT = "providers-contract"
 const TOKEN = "contract-token-0003"
 const MIGRATED_KEY = "migrated-contract-key-0001"
 const CREATED_KEY = "created-contract-key-0002"
+const DISCOVER_KEY = "ddscvrn-hqxkbt-ywpu-8826"
 
 interface Fixture {
   running: RunningServer
@@ -209,6 +210,65 @@ test("provider API creates, edits, refreshes, switches and deletes while never r
   assert.equal(fetched.apiKey.configured, true)
   assert.deepEqual(fetched.models.map((model: Record<string, unknown>) => model.id), ["fetched/one", "fetched/two"])
   const removed = await api("DELETE", "/api/v1/providers/contract-added")
+  assert.equal(removed.status, 200, removed.text)
+  assert.equal(removed.json.defaultProvider, CTRL_PI_PROVIDER_ID)
+  assert.deepEqual(removed.json.providers.map((entry: Record<string, unknown>) => entry.id), [CTRL_PI_PROVIDER_ID])
+})
+
+test("provider discover-models reads upstream without writing and keeps migration defaults", async () => {
+  const unauthorized = await api("POST", "/api/v1/providers/discover-models", { id: "discover-readonly" }, false)
+  assert.equal(unauthorized.status, 401)
+  const created = await api("POST", "/api/v1/providers", {
+    name: "Discover Readonly",
+    id: "discover-readonly",
+    protocol: "openai-completions",
+    baseUrl: fixture.modelBaseUrl,
+    apiKey: DISCOVER_KEY,
+    models: ["keep/one"],
+    defaultModel: "keep/one",
+    enabled: true,
+    default: false,
+  })
+  assert.equal(created.status, 200, created.text)
+  assert.equal(created.text.includes(DISCOVER_KEY), false)
+  const discovered = await api("POST", "/api/v1/providers/discover-models", { id: "discover-readonly" })
+  assert.equal(discovered.status, 200, discovered.text)
+  assert.equal(discovered.json.modelCount, 2)
+  assert.deepEqual(
+    discovered.json.models.map((model: Record<string, unknown>) => model.id),
+    ["fetched/one", "fetched/two"],
+  )
+  assert.equal(discovered.text.includes(DISCOVER_KEY), false)
+  const fetchedRequests = fixture.modelRequests.filter(
+    (entry) => entry.url === "/v1/models" && entry.authorization === `Bearer ${DISCOVER_KEY}`,
+  )
+  assert.equal(fetchedRequests.length > 0, true)
+  const before = await api("GET", "/api/v1/providers")
+  assert.equal(before.status, 200)
+  const kept = before.json.providers.find((entry: Record<string, unknown>) => entry.id === "discover-readonly")
+  assert.deepEqual(kept.models.map((model: Record<string, unknown>) => model.id), ["keep/one"])
+  assert.equal(kept.defaultModel, "keep/one")
+  const updated = await api("PUT", "/api/v1/providers/discover-readonly", {
+    models: ["fetched/one", "fetched/two"],
+    defaultModel: "fetched/two",
+  })
+  assert.equal(updated.status, 200, updated.text)
+  assert.equal(updated.text.includes(DISCOVER_KEY), false)
+  assert.deepEqual(
+    updated.json.provider.models.map((model: Record<string, unknown>) => model.id),
+    ["fetched/one", "fetched/two"],
+  )
+  assert.equal(updated.json.provider.defaultModel, "fetched/two")
+  const after = await api("GET", "/api/v1/providers")
+  assert.equal(after.status, 200)
+  const persisted = after.json.providers.find((entry: Record<string, unknown>) => entry.id === "discover-readonly")
+  assert.deepEqual(
+    persisted.models.map((model: Record<string, unknown>) => model.id),
+    ["fetched/one", "fetched/two"],
+  )
+  assert.equal(persisted.defaultModel, "fetched/two")
+  assert.equal(["fetched/one", "fetched/two"].includes(persisted.defaultModel), true)
+  const removed = await api("DELETE", "/api/v1/providers/discover-readonly")
   assert.equal(removed.status, 200, removed.text)
   assert.equal(removed.json.defaultProvider, CTRL_PI_PROVIDER_ID)
   assert.deepEqual(removed.json.providers.map((entry: Record<string, unknown>) => entry.id), [CTRL_PI_PROVIDER_ID])

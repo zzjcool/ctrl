@@ -1019,7 +1019,9 @@
   background: var(--surface);
   color: var(--fg-body);
   box-sizing: border-box;
-  overflow: hidden;
+  max-height: var(--clamp-settings);
+  overflow: auto;
+  scroll-padding-block: var(--space-4);
 }
 
 .settings-dialog::backdrop {
