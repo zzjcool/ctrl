@@ -876,9 +876,16 @@ body.focus-deck-open .work-head {
 #focus-detail[data-layout="narrow"] .focus-detail-amend-send,
 #focus-detail[data-layout="narrow"] .focus-detail-amend-redirect,
 #focus-detail[data-layout="narrow"] .focus-detail-jump,
+#focus-detail[data-layout="narrow"] .fd-receipt-btn,
 #focus-detail[data-layout="narrow"] .focus-detail-workers-toggle {
   min-height: 44px;
   min-width: 44px;
+}
+
+#focus-detail[data-layout="narrow"] .focus-detail-agent-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
 }
 
 #focus-detail[data-layout="narrow"] .focus-deck-top .focus-deck-talk-link {
