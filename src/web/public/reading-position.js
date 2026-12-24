@@ -38,16 +38,14 @@ let sendAgain = false
 let retryStep = 0
 let conflictRetries = 0
 let userIntent = false
-let programmaticUntil = 0
-let programmaticTop = null
+let programmaticUntil = 0, programmaticTop = null
 let restoring = false
 let restoreKeeper = null
 let restoreObserver = null
 let restoreRaf = 0
 let restoreLoadHandler = null
 let pendingRemote = null
-let localHold = false
-let leaderUntil = 0
+let localHold = false, leaderUntil = 0
 let pointerDown = false
 let pointerMoved = false
 let lastBroadcastAt = 0
@@ -162,8 +160,7 @@ function setTimelineTop(timeline, value) {
   markProgrammatic()
   timeline.scrollTop = Math.max(0, value)
   if (style && typeof style === "object") style.scrollBehavior = previous
-  state.lastTimelineScrollTop = timeline.scrollTop
-  programmaticTop = timeline.scrollTop
+  state.lastTimelineScrollTop = programmaticTop = timeline.scrollTop
 }
 
 function stopRestoreLoop() {
