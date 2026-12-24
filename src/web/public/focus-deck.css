@@ -823,9 +823,47 @@
 }
 
 #focus-detail .focus-detail-job-full summary {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
   color: var(--fg-muted);
   font-size: var(--text-micro);
+  list-style: none;
   cursor: pointer;
+}
+
+#focus-detail .focus-detail-job-full summary::-webkit-details-marker {
+  display: none;
+}
+
+#focus-detail .focus-detail-job-full summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform var(--motion-base) var(--ease-out);
+}
+
+#focus-detail .focus-detail-job-full[open] > summary::after {
+  transform: rotate(225deg);
+}
+
+#focus-detail details > summary {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}
+
+#focus-detail .focus-worker-task {
+  min-width: 0;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
 }
 
 #focus-detail .focus-detail-job-task {
@@ -903,9 +941,32 @@
 }
 
 .fd-fold summary {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
   color: var(--fg-muted);
   font-size: var(--text-micro);
+  list-style: none;
   cursor: pointer;
+}
+
+.fd-fold summary::-webkit-details-marker {
+  display: none;
+}
+
+.fd-fold summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform var(--motion-base) var(--ease-out);
+}
+
+.fd-fold[open] > summary::after {
+  transform: rotate(225deg);
 }
 
 .fd-fold-body {
@@ -1013,9 +1074,7 @@
 
 .fd-activity-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .fd-receipt-line {
@@ -1586,6 +1645,10 @@ body.focus-deck-drawer-open {
 
   .fd-drawer-body {
     padding: var(--space-3) var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
+  }
+
+  #focus-detail details > summary {
+    min-height: 44px;
   }
 
   .fd-copy {

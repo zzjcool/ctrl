@@ -86,7 +86,7 @@ function layoutOf(width) {
 function applyLayout(root, width) {
   if (root === null || root === undefined || !root.dataset) return
   root.dataset.layout = layoutOf(width)
-  root.dataset.tight = width > 0 && width <= 360 ? "true" : "false"
+  root.dataset.tight = width > 0 && width <= 344 ? "true" : "false"
 }
 
 export function watchDeckLayout(root) {
