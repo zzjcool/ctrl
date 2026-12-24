@@ -222,10 +222,10 @@ function applyToolEvent(type, row, body, data, ts, callIds, options) {
         if (callId) callIds.push(callId)
         return { row: upgraded, reused: true }
       }
-      callInto(existing, data, ts)
+      callInto(existing, data, ts, options)
       return { existing: true, row: existing.root && existing.root.__quoteRow }
     }
-    resultInto(existing, data, ts)
+    resultInto(existing, data, ts, options)
     return { existing: true, row: existing.root && existing.root.__quoteRow }
   }
   if (type === "tool_call") {
@@ -242,7 +242,7 @@ function applyToolEvent(type, row, body, data, ts, callIds, options) {
       }
     }
     const card = createCardFor(data.name)
-    callInto(card, data, ts)
+    callInto(card, data, ts, options)
     if (callId) {
       state.tools.set(callId, card)
       callIds.push(callId)
@@ -257,7 +257,7 @@ function applyToolEvent(type, row, body, data, ts, callIds, options) {
     state.tools.set(callId, card)
     callIds.push(callId)
   }
-  resultInto(card, data, ts)
+  resultInto(card, data, ts, options)
   row.classList.add("row-tool")
   body.appendChild(card.root)
   card.root.__quoteRow = row

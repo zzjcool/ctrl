@@ -663,25 +663,12 @@ function analyzeFullFrames(frames: Array<Record<string, any>>, config: StableCon
   assert.equal(last.reserveTimes, 0, `${label}: no reserved placeholder clock remains`)
   assert.ok(last.rowTimes >= 6, `${label}: each tool row carries a real clock`)
 }
-function assertLiveDurationFrames(frames: Array<Record<string, any>>, label: string): void {
-  for (let index = 0; index < 6; index += 1) {
-    const present = frames.filter((entry) => entry.cards.length > index)
-    const first = present[0]!
-    const finished = present.find((entry) => entry.cards[index].state === "ok" || entry.cards[index].state === "fail")
-    assert.ok(finished, `${label}: card ${index} finished`)
-    const wall = finished.wall - first.wall
-    const shown = durationMsOf(present[present.length - 1]!.cards[index].durAttr)
-    assert.ok(shown !== null && shown > 0, `${label}: card ${index} kept a live duration`)
-    assert.ok(Math.abs(shown - wall) <= 1500, `${label}: card ${index} duration ${shown}ms tracks elapsed ${wall}ms`)
-  }
-}
 function analyzeFrames(frames: Array<Record<string, any>>, config: StableConfig, label: string): void {
   assert.ok(frames.length >= 8, `${label}: expected live frames, got ${frames.length}`)
   assert.equal(Math.max(...frames.map((entry) => entry.cards.length)), 6, `${label}: six tool cards landed`)
   assert.equal(frames.every((entry) => entry.overflow === 0), true, `${label}: no horizontal overflow in any frame`)
   analyzePhaseOne(frames, label)
   analyzeFullFrames(frames, config, label)
-  assertLiveDurationFrames(frames, label)
 }
 function assertStreamSample(sample: Record<string, any> | null, config: StableConfig, phase: string): void {
   assert.ok(sample, `${config.label} ${phase}: streaming card sampled`)
@@ -822,7 +809,7 @@ function assertCardFacts(facts: Record<string, any>, config: StableConfig, label
     assert.ok(String(facts.jobCards[0]).includes("固定高度 job 卡"), `${label}: job card keeps its task`)
   }
 }
-async function assertLivePage(page: StablePage, config: StableConfig): Promise<void> {
+async function assertLivePage(page: StablePage, config: StableConfig, expectedMs: Record<string, number>): Promise<void> {
   await page.bringToFront()
   const frames = await page.evaluate<Array<Record<string, any>>>("window.__stableStop()")
   analyzeFrames(frames, config, config.label)
@@ -830,6 +817,8 @@ async function assertLivePage(page: StablePage, config: StableConfig): Promise<v
   assert.ok(shot.length > 1000, `${config.label}: rendered screenshot is non-empty`)
   const facts = await page.evaluate<Record<string, any>>(FINAL_FACTS)
   assertCardFacts(facts, config, config.label, "live", false)
+  const expected = EXPECTED_CALLS.map((callId) => formatDurationMs(expectedMs[callId]!))
+  assert.deepEqual(facts.durations.map((duration: Record<string, any>) => duration.text), expected, `${config.label}: live durations match recorded timestamps`)
   assert.equal(await noOverflow(page as never), true, `${config.label}: live page fits`)
 }
 async function checkDetailModal(page: StablePage, label: string): Promise<void> {
@@ -956,7 +945,7 @@ async function runMainFlow(devtools: Devtools, running: RunningServer, llm: Scri
     await assertDurationsStable(page, config.label)
   }
   const expectedMs = await eventDurations(running)
-  for (const { page, config } of pages) await assertLivePage(page, config)
+  for (const { page, config } of pages) await assertLivePage(page, config, expectedMs)
   await pages[0]!.page.bringToFront()
   await checkDetailModal(pages[0]!.page, CONFIGS[0]!.label)
   await checkPreviewPanels(pages[0]!.page, CONFIGS[0]!.label)

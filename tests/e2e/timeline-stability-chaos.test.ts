@@ -235,7 +235,7 @@ async function verifyToolStream(page: PageContext, config: Config) {
     timeline.appendEvents([{ seq: 90002, ts: new Date(Date.now() + 1200).toISOString(), type: "tool_result", data: { callId: "call-stab-1", name: "search_context", ok: true, output: "result ".repeat(40) } }])
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     await new Promise((resolve) => setTimeout(resolve, 260))
-    const afterResult = { row: rect(row), card: rect(card), state: card.dataset.state, summary: row.querySelector(".tool-out-line").textContent.length }
+    const afterResult = { row: rect(row), card: rect(card), state: card.dataset.state, summary: row.querySelector(".tool-out-text").textContent.length }
     return { before, same, afterUpgrade, afterResult }
   })()`)
   assert.equal(tool.same.row, true, `${config.label}: the tool row keeps its node`)
