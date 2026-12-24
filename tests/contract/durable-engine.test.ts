@@ -695,10 +695,15 @@ test("a tool round lands tool_call and tool_result events that match the durable
   const call = events.find((event) => event.type === "tool_call")
   const result_ = events.find((event) => event.type === "tool_result")
   assert.deepEqual(call?.type === "tool_call" ? call.data : undefined, { callId: "call-1", name: "echo", args: { text: "hi" } })
-  assert.deepEqual(
-    result_?.type === "tool_result" ? result_.data : undefined,
-    { callId: "call-1", name: "echo", ok: true, output: "echoed hi" },
-  )
+  const resultData = result_?.type === "tool_result" ? result_.data : undefined
+  assert.equal(resultData?.callId, "call-1")
+  assert.equal(resultData?.name, "echo")
+  assert.equal(resultData?.ok, true)
+  assert.equal(resultData?.output, "echoed hi")
+  assert.equal(typeof resultData?.durationMs, "number")
+  assert.ok((resultData?.durationMs ?? -1) >= 0)
+  assert.ok(Number.isFinite(Date.parse(resultData?.startedAt ?? "")))
+  assert.ok(Number.isFinite(Date.parse(resultData?.endedAt ?? "")))
 
   const entries = visible(await durableEntries(home))
   const durableResult = entries.filter((entry) => entry.kind === "pi.tool-result")

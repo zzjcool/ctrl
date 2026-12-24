@@ -173,6 +173,16 @@ function spoken(deltas: readonly [string, LlmDeltaInfo | undefined][]): [string,
   return deltas.filter(([text, info]) => text !== "" || info?.reset !== true)
 }
 
+function comparableData(event: SessionEvent): unknown {
+  const data = { ...(event.data as unknown as Record<string, unknown>) }
+  if (event.type === "tool_result") {
+    delete data.durationMs
+    delete data.startedAt
+    delete data.endedAt
+  }
+  return data
+}
+
 function contract(outcome: Outcome): Record<string, unknown> {
   const { result } = outcome
   return {
@@ -184,7 +194,7 @@ function contract(outcome: Outcome): Record<string, unknown> {
     compacted: result?.compacted,
     usage: result?.usage,
     error: outcome.error,
-    events: kept(outcome.events).map((event) => normalize({ type: event.type, data: event.data }, outcome.home)),
+    events: kept(outcome.events).map((event) => normalize({ type: event.type, data: comparableData(event) }, outcome.home)),
     wire: normalize(wire(outcome.requests), outcome.home),
     tools: outcome.requests.map((request) => (request.tools ?? []).map((tool) => tool.name)),
     deltas: spoken(outcome.deltas),
