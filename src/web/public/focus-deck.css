@@ -841,6 +841,7 @@
   width: 8px;
   height: 8px;
   margin-left: auto;
+  margin-right: var(--space-1);
   border-right: 2px solid currentColor;
   border-bottom: 2px solid currentColor;
   transform: rotate(45deg);
@@ -864,6 +865,24 @@
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.45;
+}
+
+#focus-detail .focus-detail-job-open,
+#focus-detail .focus-detail-evidence-open {
+  flex: 0 1 auto;
+  max-width: 100%;
+  height: auto;
+  justify-content: flex-start;
+  padding: var(--space-2) var(--space-3);
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#focus-detail .focus-detail-fold > summary::after {
+  margin-right: var(--space-1);
 }
 
 #focus-detail .focus-detail-job-task {
@@ -959,6 +978,7 @@
   width: 8px;
   height: 8px;
   margin-left: auto;
+  margin-right: var(--space-1);
   border-right: 2px solid currentColor;
   border-bottom: 2px solid currentColor;
   transform: rotate(45deg);
@@ -1647,7 +1667,8 @@ body.focus-deck-drawer-open {
     padding: var(--space-3) var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
   }
 
-  #focus-detail details > summary {
+  #focus-detail details > summary,
+  #focus-detail .focus-detail-job-full summary {
     min-height: 44px;
   }
 
