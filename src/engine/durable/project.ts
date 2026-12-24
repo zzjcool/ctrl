@@ -238,6 +238,18 @@ function assistantDrafts(entry: EntryRecord, id: string): Drafted[] {
 function toolResultDrafts(entry: EntryRecord, id: string): Drafted[] {
   const message = entry.model?.[0]
   if (message === undefined || message.role !== "toolResult") return []
+  const durationMs =
+    typeof message.durationMs === "number" && Number.isFinite(message.durationMs) && message.durationMs >= 0
+      ? Math.round(message.durationMs)
+      : undefined
+  const endedAt =
+    typeof message.timestamp === "number" && Number.isFinite(message.timestamp)
+      ? new Date(message.timestamp).toISOString()
+      : undefined
+  const startedAt =
+    durationMs !== undefined && endedAt !== undefined && typeof message.timestamp === "number"
+      ? new Date(message.timestamp - durationMs).toISOString()
+      : undefined
   return [
     {
       id,
@@ -246,6 +258,9 @@ function toolResultDrafts(entry: EntryRecord, id: string): Drafted[] {
         name: message.toolName,
         ok: message.isError !== true,
         output: blocksText(message.content ?? []),
+        ...(durationMs === undefined ? {} : { durationMs }),
+        ...(startedAt === undefined ? {} : { startedAt }),
+        ...(endedAt === undefined ? {} : { endedAt }),
       }),
     },
   ]

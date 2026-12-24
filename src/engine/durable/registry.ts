@@ -55,11 +55,21 @@ export interface CtrlSectionText {
   memory?: string
 }
 
+export interface ToolExecutionTiming {
+  phase: "start" | "end"
+  callId: string
+  name: string
+  startedAt: string
+  endedAt?: string
+  durationMs?: number
+}
+
 interface CtrlRegistryOptions {
   tools: readonly ToolSpec[]
   sections?: CtrlSectionText
   toolContext?: Partial<ToolContext>
   onTool?: (name: string) => void
+  onToolExecution?: (event: ToolExecutionTiming) => void
 }
 
 interface ActionPromiseState {
@@ -79,7 +89,7 @@ export function createCtrlRegistry(options: CtrlRegistryOptions): Registry {
       name: CTRL_EXTENSION_NAME,
       tools: options.tools
         .filter(isDeclaredToModel)
-        .map((spec) => durableTool(spec, injected, options.onTool, slots, state)),
+        .map((spec) => durableTool(spec, injected, options.onTool, options.onToolExecution, slots, state)),
       sections: ctrlSections(options.sections ?? {}),
       ...(hooks === undefined ? {} : { hooks }),
     }),
@@ -133,6 +143,7 @@ function durableTool(
   spec: ToolSpec,
   injected: Partial<ToolContext>,
   onTool: ((name: string) => void) | undefined,
+  onToolExecution: ((event: ToolExecutionTiming) => void) | undefined,
   slots: ReturnType<typeof createToolSlots>,
   state: ActionPromiseState,
 ): ToolRegistration {
@@ -147,6 +158,10 @@ function durableTool(
       if (isMainActionTool(spec.name)) state.actionExecuted = true
       const span = beginSlow("turn.tool")
       onTool?.(spec.name)
+      const callId = typeof api.callId === "string" ? api.callId : ""
+      const startedMs = Date.now()
+      const startedAt = new Date(startedMs).toISOString()
+      onToolExecution?.({ phase: "start", callId, name: spec.name, startedAt })
       try {
         const ctx = await toolContext(api, context, injected)
         const result: ToolResult =
@@ -167,6 +182,15 @@ function durableTool(
           details,
         }
       } finally {
+        const endedMs = Date.now()
+        onToolExecution?.({
+          phase: "end",
+          callId,
+          name: spec.name,
+          startedAt,
+          endedAt: new Date(endedMs).toISOString(),
+          durationMs: Math.max(0, endedMs - startedMs),
+        })
         span.end({ tool: spec.name })
       }
     },

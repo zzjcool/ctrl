@@ -182,6 +182,9 @@ function toolCard(call: SessionEvent, result: ToolResultEvent | undefined): Tool
     return { kind: "tool", seq: call.seq, seqs: [call.seq], ts: call.ts, callId, name, args: callData.args, status: "running" }
   }
   const resultData = dataOf(result)
+  const durationMs = typeof resultData.durationMs === "number" && Number.isFinite(resultData.durationMs) && resultData.durationMs >= 0
+    ? { durationMs: Math.round(resultData.durationMs) }
+    : durationOf(call.ts, result.ts)
   return {
     kind: "tool",
     seq: call.seq,
@@ -192,7 +195,7 @@ function toolCard(call: SessionEvent, result: ToolResultEvent | undefined): Tool
     args: callData.args,
     status: resultData.ok === true ? "ok" : "error",
     output: textOf(resultData.output),
-    ...durationOf(call.ts, result.ts),
+    ...durationMs,
   }
 }
 

@@ -61,6 +61,7 @@ test("every topic the server pushes is a known topic", () => {
   assert.deepEqual([...BUS_TOPICS], [
     "turn.delta",
     "turn.state",
+    "tool.execution",
     "job.update",
     "focus.update",
     "focus.actor.event",

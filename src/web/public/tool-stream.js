@@ -73,8 +73,11 @@ function entryQuoteText(entry) {
 
 function syncCard(entry) {
   entry.card.root.dataset.streamState = entry.done ? "ready" : "streaming"
+  const executed = entry.card.phase === "execute"
+  entry.card.root.dataset.phase = executed ? "execute" : entry.done ? "prepare" : "streaming"
+  entry.card.stateEl.textContent = executed ? "运行中" : entry.done ? "准备中" : "生成中"
   entry.label.textContent = labelText(entry.name)
-  entry.note.textContent = entry.done ? "参数已生成，等待执行…" : "正在生成参数…"
+  entry.note.textContent = executed ? "正在执行…" : entry.done ? "参数已生成，等待执行…" : "正在生成参数…"
   const preview = entry.args ? entry.args.slice(-480) : "…"
   if (entry.fade) entry.fade.setText(preview)
   else entry.argsEl.textContent = preview
@@ -105,7 +108,7 @@ function insertEntry(entry) {
 
 function createEntry(tool, callId, index) {
   const card = createCard(String(tool.name || "tool"))
-  setCardStreaming(card, true)
+  setCardStreaming(card, true, tool && tool.resumed === true ? tool : null)
   const fade = createStreamFade(card.argsStreamEl, { trackClass: "tool-stream-track", limit: 520, keep: 500 })
   const row = el("div", "row row-tool row-tool-stream")
   row.dataset.type = "tool_stream"

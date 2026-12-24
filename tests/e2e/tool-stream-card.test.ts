@@ -549,7 +549,7 @@ async function checkRecorderTimeline(page: PageContext): Promise<void> {
   assert.ok(events.some((event) => event.placeholderCount === 0 && event.officialCount === 1), "official card replaced placeholder")
   assert.equal(events.every((event) => event.oldPanels === 0), true, "no legacy stream panel appeared in the recorder")
   assert.equal(events.some((event) => event.streaming && event.nameDisplay === "none" && event.labelDisplay === "inline-block" && Math.abs(Number(event.height) - 120) < 0.05 && event.trackCount === 1 && event.tcharCount > 0), true, "new streaming DOM sampled while live")
-  assert.equal(events.some((event) => event.streaming === false && event.nameDisplay !== "none" && event.labelDisplay === "none" && event.note === "正在执行…"), true, "official card kept the same node and switched to running")
+  assert.equal(events.some((event) => event.streaming === false && event.nameDisplay !== "none" && event.labelDisplay === "none" && (event.note === "" || event.note === "等待执行…" || event.note === "正在执行…")), true, "official card kept the same node and switched to official content")
 }
 
 async function runSlowBroadcast(devtools: Devtools, running: RunningServer, llm: ScriptLlm): Promise<PageEntry[]> {
@@ -1008,7 +1008,7 @@ async function assertHeldParallelPlaceholders(entries: PageEntry[]): Promise<voi
   for (const { page } of entries) {
     await page.waitFor(`(() => {
       const notes = Array.from(document.querySelectorAll('.row-tool-stream .tool-out-streaming'))
-      return notes.length === 2 && notes.every((node) => node.textContent === '参数已生成，等待执行…')
+      return notes.length === 2 && notes.every((node) => node.textContent === '参数已生成，等待执行…' || node.textContent === '正在执行…')
     })()`, 8_000)
   }
   for (const { page, label } of entries) {
@@ -1017,7 +1017,7 @@ async function assertHeldParallelPlaceholders(entries: PageEntry[]): Promise<voi
     assert.equal(facts.officialCount, 0, `${label}: official events still held`)
     assert.deepEqual(facts.names, ["search_context", "recall"], `${label}: held names`)
     assert.deepEqual(facts.labels, ["正在调用 search_context…", "正在调用 recall…"], `${label}: held labels`)
-    assert.deepEqual(facts.notes, ["参数已生成，等待执行…", "参数已生成，等待执行…"], `${label}: held done note`)
+    assert.equal(facts.notes.every((note: string) => note === "参数已生成，等待执行…" || note === "正在执行…"), true, `${label}: held placeholders finished generating parameters`)
     assert.equal(facts.streaming, true, `${label}: held placeholder still streaming class`)
     assert.equal(Math.abs(Number(facts.height) - 120) < 0.05, true, `${label}: held placeholder is 120px`)
     assert.equal(facts.nameDisplay, "none", `${label}: held name hidden`)

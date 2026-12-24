@@ -10,6 +10,7 @@ export const STREAM_RETRY_MAX_MS = 30_000
 export const STREAM_TOPICS = [
   "turn.delta",
   "turn.state",
+  "tool.execution",
   "job.update",
   "focus.update",
   "proposal.update",
@@ -219,6 +220,8 @@ let applySpeed = () => {}
 
 let applyToolStream = () => {}
 
+let applyToolExecution = () => {}
+
 let sealToolStreams = () => {}
 
 let freezePartial = () => false
@@ -383,6 +386,10 @@ function applyStreamFrame(frame) {
     void refreshInbox()
     return
   }
+  if (frame.topic === "tool.execution") {
+    if (typeof applyToolExecution === "function") applyToolExecution(payload)
+    return
+  }
   if (frame.topic === "preview.show") {
     const file = payload && typeof payload.path === "string" ? payload.path : ""
     if (file !== "") openPreview(file, null)
@@ -400,6 +407,15 @@ function applyStreamFrame(frame) {
     const speed = payload && typeof payload === "object" && typeof payload.speed === "number" ? payload.speed : 0
     if (typeof applySpeed === "function") applySpeed({ tps: speed })
     if (payload && typeof payload === "object") applyReadingSnapshot(payload.readingPosition)
+    const snapshotNow = payload && typeof payload.now === "string" ? payload.now : undefined
+    const streams = payload && Array.isArray(payload.toolStreams) ? payload.toolStreams : []
+    for (const item of streams) {
+      if (typeof applyToolStream === "function") applyToolStream({ tool: { ...item, resumed: true, ...(snapshotNow ? { serverNow: snapshotNow } : {}) } })
+    }
+    const executions = payload && Array.isArray(payload.toolExecutions) ? payload.toolExecutions : []
+    for (const item of executions) {
+      if (typeof applyToolExecution === "function") applyToolExecution({ phase: "start", ...item, ...(snapshotNow ? { serverNow: snapshotNow } : {}) })
+    }
     return
   }
   schedulePoll(POLL_CATCHUP_MS, true)
@@ -459,5 +475,5 @@ export { STREAM_SAFETY_MS, streamLive, startStream, stopStream }
 
 export function wireStream(deps) {
   cancelFocusRefresh()
-  ;({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed, applyToolStream = () => {}, completePartial = () => false, sealToolStreams = () => {}, freezePartial = () => false, applyReadingPosition = () => {}, applyReadingSnapshot = () => {} } = deps)
+  ;({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed, applyToolStream = () => {}, applyToolExecution = () => {}, completePartial = () => false, sealToolStreams = () => {}, freezePartial = () => false, applyReadingPosition = () => {}, applyReadingSnapshot = () => {} } = deps)
 }

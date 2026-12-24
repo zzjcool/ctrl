@@ -35,6 +35,7 @@ function click(node: FakeElement): void {
 
 await loadApp()
 const cards = (await import(new URL("../../src/web/public/cards.js", import.meta.url).href)) as Record<string, any>
+const { state } = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
 const icons = (await import(new URL("../../src/web/public/icons.js", import.meta.url).href)) as Record<string, any>
 const detail = (await import(new URL("../../src/web/public/tool-card-detail.js", import.meta.url).href)) as Record<string, any>
 
@@ -145,17 +146,23 @@ test("the card mounts the B output row, argument row and action buttons", () => 
   assert.equal(buttons[2]?.className, "tool-act")
 })
 
-test("state words, marks and frozen duration cover running, ok and fail", () => {
-  const card = toolCard("bash", { cmd: "echo hi" }) as Record<string, any>
-  assert.equal(card.root.dataset.state, "running")
-  assert.equal(card.stateEl.textContent, "运行中")
+test("state words, marks and frozen duration cover preparation, running, ok and fail", () => {
+  const card = cards.createCard("bash") as Record<string, any>
+  cards.fillCall(card, { callId: "call-state", name: "bash", args: { cmd: "echo hi" } }, "2026-01-01T00:00:00.000Z")
+  assert.equal(card.root.dataset.state, "streaming")
+  assert.equal(card.stateEl.textContent, "准备中")
   assert.equal(card.root.getAttribute("aria-busy"), "true")
   assert.equal((String(card.markEl.innerHTML).match(/tool-stream-dot"/g) ?? []).length, 3)
   assert.equal(card.durEl.getAttribute("data-text"), "0ms")
   assert.equal(card.durEl.textContent, "0ms")
   assert.equal(card.duration.running, true)
+  state.tools.set("call-state", card)
+  cards.applyToolExecutionFrame({ phase: "start", callId: "call-state", name: "bash", startedAt: "2026-01-01T00:00:00.000Z", serverNow: "2026-01-01T00:00:00.000Z" })
+  assert.equal(card.root.dataset.state, "running")
+  assert.equal(card.stateEl.textContent, "运行中")
+  assert.equal(card.durEl.getAttribute("data-text"), "0ms")
 
-  cards.finishCard(card, { name: "bash", ok: true, output: "hello\nworld\n", durationMs: 1234 }, "2026-01-01T00:00:01.000Z")
+  cards.finishCard(card, { callId: "call-state", name: "bash", ok: true, output: "hello\nworld\n", durationMs: 1234 }, "2026-01-01T00:00:01.000Z")
   assert.equal(card.root.dataset.state, "ok")
   assert.equal(card.stateEl.textContent, "已完成")
   assert.equal(card.root.getAttribute("aria-busy"), "false")

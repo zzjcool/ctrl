@@ -49,7 +49,10 @@ export function isSessionEventShape(value: unknown): boolean {
       return typeof data.callId === "string" && typeof data.name === "string" && "args" in data
     case "tool_result":
       return typeof data.callId === "string" && typeof data.name === "string" &&
-        typeof data.ok === "boolean" && typeof data.output === "string"
+        typeof data.ok === "boolean" && typeof data.output === "string" &&
+        (data.durationMs === undefined || (typeof data.durationMs === "number" && Number.isFinite(data.durationMs) && data.durationMs >= 0)) &&
+        (data.startedAt === undefined || typeof data.startedAt === "string") &&
+        (data.endedAt === undefined || typeof data.endedAt === "string")
     case "memory_write":
       return typeof data.memoryId === "string" && typeof data.kind === "string" && typeof data.text === "string"
     case "memory_recall":

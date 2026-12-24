@@ -94,6 +94,14 @@ export type DurableAgentRunOptions = AgentRunOptions & {
   onTurnUsage?: (usage: TurnUsage) => void
   onLogAppend?: () => void
   onCompaction?: (record: CompactionRecord) => void
+  onToolExecution?: (event: {
+    phase: "start" | "end"
+    callId: string
+    name: string
+    startedAt: string
+    endedAt?: string
+    durationMs?: number
+  }) => void
   signal?: AbortSignal
 }
 

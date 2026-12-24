@@ -97,6 +97,8 @@ export interface LlmToolStream {
   name: string
   args: string
   chars: number
+  startedAt?: string
+  serverNow?: string
   done?: boolean
   cancelled?: boolean
 }
@@ -170,7 +172,7 @@ export type SessionEvent = EventEnvelope &
 
     | { type: "assistant_pending"; data: { model: string; step: number } }
     | { type: "tool_call"; data: { callId: string; name: string; args: unknown } }
-    | { type: "tool_result"; data: { callId: string; name: string; ok: boolean; output: string } }
+    | { type: "tool_result"; data: { callId: string; name: string; ok: boolean; output: string; durationMs?: number; startedAt?: string; endedAt?: string } }
     | { type: "memory_write"; data: { memoryId: string; kind: string; text: string } }
     | { type: "memory_recall"; data: { memoryIds: string[]; query: string; text?: string } }
     | { type: "compaction"; data: { summary: string; firstKeptSeq: number } }

@@ -249,7 +249,7 @@ test("tool results pair FIFO with calls, and pending calls stay running", async 
   assert.equal(cardModel(cards[0] as FakeElement).argsFullText, JSON.stringify({ command: "pwd", cwd: "/tmp" }, null, 2))
   assert.equal(toolOutText(cards[0] as FakeElement), "/tmp", "the first result belongs to the first call")
   assert.equal(toolOutText(cards[1] as FakeElement), "two", "the second result belongs to the second call")
-  assert.equal((cards[2] as FakeElement).dataset.state, "running", "a call without a result is still running")
+  assert.equal((cards[2] as FakeElement).dataset.state, "streaming", "a call without an execution start or result waits in preparation")
   assert.equal(toolOutText(cards[2] as FakeElement), "", "a pending call has no fake output")
   assert.equal(/\n/.test(toolArgsText(cards[0] as FakeElement)), false)
   clickNode(actionOf(cards[0] as FakeElement, "detail"))

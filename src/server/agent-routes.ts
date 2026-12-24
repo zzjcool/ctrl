@@ -23,6 +23,7 @@ import { PROMPT_SELF_CHECK_KEY, promptDigest, segmentManifest } from "./prompt-i
 import type { PromptSelfCheckRecord } from "./prompt-injection.ts"
 import { writeMeta } from "../memory/db.ts"
 import { LOG_ID } from "./agents.ts"
+import { noteToolExecution } from "./tool-timing.ts"
 import { readAgentSnapshotAt, readAgentSnapshotFromLog, readAgentSnapshotWith, withDurableInterrupt } from "./agent-snapshot.ts"
 import { projectCards, type Card } from "./cards.ts"
 import { readHeartbeatStatus } from "./heartbeat.ts"
@@ -568,6 +569,14 @@ function importAfterTurn(ctx: AppContext): void {
   }
 }
 
+function toolExecutionHook(ctx: AppContext): DurableAgentRunOptions["onToolExecution"] {
+  return (event) => {
+    const payload = { sessionId: LOG_ID, ...event, serverNow: new Date().toISOString() }
+    noteToolExecution(ctx, payload)
+    ctx.eventBus?.publish("tool.execution", payload)
+  }
+}
+
 export function turnSession(log: Session, origin: UsageKind): SessionSink {
   const kind = messageKindFor(origin)
   if (kind === undefined) return log
@@ -665,6 +674,7 @@ async function runTurnBody(
       allowBash: false,
       ...(onDelta !== undefined ? { onDelta } : {}),
       onPhase: phasePublisher(ctx),
+      onToolExecution: toolExecutionHook(ctx),
       ...turnStateHooks(ctx),
       onLogAppend: () => {
         ctx.eventBus?.publish("events.append", { seq: log.lastSeq() })

@@ -549,17 +549,20 @@ function applyTarget(record, ms, animate) {
   startTween(record, previousValue, value, fromText, targetText, formatSwitch)
 }
 
-function startLocal(record) {
+function startLocal(record, initialElapsedMs) {
   stopTick(record)
   stopMotion(record)
   record.hasTimed = true
+  const offset = normalizeValue(initialElapsedMs) ?? 0
   const start = record.now()
-  record.startAt = Number.isFinite(start) ? start : 0
-  record.targetValue = 0
-  record.targetText = "0ms"
-  record.displayValue = 0
+  record.startAt = (Number.isFinite(start) ? start : 0) - offset
+  const initialValue = Math.round(offset)
+  const initialText = formatToolDuration(initialValue)
+  record.targetValue = initialValue
+  record.targetText = initialText
+  record.displayValue = initialValue
   updateAttrs(record)
-  renderStatic(record, "0ms")
+  renderStatic(record, initialText)
   record.running = true
   scheduleTick(record)
 }
@@ -756,8 +759,8 @@ export function createToolDuration(element, options = {}) {
   renderStatic(record, "—")
   return {
     element,
-    start() {
-      if (!record.destroyed) startLocal(record)
+    start(initialElapsedMs = 0) {
+      if (!record.destroyed) startLocal(record, initialElapsedMs)
     },
     finish(ms, finishOptions = {}) {
       if (!record.destroyed) finishLocal(record, ms, finishOptions)

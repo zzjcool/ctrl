@@ -34,6 +34,7 @@ import { handleRoleCapabilityRoutes } from "./capabilities-routes.ts"
 import { resolveFocusPiConfig } from "../runtime/pi-config.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
 import { PROVIDERS_PATH, handleProvidersRoute } from "./providers-routes.ts"
+import { toolTimingSnapshot } from "./tool-timing.ts"
 import {
   METRICS_SERIES_PATH,
   OBSERVE_COST_PATH,
@@ -313,6 +314,7 @@ function handleStreamRoute(request: IncomingMessage, response: ServerResponse, c
           state: job.state,
           focusId: job.focusId ?? null,
         })),
+        ...toolTimingSnapshot(ctx),
       },
     }
   })

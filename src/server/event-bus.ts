@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 export const BUS_TOPICS = [
   "turn.delta",
   "turn.state",
+  "tool.execution",
   "job.update",
   "focus.update",
   "focus.actor.event",

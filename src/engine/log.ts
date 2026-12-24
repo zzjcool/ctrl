@@ -58,9 +58,7 @@ import { resumePointOf } from "../kernel/events/repair.ts"
 import { timed } from "../shared/slow-op.ts"
 export { EVENT_VERSION, EventVersionError, eventVersionOf } from "./event-version.ts"
 export { closeStore, openStore, storeFile, storeIdentity } from "./log-store.ts"
-
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
-
 export function newId(size = 12): string {
   const limit = 256 - (256 % ALPHABET.length)
   let out = ""
@@ -74,7 +72,6 @@ export function newId(size = 12): string {
   }
   return out
 }
-
 function newSessionId(now: Date = new Date()): string {
   const ts = [
     now.getUTCFullYear(),
@@ -84,11 +81,9 @@ function newSessionId(now: Date = new Date()): string {
   const hms = [pad(now.getUTCHours()), pad(now.getUTCMinutes()), pad(now.getUTCSeconds())].join("")
   return `${ts}T${hms}Z-${newId(8)}`
 }
-
 function pad(n: number): string {
   return n < 10 ? `0${n}` : String(n)
 }
-
 export interface DurablePaths {
   home: string
   sessions: string
@@ -96,11 +91,9 @@ export interface DurablePaths {
   eventsFile: (sessionId: string) => string
   metaFile: (sessionId: string) => string
 }
-
 export function resolvePaths(home?: string): DurablePaths {
   const root = home ?? process.env.PI_DURABLE_HOME ?? join(homedir(), ".ctrl")
   const sessions = join(root, "sessions")
-
   return {
     home: root,
     sessions,
@@ -109,25 +102,21 @@ export function resolvePaths(home?: string): DurablePaths {
     metaFile: (sessionId) => join(sessions, sessionId, "meta.json"),
   }
 }
-
 export function defaultHome(): string {
   return resolvePaths().home
 }
-
 export interface ReadResult<T> {
   records: T[]
   repaired: boolean
   skipped: number
   bytes: number
 }
-
 export function appendRecord(file: string, record: unknown): void {
   mkdirSync(dirname(file), { recursive: true })
   const line = recordLine(record)
   appendFileSync(file, endsWithNewline(file) ? line : `\n${line}`, { flag: "a" })
   fsyncFile(file)
 }
-
 function endsWithNewline(file: string): boolean {
   let size: number
   try {
@@ -148,7 +137,6 @@ function endsWithNewline(file: string): boolean {
     return true
   }
 }
-
 function fsyncFile(file: string): void {
   if (!existsSync(file)) return
   try {
@@ -162,7 +150,6 @@ function fsyncFile(file: string): void {
 
   }
 }
-
 interface LogCacheEntry {
   offset: number
   lineCount: number
@@ -172,20 +159,14 @@ interface LogCacheEntry {
   size: number
   ino: number
 }
-
 interface LogRead<T> extends ReadResult<T> {
   lineCount: number
   hasTornTail: boolean
 }
-
 const LOG_CACHE_FILES = 4
-
 const LOG_CACHE_BYTES = 32 * 1024 * 1024
-
 const logCache = new Map<string, LogCacheEntry>()
-
 let logCacheBytes = 0
-
 export function readRecordsWithStats<T = unknown>(file: string): ReadResult<T> {
   const read = readLog<T>(file)
   return {
@@ -195,22 +176,18 @@ export function readRecordsWithStats<T = unknown>(file: string): ReadResult<T> {
     bytes: read.bytes,
   }
 }
-
 export function readRecords<T = unknown>(file: string): T[] {
   return readRecordsWithStats<T>(file).records
 }
-
 function emptyLog<T>(): LogRead<T> {
   return { records: [], repaired: false, skipped: 0, bytes: 0, lineCount: 0, hasTornTail: false }
 }
-
 function forgetLog(key: string): void {
   const entry = logCache.get(key)
   if (entry === undefined) return
   logCache.delete(key)
   logCacheBytes -= entry.size
 }
-
 function rememberLog(key: string, entry: LogCacheEntry): void {
   forgetLog(key)
   logCache.set(key, entry)
@@ -221,7 +198,6 @@ function rememberLog(key: string, entry: LogCacheEntry): void {
     forgetLog(oldest.value)
   }
 }
-
 function readRange(file: string, start: number, length: number): Buffer {
   const buffer = Buffer.allocUnsafe(length)
   const fd = openSync(file, "r")
@@ -237,7 +213,6 @@ function readRange(file: string, start: number, length: number): Buffer {
     closeSync(fd)
   }
 }
-
 function truncateTo(file: string, bytes: number): void {
   try {
     truncateSync(file, bytes)
@@ -246,7 +221,6 @@ function truncateTo(file: string, bytes: number): void {
 
   }
 }
-
 function statOr(file: string, fallbackSize: number): { size: number; mtimeMs: number; ino: number } {
   try {
     const stats = statSync(file)
@@ -255,7 +229,6 @@ function statOr(file: string, fallbackSize: number): { size: number; mtimeMs: nu
     return { size: fallbackSize, mtimeMs: 0, ino: -1 }
   }
 }
-
 function assembleLog<T>(
   file: string,
   key: string,
@@ -280,7 +253,6 @@ function assembleLog<T>(
   })
   return { records: all as T[], repaired, skipped, bytes, lineCount: all.length + skipped, hasTornTail: parsed.hasTornTail }
 }
-
 function loadLog<T = unknown>(file: string, key: string): LogRead<T> {
   const buffer = readFileSync(file)
   const parsed = parseRegion(buffer)
@@ -289,7 +261,6 @@ function loadLog<T = unknown>(file: string, key: string): LogRead<T> {
   const offset = repaired ? parsed.keepBytes : parsed.bodyBytes
   return assembleLog<T>(file, key, parsed, parsed.records, parsed.skipped, offset, buffer.length, repaired)
 }
-
 function extendLog<T = unknown>(file: string, key: string, cached: LogCacheEntry, size: number): LogRead<T> {
   const chunk = readRange(file, cached.offset, size - cached.offset)
   const parsed = parseRegion(chunk)
@@ -299,7 +270,6 @@ function extendLog<T = unknown>(file: string, key: string, cached: LogCacheEntry
   const records = cached.records.concat(parsed.records)
   return assembleLog<T>(file, key, parsed, records, cached.skipped + parsed.skipped, offset, size, repaired)
 }
-
 function readLog<T = unknown>(file: string): LogRead<T> {
   const key = resolve(file)
   const cached = logCache.get(key)
@@ -326,11 +296,9 @@ function readLog<T = unknown>(file: string): LogRead<T> {
   }
   return loadLog<T>(file, key)
 }
-
 export type EventDraft<T extends SessionEventType = SessionEventType> = {
   [K in T]: Omit<EventOf<K>, keyof EventEnvelope> & { id?: string }
 }[T]
-
 export function draft<T extends SessionEventType>(type: T, data: EventOf<T>["data"]): EventDraft<T> {
 
   return {
@@ -341,36 +309,36 @@ export function draft<T extends SessionEventType>(type: T, data: EventOf<T>["dat
     data,
   } as unknown as EventDraft<T>
 }
-
 function makeSessionCreated(input: { cwd: string; model: string }): EventDraft<"session_created"> {
   return draft("session_created", input)
 }
-
 export function makeUserMessage(text: string, promptTail: PromptTailNote = zeroPromptTailNote(), kind?: string): EventDraft<"user_message"> {
   const data = { text, promptTail: { ...promptTail, ids: [...promptTail.ids] }, ...(kind === undefined ? {} : { kind }) }
   return draft("user_message", data)
 }
-
 export function makeAssistantMessage(input: { text: string; toolCalls?: ToolCall[]; thinking?: string }): EventDraft<"assistant_message"> {
   return draft("assistant_message", input)
 }
-
 export function makeToolCall(input: { callId: string; name: string; args: unknown }): EventDraft<"tool_call"> {
   return draft("tool_call", input)
 }
-
-export function makeToolResult(input: { callId: string; name: string; ok: boolean; output: string }): EventDraft<"tool_result"> {
-  return draft("tool_result", input)
+export function makeToolResult(input: {
+  callId: string; name: string; ok: boolean; output: string; durationMs?: number; startedAt?: string; endedAt?: string
+}): EventDraft<"tool_result"> {
+  const data = {
+    callId: input.callId, name: input.name, ok: input.ok, output: input.output,
+    ...(typeof input.durationMs === "number" && Number.isFinite(input.durationMs) && input.durationMs >= 0 ? { durationMs: Math.round(input.durationMs) } : {}),
+    ...(typeof input.startedAt === "string" && input.startedAt !== "" ? { startedAt: input.startedAt } : {}),
+    ...(typeof input.endedAt === "string" && input.endedAt !== "" ? { endedAt: input.endedAt } : {}),
+  }
+  return draft("tool_result", data)
 }
-
 function makeMemoryWrite(input: { memoryId: string; kind: string; text: string }): EventDraft<"memory_write"> {
   return draft("memory_write", input)
 }
-
 export function makeCompaction(input: { summary: string; firstKeptSeq: number }): EventDraft<"compaction"> {
   return draft("compaction", input)
 }
-
 export function makeError(input: { message: string; fatal: boolean }): EventDraft<"error"> {
   return draft("error", input)
 }
@@ -862,7 +830,7 @@ export class Session {
     return this.append(makeToolCall(input))
   }
 
-  appendToolResult(input: { callId: string; name: string; ok: boolean; output: string }): SessionEvent {
+  appendToolResult(input: Parameters<typeof makeToolResult>[0]): SessionEvent {
     return this.append(makeToolResult(input))
   }
 

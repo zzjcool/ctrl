@@ -113,6 +113,7 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
     ...(opts.sections === undefined ? {} : { sections: opts.sections }),
     toolContext: toolContextOf(opts, pendingWrites),
     onTool: (name) => gate.emit("tool", name),
+    ...(opts.onToolExecution === undefined ? {} : { onToolExecution: opts.onToolExecution }),
   })
 
   const turnFrom = lastEventSeq(sink.events())

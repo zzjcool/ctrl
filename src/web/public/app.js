@@ -37,7 +37,7 @@ import { openFocusDetail } from "./lazy-views.js"
 import { OBSERVE_API, OBSERVE_POLL_MS, observeView, observeModules, readObserve, renderObserve, refreshObserve, startObserve, stopObserve, HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive } from "./lazy-views.js"
 import { loadUpdateStatus, installUpdate } from "./update.js"
 import { buildThinking, discardThinking, setThinkingOpen, syncThinking, wireThinking } from "./thinking.js"
-import { applyJobToCard, cardOf, createCard, createJobCard, fillJobCall, registerJob, scheduleTaskMeasure, toggleJobTask, wireCards } from "./cards.js"
+import { applyJobToCard, applyToolExecutionFrame, cardOf, createCard, createJobCard, fillJobCall, registerJob, scheduleTaskMeasure, toggleJobTask, wireCards } from "./cards.js"
 import { badgeText, scheduleJobRefresh, refreshJobs, wireJobs } from "./jobs.js"
 import { TURN_PHASES, syncRunPanel, wirePending } from "./pending.js"
 import { applyTokenSpeed } from "./speed.js"
@@ -881,7 +881,7 @@ async function boot() {
 void boot()
 mountRailMarks(document, window)
 
-wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }), applyToolStream: applyToolStreamFrame, completePartial: completePartialReveal, sealToolStreams: sealToolStreamStep, freezePartial: freezePartialRow, applyReadingPosition: noteReadingStream, applyReadingSnapshot: noteReadingSnapshot })
+wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }), applyToolStream: applyToolStreamFrame, applyToolExecution: applyToolExecutionFrame, completePartial: completePartialReveal, sealToolStreams: sealToolStreamStep, freezePartial: freezePartialRow, applyReadingPosition: noteReadingStream, applyReadingSnapshot: noteReadingSnapshot })
 
 function backToFocus() {
   const pill = document.getElementById("job-detail-focus")

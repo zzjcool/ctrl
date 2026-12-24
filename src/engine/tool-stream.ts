@@ -4,6 +4,7 @@ export interface ToolCallAccumulator {
   id: string
   name: string
   arguments: string
+  startedAt?: string
   emitted?: boolean
   emittedAt?: number
   emittedChars?: number
@@ -29,6 +30,7 @@ function toolPayload(
     name: call.name,
     args: tailToolArgs(call.arguments),
     chars: call.arguments.length,
+    ...(call.startedAt === undefined ? {} : { startedAt: call.startedAt }),
     ...(state === "done" ? { done: true } : {}),
     ...(state === "cancelled" ? { cancelled: true } : {}),
   }
@@ -42,6 +44,7 @@ export function toolStreamFragment(
   nameChanged: boolean,
 ): void {
   const now = Date.now()
+  if (call.startedAt === undefined) call.startedAt = new Date(now).toISOString()
   const chars = call.arguments.length
   const first = call.emitted !== true
   const pending = chars - (call.emittedChars ?? 0)

@@ -608,7 +608,10 @@ function assertCardFrames(present: Array<Record<string, any>>, index: number, la
   }
   assert.equal(cards.every((card) => card.forbidden === false), true, `${label}: card ${index} has no legacy media classes or DOM`)
   if (index === 0) assert.ok(new Set(cards.map((card) => card.stream as string)).has("streaming"), `${label}: card ${index} streamed before its result`)
-  if (index === 0 || cards.some((card) => card.stream === "streaming")) assert.equal(cards[0]!.durAttr, "0ms", `${label}: card ${index} duration starts at 0ms`)
+  if (index === 0 || cards.some((card) => card.stream === "streaming")) {
+    assert.equal(cards[0]!.stream, "streaming", `${label}: card ${index} starts in preparation`)
+    assert.notEqual(durationMsOf(cards[0]!.durAttr), null, `${label}: card ${index} duration starts as a live preparation clock`)
+  }
   const parsed = cards.map((card) => durationMsOf(card.durAttr as string)).filter((value): value is number => value !== null)
   assert.ok(parsed.length >= 2 && parsed.some((value) => value > 0), `${label}: card ${index} duration advances`)
   const streamingParsed = present.filter((entry) => entry.cards[index].stream === "streaming").map((entry) => durationMsOf(entry.cards[index].durAttr as string)).filter((value): value is number => value !== null)
@@ -881,21 +884,34 @@ async function eventDurations(running: RunningServer): Promise<Record<string, nu
   const file = path.join(running.ctx.agentHome, "sessions", "main", "events.jsonl")
   const raw = await readFile(file, "utf8")
   const calls = new Map<string, string>()
-  const results = new Map<string, string>()
+  const results = new Map<string, { ts: string; durationMs?: number; startedAt?: string; endedAt?: string }>()
   for (const line of raw.split("\n")) {
     if (line.trim() === "") continue
     const event = JSON.parse(line) as { type?: string; ts?: string; data?: Record<string, unknown> }
     const callId = String(event.data?.callId ?? "")
     if (event.type === "tool_call" && event.ts !== undefined) calls.set(callId, event.ts)
-    if (event.type === "tool_result" && event.ts !== undefined) results.set(callId, event.ts)
+    if (event.type === "tool_result" && event.ts !== undefined) {
+      const data = event.data ?? {}
+      results.set(callId, {
+        ts: event.ts,
+        ...(typeof data.durationMs === "number" ? { durationMs: data.durationMs } : {}),
+        ...(typeof data.startedAt === "string" ? { startedAt: data.startedAt } : {}),
+        ...(typeof data.endedAt === "string" ? { endedAt: data.endedAt } : {}),
+      })
+    }
   }
   const found: Record<string, number> = {}
   for (const callId of EXPECTED_CALLS) {
     const call = calls.get(callId)
     const result = results.get(callId)
     assert.ok(call !== undefined && result !== undefined, `event log carries ${callId}`)
-    const ms = Date.parse(result) - Date.parse(call)
+    const ms = result.durationMs ?? Date.parse(result.ts) - Date.parse(call)
     assert.ok(Number.isFinite(ms) && ms >= 0, `event duration for ${callId} is valid`)
+    if (result.durationMs !== undefined) {
+      assert.ok(result.startedAt !== undefined && result.endedAt !== undefined, `${callId} carries execution start and end`)
+      const span = Date.parse(result.endedAt!) - Date.parse(result.startedAt!)
+      assert.ok(Math.abs(span - result.durationMs) <= 5, `${callId} execution span matches durationMs`)
+    }
     found[callId] = ms
   }
   return found

@@ -85,6 +85,7 @@ import type { FocusActorService } from "../focus/service.ts"
 import type { FocusActorRuntime } from "../ports/focus-actor.ts"
 import { DEFAULT_CLOSE_TIMEOUT_MS, closeStepWithin, shutdownTurnsWithin } from "./lifecycle.ts"
 import { EventBus, StreamHub } from "./event-bus.ts"
+import { clearToolStreams, noteToolStream } from "./tool-timing.ts"
 import { GlobalTokenSpeed, createSpeedObservedLlm } from "./token-speed.ts"
 import { JobSummaryStore } from "./job-routes.ts"
 import { SnapshotPool } from "./agent-snapshot.ts"
@@ -725,6 +726,9 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     },
   }
   ctx.turns.setDeltaSink((sessionId, text, info, rev) => {
+    if (info?.reset === true) clearToolStreams(ctx)
+    const tool = info?.tool === undefined ? undefined : { ...info.tool, serverNow: new Date().toISOString() }
+    if (tool !== undefined) noteToolStream(ctx, tool)
     ctx.eventBus?.publish("turn.delta", {
       sessionId,
       ...(rev === undefined ? {} : { rev }),
@@ -732,7 +736,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       kind: info?.kind === "thinking" ? "thinking" : info?.kind === "tool" ? "tool" : "assistant",
       reset: info?.reset === true,
       ...(info?.resetReason === undefined ? {} : { resetReason: info.resetReason }),
-      ...(info?.tool === undefined ? {} : { tool: info.tool }),
+      ...(tool === undefined ? {} : { tool }),
     })
   })
   ctx.turns.onSettled(() => {

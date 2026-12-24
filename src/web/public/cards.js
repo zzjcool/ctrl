@@ -7,11 +7,20 @@ import { previewParse } from "./markdown.js"
 import { openPreview } from "./preview.js"
 import { createToolDuration, formatToolDuration } from "./tool-duration.js"
 import { openToolDetail } from "./tool-card-detail.js"
-
+import { ARG_PRIORITY, argsLine, fullArgText, valueText, byteLength, formatBytes } from "./tool-card-text.js"
+import {
+  elapsedSince,
+  startCardTimer,
+  finalToolDurationMs,
+  rememberToolExecution,
+  finishToolExecution,
+  pendingToolExecution,
+  forgetToolExecution,
+  applyExecution,
+} from "./tool-timing.js"
 let invalidatePillAnchor = () => {}
 let badgeText = () => ""
 let scheduleJobRefresh = () => {}
-const ARG_PRIORITY = ["cmd", "command", "path", "query", "task", "pattern", "text", "id", "url", "name"]
 const PREVIEW_TOOL = "preview"
 const IMAGE_TOOL = "view_image"
 const IMAGE_REQUEST = "/api/v1/image?path="
@@ -19,55 +28,6 @@ const IMAGE_SUFFIX = /\.(png|jpe?g|webp)$/i
 const PREVIEW_RECEIPT = /\/api\/preview\?path=([A-Za-z0-9%._~-]+)/
 const PREVIEW_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/
 const JOB_ID_RE = /\b\d{8}T\d{6}Z-[a-z0-9]{4,12}\b/i
-function rankKey(key) {
-  const index = ARG_PRIORITY.indexOf(key)
-  return index === -1 ? ARG_PRIORITY.length : index
-}
-function valueText(value) {
-  if (value === null || value === undefined) return ""
-  if (typeof value === "string") return value
-  if (typeof value === "number" || typeof value === "boolean") return String(value)
-  try {
-    return JSON.stringify(value)
-  } catch {
-    return String(value)
-  }
-}
-function argsLine(args) {
-  if (args === null || args === undefined) return ""
-  if (typeof args !== "object") return oneLine(valueText(args)).slice(0, 300)
-  const keys = Object.keys(args)
-  if (!keys.length) return ""
-  const ordered = keys.slice().sort((a, b) => rankKey(a) - rankKey(b) || a.localeCompare(b))
-  const parts = []
-  for (const key of ordered.slice(0, 5)) {
-    parts.push(`${key}: ${oneLine(valueText(args[key])).slice(0, 220)}`)
-  }
-  if (ordered.length > 5) parts.push(`+${ordered.length - 5}`)
-  return parts.join("  ·  ")
-}
-function fullArgText(args) {
-  if (args === null || args === undefined) return ""
-  if (typeof args === "string") return args
-  if (typeof args === "number" || typeof args === "boolean") return String(args)
-  try {
-    return JSON.stringify(args, null, 2)
-  } catch {
-    return String(args)
-  }
-}
-function byteLength(text) {
-  const source = String(text ?? "")
-  if (typeof TextEncoder === "function") return new TextEncoder().encode(source).length
-  return source.length
-}
-function formatBytes(bytes) {
-  const size = Number(bytes)
-  if (!Number.isFinite(size) || size < 0) return ""
-  if (size < 1024) return `${Math.round(size)} B`
-  if (size < 1048576) return `${(size / 1024).toFixed(1)} KB`
-  return `${(size / 1048576).toFixed(1)} MB`
-}
 function stateWord(value) {
   if (value === "streaming") return "流式中"
   if (value === "running") return "运行中"
@@ -102,18 +62,16 @@ function paintState(card, value) {
   else card.markEl.innerHTML = dotsMarkup()
   if (card.previewBtn) card.previewBtn.disabled = value !== "ok"
 }
-function setCardState(card, value) {
+function setCardState(card, value, label) {
   paintState(card, value)
-  card.stateEl.textContent = stateWord(value)
+  card.stateEl.textContent = label || stateWord(value)
 }
-
 function artifactNode(icon, name) {
   const host = el("span", "tool-artifact")
   host.innerHTML = iconMarkup(icon, "tool-artifact-icon")
   host.append(el("span", "tool-artifact-name", name))
   return host
 }
-
 function outputMeta(name, args, output) {
   const target = args && typeof args === "object" ? args : null
   if (name === PREVIEW_TOOL) {
@@ -136,33 +94,54 @@ function outputMeta(name, args, output) {
   if (output) return formatBytes(byteLength(output))
   return ""
 }
-
 function refreshMeta(card, args, output) {
   if (!card.metaEl) return
   card.metaEl.textContent = outputMeta(String(card.nameEl.textContent || ""), args, output)
 }
-
-function startCardTimer(card) {
-  if (card.timerStarted) return
-  card.timerStarted = true
-  card.live = true
-  if (card.startedWall === null) card.startedWall = Date.now()
-  card.duration.start()
-}
-
-function setCardStreaming(card, streaming) {
+function setCardStreaming(card, streaming, timing) {
   if (!card || card.kind !== "tool") return
   if (streaming) {
     card.root.classList.add("is-streaming")
     card.root.dataset.streamState = "streaming"
-    setCardState(card, "streaming")
-    startCardTimer(card)
+    card.root.dataset.phase = "streaming"
+    card.phase = "streaming"
+    setCardState(card, "streaming", "生成中")
+    if (!card.timerStarted) startCardTimer(card, timing ? elapsedSince(timing.startedAt, timing.serverNow) : 0)
     return
   }
   card.root.classList.remove("is-streaming")
   delete card.root.dataset.streamState
 }
-
+function setExecutionRunning(card) {
+  paintState(card, "running")
+  card.root.dataset.phase = "execute"
+  card.stateEl.textContent = "运行中"
+  card.outStreamingEl.textContent = "正在执行…"
+}
+function startToolExecution(card, info) {
+  if (!applyExecution(card, info)) return
+  setExecutionRunning(card)
+}
+function resumePendingExecution(card) {
+  if (!card || !card.callId) return false
+  const info = pendingToolExecution(card.callId)
+  if (!info || typeof info.startedAt !== "string") return false
+  if (card.phase !== "execute") startToolExecution(card, info)
+  return card.phase === "execute"
+}
+function applyToolExecutionFrame(data) {
+  if (!data || typeof data !== "object") return
+  const callId = String(data.callId ?? "")
+  if (callId === "") return
+  if (data.phase === "end") {
+    finishToolExecution(data)
+    return
+  }
+  const info = { callId, name: String(data.name ?? ""), startedAt: data.startedAt, serverNow: data.serverNow }
+  rememberToolExecution(info)
+  const card = state.tools instanceof Map ? state.tools.get(callId) : null
+  if (card) startToolExecution(card, info)
+}
 function copyText(text) {
   const nav = typeof navigator === "undefined" ? null : navigator
   if (!nav || !nav.clipboard || typeof nav.clipboard.writeText !== "function") return
@@ -171,7 +150,6 @@ function copyText(text) {
     if (promise && typeof promise.catch === "function") promise.catch(() => {})
   } catch {}
 }
-
 function flashLabel(button, label) {
   if (!button) return
   const previous = button.textContent
@@ -182,14 +160,12 @@ function flashLabel(button, label) {
     button.textContent = previous
   }, 1200)
 }
-
 function copyCard(card, button) {
   const name = String(card.nameEl.textContent ?? "tool")
   const text = `[${name}]\n${card.argsFullText}\n\n${card.outputFullText}`
   copyText(text)
   flashLabel(button, "已复制")
 }
-
 function previewCard(card, button) {
   if (card.previewSource) {
     openPreview(card.previewSource, button)
@@ -200,7 +176,6 @@ function previewCard(card, button) {
     openPreview(card.imageFile || card.imageSource, button)
   }
 }
-
 function createActions() {
   const actions = el("span", "tool-actions")
   const previewBtn = el("button", "tool-act tool-act-primary", "预览")
@@ -217,12 +192,10 @@ function createActions() {
   actions.append(previewBtn, copyBtn, detailBtn)
   return { actions, previewBtn, copyBtn, detailBtn }
 }
-
 function createShell(name, extraClass) {
   const root = el("div", extraClass ? `tool ${extraClass}` : "tool")
   root.dataset.state = "running"
   root.setAttribute("aria-label", `${String(name || "tool")} 工具卡`)
-
   const head = el("div", "tool-head")
   const markEl = el("span", "tool-mark")
   markEl.innerHTML = dotsMarkup()
@@ -236,7 +209,6 @@ function createShell(name, extraClass) {
   const stateEl = el("span", "tool-state", "运行中")
   headRight.append(durEl, stateEl)
   head.append(markEl, title, headRight)
-
   const body = el("div", "tool-body")
   const argsLabel = el("span", "tool-row-label", "参数")
   const argsLineEl = el("div", "tool-args-line")
@@ -253,13 +225,11 @@ function createShell(name, extraClass) {
   const outFailEl = el("span", "tool-out-fail", "")
   outRow.append(outStreamingEl, outDoneEl, outFailEl)
   body.append(argsLabel, argsLineEl, outLabel, outRow)
-
   const foot = el("div", "tool-foot")
   const metaEl = el("span", "tool-meta", "")
   const { actions, previewBtn, copyBtn, detailBtn } = createActions()
   foot.append(metaEl, actions)
   root.append(head, body, foot)
-
   return {
     root,
     headEl: head,
@@ -289,13 +259,11 @@ function createShell(name, extraClass) {
     detailBtn,
   }
 }
-
 function bindCardActions(card, shell) {
   shell.previewBtn.addEventListener("click", () => previewCard(card, shell.previewBtn))
   shell.copyBtn.addEventListener("click", () => copyCard(card, shell.copyBtn))
   shell.detailBtn.addEventListener("click", () => openToolDetail(card, shell.detailBtn))
 }
-
 function createCard(name) {
   const shell = createShell(name, "")
   const card = {
@@ -325,8 +293,12 @@ function createCard(name) {
     argsRaw: null,
     argsFullText: "",
     outputFullText: "",
+    callId: "",
     callTs: null,
     resultTs: null,
+    phase: "idle",
+    execStartedAt: null,
+    prepMs: null,
     state: "running",
     live: false,
     timerStarted: false,
@@ -337,16 +309,13 @@ function createCard(name) {
   cardOf.set(card.root, card)
   return card
 }
-
 const cardOf = new WeakMap()
-
 function setToolOutputOpen(root, open) {
   const card = cardOf.get(root)
   if (!card) return false
   if (open === true) openToolDetail(card, card.root)
   return true
 }
-
 function appendTextWithJobLinks(parent, text) {
   const pattern = new RegExp(JOB_ID_RE.source, "gi")
   let last = 0
@@ -364,7 +333,6 @@ function appendTextWithJobLinks(parent, text) {
   }
   if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)))
 }
-
 function jobIdOf(data) {
   for (const candidate of [data?.id, data?.jobId, data?.job_id, data?.job]) {
     if (typeof candidate === "string" && candidate.trim()) return candidate.trim()
@@ -375,7 +343,6 @@ function jobIdOf(data) {
   const loose = /\bjob[:\s#]+([A-Za-z0-9][A-Za-z0-9._-]{3,})/i.exec(text)
   return loose ? loose[1] : ""
 }
-
 function registerJob(card, id) {
   if (!id || !card.idEl) return
   card.jobId = id
@@ -387,15 +354,11 @@ function registerJob(card, id) {
   if (!cards) state.jobs.set(id, [card])
   else if (!cards.includes(card)) cards.push(card)
 }
-
 function measureJobTask() {}
-
 function measureJobTasks() {
   for (const card of state.jobCards) measureJobTask(card)
 }
-
 let measureFrame = 0
-
 function scheduleTaskMeasure() {
   if (measureFrame) return
   measureFrame = window.requestAnimationFrame(() => {
@@ -403,29 +366,24 @@ function scheduleTaskMeasure() {
     measureJobTasks()
   })
 }
-
 function setJobTask(card, text) {
   card.taskEl.textContent = String(text ?? "")
   card.taskEl.title = oneLine(String(text ?? "")).slice(0, 300)
   invalidatePillAnchor()
 }
-
 function toggleJobTask(card, force) {
   if (!card) return
   openToolDetail(card, card.taskEl)
 }
-
 function outputIsTruncated(output) {
   return typeof output === "string" && output.trimStart().startsWith("…")
 }
-
 function jobDurationOf(card, job) {
   const elapsed = numberOf(job.elapsedMs)
   if (elapsed !== null && elapsed >= 0) return elapsed
   if (card.callTs !== null && card.resultTs !== null && card.resultTs >= card.callTs) return card.resultTs - card.callTs
   return null
 }
-
 function applyJobToCard(card, job) {
   if (!card || card.kind !== "job") return
   const jobState = job.state || "unknown"
@@ -433,7 +391,7 @@ function applyJobToCard(card, job) {
   paintState(card, mapped)
   card.stateEl.textContent = jobStateWord(jobState)
   if (jobState === "running" || jobState === "queued") {
-    if (card.historical !== true) {
+    if (card.historical !== true || card.phase === "execute") {
       if (!card.timerStarted) startCardTimer(card)
     } else {
       const elapsed = numberOf(job.elapsedMs)
@@ -442,9 +400,12 @@ function applyJobToCard(card, job) {
   } else {
     const finished = jobDurationOf(card, job)
     card.timerStarted = false
+    card.phase = "done"
+    card.root.dataset.phase = "done"
     if (finished !== null) {
       card.duration.finish(finished, { animate: card.historical !== true && card.live && card.duration.value !== null })
     }
+    forgetToolExecution(card.callId)
   }
   if (job.task && !card.taskEl.textContent) setJobTask(card, job.task)
   if (card.truncatedEl) card.truncatedEl.hidden = !outputIsTruncated(job.output)
@@ -456,7 +417,6 @@ function applyJobToCard(card, job) {
   registerJob(card, jobIdOf(job) || card.jobId)
   invalidatePillAnchor()
 }
-
 function fillJobCall(card, data, ts) {
   const args = data && data.args && typeof data.args === "object" ? data.args : null
   if (args && typeof args.task === "string" && args.task.trim()) setJobTask(card, args.task)
@@ -469,15 +429,22 @@ function fillJobCall(card, data, ts) {
   if (meta.length) card.metaEl.textContent = meta.join(" · ")
   card.argsRaw = args
   card.argsFullText = fullArgText(args && args.task ? { task: args.task } : args)
+  if (data && data.callId) card.callId = String(data.callId)
   registerJob(card, jobIdOf(data))
   const callDate = toDate(ts)
   if (callDate) card.callTs = callDate.getTime()
-  card.outStreamingEl.textContent = "正在执行…"
-  if (card.historical !== true && !card.timerStarted) startCardTimer(card)
+  if (card.phase !== "execute") {
+    card.phase = "prepare"
+    card.root.dataset.phase = "prepare"
+    setCardState(card, "streaming", "准备中")
+    card.outStreamingEl.textContent = "等待执行…"
+    if (card.historical !== true && !card.timerStarted) startCardTimer(card)
+    resumePendingExecution(card)
+  }
 }
-
 function finishJobCall(card, data, ts) {
   registerJob(card, jobIdOf(data))
+  if (data && data.callId) card.callId = String(data.callId)
   const end = toDate(ts)
   if (end) card.resultTs = end.getTime()
   const output = String((data && data.output) ?? "").replace(/\s+$/, "")
@@ -487,17 +454,22 @@ function finishJobCall(card, data, ts) {
   if (card.truncatedEl) card.truncatedEl.hidden = !outputIsTruncated(output)
   if (!card.jobId) {
     const ok = !data || data.ok !== false
-    paintState(card, ok ? "ok" : "fail")
-    card.stateEl.textContent = stateWord(ok ? "ok" : "fail")
-  }
-  if (!card.jobId && card.callTs !== null && card.resultTs !== null) {
-    const ms = card.resultTs - card.callTs
+    const pending = pendingToolExecution(card.callId)
+    const timing = pending && pending.durationMs !== undefined && (typeof data?.durationMs !== "number")
+      ? { ...data, durationMs: pending.durationMs }
+      : data
+    setCardState(card, ok ? "ok" : "fail")
+    card.phase = "done"
+    card.root.dataset.phase = "done"
+    card.outStreamingEl.textContent = ""
+    const ms = finalToolDurationMs(card, timing, ts)
     card.timerStarted = false
-    card.duration.finish(ms, { animate: card.live })
+    if (ms === null) card.duration.finish(null, { animate: false })
+    else card.duration.finish(ms, { animate: card.historical !== true && card.live })
+    forgetToolExecution(card.callId)
   }
   scheduleJobRefresh()
 }
-
 function createJobCard(name) {
   const shell = createShell(name, "job")
   const metaWrap = shell.metaEl
@@ -527,8 +499,12 @@ function createJobCard(name) {
     argsFullText: "",
     outputFullText: "",
     jobId: "",
+    callId: "",
     callTs: null,
     resultTs: null,
+    phase: "idle",
+    execStartedAt: null,
+    prepMs: null,
     taskOverflows: false,
     state: "running",
     live: false,
@@ -541,11 +517,9 @@ function createJobCard(name) {
   state.jobCards.push(card)
   return card
 }
-
 function createCardFor(name) {
   return String(name || "") === "delegate" ? createJobCard(name) : createCard(name)
 }
-
 function markHistorical(card, options) {
   if (card && options && (options.historical === true || options.history === true)) card.historical = true
 }
@@ -574,6 +548,7 @@ function fillCall(card, data, ts) {
     card.nameEl.textContent = data.name
     card.root.setAttribute("aria-label", `${data.name} 工具卡`)
   }
+  if (data && data.callId) card.callId = String(data.callId)
   const args = data ? data.args : null
   if (String(card.nameEl.textContent ?? "") === IMAGE_TOOL && args && typeof args.path === "string") {
     card.imageFile = args.path
@@ -583,14 +558,21 @@ function fillCall(card, data, ts) {
   const line = argsLine(args)
   card.argsValueEl.textContent = line
   card.argsValueEl.title = line
-  card.outStreamingEl.textContent = "正在执行…"
   card.streamLabelEl.textContent = ""
   card.root.classList.remove("is-streaming")
   delete card.root.dataset.streamState
-  setCardState(card, "running")
   const callDate = toDate(ts)
   if (callDate && card.callTs === null) card.callTs = callDate.getTime()
-  if (card.resultTs === null) startCardTimer(card)
+  if (card.phase === "execute") {
+    setExecutionRunning(card)
+  } else {
+    card.phase = "prepare"
+    card.root.dataset.phase = "prepare"
+    setCardState(card, "streaming", "准备中")
+    card.outStreamingEl.textContent = "等待执行…"
+    if (card.resultTs === null && card.historical !== true) startCardTimer(card)
+    resumePendingExecution(card)
+  }
   refreshMeta(card, args, "")
   updateDuration(card)
 }
@@ -664,24 +646,15 @@ function imageToolPaint(card, data) {
   return card.outDoneEl
 }
 
-function finalDurationMs(card, data, ts) {
-  for (const value of [data?.durationMs, data?.elapsedMs]) {
-    const ms = numberOf(value)
-    if (ms !== null && ms >= 0) return ms
-  }
-  const end = toDate(ts)
-  if (end) card.resultTs = end.getTime()
-  if (card.callTs !== null && card.resultTs !== null && card.resultTs >= card.callTs) return card.resultTs - card.callTs
-  if (card.startedWall !== null && card.resultTs !== null && card.resultTs >= card.startedWall) {
-    return card.resultTs - card.startedWall
-  }
-  return null
-}
-
 function finishCard(card, data, ts) {
   if (!card || card.kind !== "tool") return
+  if (data && data.callId && !card.callId) card.callId = String(data.callId)
   const ok = !data || data.ok !== false
   setCardState(card, ok ? "ok" : "fail")
+  card.phase = "done"
+  card.root.dataset.phase = "done"
+  delete card.root.dataset.streamState
+  card.outStreamingEl.textContent = ""
   const end = toDate(ts)
   if (end) card.resultTs = end.getTime()
   const output = String((data && data.output) ?? "").replace(/\s+$/, "")
@@ -694,17 +667,23 @@ function finishCard(card, data, ts) {
   previewToolPaint(card, data)
   imageToolPaint(card, data)
   refreshMeta(card, card.argsRaw, output)
-  const ms = finalDurationMs(card, data, ts)
+  const pending = pendingToolExecution(card.callId)
+  const timing = pending && pending.durationMs !== undefined && (typeof data?.durationMs !== "number")
+    ? { ...data, durationMs: pending.durationMs }
+    : data
+  const ms = finalToolDurationMs(card, timing, ts)
   const animated =
     card.historical !== true &&
     card.timerStarted === true &&
     card.live === true &&
+    card.duration.value !== null &&
     card.startedWall !== null &&
     card.resultTs !== null &&
     card.resultTs >= card.startedWall
   card.timerStarted = false
   if (ms === null) card.duration.finish(null, { animate: false })
   else card.duration.finish(ms, { animate: animated })
+  forgetToolExecution(card.callId)
   card.root.setAttribute("aria-busy", "false")
 }
 
@@ -779,6 +758,7 @@ export {
   updateDuration,
   fillCall,
   finishCard,
+  applyToolExecutionFrame,
   fileLabel,
   fileChip,
   invalidAttachmentChip,
