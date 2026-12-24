@@ -11,6 +11,7 @@ import { openPreview, previewBind } from "./preview.js"
 import { escapeTaken, overlayDepth } from "./overlay.js"
 import { closeJobDetail, openJobDetail } from "./lazy-views.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
+import { applyInitialReadingPosition, noteReadingSnapshot, noteReadingStream, prepareReadingPosition, wireReadingPosition } from "./reading-position.js"
 import { wireTimelineSearch } from "./timeline-search.js"
 import { appendEvents, buildRow, jumpToTimelineSeq, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, wireTimeline } from "./timeline.js"
 import { scheduleEarlierCheck } from "./timeline-earlier.js"
@@ -67,6 +68,7 @@ wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
 wireJobs({ updateHead, scheduleStickToBottom, renderFocusCards: renderFocus })
 wirePending({ syncPartial })
 wireScroll({ scheduleTaskMeasure })
+wireReadingPosition()
 wireFocusDelivery({
   refreshCounts: () => countsRail.refreshCounts(),
   syncTitle,
@@ -115,14 +117,12 @@ const RESUME_TITLE = {
   dangling_tool_call: "上次有一个工具调用没有结果，已经按失败标记",
   interrupted_turn: "上次的模型调用没有返回，那一轮被中断了",
 }
-
 function resumeKind() {
   const kind = state.resumePoint && typeof state.resumePoint.kind === "string" ? state.resumePoint.kind : ""
   if (!kind || kind === "clean" || kind === "empty") return ""
   if (state.eventCount <= 0) return ""
   return kind
 }
-
 function applyAgent(data) {
   const name = pickName(data)
   if (name) state.name = name
@@ -139,7 +139,6 @@ function applyAgent(data) {
   applySchedulerMeta(data)
   applyContextMeta(data)
 }
-
 function applyTurn(turn) {
   const incoming = turn && typeof turn === "object" ? turn : { running: false }
   const current = state.turn && typeof state.turn === "object" ? state.turn : null
@@ -549,6 +548,7 @@ async function tryLoadAgent() {
     void refreshJobs()
     await Promise.all([state.eventCount > 0 ? loadTail({ scroll: false }) : null])
     state.loaded = true
+    if (typeof applyInitialReadingPosition === "function") applyInitialReadingPosition()
     if (state.stickToBottom) scrollToBottom()
     updateHead()
     updateEmpty()
@@ -848,6 +848,7 @@ async function boot() {
     return
   }
 
+  if (typeof prepareReadingPosition === "function") await prepareReadingPosition()
   wireAddress()
   if (typeof location !== "undefined" && location.hash !== "") void applyAddress()
   void refreshFocus()
@@ -880,7 +881,7 @@ async function boot() {
 void boot()
 mountRailMarks(document, window)
 
-wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }), applyToolStream: applyToolStreamFrame, completePartial: completePartialReveal, sealToolStreams: sealToolStreamStep, freezePartial: freezePartialRow })
+wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }), applyToolStream: applyToolStreamFrame, completePartial: completePartialReveal, sealToolStreams: sealToolStreamStep, freezePartial: freezePartialRow, applyReadingPosition: noteReadingStream, applyReadingSnapshot: noteReadingSnapshot })
 
 function backToFocus() {
   const pill = document.getElementById("job-detail-focus")
@@ -894,7 +895,6 @@ document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return
   closeInnermostLayer(event)
 })
-
 
 const focusPill = document.getElementById("job-detail-focus")
 if (focusPill) focusPill.addEventListener("click", backToFocus)

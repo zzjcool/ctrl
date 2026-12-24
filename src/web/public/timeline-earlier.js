@@ -9,6 +9,7 @@ const EARLIER_TIMEOUT_MS = 6000
 const USER_INPUT_MS = 180
 const ANCHOR_EPSILON = 0.25
 
+let restoreHold = false
 let prependEvents = () => 0
 let updateHead = () => {}
 let wired = false
@@ -33,6 +34,7 @@ function now() {
 }
 
 function canLoadEarlier() {
+  if (restoreHold) return false
   const locked = Boolean(state.auth && state.auth.locked === true)
   return state.loaded === true && locked === false && state.stickToBottom !== true && state.exhausted !== true && typeof state.oldest === "number" && state.oldest > 0
 }
@@ -99,7 +101,9 @@ function jumpScrollTop(box, value) {
   const previous = hasStyle ? style.scrollBehavior : ""
   const before = box.scrollTop
   if (hasStyle) style.scrollBehavior = "auto"
+  if (typeof window !== "undefined" && typeof window.__ctrlReadingProgrammatic === "function") window.__ctrlReadingProgrammatic()
   box.scrollTop = value
+  if (typeof window !== "undefined" && typeof window.__ctrlReadingProgrammatic === "function") window.__ctrlReadingProgrammatic()
   if (hasStyle) style.scrollBehavior = previous
   if (box.scrollTop !== before) markProgrammatic(box)
   else expectedTop = null
@@ -320,6 +324,7 @@ function cancelEarlier() {
 
 function noteUserInput(event) {
   if (!event || event.isTrusted !== true) return
+  if (restoreHold) restoreHold = false
   lastInputAt = now()
   expectedTop = null
   releaseAnchor()
@@ -476,4 +481,15 @@ function wireEarlier(deps) {
   wireLifecycle(doc)
 }
 
-export { loadEarlier, scheduleEarlierCheck, wireEarlier, cancelEarlier }
+function holdEarlierForRestore() {
+  restoreHold = true
+  cancelEarlier()
+}
+
+function releaseEarlierHold() {
+  if (!restoreHold) return
+  restoreHold = false
+  scheduleEarlierCheck()
+}
+
+export { loadEarlier, scheduleEarlierCheck, wireEarlier, cancelEarlier, holdEarlierForRestore, releaseEarlierHold }

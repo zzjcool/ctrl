@@ -267,3 +267,42 @@ test("a truncated window still reports the full total, because the frontend feed
   assert.equal(page.since, 10)
   assert.equal(page.events.at(-1)?.seq, 209)
 })
+
+test("around centers the window on a seq and keeps a contiguous slice", () => {
+  const page = pageEvents(events(30), { around: "15", tail: "10" })
+  assert.equal(page.total, 30)
+  assert.deepEqual(seqs(page), [10, 11, 12, 13, 14, 15, 16, 17, 18, 19])
+  assert.equal(page.since, 10)
+})
+
+test("around clamps to the first and last page at both edges and falls back to the tail past the end", () => {
+  const log = events(30)
+  assert.deepEqual(seqs(pageEvents(log, { around: "1", tail: "10" })), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+  assert.deepEqual(seqs(pageEvents(log, { around: "29", tail: "10" })), [20, 21, 22, 23, 24, 25, 26, 27, 28, 29])
+  assert.deepEqual(seqs(pageEvents(log, { around: "999", tail: "10" })), [20, 21, 22, 23, 24, 25, 26, 27, 28, 29])
+  assert.equal(pageEvents(log, { around: "999", tail: "10" }).since, 20)
+})
+
+test("around uses at most a full page when tail is absent or overlarge and treats tiny tail safely", () => {
+  const log = events(300)
+  const page = pageEvents(log, { around: "150" })
+  assert.equal(page.events.length, MAX_EVENTS_PER_CALL)
+  assert.deepEqual(seqs(page), Array.from({ length: MAX_EVENTS_PER_CALL }, (_, index) => 50 + index))
+  const big = pageEvents(log, { around: "150", tail: "999" })
+  assert.equal(big.events.length, MAX_EVENTS_PER_CALL)
+  const tiny = pageEvents(log, { around: "150", tail: "0" })
+  assert.deepEqual(seqs(tiny), [150])
+  const negative = pageEvents(log, { around: "150", tail: "-5" })
+  assert.deepEqual(seqs(negative), [150])
+})
+
+test("around outranks since and invalid around falls back to the ordinary paging rules", () => {
+  const log = events(30)
+  assert.deepEqual(seqs(pageEvents(log, { around: "10", tail: "5", since: "20" })), [8, 9, 10, 11, 12])
+  assert.equal(sinceWindow({ since: "2", around: "10" }), undefined)
+  assert.deepEqual(sinceWindow({ since: "2", around: "abc" }), { from: 2, limit: MAX_EVENTS_PER_CALL })
+  assert.deepEqual(seqs(pageEvents(log, { around: "-1", tail: "3" })), [27, 28, 29])
+  assert.deepEqual(seqs(pageEvents(log, { around: "abc", since: "28" })), [28, 29])
+  assert.deepEqual(pageEvents([], { around: "10", tail: "5" }), { events: [], total: 0, since: 0 })
+  assert.deepEqual(pageEvents([], { around: "10" }), { events: [], total: 0, since: 0 })
+})

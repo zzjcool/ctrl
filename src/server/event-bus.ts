@@ -11,6 +11,7 @@ export const BUS_TOPICS = [
   "preview.show",
   "inbox.update",
   "speed.update",
+  "reading.position",
 ] as const
 
 type BusTopic = (typeof BUS_TOPICS)[number]

@@ -32,6 +32,7 @@ import { ensureLlmRequestsTables } from "./llm-requests.ts"
 import { migrateDropSystemCheckupFocuses, migrateLegacyCheckupFocuses } from "./focus-checkup-migration.ts"
 import { ensureCapabilitiesTable } from "../capabilities/schema.ts"
 import { migrateMemoryPointersOnce } from "./pointers.ts"
+import { ensureSessionReadPositionTable } from "./store-read-position.ts"
 
 export {
   MEMORIES_ACTIVE_HASH_INDEX,
@@ -117,6 +118,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(55, "role-workdir", migrateRoleWorkdir),
   migration(56, "focus-created-at", migrateFocusCreatedAt),
   migration(57, "memory-pointers", migrateMemoryPointersOnce),
+  migration(58, "reading-position", ensureSessionReadPositionTable),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0
@@ -321,13 +323,9 @@ CREATE INDEX IF NOT EXISTS sops_scope ON sops(scope);
 `
 
 const META_SCHEMA_VERSION = "schema_version"
-
 export const META_LAST_INDEXED_SEQ = "last_indexed_seq"
-
 export const META_PENDING_WAKE = "pending_wake"
-
 export const META_DEV_MODE = "dev_mode"
-
 const META_AUTONOMY_PAUSED = "autonomy_paused"
 
 export function readDevMode(db: MemoryDb | undefined): boolean {

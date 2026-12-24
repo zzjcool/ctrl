@@ -32,10 +32,18 @@ let clearProblem = () => {}
 
 let revealTimelineStatus = () => {}
 
+let initialAround = null
+export function setInitialTimelineAround(seq) {
+  const n = Number(seq)
+  initialAround = seq === null || seq === undefined || !Number.isFinite(n) ? null : Math.max(0, Math.trunc(n))
+}
+
 async function loadTail({ scroll = true } = {}) {
   cancelEarlier()
   try {
-    const data = await api(`/events?tail=${TAIL}&view=conversation`)
+    const around = typeof initialAround === "number" ? initialAround : null
+    if (around !== null) initialAround = null
+    const data = await api(around === null ? `/events?tail=${TAIL}&view=conversation` : `/events?around=${around}&tail=${TAIL}&view=conversation`)
     const total = numberOf(data && data.total)
     if (total !== null) state.eventCount = Math.max(state.eventCount, total)
     const events = Array.isArray(data && data.events) ? data.events : []
@@ -46,7 +54,6 @@ async function loadTail({ scroll = true } = {}) {
     showProblem(`会话加载失败：${messageOf(error)}`)
   }
 }
-
 export function separator(date, day) {
   const box = el("div", "sep")
   box.dataset.sep = day
@@ -54,7 +61,6 @@ export function separator(date, day) {
   box.appendChild(el("span", "sep-rule", ""))
   return box
 }
-
 export function userLine(body, prose) {
   if (typeof prose === "string" && typeof parseIuiActionMessage === "function") {
     const action = parseIuiActionMessage(prose)
@@ -641,7 +647,6 @@ export function trimTimeline(limit = TIMELINE_WINDOW) {
   scheduleEarlierCheck()
   return outcome
 }
-
 
 export function revealTimeline() {
   if (!els.timeline) return

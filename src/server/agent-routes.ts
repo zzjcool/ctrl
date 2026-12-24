@@ -29,6 +29,7 @@ import { readHeartbeatStatus } from "./heartbeat.ts"
 import { HttpError, headerValue, readBody, readJson, sendJson } from "./http.ts"
 import { enqueueUserMessage, handleInboxRoute, noteConsumedTurnMessage, readInboxState } from "./inbox.ts"
 import { handleEventSearchRoute } from "./event-search-route.ts"
+import { handleReadingPositionRoute } from "./reading-position-routes.ts"
 import {
   conversationEvents,
   errorMessage,
@@ -128,6 +129,11 @@ export async function handleAgentRoutes(
     return
   }
 
+  if (action === "reading-position") {
+    await handleReadingPositionRoute(request, response, ctx, method)
+    return
+  }
+
   notFound(response)
 }
 
@@ -182,6 +188,7 @@ export function agentEvents(home: string, url: URL): AgentEventsResult {
     since: url.searchParams.get("since"),
     tail: url.searchParams.get("tail"),
     before: url.searchParams.get("before"),
+    around: url.searchParams.get("around"),
   }
   const { page, read } = agentEventPage(log, query)
   const events = withViewImageNotes(page.events)

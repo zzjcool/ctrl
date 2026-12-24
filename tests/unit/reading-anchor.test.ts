@@ -1,0 +1,119 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+const anchorModule = (await import(new URL("../../src/web/public/reading-anchor.js", import.meta.url).href)) as Record<string, any>
+
+const { captureReadingPosition, chooseReadingPosition, emptyReadingPosition, normalizeReadingPosition, positionKey, resolveReadingTarget } = anchorModule
+
+function row(seq: number, top: number, height: number, classes: string[] = [], connected = true) {
+  const names = new Set(["row", ...classes])
+  return {
+    classList: { contains: (name: string) => names.has(name) },
+    dataset: { seq: String(seq) },
+    isConnected: connected,
+    getBoundingClientRect: () => ({ top, bottom: top + height, height, left: 0, right: 320, width: 320 }),
+  }
+}
+
+function rowsOf(rows: unknown[]) {
+  return { children: rows }
+}
+
+function timelineOf(scrollTop: number, scrollHeight: number, clientHeight: number, top = 100) {
+  return {
+    scrollTop,
+    scrollHeight,
+    clientHeight,
+    getBoundingClientRect: () => ({ top, bottom: top + clientHeight, height: clientHeight, left: 0, right: 1280, width: 1280 }),
+  }
+}
+
+test("capture picks the first intersecting row and records how far into it the fold sits", () => {
+  const timeline = timelineOf(900, 3000, 600)
+  const rows = rowsOf([
+    row(10, 40, 80),
+    row(11, 120, 100),
+    row(12, 230, 100),
+  ])
+  const captured = captureReadingPosition(timeline, rows)
+  assert.deepEqual(captured, { anchor: { seq: 10, offsetRatio: 0.75 }, atBottom: false, scrollRatio: 900 / 2400 })
+  const atEdge = captureReadingPosition(timelineOf(0, 3000, 600), rowsOf([row(1, 104, 100), row(2, 204, 100)]))
+  assert.deepEqual(atEdge.anchor, { seq: 1, offsetRatio: 0 })
+})
+
+test("capture keeps a row crossing the top fold as an inline ratio fallback", () => {
+  const timeline = timelineOf(900, 3000, 600)
+  const rows = rowsOf([row(7, 40, 80), row(8, 900, 100)])
+  const captured = captureReadingPosition(timeline, rows)
+  assert.deepEqual(captured.anchor, { seq: 7, offsetRatio: 0.75 })
+  assert.equal(captured.atBottom, false)
+})
+
+test("capture clamps ratios and ignores pending, optimistic, partial and disconnected rows", () => {
+  const timeline = timelineOf(600, 3000, 600)
+  const rows = rowsOf([
+    row(1, 120, 100, ["row-pending"]),
+    row(2, 120, 100, ["row-optimistic"]),
+    row(3, 120, 100, ["row-partial"]),
+    row(4, 120, 100, [], false),
+    row(5, 20, 100),
+  ])
+  const captured = captureReadingPosition(timeline, rows)
+  assert.equal(captured.anchor.seq, 5)
+  assert.ok(captured.anchor.offsetRatio <= 1 && captured.anchor.offsetRatio >= 0)
+})
+
+test("capture marks atBottom within the stick gap and falls back to scrollRatio when no row is visible", () => {
+  const bottom = captureReadingPosition(timelineOf(2398, 3000, 600), rowsOf([]))
+  assert.deepEqual(bottom, { anchor: null, atBottom: true, scrollRatio: 2398 / 2400 })
+  const gap = captureReadingPosition(timelineOf(1400, 3000, 600), rowsOf([]))
+  assert.deepEqual(gap, { anchor: null, atBottom: false, scrollRatio: 1400 / 2400 })
+})
+
+test("normalize validates payloads and chooseReadingPosition prefers pending local writes then higher revisions", () => {
+  assert.equal(normalizeReadingPosition(null), null)
+  assert.equal(normalizeReadingPosition({ revision: -1 }), null)
+  assert.equal(normalizeReadingPosition({ revision: 1.5 }), null)
+  const normalized = normalizeReadingPosition({ sessionId: "", revision: 2, anchor: { seq: 9, offsetRatio: 2 }, atBottom: false, scrollRatio: -1, updatedAt: "2026-01-01T00:00:00.000Z", origin: { deviceId: "a", tabId: "b" } })
+  assert.deepEqual(normalized, { sessionId: "main", revision: 2, anchor: { seq: 9, offsetRatio: 1 }, atBottom: false, scrollRatio: 0, updatedAt: "2026-01-01T00:00:00.000Z", origin: { deviceId: "a", tabId: "b" } })
+  const server = { revision: 3, atBottom: false, anchor: { seq: 30, offsetRatio: 0.5 }, scrollRatio: 0.5 }
+  const local = { revision: 2, atBottom: false, anchor: { seq: 20, offsetRatio: 0.5 }, scrollRatio: 0.5 }
+  assert.equal(chooseReadingPosition(server, local).source, "server")
+  assert.equal(chooseReadingPosition(server, local).position.anchor.seq, 30)
+  assert.equal(chooseReadingPosition(server, { ...local, pending: true }).source, "local")
+  assert.equal(chooseReadingPosition({ revision: 0, atBottom: true }, { revision: 4, atBottom: false, anchor: { seq: 5, offsetRatio: 0.2 } }).position.anchor.seq, 5)
+  assert.deepEqual(chooseReadingPosition(null, null).position, emptyReadingPosition())
+})
+
+test("positionKey changes with anchor, inline ratio, bottom flag and scroll ratio", () => {
+  const base = { atBottom: false, anchor: { seq: 5, offsetRatio: 0.25 }, scrollRatio: 0.4 }
+  assert.equal(positionKey(base), positionKey({ ...base, anchor: { seq: 5, offsetRatio: 0.25001 }, scrollRatio: 0.40001 }))
+  assert.notEqual(positionKey(base), positionKey({ ...base, anchor: { seq: 6, offsetRatio: 0.25 } }))
+  assert.notEqual(positionKey(base), positionKey({ ...base, anchor: { seq: 5, offsetRatio: 0.5 } }))
+  assert.notEqual(positionKey(base), positionKey({ ...base, atBottom: true }))
+  assert.notEqual(positionKey(base), positionKey({ ...base, scrollRatio: 0.6 }))
+  assert.equal(positionKey(null), "")
+})
+
+test("resolveReadingTarget restores exact seq plus inline ratio across viewport shapes", () => {
+  const desktop = resolveReadingTarget(timelineOf(900, 3000, 600), rowsOf([row(11, 130, 100)]), { anchor: { seq: 11, offsetRatio: 0.25 }, atBottom: false, scrollRatio: 0.4 })
+  assert.equal(desktop.kind, "anchor")
+  assert.equal(desktop.seq, 11)
+  assert.equal(desktop.scrollTop, 955)
+  const mobile = resolveReadingTarget(timelineOf(500, 4200, 800, 60), rowsOf([row(11, 150, 200)]), { anchor: { seq: 11, offsetRatio: 0.25 }, atBottom: false, scrollRatio: 0.4 })
+  assert.equal(mobile.kind, "anchor")
+  assert.equal(mobile.scrollTop, 640)
+})
+
+test("resolveReadingTarget falls back to the nearest seq when trimmed, bottom when beyond the tail, and scrollRatio without rows", () => {
+  const rows = rowsOf([row(20, 100, 100), row(30, 300, 100), row(40, 500, 100)])
+  const trimmed = resolveReadingTarget(timelineOf(200, 3000, 600), rows, { anchor: { seq: 26, offsetRatio: 0.5 }, atBottom: false, scrollRatio: 0.1 })
+  assert.equal(trimmed.kind, "anchor")
+  assert.equal(trimmed.seq, 30)
+  assert.equal(trimmed.scrollTop, 450)
+  const future = resolveReadingTarget(timelineOf(200, 3000, 600), rows, { anchor: { seq: 99, offsetRatio: 0.5 }, atBottom: false, scrollRatio: 0.1 })
+  assert.deepEqual(future, { kind: "bottom" })
+  const ratio = resolveReadingTarget(timelineOf(200, 3000, 600), rowsOf([]), { anchor: { seq: 5, offsetRatio: 0.5 }, atBottom: false, scrollRatio: 0.25 })
+  assert.deepEqual(ratio, { kind: "ratio", scrollTop: 600 })
+  const bottom = resolveReadingTarget(timelineOf(200, 3000, 600), rowsOf([]), { anchor: null, atBottom: true, scrollRatio: null })
+  assert.deepEqual(bottom, { kind: "bottom" })
+})

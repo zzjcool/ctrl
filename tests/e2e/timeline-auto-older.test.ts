@@ -201,7 +201,16 @@ function fixtureOf(): Fixture {
   return sharedFixture
 }
 
+async function resetReadingPosition(running: RunningServer): Promise<void> {
+  await fetch(`${running.url}/api/v1/agent/reading-position`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ anchor: null, atBottom: true, scrollRatio: null, origin: { deviceId: "e2e-fixture", tabId: `reset-${Date.now()}-${Math.random().toString(36).slice(2)}` } }),
+  }).then((response) => response.text())
+}
+
 async function openConfig(fixture: Fixture, config: { viewport: Viewport; scheme: "light" | "dark"; dpr: number }): Promise<PageContext> {
+  await resetReadingPosition(fixture.running)
   const page = await openPage(fixture.devtools, fixture.running.url, config.viewport, config.scheme)
   if (config.dpr !== 1) {
     await fixture.devtools.send(

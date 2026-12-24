@@ -115,7 +115,9 @@ function scrollToBottom() {
     window.cancelAnimationFrame(stickFrame)
     stickFrame = 0
   }
+  if (typeof window.__ctrlReadingProgrammatic === "function") window.__ctrlReadingProgrammatic()
   els.timeline.scrollTop = els.timeline.scrollHeight
+  if (typeof window.__ctrlReadingProgrammatic === "function") window.__ctrlReadingProgrammatic()
   state.lastTimelineScrollTop = els.timeline.scrollTop
 }
 

@@ -131,6 +131,7 @@ export interface EventQuery {
   since?: unknown
   tail?: unknown
   before?: unknown
+  around?: unknown
 }
 
 export interface EventWindow {
@@ -140,6 +141,7 @@ export interface EventWindow {
 
 export function sinceWindow(query: EventQuery): EventWindow | undefined {
   if (intParam(query.before) !== undefined) return undefined
+  if (intParam(query.around) !== undefined) return undefined
   if (intParam(query.tail) !== undefined) return undefined
   const since = intParam(query.since)
   if (since === undefined || since <= 0) return undefined
@@ -157,9 +159,18 @@ export function pageEvents(events: SessionEvent[], query: EventQuery): EventPage
   const before = intParam(query.before)
   const tail = intParam(query.tail)
   const since = intParam(query.since)
+  const around = intParam(query.around)
+  const aroundMode = around !== undefined && around >= 0
 
   let picked: SessionEvent[]
-  if (before !== undefined) {
+  if (aroundMode) {
+    const requested = tail ?? MAX_EVENTS_PER_CALL
+    const limit = Math.min(Math.max(Math.floor(requested), 1), MAX_EVENTS_PER_CALL)
+    const index = events.findIndex((event) => event.seq >= around)
+    const insertion = index === -1 ? total : index
+    const start = Math.min(Math.max(insertion - Math.floor(limit / 2), 0), Math.max(0, total - limit))
+    picked = events.slice(start, start + limit)
+  } else if (before !== undefined) {
     picked = limitTail(events.filter((event) => event.seq < before), tail ?? MAX_EVENTS_PER_CALL)
   } else if (tail !== undefined) {
     picked = limitTail(events, tail)
@@ -171,7 +182,7 @@ export function pageEvents(events: SessionEvent[], query: EventQuery): EventPage
   const first = picked[0]
   if (first !== undefined) return { events: picked, total, since: first.seq }
 
-  if (before === undefined && tail === undefined) {
+  if (before === undefined && tail === undefined && !aroundMode) {
     return { events: [], total, since: Math.min(since !== undefined && since > 0 ? since : 0, total) }
   }
   return { events: [], total, since: 0 }

@@ -17,6 +17,7 @@ export const STREAM_TOPICS = [
   "inbox.update",
   "preview.show",
   "speed.update",
+  "reading.position",
   "snapshot",
 ]
 
@@ -224,6 +225,10 @@ let freezePartial = () => false
 
 let completePartial = () => false
 
+let applyReadingPosition = () => {}
+
+let applyReadingSnapshot = () => {}
+
 
 function resetSpeed() {
   if (typeof applySpeed === "function") applySpeed({ tps: 0, reset: true })
@@ -387,9 +392,14 @@ function applyStreamFrame(frame) {
     if (typeof applySpeed === "function") applySpeed(payload)
     return
   }
+  if (frame.topic === "reading.position") {
+    applyReadingPosition(payload)
+    return
+  }
   if (frame.topic === "snapshot") {
     const speed = payload && typeof payload === "object" && typeof payload.speed === "number" ? payload.speed : 0
     if (typeof applySpeed === "function") applySpeed({ tps: speed })
+    if (payload && typeof payload === "object") applyReadingSnapshot(payload.readingPosition)
     return
   }
   schedulePoll(POLL_CATCHUP_MS, true)
@@ -449,5 +459,5 @@ export { STREAM_SAFETY_MS, streamLive, startStream, stopStream }
 
 export function wireStream(deps) {
   cancelFocusRefresh()
-  ;({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed, applyToolStream = () => {}, completePartial = () => false, sealToolStreams = () => {}, freezePartial = () => false } = deps)
+  ;({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed, applyToolStream = () => {}, completePartial = () => false, sealToolStreams = () => {}, freezePartial = () => false, applyReadingPosition = () => {}, applyReadingSnapshot = () => {} } = deps)
 }

@@ -11,6 +11,7 @@ import { USAGE, UsageError, parseArgs } from "../../src/cli/index.ts"
 import { closeStore, type Session } from "../../src/engine/durable.ts"
 import { addMemory } from "../../src/memory/memories.ts"
 import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
+import { readReadingPosition, writeReadingPosition } from "../../src/memory/store-read-position.ts"
 import { getFocus, upsertFocus } from "../../src/memory/focus.ts"
 import { integrityIssues } from "../../src/memory/store-sqlite.ts"
 import { acquireAgentLock, readAgentLock, releaseAgentLock } from "../../src/server/agent-lock.ts"
@@ -193,6 +194,40 @@ test("a backup keeps the focus rows through a restore", async () => {
     const item = getFocus(db, focusId)
     assert.equal(item?.text, "备份前的焦点")
     assert.equal(item?.seq, 12)
+  } finally {
+    db.close()
+  }
+})
+
+test("a backup keeps the reading position row through a restore", async () => {
+  const root = tempRoot()
+  const { home } = seed(root, "main")
+  const seeded = openMemoryDb(memoryDbPath(home))
+  const stamp = new Date("2026-01-03T00:00:00.000Z")
+  try {
+    writeReadingPosition(seeded, {
+      sessionId: "main",
+      anchor: { seq: 2, offsetRatio: 0.5 },
+      atBottom: false,
+      scrollRatio: 0.25,
+      origin: { deviceId: "dev-a", tabId: "tab-a" },
+      now: stamp,
+    })
+  } finally {
+    seeded.close()
+  }
+
+  const backup = await createBackup({ root, agent: "main" })
+  const restored = await restoreBackup({ root, agent: "copy", archive: backup.archive })
+  const db = openMemoryDb(memoryDbPath(restored.home))
+  try {
+    const position = readReadingPosition(db, "main")
+    assert.equal(position?.revision, 1)
+    assert.deepEqual(position?.anchor, { seq: 2, offsetRatio: 0.5 })
+    assert.equal(position?.atBottom, false)
+    assert.equal(position?.scrollRatio, 0.25)
+    assert.deepEqual(position?.origin, { deviceId: "dev-a", tabId: "tab-a" })
+    assert.equal(position?.updatedAt, stamp.toISOString())
   } finally {
     db.close()
   }

@@ -45,6 +45,8 @@ export function restoreTimelineAnchor(anchor, timeline) {
   if (!Number.isFinite(delta) || Math.abs(delta) < 0.5) return false
   const next = Math.max(0, anchor.scrollTop + delta)
   if (Math.abs(next - timeline.scrollTop) < 0.5) return false
+  if (typeof window !== "undefined" && typeof window.__ctrlReadingProgrammatic === "function") window.__ctrlReadingProgrammatic()
   timeline.scrollTop = next
+  if (typeof window !== "undefined" && typeof window.__ctrlReadingProgrammatic === "function") window.__ctrlReadingProgrammatic()
   return true
 }

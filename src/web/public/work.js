@@ -16,6 +16,11 @@ let stopObserve = () => {}
 let renderMemories = () => {}
 let refreshMemoryWrites = () => {}
 let clearArmedDelete = () => {}
+let workVisibility = () => {}
+
+export function setWorkVisibilityHook(fn) {
+  workVisibility = typeof fn === "function" ? fn : () => {}
+}
 
 export function setWorkViews(hooks) {
   const source = hooks && typeof hooks === "object" ? hooks : {}
@@ -230,6 +235,7 @@ function markRows(name) {
 function showPage(name) {
   for (const node of queryAll("[data-work-page]")) node.hidden = node.dataset.workPage !== name
   shownWork = name
+  workVisibility(name)
   paintName(titleOf(name))
 }
 
@@ -495,6 +501,7 @@ export function closeWork(options) {
   if (work) work.hidden = true
   if (page) page.classList.remove(PAGE_HAS_WORK)
   markRows(null)
+  workVisibility("")
   if (root) resetStack()
   if (root) settleAddress({ replace: true })
   else settleAddress()

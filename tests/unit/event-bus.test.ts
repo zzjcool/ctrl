@@ -69,6 +69,7 @@ test("every topic the server pushes is a known topic", () => {
     "preview.show",
     "inbox.update",
     "speed.update",
+    "reading.position",
   ])
   assert.equal(isBusTopic("turn.delta"), true)
   assert.equal(isBusTopic("turn.guess"), false)

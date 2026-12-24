@@ -123,9 +123,10 @@ test("StreamClient tracks open/error lifecycle, closes broken EventSource before
   assert.equal(sources[2]?.closed, true)
   client.open()
   assert.equal(sources.length, 3, "a closed client never reopens")
-  assert.equal(STREAM_TOPICS.length, 10, "snapshot, inbox.update and speed.update joined the topics so the queue bar and speed badge follow the server")
+  assert.equal(STREAM_TOPICS.length, 11, "reading.position joined the topics so the shared reading cursor is ready for live follow-up")
   assert.equal(STREAM_TOPICS.includes("inbox.update"), true)
   assert.equal(STREAM_TOPICS.includes("speed.update"), true)
+  assert.equal(STREAM_TOPICS.includes("reading.position"), true)
   assert.equal(STREAM_TOPICS.includes("snapshot"), true)
 })
 

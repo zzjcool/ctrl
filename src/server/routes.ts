@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { eventsReadStats, openSession } from "../engine/durable.ts"
 import type { ToolSpec } from "../engine/durable.ts"
 import { readAutonomyPaused, readDevMode, writeAutonomyPaused, writeDevMode } from "../memory/db.ts"
+import { readReadingPosition } from "../memory/store-read-position.ts"
 import {
   SETTINGS_PATH,
   SettingsError,
@@ -292,24 +293,29 @@ function handleStreamRoute(request: IncomingMessage, response: ServerResponse, c
     return
   }
   const logId = ctx.defaultLogId ?? LOG_ID
-  streams.open(request, response, () => ({
-    hello: {
-      ok: true,
-      at: new Date().toISOString(),
-      heartbeatMs: SSE_HEARTBEAT_MS,
-      topics: BUS_TOPICS,
-      logId,
-    },
-    snapshot: {
-      turn: ctx.turns.state(logId),
-      speed: ctx.speed?.currentTps() ?? 0,
-      jobs: listJobs(ctx.agentHome, { limit: getIntSetting("jobsListLimit") }).map((job) => ({
-        id: job.id,
-        state: job.state,
-        focusId: job.focusId ?? null,
-      })),
-    },
-  }))
+  streams.open(request, response, () => {
+    const db = ctx.memory.handle()
+    const readingPosition = db === undefined ? null : readReadingPosition(db, logId)
+    return {
+      hello: {
+        ok: true,
+        at: new Date().toISOString(),
+        heartbeatMs: SSE_HEARTBEAT_MS,
+        topics: BUS_TOPICS,
+        logId,
+      },
+      snapshot: {
+        turn: ctx.turns.state(logId),
+        speed: ctx.speed?.currentTps() ?? 0,
+        readingPosition,
+        jobs: listJobs(ctx.agentHome, { limit: getIntSetting("jobsListLimit") }).map((job) => ({
+          id: job.id,
+          state: job.state,
+          focusId: job.focusId ?? null,
+        })),
+      },
+    }
+  })
 }
 
 async function handleReadoutRoute(
