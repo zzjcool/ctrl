@@ -220,7 +220,7 @@ function agentItemRow(item) {
 
 export function focusAgentLinkEl(item) {
   const id = item !== null && typeof item === "object" && item.id !== undefined && item.id !== null ? String(item.id).trim() : ""
-  const link = el("a", "focus-agent-link focus-detail-agent-link", "和 agent 对话")
+  const link = el("a", "c-btn is-quiet focus-agent-link focus-detail-agent-link", "和 agent 对话")
   if (id !== "") {
     link.href = focusAgentPath(id)
     link.dataset.focusId = id

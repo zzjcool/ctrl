@@ -109,7 +109,7 @@ function askForm(action, field, options) {
   input.id = "focus-detail-ask-input"
   input.type = "text"
   input.dataset.actorAction = action
-  const send = el("button", "focus-detail-ask-send", "确认")
+  const send = el("button", "c-btn is-secondary focus-detail-ask-send", "确认")
   send.type = "button"
   send.dataset.actorAction = action
   const submit = () => {
@@ -131,14 +131,15 @@ export function buildActorControls(data, options) {
   for (const item of actorActionList(data)) {
     if (item.action === "answer") {
       if (opts.hasOpenQuestion !== true) continue
-      const answer = el("button", "c-btn focus-deck-act", item.label)
+      const answer = el("button", "c-btn is-quiet focus-deck-act", item.label)
       answer.type = "button"
       answer.dataset.actorAction = "answer"
       answer.addEventListener("click", () => { if (typeof opts.onAnswer === "function") opts.onAnswer() })
       box.append(answer)
       continue
     }
-    const button = el("button", "c-btn focus-deck-act", item.label)
+    const tone = item.action === "drop" ? "c-btn is-danger focus-deck-act" : item.action === "abort" ? "c-btn is-quiet focus-deck-act" : "c-btn is-secondary focus-deck-act"
+    const button = el("button", tone, item.label)
     button.type = "button"
     button.dataset.actorAction = item.action
     button.addEventListener("click", () => {

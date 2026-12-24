@@ -475,7 +475,7 @@ export function evidenceRow(entry) {
   if (kind === "" || id === "") return null
   if (kind === "job") {
     const row = el("li", "focus-detail-evidence")
-    const open = el("button", "focus-detail-evidence-open is-mono", `job ${id}`)
+    const open = el("button", "c-btn is-quiet is-sm focus-detail-evidence-open is-mono", `job ${id}`)
     open.type = "button"
     open.dataset.jobId = id
     row.append(open)
@@ -535,7 +535,7 @@ export function paintJobs(item) {
   for (const job of jobs) {
     if (job === null || typeof job !== "object") continue
     const row = el("li", "focus-detail-job")
-    const open = el("button", "focus-detail-job-open", `${job.state} · ${clip(job.task, FOCUS_DETAIL_TITLE_CHARS)}`)
+    const open = el("button", "c-btn is-quiet focus-detail-job-open", `${job.state} · ${clip(job.task, FOCUS_DETAIL_TITLE_CHARS)}`)
     open.type = "button"
     open.dataset.jobId = String(job.id)
     open.title = String(job.task)
@@ -595,7 +595,7 @@ export function paintDelivery(item) {
     box.appendChild(prose)
   }
   if (seq !== null) {
-    const jump = el("button", "focus-detail-jump", `看对话 · seq ${seq}`)
+    const jump = el("button", "c-btn is-secondary focus-detail-jump", `看对话 · seq ${seq}`)
     jump.type = "button"
     jump.dataset.seq = String(seq)
     jump.addEventListener("click", () => openTimelineAt(seq))
@@ -617,7 +617,7 @@ export function paintWorkers(item) {
   box.dataset.enter = "0"
   const bar = el("div", "focus-detail-workers-bar")
   bar.append(el("h3", "focus-detail-heading", `worker agent · ${jobs.length} 个`))
-  const head = el("button", "focus-detail-workers-toggle")
+  const head = el("button", "c-btn is-quiet is-icon focus-detail-workers-toggle")
   head.type = "button"
   head.setAttribute("aria-label", "展开或收起 worker agent")
   const chev = el("span", "focus-detail-workers-chev")

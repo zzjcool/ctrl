@@ -63,7 +63,7 @@ function detailQuestionOptions(question) {
 }
 
 function detailOptionButton(item, ref, option, ctx) {
-  const button = el("button", "focus-detail-question-option", option)
+  const button = el("button", "c-btn is-secondary focus-detail-question-option", option)
   button.type = "button"
   button.dataset.questionId = ref.id
   button.addEventListener("click", () => void sendDetailAnswer(item.id, ref, option, button, ctx))
@@ -78,7 +78,7 @@ function detailReplyForm(item, ref, withOptions, ctx) {
   input.dataset.questionId = ref.id
   input.setAttribute("aria-label", "回答")
   input.placeholder = withOptions ? "或者自己写一句" : "写一句回答，Enter 回答"
-  const send = el("button", "focus-detail-reply-send", "回答")
+  const send = el("button", "c-btn is-secondary focus-detail-reply-send", "回答")
   send.type = "submit"
   send.dataset.questionId = ref.id
   form.addEventListener("submit", (event) => {

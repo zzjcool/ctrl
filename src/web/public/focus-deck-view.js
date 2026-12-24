@@ -5,7 +5,7 @@ import { paintBlocked, paintChecks, paintChildren, paintDeliverable, paintDelive
 const SECTION_TABS = {
   deliverable: "deliver",
   fold: "deliver",
-  progress: "deliver evidence talk run",
+  progress: "deliver",
   goal: "deliver",
   checks: "deliver evidence",
   evidence: "deliver evidence",

@@ -13,11 +13,18 @@ const TAB_LABELS = { deliver: "交付", evidence: "证据", talk: "对话", run:
 const SENDER_LABEL = { human: "用户", main: "主代理", subagent: "子代理", system: "系统" }
 
 let activeTab = "deliver"
+const focusTabs = new Map()
 let activeDrawer = null
 let activeFieldsButton = null
 let drawerReturnFocus = null
 let layoutObserver = null
 let drawerTrap = null
+let drawerTrapTarget = null
+
+function shortFocusId(id) {
+  const value = String(id ?? "")
+  return value.length > 12 ? value.slice(0, 12) : value
+}
 
 function copyFallback(text) {
   if (typeof document === "undefined" || !document.body) return false
@@ -63,6 +70,12 @@ export function resetDeckState() {
   closeDeckDrawer()
 }
 
+export function useDeckTab(id) {
+  const key = String(id ?? "")
+  activeTab = key !== "" && focusTabs.has(key) ? focusTabs.get(key) : "deliver"
+  return activeTab
+}
+
 function layoutOf(width) {
   if (!Number.isFinite(width) || width <= 0) return "wide"
   if (width <= 640) return "narrow"
@@ -73,6 +86,7 @@ function layoutOf(width) {
 function applyLayout(root, width) {
   if (root === null || root === undefined || !root.dataset) return
   root.dataset.layout = layoutOf(width)
+  root.dataset.tight = width > 0 && width <= 360 ? "true" : "false"
 }
 
 export function watchDeckLayout(root) {
@@ -99,6 +113,8 @@ export function disposeDeckLayout() {
 export function applyDeckTab(root, deck, tab) {
   const next = DECK_TABS.includes(tab) ? tab : "deliver"
   activeTab = next
+  const key = root !== null && root !== undefined && root.dataset ? String(root.dataset.focusId ?? "") : ""
+  if (key !== "") focusTabs.set(key, next)
   if (root !== null && root !== undefined && root.dataset) root.dataset.tab = next
   if (deck !== null && deck !== undefined && deck.dataset) deck.dataset.tab = next
   if (root !== null && root !== undefined && typeof root.querySelectorAll === "function") {
@@ -112,7 +128,8 @@ export function applyDeckTab(root, deck, tab) {
 
 function buildTopbar(data, opts) {
   const bar = el("div", "focus-deck-top")
-  const back = el("button", "fd-icon-btn focus-deck-back")
+  const fullId = String(data.id ?? "")
+  const back = el("button", "c-btn is-quiet is-icon fd-icon-btn focus-deck-back")
   back.type = "button"
   back.setAttribute("aria-label", "返回列表")
   back.title = "返回列表"
@@ -120,21 +137,23 @@ function buildTopbar(data, opts) {
   back.addEventListener("click", () => {
     if (typeof opts.onBack === "function") opts.onBack()
   })
-  const idButton = el("button", "focus-deck-id")
+  const idButton = el("button", "c-btn is-quiet focus-deck-id")
   idButton.type = "button"
-  idButton.title = "复制 focus id"
-  idButton.setAttribute("aria-label", `复制 focus id ${String(data.id ?? "")}`)
+  idButton.title = `复制完整 focus id：${fullId}`
+  idButton.setAttribute("aria-label", `复制 focus id ${fullId}`)
   idButton.dataset.copy = "id"
-  idButton.append(el("span", "focus-deck-id-mark", "/"), el("span", "focus-deck-id-text", String(data.id ?? "")))
-  idButton.addEventListener("click", () => void copyValue(String(data.id ?? ""), "focus id"))
+  const copyIcon = el("span", "focus-deck-id-icon")
+  copyIcon.innerHTML = iconMarkup("copy")
+  idButton.append(copyIcon, el("span", "focus-deck-id-text", shortFocusId(fullId)))
+  idButton.addEventListener("click", () => void copyValue(fullId, "focus id"))
   const tools = el("div", "focus-deck-tools")
-  const copy = el("button", "c-btn fd-top-btn", "复制")
+  const copy = el("button", "c-btn is-quiet fd-top-btn", "复制")
   copy.type = "button"
   copy.setAttribute("aria-label", "复制 focus id")
-  copy.addEventListener("click", () => void copyValue(String(data.id ?? ""), "focus id"))
-  const talk = el("a", "c-btn fd-top-btn focus-deck-talk-link", "对话")
-  talk.href = `#/focus/${encodeURIComponent(String(data.id ?? ""))}/agent`
-  const fields = el("button", "c-btn fd-top-btn focus-deck-fields-open")
+  copy.addEventListener("click", () => void copyValue(fullId, "focus id"))
+  const talk = el("a", "c-btn is-quiet fd-top-btn focus-deck-talk-link", "对话")
+  talk.href = `#/focus/${encodeURIComponent(fullId)}/agent`
+  const fields = el("button", "c-btn is-quiet fd-top-btn focus-deck-fields-open")
   fields.type = "button"
   fields.setAttribute("aria-label", "打开全部字段")
   fields.setAttribute("aria-expanded", "false")
@@ -143,17 +162,19 @@ function buildTopbar(data, opts) {
     if (typeof opts.onFields === "function") opts.onFields(fields)
   })
   tools.append(copy, talk, fields)
-  if (opts.primary) {
-    const primary = el("button", "c-btn is-primary focus-deck-primary", opts.primary.label)
-    primary.type = "button"
-    primary.dataset.action = opts.primary.action || "primary"
-    primary.addEventListener("click", () => {
-      if (typeof opts.primary.run === "function") opts.primary.run()
-    })
-    tools.append(primary)
-  }
+  if (opts.primary) tools.append(primaryButton(opts.primary))
   bar.append(back, idButton, tools)
   return bar
+}
+
+function primaryButton(primary) {
+  const button = el("button", "c-btn is-primary focus-deck-primary", primary.label)
+  button.type = "button"
+  button.dataset.action = primary.action || "primary"
+  button.addEventListener("click", () => {
+    if (typeof primary.run === "function") primary.run()
+  })
+  return button
 }
 
 export function clockOf(value) {
@@ -163,13 +184,10 @@ export function clockOf(value) {
 
 export function buildHeadlineMeta(data) {
   const rows = []
-  const role = typeof data.roleName === "string" && data.roleName.trim() !== "" ? data.roleName.trim() : typeof data.roleId === "string" ? data.roleId.trim() : ""
-  if (role !== "") rows.push(["角色", role])
   const source = typeof data.source === "string" ? data.source : ""
-  if (source !== "") rows.push(["来源", source === "focus_actor" ? "focus_actor" : source])
+  if (source !== "") rows.push(["来源", source, `来源：${source}`])
   const updated = typeof data.updatedAt === "string" ? data.updatedAt : ""
   if (updated !== "") rows.push(["更新", timeAgo(updated) || clockOf(updated), absoluteTime(updated)])
-  if (data.actorState) rows.push(["actor", `${data.actorState}${data.actorStatus ? ` · ${data.actorStatus}` : ""}`])
   const strip = el("div", "focus-deck-meta")
   for (const [key, value, title] of rows) {
     const item = el("span", "focus-deck-meta-item")
@@ -350,7 +368,7 @@ export function buildTalk(data) {
   const messages = Array.isArray(data.messages) ? data.messages : []
   const head = el("div", "fd-talk-head")
   head.append(el("span", "fd-talk-count", `消息 ${messages.length} 条`))
-  const link = el("a", "fd-talk-link", "打开完整对话")
+  const link = el("a", "c-btn is-quiet fd-talk-link", "打开完整对话")
   link.href = `#/focus/${encodeURIComponent(String(data.id ?? ""))}/agent`
   head.append(link)
   box.append(head)
@@ -399,13 +417,13 @@ export function buildReceipt(data, opts) {
   }
   const actions = el("div", "fd-receipt-actions")
   if (typeof data.noticeSeq === "number" && typeof opts.onJumpSeq === "function") {
-    const jump = el("button", "c-btn fd-receipt-btn", `看对话 · seq ${data.noticeSeq}`)
+    const jump = el("button", "c-btn is-quiet fd-receipt-btn", `看对话 · seq ${data.noticeSeq}`)
     jump.type = "button"
     jump.addEventListener("click", () => opts.onJumpSeq(data.noticeSeq))
     actions.append(jump)
   }
   if (data.unread === true && typeof opts.onAck === "function") {
-    const ack = el("button", "c-btn fd-receipt-btn", "标记已读")
+    const ack = el("button", "c-btn is-secondary fd-receipt-btn", "标记已读")
     ack.type = "button"
     ack.dataset.action = "ack"
     ack.addEventListener("click", () => opts.onAck())
@@ -420,7 +438,10 @@ function buildLeft(data, parts) {
   left.append(buildSignals(data))
   const workers = el("div", "fd-panel fd-workers-slot")
   if (parts.workers) workers.append(parts.workers)
-  else workers.append(el("p", "fd-empty", "没有 worker agent"))
+  else {
+    workers.classList.add("is-empty")
+    workers.append(el("h2", "fd-panel-title", "Worker agent"), el("p", "fd-empty", "没有 worker agent"))
+  }
   left.append(workers)
   return left
 }
@@ -463,7 +484,7 @@ function buildMain(data, parts) {
     const open = parts.openQuestions === true || (typeof parts.questions.textContent === "string" && parts.questions.textContent.includes("等你回答"))
     questions.dataset.open = open ? "true" : "false"
   }
-  main.append(questions, buildTabs(data, parts))
+  main.append(questions)
   const panels = el("div", "focus-deck-panels")
   const sections = parts.sections ?? el("div", "focus-detail-sections")
   sections.classList.add("focus-detail-sections")
@@ -491,34 +512,35 @@ function buildRight(data, parts) {
 
 export function buildDeck(data, parts, options = {}) {
   const opts = options !== null && typeof options === "object" ? options : {}
+  useDeckTab(data && data.id)
   const deck = el("div", "focus-deck")
   deck.dataset.tab = activeTab
-  deck.append(buildLeft(data, parts), buildMain(data, parts), buildRight(data, parts))
+  deck.append(buildTabs(data, parts), buildMain(data, parts), buildLeft(data, parts), buildRight(data, parts))
   return deck
 }
 
 export function buildBottomBar(data, opts) {
   const bar = el("div", "focus-deck-bottombar")
-  const id = el("button", "fd-bottom-id")
+  const fullId = String(data.id ?? "")
+  const id = el("button", "c-btn is-quiet fd-bottom-id")
   id.type = "button"
-  id.append(el("span", "focus-deck-id-mark", "/"), el("span", "focus-deck-id-text", String(data.id ?? "")))
-  id.addEventListener("click", () => void copyValue(String(data.id ?? ""), "focus id"))
-  const fields = el("button", "c-btn fd-top-btn focus-deck-fields-open")
+  id.title = `复制完整 focus id：${fullId}`
+  id.setAttribute("aria-label", `复制 focus id ${fullId}`)
+  id.dataset.copy = "id"
+  const copyIcon = el("span", "focus-deck-id-icon")
+  copyIcon.innerHTML = iconMarkup("copy")
+  id.append(copyIcon, el("span", "focus-deck-id-text", shortFocusId(fullId)))
+  id.addEventListener("click", () => void copyValue(fullId, "focus id"))
+  const fields = el("button", "c-btn is-quiet fd-top-btn focus-deck-fields-open")
   fields.type = "button"
+  fields.setAttribute("aria-label", "打开全部字段")
+  fields.setAttribute("aria-expanded", "false")
   fields.append(el("span", null, "全部字段"), el("span", "fd-top-count", String(CANONICAL_FIELD_KEYS.length)))
   fields.addEventListener("click", () => {
     if (typeof opts.onFields === "function") opts.onFields(fields, true)
   })
   bar.append(id, fields)
-  if (opts.primary) {
-    const primary = el("button", "c-btn is-primary focus-deck-primary", opts.primary.label)
-    primary.type = "button"
-    primary.dataset.action = opts.primary.action || "primary"
-    primary.addEventListener("click", () => {
-      if (typeof opts.primary.run === "function") opts.primary.run()
-    })
-    bar.append(primary)
-  }
+  if (opts.primary) bar.append(primaryButton(opts.primary))
   return bar
 }
 
@@ -531,7 +553,7 @@ export function decorateSection(section, data, onCopy) {
   else if (key === "evidence") text = (Array.isArray(data.evidence) ? data.evidence : []).map((entry) => (typeof entry === "string" ? entry : entry && typeof entry === "object" ? `${entry.kind || ""} ${entry.id || ""}`.trim() : String(entry))).join("\n")
   if (text === "") return section
   const label = key === "deliverable" ? "交付产物" : key === "goal" ? "目标" : "证据"
-  const button = el("button", "fd-copy fd-section-copy", "复制")
+  const button = el("button", "c-btn is-quiet is-sm fd-copy fd-section-copy", "复制")
   button.type = "button"
   button.setAttribute("aria-label", `复制${label}全文`)
   button.addEventListener("click", () => {
@@ -547,7 +569,7 @@ export function decorateEvidenceLimit(section) {
   const items = Array.from(section.querySelectorAll(".focus-detail-evidence"))
   if (items.length <= 4) return section
   for (let index = 4; index < items.length; index += 1) items[index].hidden = true
-  const toggle = el("button", "c-btn fd-evidence-more", `展开全部 ${items.length} 条证据`)
+  const toggle = el("button", "c-btn is-quiet fd-evidence-more", `展开全部 ${items.length} 条证据`)
   toggle.type = "button"
   toggle.setAttribute("aria-expanded", "false")
   toggle.addEventListener("click", () => {
@@ -596,18 +618,22 @@ export function closeDeckDrawer() {
   if (activeDrawer === null) return false
   const drawer = activeDrawer
   activeDrawer = null
-  if (drawerTrap !== null) {
-    document.removeEventListener("keydown", drawerTrap, true)
+  if (drawerTrap !== null && drawerTrapTarget !== null) {
+    drawerTrapTarget.removeEventListener("keydown", drawerTrap, true)
     drawerTrap = null
+    drawerTrapTarget = null
   }
   if (drawer.layer && typeof drawer.layer.remove === "function") drawer.layer.remove()
   const page = typeof document !== "undefined" ? document.getElementById("page") : null
   if (page) page.inert = false
   if (activeFieldsButton !== null) activeFieldsButton.setAttribute("aria-expanded", "false")
   if (docBody() !== null) docBody().classList.remove("focus-deck-drawer-open")
+  const trigger = activeFieldsButton !== null && activeFieldsButton.isConnected !== false ? activeFieldsButton : null
+  const fallback = trigger === null && typeof document !== "undefined" && typeof document.querySelector === "function" ? document.querySelector(".focus-deck-fields-open") : null
   const back = drawerReturnFocus
   drawerReturnFocus = null
-  if (back !== null && typeof back.focus === "function" && back.isConnected !== false) back.focus()
+  const target = trigger !== null ? trigger : fallback !== null ? fallback : back
+  if (target !== null && typeof target.focus === "function" && target.isConnected !== false) target.focus()
   return true
 }
 
@@ -625,9 +651,10 @@ function buildDrawer(data, questions) {
   panel.setAttribute("aria-labelledby", "fd-drawer-title")
   panel.tabIndex = -1
   const head = el("div", "fd-drawer-head")
-  const title = el("h2", "fd-drawer-title", `全部字段 · ${String(data.id ?? "")}`)
+  const title = el("h2", "fd-drawer-title", `全部字段 · ${shortFocusId(data.id)}`)
   title.id = "fd-drawer-title"
-  const close = el("button", "fd-icon-btn fd-drawer-close")
+  title.title = String(data.id ?? "")
+  const close = el("button", "c-btn is-quiet is-icon fd-icon-btn fd-drawer-close")
   close.type = "button"
   close.setAttribute("aria-label", "关闭全部字段")
   close.innerHTML = iconMarkup("x")
@@ -676,7 +703,8 @@ export function openDeckDrawer(data, questions, trigger) {
   const page = document.getElementById("page")
   if (page) page.inert = true
   drawerTrap = (event) => drawerKeydown(event)
-  document.addEventListener("keydown", drawerTrap, true)
+  drawerTrapTarget = typeof window !== "undefined" && window && typeof window.addEventListener === "function" ? window : document
+  drawerTrapTarget.addEventListener("keydown", drawerTrap, true)
   if (typeof drawer.panel.focus === "function") drawer.panel.focus()
   return drawer
 }

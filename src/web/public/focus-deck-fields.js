@@ -113,7 +113,7 @@ function fieldNode(group, row, onCopy) {
   else wrap.dataset.extra = row.key
   const head = el("div", "fd-field-head")
   const key = el("dt", "fd-key", row.key)
-  const copy = el("button", "fd-copy", "复制")
+  const copy = el("button", "c-btn is-quiet is-sm fd-copy", "复制")
   copy.type = "button"
   copy.setAttribute("aria-label", `复制 ${row.key}`)
   copy.addEventListener("click", () => {

@@ -33,6 +33,7 @@ import {
   watchDeckLayout,
 } from "./focus-deck.js"
 import { buildDeckView } from "./focus-deck-view.js"
+import { restoreDetailScroll, setDetailScrollId, unwireDetailScroll, wireDetailScroll } from "./focus-detail-scroll.js"
 import {
   actorPrimary,
   buildActorControls,
@@ -111,6 +112,7 @@ function disposeDetailStream() {
 function teardownDetailView() {
   disposeDetailStream()
   disposeDeckLayout()
+  unwireDetailScroll()
   closeDeckDrawer()
   resetDeckState()
   resetDeckActions()
@@ -140,6 +142,7 @@ function restoreDetailFocus() {
 }
 
 function markDetailOpened() {
+  setDetailScrollId(detailId)
   const doc = typeof document === "undefined" ? null : document
   if (doc !== null) {
     if (doc.body && doc.body.classList) doc.body.classList.add("focus-deck-open")
@@ -151,6 +154,7 @@ function markDetailOpened() {
   })
   const root = doc === null || typeof doc.getElementById !== "function" ? null : doc.getElementById("focus-detail")
   if (root !== null) watchDeckLayout(root)
+  wireDetailScroll()
   const title = detailNodes().title
   if (title !== null && typeof title.focus === "function") title.focus({ preventScroll: true })
 }
@@ -210,9 +214,9 @@ function amendNode() {
   input.type = "text"
   input.placeholder = "追加一条要求…"
   input.setAttribute("aria-label", "补充需求")
-  const append = el("button", "focus-detail-amend-send", "追加")
+  const append = el("button", "c-btn is-secondary focus-detail-amend-send", "追加")
   append.type = "submit"
-  const redirect = el("button", "focus-detail-amend-redirect", "改向")
+  const redirect = el("button", "c-btn is-quiet focus-detail-amend-redirect", "改向")
   redirect.type = "button"
   redirect.addEventListener("click", () => void sendAmend(input, "redirect"))
   box.addEventListener("submit", (event) => {
@@ -263,7 +267,7 @@ function moveLabel(item, target) {
 }
 
 function moveButton(item, target) {
-  const button = el("button", "focus-detail-move", moveLabel(item, target))
+  const button = el("button", "c-btn is-secondary focus-detail-move", moveLabel(item, target))
   button.type = "button"
   button.dataset.state = target
   button.addEventListener("click", () => startMove(target))
@@ -278,7 +282,7 @@ function askNode(field, target) {
   input.id = FOCUS_DETAIL_INPUT_ID
   input.type = "text"
   input.dataset.state = target
-  const send = el("button", "focus-detail-ask-send", "确认")
+  const send = el("button", "c-btn is-secondary focus-detail-ask-send", "确认")
   send.type = "button"
   send.addEventListener("click", () => void confirmMove(input, target, field))
   input.addEventListener("keydown", (event) => {
@@ -577,6 +581,7 @@ function renderDetailView(item, data, fold, fx, reuseSections) {
   const primary = detailPrimary(data, item, open)
   const controls = buildDetailControls(item, data, fx, open)
   const root = typeof document === "undefined" ? null : document.getElementById("focus-detail")
+  if (root !== null && root.dataset) root.dataset.focusId = detailId
   const view = buildDeckView({
     root,
     data,
@@ -736,11 +741,13 @@ function openAnsweredDetail(id) {
   detailRenderSig = null
   disposeDetailStream()
   paintDetail()
-  return openDetail("focus", id, () => {
+  const opened = openDetail("focus", id, () => {
     teardownDetailView()
     resetDetailViewState()
     restoreDetailFocus()
-  })
+  }, "Focus 详情")
+  if (opened) restoreDetailScroll(id)
+  return opened
 }
 
 export function openFocusDetailPending(id) {
@@ -753,11 +760,13 @@ export function openFocusDetailPending(id) {
   detailView = {}
   detailRenderSig = null
   paintDetail()
-  return openDetail("focus", wanted, () => {
+  const opened = openDetail("focus", wanted, () => {
     teardownDetailView()
     resetDetailViewState()
     restoreDetailFocus()
-  })
+  }, "Focus 详情")
+  if (opened) restoreDetailScroll(wanted)
+  return opened
 }
 
 export function openFocusDetail(id) {
@@ -780,9 +789,10 @@ export function openFocusDetail(id) {
     teardownDetailView()
     resetDetailViewState()
     restoreDetailFocus()
-  })
+  }, "Focus 详情")
   if (opened) {
     markDetailOpened()
+    restoreDetailScroll(wanted)
     if (detailHasActor(item)) startDetailStream(wanted)
   }
   return opened
