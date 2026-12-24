@@ -546,7 +546,7 @@ function renderFocus() {
   const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length
   const queuedCount = queuedRows.filter((entry) => entry.more !== true && entry.item.state === "queued").length
   const reviewCount = reviewRows.filter((entry) => entry.more !== true && entry.item.state === "review").length
-  const loading = !state.focusLoaded && !state.focusError; if (loading) markLoading(els.focusPanel, "正在读取 focus"); else clearLoading(els.focusPanel)
+  const loading = !state.focusLoaded && !state.focusError; if (typeof markLoading === "function" && typeof clearLoading === "function") { if (loading) markLoading(els.focusPanel, "正在读取 focus"); else clearLoading(els.focusPanel) }
   const skeletonNode = (index) => focusSkeletonCardEl(index)
   drawFocusGroup(els.focusWait, els.focusWaitHead, `等你处理 ${waiting.length}`, waitRows, waitNode)
   if (els.focusWait) focusDraftInput(els.focusWait, keepFocus)
