@@ -39,12 +39,14 @@ let retryStep = 0
 let conflictRetries = 0
 let userIntent = false
 let programmaticUntil = 0
+let programmaticTop = null
 let restoring = false
 let restoreKeeper = null
 let restoreObserver = null
 let restoreRaf = 0
 let restoreLoadHandler = null
 let pendingRemote = null
+let localHold = false
 let leaderUntil = 0
 let pointerDown = false
 let pointerMoved = false
@@ -149,6 +151,7 @@ function markProgrammatic() {
 
 export function noteProgrammaticScroll() {
   programmaticUntil = nowMs() + PROGRAMMATIC_GUARD_MS
+  if (els.timeline && typeof els.timeline.scrollTop === "number") programmaticTop = els.timeline.scrollTop
 }
 
 function setTimelineTop(timeline, value) {
@@ -160,6 +163,7 @@ function setTimelineTop(timeline, value) {
   timeline.scrollTop = Math.max(0, value)
   if (style && typeof style === "object") style.scrollBehavior = previous
   state.lastTimelineScrollTop = timeline.scrollTop
+  programmaticTop = timeline.scrollTop
 }
 
 function stopRestoreLoop() {
@@ -353,14 +357,6 @@ function scheduleFollowRetry(delay) {
   }, Math.max(0, delay))
 }
 
-function previewOpenNow() {
-  return typeof document === "undefined" ? false : previewSurfaceOpen(document)
-}
-
-function overlayOpenNow() {
-  return typeof document === "undefined" ? false : overlaySurfaceOpen(document)
-}
-
 function followStateNow() {
   const active = typeof document !== "undefined" ? document.activeElement : null
   const hidden = typeof document !== "undefined" && document.hidden === true
@@ -370,14 +366,15 @@ function followStateNow() {
     locked: Boolean(state.auth && state.auth.locked === true),
     hidden,
     hasTimeline: Boolean(els.timeline && els.rows),
+    localOverride: localHold,
     restoring,
     desired: Boolean(desired),
     sendInFlight,
     editing: editingTarget(active),
     selecting: selectionActive(),
     pointerDown,
-    previewOpen: previewOpenNow(),
-    overlayOpen: overlayOpenNow(),
+    previewOpen: typeof document === "undefined" ? false : previewSurfaceOpen(document),
+    overlayOpen: typeof document === "undefined" ? false : overlaySurfaceOpen(document),
     now: nowMs(),
     leaderUntil,
   }
@@ -466,14 +463,22 @@ function markInput(event, schedule) {
   releaseEarlierHold()
   userIntent = true
   programmaticUntil = 0
+  localHold = false
+  programmaticTop = null
   leaderUntil = extendLeaderUntil(nowMs(), leaderUntil)
   if (schedule) scheduleReport()
 }
 
-function onTimelineScroll() {
+function onTimelineScroll(event) {
   if (restoring) return
-  if (!userIntent) return
+  if (!userIntent) {
+    const top = els.timeline ? Number(els.timeline.scrollTop) : 0
+    if (programmaticTop !== null && Math.abs(top - programmaticTop) < 0.5) programmaticTop = null
+    else if (nowMs() >= programmaticUntil && event && event.isTrusted === false) localHold = true
+    return
+  }
   if (nowMs() < programmaticUntil) return
+  programmaticTop = null
   if (pointerDown) pointerMoved = true
   leaderUntil = extendLeaderUntil(nowMs(), leaderUntil)
   scheduleReport()

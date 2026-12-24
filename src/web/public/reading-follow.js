@@ -58,6 +58,7 @@ export function followBlockedReason(state) {
   if (s.locked === true) return "locked"
   if (s.hidden === true) return "hidden"
   if (s.hasTimeline !== true) return "timeline"
+  if (s.localOverride === true) return "local"
   if (s.restoring === true) return "restoring"
   if (s.desired === true) return "desired"
   if (s.sendInFlight === true) return "sending"

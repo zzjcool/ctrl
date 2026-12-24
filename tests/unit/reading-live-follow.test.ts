@@ -74,6 +74,7 @@ test("followBlockedReason pauses remote follow for interaction and resumes once 
     locked: false,
     hidden: false,
     hasTimeline: true,
+    localOverride: false,
     restoring: false,
     desired: false,
     sendInFlight: false,
@@ -92,6 +93,7 @@ test("followBlockedReason pauses remote follow for interaction and resumes once 
   assert.equal(followBlockedReason({ ...ready, locked: true }), "locked")
   assert.equal(followBlockedReason({ ...ready, hidden: true }), "hidden")
   assert.equal(followBlockedReason({ ...ready, hasTimeline: false }), "timeline")
+  assert.equal(followBlockedReason({ ...ready, localOverride: true }), "local")
   assert.equal(followBlockedReason({ ...ready, restoring: true }), "restoring")
   assert.equal(followBlockedReason({ ...ready, desired: true }), "desired")
   assert.equal(followBlockedReason({ ...ready, sendInFlight: true }), "sending")
