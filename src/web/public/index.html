@@ -39,6 +39,7 @@
     <link rel="stylesheet" href="/build-notice.css" />
     <link rel="stylesheet" href="/rail.css" />
     <link rel="stylesheet" href="/revamp.css" />
+    <link rel="stylesheet" href="/focus-deck.css" />
     <link rel="stylesheet" href="/sheet.css" />
     <link rel="stylesheet" href="/role-focuses.css" />
     <link rel="stylesheet" href="/speed.css" />
@@ -260,14 +261,20 @@
               <ul class="focus-answered-list" id="focus-answered-list" hidden></ul>
             </section>
           </div>
-          <div class="work-detail is-scroll focus-detail-view" id="focus-detail" aria-label="focus 详情" hidden>
-            <div class="focus-detail-head">
-              <span class="focus-detail-badge" id="focus-detail-badge"></span>
-              <div class="focus-detail-agent" id="focus-detail-agent"></div>
+          <div class="work-detail is-scroll focus-detail-view" id="focus-detail" role="region" aria-labelledby="focus-detail-title" hidden>
+            <div id="focus-deck-top"></div>
+            <div class="focus-deck-headline">
+              <div class="focus-detail-head">
+                <span class="focus-detail-badge" id="focus-detail-badge"></span>
+                <div class="focus-detail-agent" id="focus-detail-agent"></div>
+              </div>
+              <h1 class="focus-detail-title focus-md" id="focus-detail-title" tabindex="-1"></h1>
+              <div id="focus-deck-headmeta"></div>
+              <div class="focus-detail-text focus-md" id="focus-detail-text"></div>
             </div>
-            <h2 class="focus-detail-title focus-md" id="focus-detail-title"></h2>
-            <div class="focus-detail-text focus-md" id="focus-detail-text"></div>
+            <div id="focus-deck-ribbon"></div>
             <div class="focus-detail-body" id="focus-detail-body"></div>
+            <div id="focus-deck-bottom"></div>
             <p class="focus-detail-note" id="focus-detail-note" hidden></p>
           </div>
           <div class="work-detail focus-agent" id="focus-agent" aria-label="focus agent 对话" hidden>

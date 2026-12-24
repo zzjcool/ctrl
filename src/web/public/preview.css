@@ -84,7 +84,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   font-size: var(--text-micro);
-  color: var(--fg-faint);
+  color: var(--fg-muted);
 }
 
 .page.has-preview .stage {

@@ -21,7 +21,7 @@ import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 import { focusStatsView } from "./focus-stats.ts"
 
-const FOCUS_ACTOR_ACTIONS: readonly string[] = ["messages", "events", "stream", "stats", "drop", "complete", "reopen", "update", "abort"]
+const FOCUS_ACTOR_ACTIONS: readonly string[] = ["messages", "events", "stream", "stats", "drop", "complete", "reopen", "update", "abort", "amend"]
 
 const FOCUS_EVENTS_DEFAULT_LIMIT = 50
 
@@ -526,6 +526,41 @@ function updateRepo(value: unknown): string | null | undefined {
   return text
 }
 
+async function handleAmend(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  focusId: string,
+  method: string,
+): Promise<void> {
+  if (method !== "POST") {
+    methodNotAllowed(response, method)
+    return
+  }
+  const actors = requireActors(ctx)
+  if (actors.inspectFocus(focusId) === undefined) throw new HttpError(404, `focus ${focusId} not found`)
+  const body = await readJson(request)
+  const text = bodyText(body.text, "text")
+  if (body.mode !== undefined && body.mode !== "append" && body.mode !== "redirect") {
+    throw new HttpError(400, "mode must be one of append, redirect")
+  }
+  const sender = focusMessageSenderOf(request, ctx, body.sender)
+  const result = actorResult(
+    await actors.sendMessage({
+      focusId,
+      sender,
+      text,
+      mode: body.mode === "redirect" ? "redirect" : "steer",
+    }),
+  )
+  sendJson(response, 200, {
+    ok: true,
+    focusId,
+    item: actorItem(actors, focusId, result.focus),
+    message: result.message ?? null,
+  })
+}
+
 async function handleUpdate(
   request: IncomingMessage,
   response: ServerResponse,
@@ -621,6 +656,7 @@ export async function handleFocusActorRoutes(
   else if (action === "complete") await handleComplete(request, response, ctx, focusId, method)
   else if (action === "reopen") await handleReopen(request, response, ctx, focusId, method)
   else if (action === "update") await handleUpdate(request, response, ctx, focusId, method)
+  else if (action === "amend") await handleAmend(request, response, ctx, focusId, method)
   else if (action === "abort") await handleAbort(request, response, ctx, focusId, method)
   return true
 }

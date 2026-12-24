@@ -24,6 +24,11 @@ const FOCUS_CHAIN_DEPTH = 3
 const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃", failed: "已失败" }
 const FOCUS_TITLE_CHARS = 60
 let answeredFold = null
+let focusListRefreshHook = () => {}
+
+export function setFocusListRefreshHook(fn) {
+  focusListRefreshHook = typeof fn === "function" ? fn : () => {}
+}
 
 function focusTitleFor(text) {
   const line = String(text).split("\n").map((part) => part.trim()).find((part) => part !== "") || ""
@@ -608,6 +613,9 @@ async function refreshFocus() {
     state.focusError = false
     state.focusErrorText = ""
     renderFocus()
+    try {
+      focusListRefreshHook()
+    } catch {}
     if (typeof state.focusSearchLoadHistory === "function") void state.focusSearchLoadHistory()
     if ((typeof state.focusQuery !== "string" || state.focusQuery.trim() === "") && typeof refreshFocusDoneHead === "function") void refreshFocusDoneHead()
     return true

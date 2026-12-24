@@ -66,12 +66,27 @@ test("a deep link only resumes after the gate is open, so unlocking cannot lose 
 })
 
 test("back and forward drive the same one replay, not a second navigation path", () => {
-  assert.match(router, /addEventListener\("popstate", \(\) => void applyAddress\(\)\)/)
-  assert.match(router, /addEventListener\("hashchange", \(\) => void applyAddress\(\)\)/)
+  assert.match(router, /const replay = \(\) => void applyAddress\(\)/, "one replay handler serves both address events")
+  assert.match(router, /addEventListener\("popstate", replay\)/, "popstate stays an address source")
+  assert.match(router, /addEventListener\("hashchange", replay\)/, "hashchange stays an address source")
+  assert.equal((router.match(/const replay = \(\) => void applyAddress\(\)/g) ?? []).length, 1, "both events share one replay entry")
   assert.match(router, /return parseHash\(typeof location === "undefined" \? "" : location\.hash\)/, "the address is read in one place")
   assert.match(work, /import \{ formatHash \} from "\.\/route\.js"/, "work.js writes what route.js formats")
   assert.match(router, /import \{ legacyHash, parseHash \} from "\.\/route\.js"/, "the router reads what route.js parses and redirects")
   assert.match(app, /import \{ applyAddress, wireAddress \} from "\.\/router\.js"/, "app.js only starts the router")
+})
+
+test("a duplicate address event within one window replays once on the same hash and history depth", () => {
+  const apply = moduleSlice("router.js", "export async function applyAddress(", "export function wireAddress(")
+  assert.match(moduleText("router.js"), /const REPLAY_DEDUPE_MS = 1200/, "the dedupe window is explicit")
+  assert.match(moduleText("router.js"), /let lastReplay = \{ key: "", at: 0 \}/, "the last replay is remembered across both listeners")
+  assert.match(moduleText("router.js"), /function claimReplay\(key, route, now = Date\.now\(\)\)/, "one gate claims each replay")
+  assert.match(moduleText("router.js"), /replayInFlight\.has\(key\)/, "a concurrent replay of the same key returns immediately")
+  assert.match(apply, /const depth = adoptHistory\(\)/, "the history depth is adopted before the key is built")
+  assert.match(apply, /replaceLegacy\(redirect\)/, "the legacy redirect runs before the replay key is built")
+  assert.match(apply, /const replay = replayKey\(target, depth\)/, "the key carries the redirected target hash and the adopted depth")
+  assert.match(apply, /if \(!claimReplay\(replay, route\)\) return false/, "the duplicate call exits before opening a detail")
+  assert.match(moduleText("router.js"), /export function replayKey\(hash, depth\)/, "the key builder is testable on its own")
 })
 
 test("an old worker address redirects in place before the replay reads the route", () => {

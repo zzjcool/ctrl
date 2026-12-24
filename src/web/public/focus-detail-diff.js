@@ -47,6 +47,10 @@ const DETAIL_RENDER_FIELDS = [
   "ackedAt",
   "noticeSummary",
   "noticeSeq",
+  "questions",
+  "messages",
+  "activity",
+  "limits",
 ]
 
 function stableDetailValue(value) {

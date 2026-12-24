@@ -256,6 +256,7 @@ const PUBLIC_PATHS = new Set([
   "/build-notice.css",
   "/rail.css",
   "/revamp.css",
+  "/focus-deck.css",
   "/role-focuses.css",
   "/speed.css",
   "/tool-duration.css",

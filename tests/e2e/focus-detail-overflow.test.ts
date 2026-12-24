@@ -95,7 +95,7 @@ async function overflowFacts(context: PageContext): Promise<Record<string, any>>
       image: { ...box(image), naturalWidth: image.naturalWidth, maxWidth: style(image).maxWidth, height: style(image).height },
       pre: { ...box(pre), overflowX: style(pre).overflowX },
       tableWrap: { ...box(tableWrap), overflowX: style(tableWrap).overflowX },
-      table: box(table),
+      table: { ...box(table), display: style(table).display },
       asideScroll: scroll ? { ...box(scroll), overflowX: style(scroll).overflowX } : null,
       stageTip: stageTip ? box(stageTip) : null,
       workParent: document.getElementById('work').parentElement?.id || document.getElementById('work').parentElement?.className || '',
@@ -116,13 +116,17 @@ async function assertNoOverflow(context: PageContext, label: string, mobile: boo
   assert.equal(facts.pre.overflowX, "auto")
   assert.ok(facts.pre.scrollWidth > facts.pre.clientWidth, `${label} long code line scrolls inside the pre`)
   assert.ok(facts.tableWrap.right <= facts.detail.right + 0.5, `${label} table wrapper stays inside detail`)
-  assert.equal(facts.tableWrap.overflowX, "auto")
-  assert.ok(facts.tableWrap.scrollWidth > facts.tableWrap.clientWidth, `${label} wide table scrolls inside its wrapper`)
   if (mobile) {
+    assert.equal(facts.table.display, "block", `${label} mobile tables stack into cards`)
+    assert.equal(facts.tableWrap.overflowX, "visible", `${label} a stacked table needs no horizontal scroll`)
+    assert.ok(facts.table.scrollWidth <= facts.tableWrap.clientWidth + 0.5, `${label} stacked table fits the column`)
     assert.equal(facts.workParent, "aside-scroll")
     assert.notEqual(facts.asideScroll, null)
     assert.ok(facts.asideScroll.scrollWidth <= facts.asideScroll.clientWidth, `${label} phone sheet scroll area does not overflow: ${facts.asideScroll.scrollWidth} > ${facts.asideScroll.clientWidth}`)
     assert.equal(facts.asideScroll.overflowX, "clip")
+  } else {
+    assert.equal(facts.tableWrap.overflowX, "auto", `${label} desktop keeps the table wrapper scroll`)
+    assert.ok(facts.tableWrap.scrollWidth > facts.tableWrap.clientWidth, `${label} wide table scrolls inside its wrapper`)
   }
 }
 

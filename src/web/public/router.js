@@ -11,7 +11,33 @@ const ADDRESS_FOCUS_OFFLINE = "focus 列表加载失败，当前地址已保留�
 const ADDRESS_JOB_GONE = "未找到对应的 job（可能已被清理），已返回列表。"
 const FOCUS_SETTLE_MS = 2000
 const FOCUS_SETTLE_STEP_MS = 60
+const REPLAY_DEDUPE_MS = 1200
 let addressWired = false
+let lastReplay = { key: "", at: 0 }
+const replayInFlight = new Set()
+
+export function replayKey(hash, depth) {
+  const target = typeof hash === "string" ? hash : typeof location === "undefined" ? "" : location.hash
+  const level = Number.isFinite(depth) ? Math.trunc(depth) : 0
+  return `${target}|${level}`
+}
+
+function addressMatches(route) {
+  const now = addressState()
+  return (
+    now.page === (route.page ?? "") &&
+    (now.id ?? null) === (route.id ?? null) &&
+    (now.sub ?? null) === (route.sub ?? null)
+  )
+}
+
+function claimReplay(key, route, now = Date.now()) {
+  if (replayInFlight.has(key)) return false
+  if (lastReplay.key === key && now >= lastReplay.at && now - lastReplay.at < REPLAY_DEDUPE_MS && addressMatches(route)) return false
+  lastReplay = { key, at: now }
+  replayInFlight.add(key)
+  return true
+}
 
 function currentRoute() {
   return parseHash(typeof location === "undefined" ? "" : location.hash)
@@ -107,62 +133,70 @@ export async function applyAddress(hash) {
     replaceLegacy(redirect)
     hash = redirect
   }
-  adoptHistory()
+  const depth = adoptHistory()
   let route = parseHash(typeof hash === "string" ? hash : typeof location === "undefined" ? "" : location.hash)
   if (route.page === "job" && route.id === null && route.ok) {
     replaceLegacy("#/focus")
     hash = "#/focus"
     route = parseHash("#/focus")
   }
-  const before = addressState()
-  heldDo(() => {
-    if (route.page === null) {
-      if (workOpen()) closeWork()
-      return
-    }
-    if (detailOpen()) closeDetail()
-    openWork(route.page)
-  })
-  if (route.page === null || route.id === null) {
-    settleAddress({ replace: true })
-    const after = addressState()
-    const moved = before.page !== after.page || before.id !== after.id || (before.sub ?? null) !== (after.sub ?? null)
-    if (!route.ok) routeNote(ADDRESS_UNKNOWN)
-    else if (moved) routeNote("")
-    if (!route.ok && route.page === null) toast(ADDRESS_UNKNOWN)
-    return route.ok
-  }
-  const opened = await openRoutedDetail(route)
-  if (!stillWanted(route)) return false
-  if (opened) {
-    settleAddress({ replace: true })
-    routeNote("")
-    return true
-  }
-  hideWorkLoading()
-  if (route.page === "focus" && state.focusError) {
+  const target = typeof hash === "string" ? hash : typeof location === "undefined" ? "" : location.hash
+  const replay = replayKey(target, depth)
+  if (!claimReplay(replay, route)) return false
+  try {
+    const before = addressState()
     heldDo(() => {
+      if (route.page === null) {
+        if (workOpen()) closeWork()
+        return
+      }
       if (detailOpen()) closeDetail()
       openWork(route.page)
     })
+    if (route.page === null || route.id === null) {
+      settleAddress({ replace: true })
+      const after = addressState()
+      const moved = before.page !== after.page || before.id !== after.id || (before.sub ?? null) !== (after.sub ?? null)
+      if (!route.ok) routeNote(ADDRESS_UNKNOWN)
+      else if (moved) routeNote("")
+      if (!route.ok && route.page === null) toast(ADDRESS_UNKNOWN)
+      return route.ok
+    }
+    const opened = await openRoutedDetail(route)
+    if (!stillWanted(route)) return false
+    if (opened) {
+      settleAddress({ replace: true })
+      routeNote("")
+      return true
+    }
     hideWorkLoading()
-    routeNote(ADDRESS_FOCUS_OFFLINE)
+    if (route.page === "focus" && state.focusError) {
+      heldDo(() => {
+        if (detailOpen()) closeDetail()
+        openWork(route.page)
+      })
+      hideWorkLoading()
+      routeNote(ADDRESS_FOCUS_OFFLINE)
+      return false
+    }
+    heldDo(() => {
+      if (detailOpen()) closeDetail()
+      openWork(route.page === "job" ? "focus" : route.page)
+    })
+    hideWorkLoading()
+    settleAddress({ replace: true })
+    routeNote(route.page === "job" ? ADDRESS_JOB_GONE : ADDRESS_FOCUS_GONE)
     return false
+  } finally {
+    replayInFlight.delete(replay)
   }
-  heldDo(() => {
-    if (detailOpen()) closeDetail()
-    openWork(route.page === "job" ? "focus" : route.page)
-  })
-  hideWorkLoading()
-  settleAddress({ replace: true })
-  routeNote(route.page === "job" ? ADDRESS_JOB_GONE : ADDRESS_FOCUS_GONE)
-  return false
 }
 
 export function wireAddress() {
   if (addressWired) return
   if (typeof window === "undefined" || typeof window.addEventListener !== "function") return
   addressWired = true
-  window.addEventListener("popstate", () => void applyAddress())
-  window.addEventListener("hashchange", () => void applyAddress())
+  const replay = () => void applyAddress()
+  window.addEventListener("popstate", replay)
+  window.addEventListener("hashchange", replay)
 }

@@ -24,6 +24,11 @@ const SECURITY = {
   "referrer-policy": "no-referrer",
 } as const
 
+const PAGE_CSP =
+  "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self'; connect-src 'self'; frame-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+
+const MEDIA_CSP = "default-src 'none'; sandbox"
+
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
   "base64",
@@ -64,10 +69,28 @@ async function get(target: string, method = "GET"): Promise<Response> {
   return await fetch(`${base}${target}`, { method })
 }
 
-function assertSecurityHeaders(response: Response, label: string): void {
+function assertBaselineHeaders(response: Response, label: string): void {
   for (const [name, value] of Object.entries(SECURITY)) {
     assert.equal(response.headers.get(name), value, `${label} response is missing ${name}: ${value}`)
   }
+}
+
+function assertSecurityHeaders(response: Response, label: string): void {
+  assertBaselineHeaders(response, label)
+  assert.equal(
+    response.headers.get("content-security-policy"),
+    PAGE_CSP,
+    `${label} response is missing content-security-policy: ${PAGE_CSP}`,
+  )
+}
+
+function assertMediaSecurityHeaders(response: Response, label: string): void {
+  assertBaselineHeaders(response, label)
+  assert.equal(
+    response.headers.get("content-security-policy"),
+    MEDIA_CSP,
+    `${label} response is missing media content-security-policy: ${MEDIA_CSP}`,
+  )
 }
 
 function mjsFiles(dir: string): string[] {
@@ -105,13 +128,13 @@ test("a media response carries the security baseline", async () => {
   assert.equal(response.status, 200)
   assert.equal(response.headers.get("content-type"), "image/png")
   assert.equal(response.headers.get("cache-control"), "max-age=31536000")
-  assertSecurityHeaders(response, "media")
+  assertMediaSecurityHeaders(response, "media")
 })
 
 test("a missing media response carries the security baseline", async () => {
   const response = await get("/media/20261127T045307Z-aaaaaa.png")
   assert.equal(response.status, 404)
-  assertSecurityHeaders(response, "media 404")
+  assertMediaSecurityHeaders(response, "media 404")
 })
 
 test("an api response carries the security baseline", async () => {

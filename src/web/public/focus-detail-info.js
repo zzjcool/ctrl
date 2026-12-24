@@ -1,7 +1,5 @@
-import { FOCUS_API } from "./constants.js"
-import { request } from "./api.js"
-import { el, oneLine, whenPageLoaded } from "./web-utils.js"
-import { toDate, timeLabel } from "./time-format.js"
+import { el, oneLine } from "./web-utils.js"
+import { toDate, timeLabel, absoluteTime } from "./time-format.js"
 import { renderProse } from "./prose.js"
 import { paintMarkdownInline } from "./markdown.js"
 import { deliverableMarkdown } from "./deliverable.js"
@@ -19,8 +17,6 @@ const FOCUS_DETAIL_ATOM = ["job", "proposal"]
 const FOCUS_DETAIL_TITLE_CHARS = 48
 const FOCUS_DETAIL_STAGE_CHARS = 40
 const FOCUS_DETAIL_FOLD_CHARS = 240
-const FOCUS_DETAIL_POLL_MS = 2500
-const FOCUS_DETAIL_SYNC_MS = 10000
 const detailWorkerOpen = new Map()
 
 const FOCUS_DETAIL_REVISION_LABEL = { pending: "待生效", steered: "已注入", consumed: "已消化", superseded: "已作废" }
@@ -33,8 +29,18 @@ const FOCUS_DETAIL_CHECK_KINDS = { command: "命令", file: "文件", url: "线�
 
 export function sectionNode(heading, list) {
   const box = el("section", "focus-detail-section")
-  box.append(el("h3", "focus-detail-heading", heading), list)
+  box.append(el("h2", "focus-detail-heading", heading), list)
   return box
+}
+
+export function actorFocusViewState(actorState, actorStatus) {
+  const state = typeof actorState === "string" ? actorState.trim() : ""
+  const status = typeof actorStatus === "string" ? actorStatus.trim() : ""
+  if (state === "active") return status === "running" ? "doing" : "waiting"
+  if (state === "waiting_human") return "blocked"
+  if (state === "queued") return "queued"
+  if (state === "done" || state === "dropped") return state
+  return ""
 }
 
 export function clip(text, chars) {
@@ -89,22 +95,37 @@ export function detailData(item, view) {
   const title = freshField("title", source, extra, fresh, () => fill("title", source, extra) || "")
   const text = freshField("text", source, extra, fresh, () => (hasValue(source.text) ? source.text : typeof extra.text === "string" ? extra.text : ""))
   const updatedAt = freshField("updatedAt", source, extra, fresh, () => (typeof extra.updatedAt === "string" && extra.updatedAt !== "" ? extra.updatedAt : source.updatedAt))
+  const actorState = pick("actorState") || ""
+  const actorStatus = pick("actorStatus") || ""
+  const derived = actorFocusViewState(actorState, actorStatus)
+  const goal = detailText("goal", source, extra, fresh)
+  const limits = extra.limits && typeof extra.limits === "object" && !Array.isArray(extra.limits) ? extra.limits : source.limits
+  const messages = Array.isArray(extra.messages) ? extra.messages : Array.isArray(source.messages) ? source.messages : []
+  const activity = Array.isArray(extra.activity) ? extra.activity : Array.isArray(source.activity) ? source.activity : []
   return {
     ...source,
+    ...extra,
+    id: source.id || extra.id || "",
+    state: derived !== "" ? derived : source.state,
+    actorState,
+    actorStatus,
     updatedAt,
     title: typeof title === "string" ? title : "",
     text: typeof text === "string" ? text : "",
-    goal: detailText("goal", source, extra, fresh),
+    goal: typeof goal === "string" ? goal : "",
     stageSummary: pick("stageSummary") || "",
     stages,
     stageCurrent,
-    actorState: pick("actorState") || "",
-    actorStatus: pick("actorStatus") || "",
     repo: pick("repo") || "",
+    cwd: typeof pick("cwd") === "string" ? pick("cwd") : "",
+    sessionDir: typeof pick("sessionDir") === "string" ? pick("sessionDir") : "",
     model: detailText("model", source, extra, fresh),
     usage: usage && typeof usage === "object" ? usage : null,
+    limits: limits && typeof limits === "object" ? limits : {},
     checks: Array.isArray(checks) ? checks : [],
     evidence: Array.isArray(evidence) ? evidence : [],
+    messages,
+    activity,
     deliverable: typeof deliverable === "string" ? deliverable : "",
     roleId: typeof roleId === "string" ? roleId.trim() : "",
     roleName: typeof roleName === "string" ? roleName.trim() : "",
@@ -200,16 +221,35 @@ function whyText(item) {
   return text
 }
 
+function readableTime(value) {
+  const date = toDate(value)
+  return date === null ? "" : absoluteTime(date)
+}
+
+function dispatchLine(item) {
+  const parts = []
+  if (typeof item.attempts === "number") parts.push(`尝试 ${item.attempts}`)
+  if (typeof item.dispatchedToday === "number") parts.push(`今日 ${item.dispatchedToday}`)
+  if (item.backedOff === true) parts.push("退避中")
+  if (typeof item.whyNotDispatchable === "string" && item.whyNotDispatchable !== "") parts.push(item.whyNotDispatchable)
+  return parts.join(" · ")
+}
+
 function metaRows(item) {
   const rows = [
     ["状态", `${item.state} · ${focusStatusLabel(item)}`],
     ["阶段", stageLine(item)],
-    ["更新", typeof item.updatedAt === "string" ? item.updatedAt : ""],
+    ["更新", readableTime(item.updatedAt)],
     ["目录", typeof item.repo === "string" ? item.repo : ""],
+    ["工作目录", typeof item.cwd === "string" ? item.cwd : ""],
+    ["会话目录", typeof item.sessionDir === "string" ? item.sessionDir : ""],
+    ["模型", typeof item.model === "string" ? item.model : ""],
     ["来源", originLine(item)],
     ["租约", leaseLine(item)],
     ["接力", item.relayCount > 0 ? `${item.relayCount} 轮` : ""],
     ["心跳", heartbeatLine(item)],
+    ["调度", dispatchLine(item)],
+    ["限额", item.limits !== null && typeof item.limits === "object" && Object.keys(item.limits).length > 0 ? JSON.stringify(item.limits) : ""],
     ...usageMetaRows(item.usage),
     ["验收标准", typeof item.accept === "string" ? item.accept : "", true],
     ["卡在", whyText(item), true],
@@ -219,7 +259,7 @@ function metaRows(item) {
   return rows.filter(([, value]) => typeof value === "string" && value !== "")
 }
 
-function paintMeta(item) {
+export function paintMeta(item) {
   const rows = metaRows(item)
   if (rows.length === 0) return null
   const box = el("dl", "focus-detail-meta")
@@ -246,17 +286,17 @@ function usageLine(usage) {
 }
 
 function progressLine(item) {
-  const status = typeof item.actorStatus === "string" ? item.actorStatus.trim() : ""
   const stats = usageLine(item.usage)
   const model = typeof item.model === "string" ? item.model.trim() : ""
-  if (status === "" && stats === "" && model === "") return null
+  if (!item.actorState && !item.actorStatus && stats === "" && model === "") return null
   const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
   const line = el("div", "focus-detail-progress-line")
-  if (status !== "") {
-    const dot = el("span", status === "running" && !terminal ? "focus-detail-dot is-running" : "focus-detail-dot")
+  if (item.actorState || item.actorStatus) {
+    const word = actorStateWord(item.actorState, item.actorStatus)
+    const dot = el("span", item.actorStatus === "running" && !terminal ? "focus-detail-dot is-running" : "focus-detail-dot")
     dot.setAttribute("aria-hidden", "true")
-    dot.dataset.status = status
-    line.append(dot, el("span", "focus-detail-progress-word", actorStatusWord(status)))
+    dot.dataset.status = item.actorStatus || ""
+    line.append(dot, el("span", "focus-detail-progress-word", word))
   }
   if (stats !== "") line.append(el("span", "focus-detail-progress-stat", stats))
   if (model !== "") line.append(el("span", "focus-detail-progress-model", model))
@@ -351,7 +391,17 @@ export function syncProgressSection(existingSection, item, options = {}) {
   })
 }
 
-function paintGoal(item) {
+function actorStateWord(actorState, actorStatus) {
+  const state = typeof actorState === "string" ? actorState.trim() : ""
+  if (state === "queued") return "排队中"
+  if (state === "waiting_human") return "等你回答"
+  if (state === "done") return "已完成"
+  if (state === "dropped") return "已放弃"
+  if (state === "active") return actorStatus === "running" ? "运行中" : actorStatus === "idle" ? "空闲" : actorStatusWord(actorStatus)
+  return actorStatusWord(actorStatus)
+}
+
+export function paintGoal(item) {
   const goal = typeof item.goal === "string" ? item.goal.trim() : ""
   if (goal === "") return null
   const box = el("div", "focus-detail-prose focus-md")
@@ -395,7 +445,7 @@ function checkRow(check) {
   return row
 }
 
-function paintChecks(item) {
+export function paintChecks(item) {
   const checks = Array.isArray(item.checks) ? item.checks : []
   const deploy = item.deployRequired === true
   if (checks.length === 0 && !deploy) return null
@@ -413,7 +463,7 @@ function paintChecks(item) {
   return sectionNode("验收", box)
 }
 
-function evidenceRow(entry) {
+export function evidenceRow(entry) {
   if (typeof entry === "string") {
     const row = el("li", "focus-detail-evidence focus-md", entry)
     renderProse(row, entry)
@@ -434,7 +484,7 @@ function evidenceRow(entry) {
   return el("li", "focus-detail-evidence", `proposal ${id}`)
 }
 
-function paintEvidence(item) {
+export function paintEvidence(item) {
   const list = el("ul", "focus-detail-list")
   for (const entry of Array.isArray(item.evidence) ? item.evidence : []) {
     const row = evidenceRow(entry)
@@ -443,20 +493,25 @@ function paintEvidence(item) {
   return list.childElementCount === 0 ? null : sectionNode("证据", list)
 }
 
-function paintBlocked(item) {
+export function paintBlocked(item) {
   const refs = Array.isArray(item.blockedBy) ? item.blockedBy : []
+  const unmet = refs.filter((ref) => ref && typeof ref === "object" && ref.met !== true)
+  const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
+  if (terminal && unmet.length === 0) return null
   const list = el("ul", "focus-detail-list")
   for (const ref of refs) {
     if (ref === null || typeof ref !== "object") continue
     const met = ref.met === true ? "已满足" : "没满足"
     list.append(el("li", "focus-detail-blocked", `${ref.kind} ${ref.id} · ${met}`))
   }
-  const ready = item.ready === false ? "还没解开" : "可以派单"
-  list.append(el("li", "focus-detail-blocked", `调度：${ready}`))
-  return sectionNode("在等", list)
+  if (!terminal) {
+    const ready = item.ready === false ? "还没解开" : "可以派单"
+    list.append(el("li", "focus-detail-blocked", `调度：${ready}`))
+  }
+  return list.childElementCount === 0 ? null : sectionNode(terminal ? "阻塞记录" : "在等", list)
 }
 
-function paintChildren(item, pool) {
+export function paintChildren(item, pool) {
   const kids = Array.isArray(item.children) ? item.children : []
   if (kids.length === 0) return null
   const rows = Array.isArray(pool) ? pool : []
@@ -472,9 +527,10 @@ function paintChildren(item, pool) {
   return sectionNode("子项", list)
 }
 
-function paintJobs(item) {
+export function paintJobs(item) {
   const jobs = Array.isArray(item.jobs) ? item.jobs : []
   if (jobs.length === 0) return null
+  const anyRunning = jobs.some((job) => job && typeof job === "object" && String(job.state ?? "") === "running")
   const list = el("ul", "focus-detail-list")
   for (const job of jobs) {
     if (job === null || typeof job !== "object") continue
@@ -483,10 +539,12 @@ function paintJobs(item) {
     open.type = "button"
     open.dataset.jobId = String(job.id)
     open.title = String(job.task)
-    row.append(open)
+    const fold = el("details", "focus-detail-job-full")
+    fold.append(el("summary", null, "任务全文"), el("p", "focus-detail-job-task", String(job.task ?? "")))
+    row.append(open, fold)
     list.append(row)
   }
-  return sectionNode("在跑的 job", list)
+  return sectionNode(anyRunning ? "在跑的 job" : "历史 job", list)
 }
 
 function revisionRow(revision) {
@@ -506,7 +564,7 @@ function revisionRow(revision) {
   return row
 }
 
-function paintRevisions(item) {
+export function paintRevisions(item) {
   const revisions = Array.isArray(item.revisions) ? item.revisions : []
   if (revisions.length === 0) return null
   const list = el("ol", "focus-detail-revisions")
@@ -522,7 +580,7 @@ function deliveryLine(item) {
   return ackedAt === "" ? `已读 · ${deliveredAt}` : `已读 · ${deliveredAt} · ${ackedAt}`
 }
 
-function paintDelivery(item) {
+export function paintDelivery(item) {
   if (item === null || typeof item !== "object" || (item.state !== "done" && item.state !== "dropped" && item.state !== "failed")) return null
   const deliveredAt = typeof item.deliveredAt === "string" ? item.deliveredAt : ""
   const summary = typeof item.noticeSummary === "string" ? item.noticeSummary : ""
@@ -572,6 +630,11 @@ export function paintWorkers(item) {
   clip.append(list)
   panel.append(clip)
   box.append(bar, panel)
+  const syncPanel = (nextOpen) => {
+    panel.inert = nextOpen !== true
+    panel.setAttribute("aria-hidden", nextOpen === true ? "false" : "true")
+  }
+  syncPanel(open)
   createDisclosure({
     mode: "track",
     nodes: { root: box, head, content: panel },
@@ -580,12 +643,13 @@ export function paintWorkers(item) {
     onToggle: (nextOpen) => {
       if (focusId !== "") detailWorkerOpen.set(focusId, nextOpen === true)
       box.dataset.enter = nextOpen === true ? "1" : "0"
+      syncPanel(nextOpen)
     },
   })
   return box
 }
 
-function paintDeliverable(item) {
+export function paintDeliverable(item) {
   const text = typeof item.deliverable === "string" ? item.deliverable.trim() : ""
   if (item.state !== "done" && text === "") return null
   const box = el("div", text === "" ? "focus-detail-deliverable is-empty" : "focus-detail-deliverable focus-md")
@@ -619,12 +683,13 @@ function tagSection(node, key) {
 export function detailSections(item, pool, fold = detailTextFold(item), options = {}) {
   const opts = options !== null && typeof options === "object" ? options : {}
   const progress = opts.progressNode !== undefined && opts.progressNode !== null ? opts.progressNode : paintProgress(item, opts)
+  const goal = typeof item.goal === "string" && item.goal.trim() !== "" && item.goal.trim() !== "" && item.goal.trim() !== String(item.text ?? "").trim() ? paintGoal(item) : null
   return [
     tagSection(paintDeliverable(item), "deliverable"),
     tagSection(fold, "fold"),
     tagSection(progress, "progress"),
     tagSection(paintWorkers(item), "workers"),
-    tagSection(paintGoal(item), "goal"),
+    tagSection(goal, "goal"),
     tagSection(paintChecks(item), "checks"),
     tagSection(paintMeta(item), "meta"),
     tagSection(paintDelivery(item), "delivery"),
@@ -636,138 +701,4 @@ export function detailSections(item, pool, fold = detailTextFold(item), options 
   ].filter((node) => node !== null)
 }
 
-function focusDetailEventsPath(id) {
-  return `${FOCUS_API}/${encodeURIComponent(id)}/events?limit=1`
-}
-
-function focusDetailStreamPath(id) {
-  return `${FOCUS_API}/${encodeURIComponent(id)}/stream`
-}
-
-function eventSourceCtor() {
-  if (typeof window !== "undefined" && typeof window.EventSource === "function") return window.EventSource
-  if (typeof EventSource === "function") return EventSource
-  return null
-}
-
-function frameFocusId(event) {
-  try {
-    const raw = JSON.parse(String(event && event.data ? event.data : ""))
-    if (typeof raw !== "object" || raw === null) return null
-    return typeof raw.focusId === "string" ? raw.focusId : typeof raw.id === "string" ? raw.id : ""
-  } catch {
-    return null
-  }
-}
-
-function detailStreamHost() {
-  if (typeof window !== "undefined" && window && typeof window.setTimeout === "function") return window
-  return globalThis
-}
-
-function detailStreamSchedule(stream, run) {
-  if (stream.disposed) return
-  const host = detailStreamHost()
-  stream.pollTimer = host.setTimeout(() => {
-    stream.pollTimer = null
-    void run()
-  }, stream.sseLive ? FOCUS_DETAIL_SYNC_MS : FOCUS_DETAIL_POLL_MS)
-}
-
-function detailStreamLoad(stream, id, onView) {
-  if (stream.disposed) return Promise.resolve()
-  if (stream.inflight !== null) {
-    stream.pending = true
-    return stream.inflight
-  }
-  stream.seq += 1
-  const token = stream.seq
-  const run = async () => {
-    let data = null
-    let ok = true
-    try {
-      data = await request(focusDetailEventsPath(id), {})
-    } catch {
-      ok = false
-    }
-    if (!stream.disposed && ok && token === stream.seq && typeof onView === "function") {
-      try {
-        onView(data)
-      } catch {
-        ok = false
-      }
-    }
-    stream.inflight = null
-    if (stream.disposed) return
-    if (stream.pending) {
-      stream.pending = false
-      await detailStreamLoad(stream, id, onView)
-    }
-  }
-  const promise = run()
-  stream.inflight = promise
-  return promise
-}
-
-export function createDetailViewStream(id, onView) {
-  const stream = { id, seq: 0, disposed: false, pollTimer: null, source: null, sseLive: false, inflight: null, pending: false }
-  const clearTimers = () => {
-    if (stream.pollTimer !== null) detailStreamHost().clearTimeout(stream.pollTimer)
-    stream.pollTimer = null
-  }
-  const schedule = () => detailStreamSchedule(stream, () => sync())
-  const load = () => detailStreamLoad(stream, id, onView)
-  const sync = async () => {
-    await load()
-    schedule()
-  }
-  let cancelOpen = () => {}
-  cancelOpen = whenPageLoaded(() => {
-    if (stream.disposed) return
-    const Source = eventSourceCtor()
-    if (Source === null) return
-    try {
-      const source = new Source(focusDetailStreamPath(id))
-      const onFrame = (event) => {
-        if (stream.disposed) return
-        const focusId = frameFocusId(event)
-        if (focusId === null || (focusId !== "" && focusId !== id)) return
-        void load()
-      }
-      source.addEventListener("focus.actor.event", onFrame)
-      source.addEventListener("focus.update", onFrame)
-      source.addEventListener("error", () => {
-        if (stream.disposed) return
-        stream.sseLive = false
-        if (stream.pollTimer === null) schedule()
-      })
-      stream.source = source
-      stream.sseLive = true
-    } catch {
-      stream.source = null
-    }
-  })
-  schedule()
-  void load()
-  return {
-    reload: () => {
-      if (!stream.disposed) void load()
-    },
-    dispose: () => {
-      if (stream.disposed) return
-      stream.disposed = true
-      stream.seq += 1
-      stream.pending = false
-      cancelOpen()
-      clearTimers()
-      if (stream.source !== null) {
-        try {
-          stream.source.close()
-        } catch {
-          stream.source = null
-        }
-      }
-      stream.source = null
-    },
-  }
-}
+export { createDetailViewStream } from "./focus-detail-stream.js"

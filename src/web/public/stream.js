@@ -232,6 +232,50 @@ function resetSpeed() {
 let streamClient = null
 
 const STREAM_SAFETY_MS = 15_000
+const FOCUS_REFRESH_DEBOUNCE_MS = 300
+let focusRefreshPending = false
+let focusRefreshTimer = null
+let focusRefreshHost = null
+
+function runFocusPoll() {
+  schedulePoll(POLL_CATCHUP_MS, true)
+}
+
+function cancelFocusRefresh() {
+  if (!focusRefreshPending) return
+  const host = focusRefreshHost
+  const timer = focusRefreshTimer
+  focusRefreshPending = false
+  focusRefreshTimer = null
+  focusRefreshHost = null
+  if (host && typeof host.clearTimeout === "function" && timer !== null) {
+    try {
+      host.clearTimeout(timer)
+    } catch {}
+  }
+}
+
+function scheduleFocusRefresh() {
+  if (focusRefreshPending) return
+  const host =
+    typeof window !== "undefined" && typeof window.setTimeout === "function"
+      ? window
+      : typeof setTimeout === "function"
+        ? { setTimeout, clearTimeout }
+        : null
+  if (host === null) {
+    runFocusPoll()
+    return
+  }
+  focusRefreshPending = true
+  focusRefreshHost = host
+  focusRefreshTimer = host.setTimeout(() => {
+    focusRefreshPending = false
+    focusRefreshTimer = null
+    focusRefreshHost = null
+    runFocusPoll()
+  }, FOCUS_REFRESH_DEBOUNCE_MS)
+}
 
 function streamLive() {
   return state.streamLive === true
@@ -326,6 +370,10 @@ function applyStreamFrame(frame) {
     if (wasRunning && !(state.turn && state.turn.running)) schedulePoll(POLL_CATCHUP_MS, true)
     return
   }
+  if (frame.topic === "focus.update") {
+    scheduleFocusRefresh()
+    return
+  }
   if (frame.topic === "inbox.update") {
     void refreshInbox()
     return
@@ -382,6 +430,7 @@ function stopStream() {
   streamClient = null
   state.streamLive = false
   resetSpeed()
+  cancelFocusRefresh()
 }
 
 function syncStreamVisibility() {
@@ -399,5 +448,6 @@ function syncStreamVisibility() {
 export { STREAM_SAFETY_MS, streamLive, startStream, stopStream }
 
 export function wireStream(deps) {
-  ({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed, applyToolStream = () => {}, completePartial = () => false, sealToolStreams = () => {}, freezePartial = () => false } = deps)
+  cancelFocusRefresh()
+  ;({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed, applyToolStream = () => {}, completePartial = () => false, sealToolStreams = () => {}, freezePartial = () => false } = deps)
 }
