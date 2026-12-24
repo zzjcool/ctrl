@@ -8,6 +8,7 @@ import { chartBlock, flushCharts, daySpec, kindsSpec, preloadCharts } from "./ch
 import { readObserve } from "./observe-read.js"
 import { renderMemory } from "./observe-memory.js"
 import { fillObserveModuleSkeleton, fillObserveSkeleton } from "./observe-skeleton.js"
+import { clearLoading } from "./skeleton.js"
 import { renderLatency, renderQueue, renderAnomalies, OBSERVE_SLOW_LIMIT } from "./observe-detail.js"
 import { renderScheduler, renderLoops } from "./observe-scheduler.js"
 import { HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, setHostRange, startHostLive, stopHostLive } from "./observe-host.js"
@@ -541,12 +542,17 @@ function renderObserveLoading() {
   renderObserveChrome()
 }
 
+function observePanelNode() {
+  return typeof document === "undefined" ? null : document.getElementById("observe-panel")
+}
+
 function renderObserveChrome() {
   if (els.observeStamp) {
     els.observeStamp.textContent = observeMeta.generatedAt === null ? DASH : `生成 ${stampText(observeMeta.generatedAt)} · 近 ${countText(observeMeta.days)} 天`
   }
   const allError = OBSERVE_MODULE_KEYS.every((key) => observeModules[key].status === "error")
   const allSettled = OBSERVE_MODULE_KEYS.every((key) => observeModules[key].status === "ready" || observeModules[key].status === "error")
+  if (allSettled || allError) clearLoading(observePanelNode())
   observeView.loaded = allSettled && !allError
   observeView.error = allError
   if (els.observeEmpty) els.observeEmpty.hidden = true

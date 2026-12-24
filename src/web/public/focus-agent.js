@@ -8,7 +8,8 @@ import { createCardFor, callInto, resultInto } from "./cards.js"
 import { paintMessage, userLine } from "./timeline.js"
 import { openDetail, closeDetail, detailPage } from "./work.js"
 import { formatHash } from "./route.js"
-import { skeletonLine } from "./skeleton.js"
+import { clearLoading, markLoading, skeletonLine } from "./skeleton.js"
+import { agentSkeletonRows } from "./detail-skeleton.js"
 import { mountPreviewCards } from "./deliverable-preview.js"
 import { setIuiFocusSender } from "./iui.js"
 
@@ -287,37 +288,6 @@ function agentSignature(session) {
   ])
 }
 
-const AGENT_SKELETON_ROWS = 5
-
-function agentSkeletonRow(index) {
-  const tool = index % 2 === 1
-  const row = el("div", tool ? "row row-tool focus-agent-row is-skeleton" : "row row-agent focus-agent-row is-skeleton")
-  const body = el("div", "row-body")
-  const meta = el("p", "focus-agent-meta")
-  meta.appendChild(skeletonLine())
-  const lines = el("div", "skeleton-lines")
-  lines.appendChild(skeletonLine())
-  if (index % 2 === 0) lines.appendChild(skeletonLine())
-  if (tool) {
-    const card = el("div", "ws-agent-tool")
-    card.append(meta, lines)
-    body.appendChild(card)
-  } else {
-    body.append(meta, lines)
-  }
-  const time = el("div", "row-time")
-  time.appendChild(skeletonLine())
-  row.append(body, time)
-  return row
-}
-
-function agentSkeletonRows() {
-  const rows = []
-  for (let index = 0; index < AGENT_SKELETON_ROWS; index += 1) rows.push(agentSkeletonRow(index))
-  rows.push(el("span", "skeleton-label", "正在读取对话"))
-  return rows
-}
-
 function agentAtBottom(list) {
   if (list === null || typeof list.scrollHeight !== "number" || typeof list.clientHeight !== "number") return true
   const top = Number(list.scrollTop) || 0
@@ -355,20 +325,35 @@ function agentStatNode(label) {
 
 function paintAgentStatus(session) {
   const node = session.nodes.status
-  if (node === null) return
+  const root = session.nodes.root
+  if (node === null) {
+    if (session.loaded || session.failed) clearLoading(root)
+    return
+  }
   if (!session.loaded && !session.failed) {
+    if (root !== null) markLoading(root, "正在读取对话")
     const word = el("span", null, `${actorStatusWord(session.view.actorStatus)} · `)
     node.replaceChildren(word, agentStatNode("步"), el("span", null, " · "), agentStatNode("Token"))
     return
   }
+  if (root !== null) clearLoading(root)
   node.textContent = agentStatusText(session.view)
 }
 
 function paintAgent(session) {
   const nodes = session.nodes
-  if (nodes.title !== null) nodes.title.textContent = agentTitle(session.view)
+  if (nodes.title !== null) {
+    nodes.title.classList.remove("is-skeleton")
+    nodes.title.classList.remove("focus-agent-skeleton-title")
+    nodes.title.textContent = agentTitle(session.view)
+  }
+  if (nodes.status !== null) {
+    nodes.status.classList.remove("is-skeleton")
+    nodes.status.classList.remove("focus-agent-skeleton-status")
+  }
   paintAgentStatus(session)
   paintAgentRows(session)
+  if (session.loaded || session.failed) clearLoading(nodes.root)
 }
 
 function agentNote(session, text) {

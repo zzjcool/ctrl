@@ -24,27 +24,6 @@
   min-height: 0;
 }
 
-.work-skeleton {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-4);
-  background: var(--bg);
-  pointer-events: none;
-}
-
-.work-skeleton[hidden] {
-  display: none;
-}
-
-.work-skeleton.is-leaving {
-  opacity: 0;
-  transition: opacity var(--motion-base) var(--ease-out);
-}
-
 @media (min-width: 920px) {
   .work-inner {
     width: var(--work);

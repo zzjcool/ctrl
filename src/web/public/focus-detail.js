@@ -12,7 +12,8 @@ import { focusAgentLinkEl } from "./focus-agent.js"
 import { ackFocusItem, openTimelineAt } from "./focus-unread.js"
 import { focusStageInfo } from "./focus-stage.js"
 import { FOCUS_STATE_LABEL, focusStatusLabel } from "./focus-status.js"
-import { focusDetailSkeleton, skeletonBox, skeletonLine } from "./skeleton.js"
+import { clearLoading } from "./skeleton.js"
+import { paintFocusDetailSkeleton } from "./detail-skeleton.js"
 import {
   createDetailViewStream,
   detailData,
@@ -357,36 +358,18 @@ function clearDeckChrome(nodes) {
   if (nodes.headmeta !== null) nodes.headmeta.replaceChildren()
 }
 
-function paintDetailSkeleton(nodes) {
-  clearDeckChrome(nodes)
-  if (nodes.badge !== null) {
-    nodes.badge.textContent = ""
-    nodes.badge.dataset.state = "loading"
-    nodes.badge.dataset.chip = ""
-    nodes.badge.classList.add("is-skeleton")
-  }
-  if (nodes.title !== null) {
-    nodes.title.hidden = true
-    nodes.title.replaceChildren()
-  }
-  if (nodes.agent !== null) {
-    const link = el("span", "ws-agent-link")
-    link.appendChild(skeletonLine())
-    nodes.agent.replaceChildren(link)
-  }
-  if (nodes.text !== null) {
-    nodes.text.hidden = false
-    const lead = el("div", "ws-detail-lead")
-    const title = el("div", "ws-detail-title")
-    title.append(el("span", "skeleton-line ws-title-tall"), el("span", "skeleton-line ws-title-tall ws-64"))
-    lead.append(title, skeletonBox(3))
-    nodes.text.replaceChildren(lead)
-  }
-  if (nodes.body !== null) nodes.body.replaceChildren(...focusDetailSkeleton())
+function detailHost() {
+  const doc = typeof document === "undefined" ? null : document
+  return doc === null || typeof doc.getElementById !== "function" ? null : doc.getElementById("focus-detail")
+}
+
+function paintDetailSkeleton() {
+  paintFocusDetailSkeleton()
   detailNote("")
 }
 
 function paintAnsweredDetail(question, nodes) {
+  clearLoading(detailHost())
   clearDeckChrome(nodes)
   const status = typeof question.status === "string" && question.status !== "" ? question.status : "answered"
   if (nodes.badge !== null) {
@@ -397,6 +380,7 @@ function paintAnsweredDetail(question, nodes) {
   }
   if (nodes.title !== null) {
     nodes.title.hidden = true
+    nodes.title.classList.remove("focus-detail-skeleton-title")
     nodes.title.replaceChildren()
   }
   if (nodes.agent !== null) nodes.agent.replaceChildren()
@@ -419,6 +403,7 @@ function detailTitle(data) {
 }
 
 function paintDetailHeader(data, nodes, fold, rolling) {
+  clearLoading(detailHost())
   if (nodes.badge !== null) {
     nodes.badge.classList.remove("is-skeleton")
     nodes.badge.classList.remove("is-roll")
@@ -432,6 +417,7 @@ function paintDetailHeader(data, nodes, fold, rolling) {
   }
   const title = detailTitle(data)
   if (nodes.title !== null) {
+    nodes.title.classList.remove("focus-detail-skeleton-title")
     nodes.title.hidden = title === ""
     if (title === "") nodes.title.replaceChildren()
     else paintMarkdownInline(nodes.title, title)
@@ -617,7 +603,7 @@ function paintDetail() {
   if (item === null) {
     const question = answeredItem(detailId)
     if (question === null) {
-      if (detailLoading) paintDetailSkeleton(nodes)
+      if (detailLoading) paintDetailSkeleton()
       else closeFocusDetail()
       return
     }
@@ -765,7 +751,11 @@ export function openFocusDetailPending(id) {
     resetDetailViewState()
     restoreDetailFocus()
   }, "Focus 详情")
-  if (opened) restoreDetailScroll(wanted)
+  if (opened) {
+    restoreDetailScroll(wanted)
+    const root = detailHost()
+    if (root !== null) watchDeckLayout(root)
+  }
   return opened
 }
 

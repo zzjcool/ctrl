@@ -3,6 +3,8 @@ import { el, retryButton, setBusy } from "./web-utils.js"
 import { messageOf, request } from "./api.js"
 import { state, els } from "./store.js"
 import { createSettingRows } from "./settings-rows.js"
+import { clearLoading, markLoading } from "./skeleton.js"
+import { settingsSkeletonGroups } from "./settings-skeleton.js"
 
 const SETTING_BLOCKS = [
   { id: "model", label: "模型与推理" },
@@ -526,55 +528,7 @@ function settingsFocusRestore(key) {
   node.focus()
 }
 
-const SETTING_SKELETON_GROUPS = 2
-
-const SETTING_SKELETON_ROWS = 4
-
 const SETTINGS_LOADING_LABEL = "正在读取设置"
-
-function settingSkeletonRow() {
-  const row = el("div", "setting-row is-skeleton")
-  const main = el("div", "setting-main")
-  const head = el("div", "setting-head")
-  const label = el("span", "setting-label ws-setting-label")
-  label.append(el("span", "skeleton-line"))
-  const help = el("span", "ws-setting-help")
-  help.append(el("span", "skeleton-line"))
-  head.append(label, help)
-  const control = el("div", "setting-control")
-  const input = el("div", "setting-input")
-  input.append(el("span", "skeleton-line"))
-  control.append(input)
-  main.append(head, control)
-  const bar = el("div", "setting-bar")
-  const action = el("span", "ws-setting-bar-line ws-setting-bar-action")
-  action.append(el("span", "skeleton-line"))
-  bar.append(action)
-  row.append(main, bar)
-  return row
-}
-
-function settingSkeletonGroup() {
-  const section = el("section", "settings-group is-skeleton")
-  const title = el("h3", "settings-group-title")
-  const name = el("span", "settings-group-name ws-setting-group-name")
-  name.append(el("span", "skeleton-line"))
-  const count = el("span", "settings-group-count ws-setting-group-count")
-  count.append(el("span", "skeleton-line"))
-  const fold = el("span", "ws-setting-group-fold")
-  fold.append(el("span", "skeleton-line"))
-  title.append(name, count, fold)
-  section.append(title)
-  for (let index = 0; index < SETTING_SKELETON_ROWS; index += 1) section.append(settingSkeletonRow())
-  return section
-}
-
-function settingsSkeleton() {
-  const nodes = []
-  for (let index = 0; index < SETTING_SKELETON_GROUPS; index += 1) nodes.push(settingSkeletonGroup())
-  nodes.push(el("span", "skeleton-label", SETTINGS_LOADING_LABEL))
-  return nodes
-}
 
 function renderSettings() {
   renderSettingsFeedback()
@@ -593,8 +547,15 @@ function renderSettings() {
     if (items.length === 0) continue
     body.append(settingsRows.group(block, items))
   }
-  if (!state.settingsLoaded && state.settingsError === "") body.append(...settingsSkeleton())
-  else if (state.settingsLoaded && state.settings.length === 0) body.append(el("p", "panel-empty", "没有可调的设置。"))
+  if (!state.settingsLoaded && state.settingsError === "") {
+    body.append(...settingsSkeletonGroups())
+    markLoading(body, SETTINGS_LOADING_LABEL)
+  } else if (state.settingsLoaded && state.settings.length === 0) {
+    clearLoading(body)
+    body.append(el("p", "panel-empty", "没有可调的设置。"))
+  } else {
+    clearLoading(body)
+  }
   settingsApplyTier()
   settingsScrollRestore(anchors)
   settingsFocusRestore(focusKey)

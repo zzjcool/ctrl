@@ -1,15 +1,17 @@
 import { els } from "./store.js"
 import { el } from "./web-utils.js"
 import { skeletonLine } from "./skeleton.js"
-import { fillHostTodaySkeleton } from "./observe-skeleton.js"
+import { clearObserveControlSkeletons, fillHostTodaySkeleton } from "./observe-skeleton.js"
 import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
 import { DASH, countText, bytesText, ratioText, stampText } from "./format.js"
 import { objectOf } from "./observe-read.js"
 import { trendBlock, refreshChart } from "./charts.js"
 import { OBSERVE_RANGES, OBSERVE_DEFAULT_RANGE, observeRangeOf } from "./observe-range.js"
-import { observeRefreshLabel, observeRefreshMs, onObserveRefreshChange } from "./observe-refresh.js"
 import { renderHostToday } from "./observe-host-today.js"
+
+clearObserveControlSkeletons()
+const { observeRefreshLabel, observeRefreshMs, onObserveRefreshChange } = await import("./observe-refresh.js")
 
 const HOST_API = "/api/v1/host"
 const HOST_SERIES_API = "/api/v1/metrics/series"
@@ -561,6 +563,7 @@ function fillSkeletonLine(node) {
 }
 
 function hostPlotSkeleton(plot) {
+  plot.dataset.shape = "line"
   const box = el("div", "host-chart-skeleton")
   for (let index = 0; index < 4; index += 1) box.appendChild(skeletonLine())
   plot.appendChild(box)

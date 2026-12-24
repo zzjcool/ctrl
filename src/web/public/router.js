@@ -72,6 +72,7 @@ async function openRoutedDetail(route) {
     const view = agent ? await loadFocusAgent() : await loadFocusDetail()
     const open = agent ? view.openFocusAgent : view.openFocusDetail
     const pending = agent ? view.openFocusAgentPending : view.openFocusDetailPending
+    hideWorkLoading(agent ? "focus-agent" : "focus-detail")
     if (heldDo(() => open(route.id)) === true) return true
     heldDo(() => pending(route.id))
     await awaitFocusState()
@@ -93,16 +94,19 @@ async function openRoutedDetail(route) {
   if (route.page === "job") {
     showWorkLoading("job")
     const view = await loadJobDetail()
+    hideWorkLoading("job")
     return (await heldDo(() => view.openJobDetail(route.id))) === true
   }
   if (route.page === "roles") {
     showWorkLoading("roles-detail")
     const view = await loadRolesDetail()
+    hideWorkLoading("roles-detail")
     return (await heldDo(() => view.openRoleDetail(route.id))) === true
   }
   if (route.page === "capabilities") {
     showWorkLoading("capabilities-detail")
     const view = await loadCapabilitiesDetail()
+    hideWorkLoading("capabilities-detail")
     return (await heldDo(() => view.openCapabilityDetail(route.id))) === true
   }
   return false

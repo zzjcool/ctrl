@@ -1,0 +1,76 @@
+import { clearLoading, markLoading } from "./skeleton.js"
+import { focusSkeletonCardEl } from "./focus-skeleton.js"
+import { fillObserveSkeleton } from "./observe-skeleton.js"
+import { fillSettingsSkeleton } from "./settings-skeleton.js"
+import { fillRolesSkeleton, paintRoleDetailSkeleton } from "./roles-skeleton.js"
+import { fillCapabilitiesSkeleton, paintCapabilityDetailSkeleton } from "./capabilities-skeleton.js"
+import { fillMemorySkeleton } from "./memory-skeleton.js"
+import { paintFocusAgentSkeleton, paintFocusDetailSkeleton, paintJobDetailSkeleton } from "./detail-skeleton.js"
+
+const PAGE_HOSTS = {
+  focus: "focus-panel",
+  memory: "memory-panel",
+  observe: "observe-panel",
+  roles: "roles-panel",
+  capabilities: "capabilities-panel",
+  settings: "settings-body",
+}
+
+const DETAIL_HOSTS = {
+  "focus-detail": "focus-detail",
+  "focus-agent": "focus-agent",
+  job: "job-detail",
+  "roles-detail": "roles-detail",
+  "capabilities-detail": "capabilities-detail",
+}
+
+function byId(id) {
+  return typeof document === "undefined" ? null : document.getElementById(id)
+}
+
+function fillFocusListSkeleton() {
+  const panel = byId("focus-panel")
+  const run = byId("focus-run")
+  const review = byId("focus-review")
+  if (!panel || !run || !review) return false
+  run.replaceChildren(...[0, 1, 2, 3, 4, 5].map((index) => focusSkeletonCardEl(index)))
+  review.replaceChildren(focusSkeletonCardEl(1))
+  run.hidden = false
+  review.hidden = false
+  for (const [id, text] of [["focus-run-head", "在跑 —"], ["focus-review-head", "待复核 —"]]) {
+    const head = byId(id)
+    if (!head) continue
+    head.textContent = text
+    head.hidden = false
+  }
+  const empty = byId("focus-empty")
+  if (empty) empty.hidden = true
+  markLoading(panel, "正在读取 focus")
+  return true
+}
+
+function renderPageSkeleton(view) {
+  if (view === "observe") return fillObserveSkeleton()
+  if (view === "settings") return fillSettingsSkeleton()
+  if (view === "roles") return fillRolesSkeleton()
+  if (view === "capabilities") return fillCapabilitiesSkeleton()
+  if (view === "memory") return fillMemorySkeleton()
+  if (view === "focus") return fillFocusListSkeleton()
+  return false
+}
+
+function renderDetailSkeleton(view) {
+  if (view === "focus-detail") return paintFocusDetailSkeleton()
+  if (view === "focus-agent") return paintFocusAgentSkeleton()
+  if (view === "job") return paintJobDetailSkeleton()
+  if (view === "roles-detail") return paintRoleDetailSkeleton()
+  if (view === "capabilities-detail") return paintCapabilityDetailSkeleton()
+  return false
+}
+
+function clearSkeletonLoading(view) {
+  const host = byId(PAGE_HOSTS[view] || DETAIL_HOSTS[view] || view)
+  clearLoading(host)
+}
+
+export { PAGE_HOSTS, DETAIL_HOSTS, renderPageSkeleton, renderDetailSkeleton, clearSkeletonLoading }

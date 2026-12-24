@@ -139,13 +139,13 @@ test("the preview file card is a borderless card-fill button with gated hover", 
   assertHover(preview, ".preview-card:hover")
 })
 
-test("the role cards, skeleton cards and revamp overlays fill with the card token", () => {
-  for (const selector of [".role-card", ".role-skeleton", ".role-form-skeleton", ".rv-palette", ".rv-shortcuts"]) assertCard(revamp, selector)
+test("the role cards and revamp overlays fill with the card token", () => {
+  for (const selector of [".role-card", ".rv-palette", ".rv-shortcuts"]) assertCard(revamp, selector)
   assertHover(revamp, ".role-card:hover")
 })
 
-test("the work skeleton cards carry the card fill without borders", () => {
-  for (const selector of [".ws-job-tool", ".ws-agent-card", ".ws-agent-tool", ".ws-focus-card", ".ws-role-card"]) assertCard(skeleton, selector)
+test("the page skeletons reuse the real card geometry without borders", () => {
+  for (const selector of [".role-card.is-skeleton", ".role-form-skeleton", ".cap-card.is-skeleton", ".cap-form-skeleton"]) assertCard(skeleton, selector)
 })
 
 test("the drawer box and worker cards fill with the card token and gate hover", () => {

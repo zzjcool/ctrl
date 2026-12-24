@@ -311,13 +311,6 @@ const REGISTRY: Row[] = [
     why: "the expanded argument list rises to full weight as its track opens, so every field is read at full contrast when the toggle settles",
   },
   {
-    sheet: "work.css",
-    selector: ".work-skeleton.is-leaving",
-    value: "0",
-    kind: "hidden",
-    why: "the work skeleton is only a placeholder and fades to nothing as the real page lands, so no content is ever read at zero weight",
-  },
-  {
     sheet: "styles.css",
     selector: "@keyframes sparkle-breathe 0%, 100%",
     value: "0.45",

@@ -155,16 +155,30 @@ test("opening roles waits with skeleton cards, then paints name, prompt, chips a
   respondWith(() => pending)
   work.openWork("roles", { root: true })
   await settle()
-  const skeleton = node("roles-list").querySelectorAll(".role-skeleton") as FakeElement[]
-  assert.ok(skeleton.length >= 2, "the panel shows skeleton cards while the first read is in flight")
+  const skeletonRows = node("roles-list").querySelectorAll(".role-row") as FakeElement[]
+  assert.ok(skeletonRows.length >= 2, "the panel shows skeleton rows while the first read is in flight")
+  const skeleton = node("roles-list").querySelectorAll(".role-card") as FakeElement[]
+  assert.equal(skeleton.length, 3, "three real role card shells stand in for the list")
+  assert.equal(skeleton.every((card) => card.classList.contains("is-skeleton")), true)
+  assert.equal(node("roles-list").querySelectorAll(".role-card-top").length, 3)
+  assert.equal(node("roles-list").querySelectorAll(".role-name").length, 3)
+  assert.equal(node("roles-list").querySelectorAll(".role-edit").length, 3)
+  assert.equal(node("roles-list").querySelectorAll(".role-desc").length, 3)
+  assert.equal(node("roles-list").querySelectorAll(".role-prompt").length, 3)
+  assert.equal(node("roles-list").querySelectorAll(".role-chip").length, 9)
   assert.ok((node("roles-list").querySelectorAll(".skeleton-line") as FakeElement[]).length >= 6)
-  assert.equal(String((node("roles-list").querySelector(".skeleton-label") as FakeElement).textContent), "正在读取角色")
+  assert.equal(node("roles-list").querySelectorAll(".skeleton-label").length, 0)
+  const labels = node("roles-panel").querySelectorAll(".skeleton-label") as FakeElement[]
+  assert.deepEqual(labels.map((label) => label.textContent), ["正在读取角色"])
+  assert.equal(node("roles-panel").getAttribute("aria-busy"), "true")
   assert.equal(node("roles-count").textContent, "—")
   assert.equal(node("roles-empty").hidden, true)
   release(reply({ roles: [roleOf({ workdir: "/root/code/mqtt-workspace" }), roleOf({ id: "role-2", name: "调研员", description: "", systemPrompt: "", skills: [], mcpServers: [], extensions: ["git"] })] }))
   await settleTwice()
   const cards = node("roles-list").querySelectorAll(".role-card") as FakeElement[]
   assert.equal(cards.length, 2)
+  assert.equal(node("roles-panel").getAttribute("aria-busy"), null)
+  assert.equal(node("roles-panel").querySelectorAll(".skeleton-label").length, 0)
   assert.equal(node("roles-count").textContent, "2 个角色")
   const first = cards[0] as FakeElement
   assert.match(text(first.querySelector(".role-name")), /代码审查员/)

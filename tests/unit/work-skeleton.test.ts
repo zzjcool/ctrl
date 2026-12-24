@@ -3,315 +3,370 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { element, ensureElement, loadApp, reply, resetTimers, respondWith, tick } from "./app-module.ts"
-import { scanCssDeclarations } from "../support/design-css.ts"
+import { element, ensureElement, fakeElement, loadApp, reply, resetTimers, respondWith } from "./app-module.ts"
+import type { FakeElement } from "./app-module.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const read = (file: string): string => readFileSync(path.join(repoRoot, file), "utf8")
 const html = read("src/web/public/index.html")
 const workCss = read("src/web/public/work.css")
+const skeletonCss = read("src/web/public/skeleton.css")
 
-function innerBounds(): { start: number; end: number } {
-  const workAt = html.indexOf('<aside class="work" id="work"')
-  assert.ok(workAt > 0, "the work column is missing")
-  const open = html.indexOf('<div class="work-inner">', workAt)
-  assert.ok(open > workAt, "the work-inner wrapper is missing")
-  const tag = /<\/?div\b[^>]*>/g
-  tag.lastIndex = open
-  let depth = 0
-  for (let match = tag.exec(html); match !== null; match = tag.exec(html)) {
-    depth += match[0].startsWith("</") ? -1 : 1
-    if (depth === 0) return { start: open, end: match.index + match[0].length }
+const app = await loadApp()
+
+const moduleOf = (name: string): Promise<Record<string, any>> =>
+  import(new URL(`../../src/web/public/${name}`, import.meta.url).href) as Promise<Record<string, any>>
+
+const work = await moduleOf("work.js")
+const pageSkeleton = await moduleOf("page-skeleton.js")
+const skeleton = await moduleOf("skeleton.js")
+
+function node(id: string): FakeElement {
+  const found = element(id)
+  assert.ok(found, `index.html lost #${id}`)
+  return found as unknown as FakeElement
+}
+
+function all(root: FakeElement, selector: string): FakeElement[] {
+  return root.querySelectorAll(selector) as FakeElement[]
+}
+
+function descendants(root: FakeElement, match: (item: FakeElement) => boolean): FakeElement[] {
+  const found: FakeElement[] = []
+  for (const child of root.children) {
+    if (!child || typeof child !== "object") continue
+    const item = child as FakeElement
+    if (match(item)) found.push(item)
+    found.push(...descendants(item, match))
   }
-  assert.fail("the work-inner wrapper never closes")
+  return found
 }
 
-function ruleBody(css: string, selector: string): string {
-  const at = css.indexOf(`${selector} {`)
-  assert.notEqual(at, -1, `${selector} has no rule`)
-  const open = css.indexOf("{", at)
-  const close = css.indexOf("}", open)
-  return css.slice(open + 1, close)
+function texts(root: FakeElement, selector: string): string[] {
+  return all(root, selector).map((item) => String(item.textContent))
 }
 
-function between(source: string, start: string, end: string): string {
-  const from = source.indexOf(start)
-  assert.notEqual(from, -1, `${start} is missing`)
-  const to = source.indexOf(end, from + start.length)
-  assert.notEqual(to, -1, `${end} is missing after ${start}`)
-  return source.slice(from, to)
-}
-
-test("index carries one hidden per-page skeleton inside work-inner with label", () => {
-  const { start, end } = innerBounds()
-  const inner = html.slice(start, end)
-  assert.equal((html.match(/class="work-skeleton"/g) ?? []).length, 1, "exactly one skeleton layer")
-  assert.equal((html.match(/id="work-skeleton"/g) ?? []).length, 1, "the skeleton id is unique")
-  assert.match(html, /<div class="work-skeleton" id="work-skeleton" hidden>/)
-  const skeletonAt = inner.indexOf('<div class="work-skeleton" id="work-skeleton" hidden>')
-  assert.ok(skeletonAt > 0, "the skeleton sits inside work-inner")
-  const labelAt = inner.indexOf('<span class="skeleton-label">正在展开</span>', skeletonAt)
-  assert.ok(labelAt > skeletonAt, "the skeleton carries its label")
-  const block = inner.slice(skeletonAt, inner.indexOf("</span>", labelAt) + 7)
-  assert.match(block, /class="ws-head"/, "the static fallback carries the page head frame")
-  assert.match(block, /class="ws-back"/, "the head has a back control placeholder")
-  assert.match(block, /ws-title-line/, "the head has a title line")
-  assert.match(block, /class="ws-body ws-focus-body"/, "the fallback body starts in the focus shape")
-  assert.match(block, /class="ws-focus-card"/, "the focus fallback is a card")
-  assert.match(block, /class="ws-progress"/, "the focus fallback keeps the stage bar")
-  assert.doesNotMatch(block, /work-skeleton-row/, "the generic five-row shape is gone")
-  const close = html.indexOf("</aside>", end)
-  assert.ok(close > end)
-  assert.equal(html.slice(end, close).trim(), "", "nothing sits between work-inner and the column close")
-})
-
-test("work.css keeps the skeleton layer frame and skeleton.css shapes each page", () => {
-  assert.match(ruleBody(workCss, ".work-inner"), /position: relative;/)
-  const phoneStart = workCss.indexOf("@media (max-width: 919px) {")
-  const phoneWork = workCss.slice(phoneStart, workCss.indexOf(".page.has-work", phoneStart))
-  assert.match(phoneWork, /\.work-inner \{\n    position: static;/, "the phone sheet keeps the work head anchored to the sheet")
-  const skeleton = ruleBody(workCss, ".work-skeleton")
-  assert.match(skeleton, /position: absolute;/)
-  assert.match(skeleton, /inset: 0;/)
-  assert.match(skeleton, /z-index: 3;/)
-  assert.match(skeleton, /background: var\(--bg\);/)
-  assert.match(skeleton, /pointer-events: none;/)
-  assert.match(ruleBody(workCss, ".work-skeleton[hidden]"), /display: none;/)
-  const leaving = ruleBody(workCss, ".work-skeleton.is-leaving")
-  assert.match(leaving, /opacity: 0;/)
-  assert.match(leaving, /transition: opacity var\(--motion-base\) var\(--ease-out\);/)
-  assert.doesNotMatch(workCss, /gradient/i)
-  assert.doesNotMatch(workCss, /\.work-skeleton-(?:head|rows|row)/, "the old generic rows no longer live in work.css")
-  const skeletonCss = read("src/web/public/skeleton.css")
+test("index keeps one real work column and no route overlay skeleton", () => {
+  assert.doesNotMatch(html, /id="work-skeleton"/, "the overlay skeleton is gone")
+  assert.doesNotMatch(html, /class="work-skeleton"/, "no page-shaped template sits over the work column")
+  assert.doesNotMatch(html, /正在展开/, "the old overlay label is gone")
+  assert.doesNotMatch(workCss, /\.work-skeleton/, "work.css no longer frames a skeleton layer")
+  assert.doesNotMatch(skeletonCss, /\.work-skeleton/, "skeleton.css no longer styles an overlay")
+  assert.doesNotMatch(skeletonCss, /\.ws-/, "the old work-skeleton shapes are gone")
   assert.doesNotMatch(skeletonCss, /gradient/i)
-  for (const selector of [".work-skeleton[data-view] .ws-head", ".ws-focus-card", ".ws-setting-row", ".ws-memory-row", ".ws-chart-bars", ".ws-observe-row", ".ws-detail-section", ".ws-agent-card", ".ws-job-tool"]) {
-    assert.ok(skeletonCss.includes(selector), `skeleton.css shapes ${selector}`)
+  assert.ok(skeletonCss.includes(".is-skeleton"), "skeleton.css carries the shared state hook")
+  assert.ok(skeletonCss.includes(".skeleton-line.sk-40"), "skeleton.css carries shared line widths")
+  assert.ok(skeletonCss.includes(".ui-stat.is-skeleton"), "shared stat cards reuse the real ui component")
+  assert.ok(skeletonCss.includes(".observe-chart-skeleton-ring"), "the ring shape keeps its shared skeleton rule")
+  assert.doesNotMatch(skeletonCss, /border-radius:\s*50%/, "the ring uses the radius scale")
+})
+
+test("shared skeleton factories reuse the real component classes", () => {
+  const card = skeleton.skelStatCard({ inline: true })
+  assert.equal(card.classList.contains("ui-stat"), true)
+  assert.equal(card.classList.contains("is-inline"), true)
+  assert.equal(card.classList.contains("is-skeleton"), true)
+  assert.equal(all(card, ".ui-stat-label").length, 1)
+  assert.equal(all(card, ".ui-stat-value").length, 1)
+  assert.equal(all(card, ".ui-stat-note").length, 0)
+
+  const row = skeleton.skelDataRow({ labelSize: "long" })
+  assert.equal(row.classList.contains("ui-row"), true)
+  assert.equal(row.classList.contains("is-skeleton"), true)
+  assert.equal(all(row, ".ui-track").length, 1)
+  assert.equal(all(row, ".ui-fill").length, 1)
+  assert.equal(all(row, ".ui-row-label")[0].dataset.size, "long")
+
+  const line = skeleton.skelChart({ size: "flat", shape: "line" })
+  assert.equal(line.dataset.size, "flat")
+  assert.equal(line.dataset.shape, "line")
+  assert.equal(all(line, ".observe-chart-plot")[0].classList.contains("is-skeleton"), true)
+  assert.equal(all(line, ".host-chart-skeleton").length, 1)
+  assert.equal(all(line, ".skeleton-line").length, 4)
+
+  const ring = skeleton.skelChart({ size: "tall", shape: "doughnut" })
+  assert.equal(ring.dataset.shape, "doughnut")
+  assert.equal(all(ring, ".observe-chart-skeleton-ring").length, 1)
+  assert.equal(all(ring, ".skeleton-line").length, 1)
+
+  const grid = skeleton.skelTileGrid(11)
+  assert.equal(grid.classList.contains("ui-tiles"), true)
+  assert.equal(all(grid, ".ui-tile").length, 11)
+  assert.equal(all(grid, ".is-skeleton").length, 11)
+})
+
+test("loading marks keep one readable label and one aria-busy owner", () => {
+  const host = fakeElement("mark-test")
+  skeleton.markLoading(host, "正在等待")
+  skeleton.markLoading(host, "正在等待")
+  assert.equal(host.getAttribute("aria-busy"), "true")
+  assert.equal(host.dataset.loading, "true")
+  assert.deepEqual(texts(host, ".skeleton-label"), ["正在等待"])
+  skeleton.clearLoading(host)
+  assert.equal(host.getAttribute("aria-busy"), null)
+  assert.equal(host.dataset.loading, undefined)
+  assert.equal(all(host, ".skeleton-label").length, 0)
+})
+
+test("settings preloading paints real group and row classes with one label", () => {
+  assert.equal(pageSkeleton.renderPageSkeleton("settings"), true)
+  const body = node("settings-body")
+  const tools = node("settings-tools")
+  assert.deepEqual(texts(body, ".skeleton-label"), ["正在读取设置"])
+  assert.equal(body.getAttribute("aria-busy"), "true")
+  assert.equal(all(body, ".settings-group").length, 2)
+  assert.equal(all(body, ".settings-group-head").length, 2)
+  assert.equal(all(body, ".settings-group-body").length, 2)
+  assert.equal(all(body, ".setting-row").length, 8)
+  assert.equal(all(body, ".setting-label-line").length, 8)
+  assert.equal(all(body, ".setting-meta").length, 8)
+  assert.equal(all(body, ".setting-control").length, 8)
+  assert.equal(all(body, ".setting-input").length, 8)
+  assert.equal(all(body, ".setting-input").every((input) => input.classList.contains("is-skeleton")), true)
+  assert.equal(all(body, ".setting-desc").length, 0)
+  assert.equal(all(body, ".setting-main").length, 0)
+  assert.equal(all(tools, ".settings-advanced").length, 1)
+  assert.equal(all(tools, ".settings-advanced")[0].classList.contains("is-skeleton"), true)
+  pageSkeleton.clearSkeletonLoading("settings")
+  assert.equal(body.getAttribute("aria-busy"), null)
+  assert.equal(all(body, ".skeleton-label").length, 0)
+})
+
+test("roles and capabilities preloading paints real card shapes", () => {
+  assert.equal(pageSkeleton.renderPageSkeleton("roles"), true)
+  const rolesPanel = node("roles-panel")
+  const roleCards = all(node("roles-list"), ".role-card")
+  assert.equal(roleCards.length, 3)
+  assert.equal(roleCards.every((card) => card.classList.contains("is-skeleton")), true)
+  assert.equal(all(node("roles-list"), ".role-card-top").length, 3)
+  assert.equal(all(node("roles-list"), ".role-desc").length, 3)
+  assert.equal(all(node("roles-list"), ".role-prompt").length, 3)
+  assert.equal(all(node("roles-list"), ".role-chip").length, 9)
+  assert.deepEqual(texts(rolesPanel, ".skeleton-label"), ["正在读取角色"])
+  assert.equal(rolesPanel.getAttribute("aria-busy"), "true")
+  assert.equal(node("roles-empty").hidden, true)
+  pageSkeleton.clearSkeletonLoading("roles")
+
+  assert.equal(pageSkeleton.renderPageSkeleton("capabilities"), true)
+  const capPanel = node("capabilities-panel")
+  const capCards = all(node("capabilities-list"), ".cap-card")
+  assert.equal(capCards.length, 3)
+  assert.equal(capCards.every((card) => card.classList.contains("is-skeleton")), true)
+  assert.equal(all(node("capabilities-list"), ".cap-card-top").length, 3)
+  assert.equal(all(node("capabilities-list"), ".cap-dot").length, 3)
+  assert.equal(all(node("capabilities-list"), ".cap-desc").length, 3)
+  assert.equal(all(node("capabilities-list"), ".cap-meta").length, 3)
+  assert.deepEqual(texts(capPanel, ".skeleton-label"), ["正在读取能力"])
+  assert.equal(capPanel.getAttribute("aria-busy"), "true")
+  pageSkeleton.clearSkeletonLoading("capabilities")
+})
+
+test("memory preloading paints the list and recent writes with working cards", () => {
+  assert.equal(pageSkeleton.renderPageSkeleton("memory"), true)
+  const panel = node("memory-panel")
+  const list = node("memory-list")
+  const writes = node("memory-writes")
+  assert.equal(all(list, ".memory-skeleton").length, 4)
+  assert.equal(all(list, ".memory-item").length, 4)
+  assert.equal(all(list, ".memory-head").length, 4)
+  assert.equal(all(list, ".memory-text").length > 4, true)
+  assert.equal(all(writes, ".memory-write-skeleton").length, 3)
+  assert.equal(writes.hidden, false)
+  assert.deepEqual(texts(panel, ".skeleton-label"), ["正在读记忆"])
+  assert.equal(panel.getAttribute("aria-busy"), "true")
+  assert.equal(all(list, ".skeleton-label").length, 0)
+  assert.equal(node("memory-empty").hidden, true)
+  pageSkeleton.clearSkeletonLoading("memory")
+})
+
+test("observe preloading paints every real module block without duplicate labels", () => {
+  node("observe-range").replaceChildren()
+  node("observe-refresh").replaceChildren()
+  assert.equal(pageSkeleton.renderPageSkeleton("observe"), true)
+  const panel = node("observe-panel")
+  assert.equal(panel.getAttribute("aria-busy"), "true")
+  assert.deepEqual(texts(panel, ".skeleton-label"), ["正在读观测数据"])
+  assert.equal(all(node("observe-range"), ".observe-skeleton-pill").length, 6)
+  assert.equal(all(node("observe-refresh"), ".observe-skeleton-pill").length, 4)
+
+  const hostMetrics = all(node("observe-host-machine"), ".observe-metric")
+  assert.equal(hostMetrics.length, 3)
+  for (const metric of hostMetrics) {
+    assert.equal(metric.dataset.loading, "true")
+    assert.equal(all(metric, ".observe-metric-head").length, 1)
+    assert.equal(all(metric, ".observe-chart").length, 1)
+    const plot = all(metric, ".observe-chart-plot")[0]
+    assert.equal(plot.classList.contains("is-skeleton"), true)
+    assert.equal(all(metric, ".host-chart-skeleton").length, 1)
+    assert.equal(all(metric, ".skeleton-line").length > 0, true)
   }
-})
-
-test("every work view renders its own page-shaped skeleton", async () => {
-  await loadApp()
-  const mod = (await import(new URL("../../src/web/public/work-skeleton.js", import.meta.url).href)) as Record<string, any>
-  const box = ensureElement("work-skeleton")
-  const specs: Array<[string, string, number, string]> = [
-    ["focus", ".ws-focus-card", 4, ".ws-setting-row"],
-    ["memory", ".ws-memory-row", 4, ".ws-focus-card"],
-    ["settings", ".ws-setting-row", 8, ".ws-memory-row"],
-    ["observe", ".ws-chart-bars", 3, ".ws-job-tool"],
-    ["focus-detail", ".ws-detail-section", 3, ".ws-focus-card"],
-    ["focus-agent", ".ws-agent-row", 4, ".ws-setting-row"],
-    ["job", ".ws-job-tool", 1, ".ws-focus-card"],
-    ["roles", ".ws-role-card", 3, ".ws-cap-card"],
-    ["capabilities", ".ws-cap-card", 3, ".ws-role-card"],
-    ["roles-detail", ".ws-detail-section", 3, ".ws-focus-card"],
-    ["capabilities-detail", ".ws-detail-section", 3, ".ws-focus-card"],
-  ]
-  for (const [view, selector, minimum, foreign] of specs) {
-    assert.equal(mod.renderWorkSkeleton(box, view), true, `${view} renders`)
-    assert.equal(box.dataset.view, view)
-    assert.equal(box.querySelectorAll(".ws-head").length, 1, `${view} has one head frame`)
-    assert.equal(box.querySelectorAll(selector).length >= minimum, true, `${view} carries ${selector}`)
-    assert.equal(box.querySelectorAll(foreign).length, 0, `${view} does not reuse another page's shape`)
-    assert.match(box.querySelector(".skeleton-label")?.textContent ?? "", /正在展开|正在读取/, "the label stays for readers")
-  }
-  assert.equal(mod.renderWorkSkeleton(box, "unknown"), false)
-})
-
-test("openWork paints the page template before the fade", async () => {
-  await loadApp()
-  const work = (await import(new URL("../../src/web/public/work.js", import.meta.url).href)) as Record<string, any>
-  respondWith((call) => {
-    if (call.path.includes("/questions")) return reply({ answered: [] })
-    return reply({ items: [], unreadCount: 0 })
-  })
-  resetTimers()
-  work.closeWork()
-  resetTimers()
-  work.openWork("settings", { root: true })
-  const box = element("work-skeleton")
-  assert.ok(box)
-  assert.equal(box.dataset.view, "settings")
-  assert.equal((box.querySelectorAll(".ws-setting-row") as unknown[]).length > 0, true, "settings opens in grouped rows")
-  tick(100)
-  work.openWork("observe", { root: true })
-  assert.equal(box.dataset.view, "observe")
-  assert.equal((box.querySelectorAll(".ws-chart-bars") as unknown[]).length >= 3, true, "observe opens in chart blocks")
-  assert.equal(box.classList.contains("is-leaving"), false)
-})
-
-test("the work skeleton stays until the view reports it is ready", async () => {
-  await loadApp()
-  const work = (await import(new URL("../../src/web/public/work.js", import.meta.url).href)) as Record<string, any>
-  respondWith((call) => {
-    if (call.path.includes("/questions")) return reply({ answered: [] })
-    return reply({ items: [], unreadCount: 0 })
-  })
-  resetTimers()
-  work.closeWork()
-  resetTimers()
-  assert.equal(work.openWork("job", { root: true }), true)
-  const box = element("work-skeleton")
-  assert.ok(box)
-  assert.equal(box.hidden, false)
-  assert.equal(box.dataset.view, "job")
-  tick(3000)
-  assert.equal(box.hidden, false, "slow data never uncovers an empty page")
-  assert.equal(box.classList.contains("is-leaving"), false)
-  assert.equal(work.hideWorkLoading("memory"), false, "another view cannot dismiss it")
-  assert.equal(box.hidden, false)
-  assert.equal(work.hideWorkLoading("job"), true)
-  assert.equal(box.hidden, true)
-  tick(1000)
-  assert.equal(box.hidden, true)
-})
-
-test("switching loading views swaps the skeleton shape and guards the ready call", async () => {
-  await loadApp()
-  const work = (await import(new URL("../../src/web/public/work.js", import.meta.url).href)) as Record<string, any>
-  resetTimers()
-  work.closeWork()
-  const box = element("work-skeleton")
-  assert.ok(box)
-  assert.equal(work.showWorkLoading("focus-detail"), true)
-  assert.equal(box.hidden, false)
-  assert.equal(box.dataset.view, "focus-detail")
-  assert.equal(work.showWorkLoading("roles-detail"), true)
-  assert.equal(box.dataset.view, "roles-detail")
-  assert.equal(work.hideWorkLoading("focus-detail"), false, "the old view cannot clear the new skeleton")
-  assert.equal(box.hidden, false)
-  assert.equal(work.hideWorkLoading("roles-detail"), true)
-  assert.equal(box.hidden, true)
-})
-
-test("closing hides the skeleton and a later open shows it again", async () => {
-  await loadApp()
-  const work = (await import(new URL("../../src/web/public/work.js", import.meta.url).href)) as Record<string, any>
-  respondWith((call) => {
-    if (call.path.includes("/questions")) return reply({ answered: [] })
-    return reply({ items: [], unreadCount: 0 })
-  })
-  resetTimers()
-  work.closeWork()
-  const box = element("work-skeleton")
-  assert.ok(box)
-  work.openWork("job", { root: true })
-  assert.equal(box.hidden, false)
-  work.closeWork()
-  assert.equal(box.hidden, true)
-  assert.equal(box.classList.contains("is-leaving"), false)
-  work.showWorkLoading("focus-detail")
-  assert.equal(box.hidden, false)
-  assert.equal(box.dataset.view, "focus-detail")
-  work.hideWorkLoading("focus-detail")
-  assert.equal(box.hidden, true)
-})
-
-test("openWork focus relies on its own list skeleton without covering it", async () => {
-  await loadApp()
-  const work = (await import(new URL("../../src/web/public/work.js", import.meta.url).href)) as Record<string, any>
-  respondWith((call) => {
-    if (call.path.includes("/questions")) return reply({ answered: [] })
-    return reply({ items: [], unreadCount: 0 })
-  })
-  resetTimers()
-  work.closeWork()
-  work.showWorkLoading("memory")
-  work.openWork("focus", { root: true })
-  const box = element("work-skeleton")
-  assert.ok(box)
-  assert.equal(box.hidden, true, "the focus list paints its own skeleton immediately")
-})
-
-test("same page reopen while already open stays without flashing the skeleton", async () => {
-  await loadApp()
-  const work = (await import(new URL("../../src/web/public/work.js", import.meta.url).href)) as Record<string, any>
-  respondWith((call) => {
-    if (call.path.includes("/questions")) return reply({ answered: [] })
-    return reply({ items: [], unreadCount: 0 })
-  })
-  resetTimers()
-  work.closeWork()
-  resetTimers()
-  work.openWork("focus", { root: true })
-  const box = element("work-skeleton")
-  assert.ok(box)
-  work.hideWorkLoading("focus")
-  assert.equal(box.hidden, true)
-  work.openWork("focus", { root: true })
-  assert.equal(box.hidden, true)
-  assert.equal(box.classList.contains("is-leaving"), false)
-})
-
-test("observe skeleton splits into the real observe module blocks", async () => {
-  await loadApp()
-  const mod = (await import(new URL("../../src/web/public/work-skeleton.js", import.meta.url).href)) as Record<string, any>
-  const box = ensureElement("work-skeleton")
-  assert.equal(mod.renderWorkSkeleton(box, "observe"), true)
-  assert.equal(box.querySelectorAll(".ws-observe-body").length, 1)
-  assert.equal(box.querySelectorAll(".ws-head").length, 1)
-  assert.equal(box.querySelectorAll(".skeleton-label").length, 1)
-  assert.equal(box.querySelector(".skeleton-label")?.textContent, "正在展开")
-  const modules = box.querySelectorAll(".ws-observe-module")
-  const names = modules.map((node) => node.dataset.module)
-  for (const name of ["host", "cost", "verdict", "trend", "scheduler", "latency", "memory", "queue", "anomalies"]) {
-    assert.ok(names.includes(name), `observe carries the ${name} module`)
-  }
-  assert.ok(modules.length >= 9, "observe has at least nine modules")
-  assert.equal(new Set(names).size, names.length, "observe modules are distinct blocks")
-  const host = modules.find((node) => node.dataset.module === "host")
-  assert.ok(host, "host module exists")
-  assert.equal(host.querySelectorAll(".ws-card-heading").length, 1)
-  assert.equal(host.querySelectorAll(".ws-card-stamp").length, 1)
-  assert.equal(host.querySelectorAll(".ws-metric").length, 3)
-  assert.equal(host.querySelectorAll(".ws-observe-metric").length, 3)
-  for (const metric of host.querySelectorAll(".ws-metric")) {
-    assert.equal(metric.querySelectorAll(".ws-chart-bars").length, 1)
-    assert.ok(metric.querySelector(".ws-chart-mini"), "each host metric carries a mini chart")
-  }
-  assert.equal(host.querySelectorAll(".ws-stat").length, 4)
-  const cost = modules.find((node) => node.dataset.module === "cost")
-  assert.ok(cost, "cost module exists")
-  assert.ok(cost.querySelectorAll(".ws-chart-bars").length >= 1)
-  assert.equal(cost.querySelectorAll(".ws-stat").length, 2)
-  assert.ok(cost.querySelectorAll(".ws-observe-row").length >= 3)
-  const verdict = modules.find((node) => node.dataset.module === "verdict")
-  assert.ok(verdict, "verdict module exists")
-  assert.equal(verdict.querySelectorAll(".ws-observe-row").length, 4)
-  const trend = modules.find((node) => node.dataset.module === "trend")
-  assert.ok(trend, "trend module exists")
-  assert.ok(trend.querySelectorAll(".ws-chart-bars").length >= 1)
-  assert.ok(trend.querySelectorAll(".ws-observe-row").length >= 3)
-  for (const name of ["scheduler", "latency", "memory", "queue", "anomalies"]) {
-    const module = modules.find((node) => node.dataset.module === name)
-    assert.ok(module, `${name} module exists`)
-    assert.equal(module.querySelectorAll(".ws-card-heading").length, 1)
-    assert.ok(module.querySelectorAll(".ws-observe-row").length >= 3, `${name} carries rows`)
-  }
-  for (const module of modules) {
-    assert.equal(module.querySelectorAll(".skeleton-label").length, 0, "modules do not duplicate the label")
-  }
-})
-
-test("observe skeleton styles stay flat, token-driven and phone-safe", () => {
-  const skeletonCss = read("src/web/public/skeleton.css")
-  assert.doesNotMatch(skeletonCss, /gradient/i)
-  const observeCss = between(skeletonCss, ".ws-observe-body {", ".ws-settings-body {")
-  assert.match(observeCss, /\.ws-observe-module\s*\{/)
-  assert.match(observeCss, /\.ws-observe-stack\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/)
-  assert.match(observeCss, /\.ws-observe-stack\s*\{[^}]*min-width:\s*0;/)
-  assert.match(observeCss, /\.ws-observe-module\s*\{[^}]*min-width:\s*0;/)
-  const observeDeclarations = scanCssDeclarations(skeletonCss).filter((declaration) =>
-    declaration.ancestors.some((ancestor) => ancestor.includes("ws-observe-module") || ancestor.includes("ws-observe-stack")),
+  assert.deepEqual(
+    hostMetrics.map((metric) => descendants(metric, (item) => item.dataset && item.dataset.part === "label").map((item) => item.textContent)),
+    [["CPU"], ["内存"], ["网络"]],
   )
-  assert.ok(observeDeclarations.length > 0)
-  for (const declaration of observeDeclarations) {
-    assert.doesNotMatch(declaration.value, /gradient/i)
-    assert.doesNotMatch(declaration.value, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/)
-    if (declaration.property === "font-size") assert.match(declaration.value, /^var\(--text-/)
-    if (declaration.property.endsWith("border-radius")) assert.match(declaration.value, /^var\(--radius-/)
-    if (/^(?:padding|margin|gap|row-gap|column-gap)(?:-|$)/.test(declaration.property)) assert.match(declaration.value, /^(?:0|var\(--space-)/)
-    if (/^(?:transition|animation)(?:-duration)?$/.test(declaration.property)) assert.match(declaration.value, /var\(--motion-/)
-  }
-  const mobile = between(skeletonCss, "@media (max-width: 919px) {", ".timeline-search-time-skeleton")
-  assert.match(mobile, /\.ws-observe-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*96px\)\s+minmax\(0,\s*1fr\)\s+40px;/)
+  const todayCards = all(node("observe-host-today"), ".ui-stat")
+  assert.equal(todayCards.length, 4)
+  assert.equal(todayCards.every((card) => card.classList.contains("is-skeleton")), true)
+  assert.equal(node("observe-host-today").dataset.columns, "2")
+
+  assert.equal(all(node("observe-checks"), ".observe-check").length, 4)
+  assert.equal(all(node("observe-checks"), ".observe-check").every((row) => row.classList.contains("is-skeleton")), true)
+  assert.equal(all(node("observe-tokens"), ".ui-stat").length, 2)
+  assert.equal(all(node("observe-cost"), ".ui-stat").length, 3)
+  assert.equal(all(node("observe-hit"), ".ui-row").length, 1)
+  assert.equal(all(node("observe-hit"), ".ui-fold").length, 1)
+  assert.equal(all(node("observe-trend"), ".observe-trend-table").length, 1)
+  assert.equal(all(node("observe-trend"), ".observe-trend-row").length, 2)
+  assert.equal(all(node("observe-chart"), ".observe-chart").length, 1)
+  assert.equal(all(node("observe-chart"), ".observe-chart-bar").length, 7)
+  assert.equal(all(node("observe-kinds"), ".observe-chart-bar").length, 5)
+  assert.equal(all(node("observe-cost-chart"), ".observe-cost-chart").length, 1)
+  assert.equal(all(node("observe-cost-chart"), ".observe-cost-tabs")[0].children.length, 6)
+  assert.equal(all(node("observe-cost-chart"), ".observe-cost-shapes")[0].children.length, 2)
+  assert.equal(all(node("observe-cost-chart"), ".observe-chart-plot")[0].classList.contains("is-skeleton"), true)
+
+  assert.equal(all(node("observe-funnel"), ".observe-dist").length, 1)
+  assert.equal(all(node("observe-ticks"), ".observe-dist").length, 1)
+  assert.equal(all(node("observe-skipped"), ".observe-dist").length, 1)
+  assert.equal(all(node("observe-budget"), ".ui-track").length, 1)
+  assert.equal(all(node("observe-budget"), ".ui-fold").length, 1)
+  assert.equal(all(node("observe-pump"), ".observe-say").length, 2)
+  assert.equal(all(node("observe-heartbeat"), ".observe-heart").length, 1)
+  assert.equal(all(node("observe-loops"), ".observe-say").length, 3)
+  assert.equal(all(node("observe-clock"), ".ui-stat").length, 5)
+  assert.equal(all(node("observe-lag"), ".observe-chart")[0].dataset.shape, "line")
+  assert.equal(all(node("observe-slow"), ".observe-op").length, 3)
+  assert.equal(all(node("observe-reads"), ".ui-row").length, 4)
+  assert.equal(all(node("observe-ring"), ".observe-chart").length, 0)
+  assert.equal(all(node("observe-ring"), ".observe-say").length > 0, true)
+  assert.equal(all(node("observe-queue"), ".ui-row").length, 1)
+  assert.equal(all(node("observe-storage"), ".ui-row").length, 5)
+  assert.equal(all(node("observe-workers"), ".ui-row").length, 1)
+  assert.equal(all(node("observe-git"), ".ui-fold").length, 1)
+  assert.equal(all(node("observe-anomalies"), ".ui-tile").length, 11)
+  assert.equal(node("observe-window").hidden, true)
+  assert.equal(node("observe-error").hidden, true)
+  pageSkeleton.clearSkeletonLoading("observe")
+})
+
+test("focus list preloading keeps the real running and review groups", () => {
+  const panel = node("focus-panel")
+  assert.equal(pageSkeleton.renderPageSkeleton("focus"), true)
+  assert.equal(all(node("focus-run"), ".focus-card-skeleton").length, 6)
+  assert.equal(all(node("focus-review"), ".focus-card-skeleton").length, 1)
+  assert.deepEqual(texts(panel, ".skeleton-label"), ["正在读取 focus"])
+  assert.equal(panel.getAttribute("aria-busy"), "true")
+  pageSkeleton.clearSkeletonLoading("focus")
+})
+
+test("detail skeletons paint inside the real detail containers", () => {
+  assert.equal(pageSkeleton.renderDetailSkeleton("focus-detail"), true)
+  const detail = node("focus-detail")
+  assert.equal(detail.getAttribute("aria-busy"), "true")
+  assert.deepEqual(texts(detail, ".skeleton-label"), ["正在读取 focus"])
+  assert.equal(all(node("focus-deck-top"), ".focus-detail-skeleton-top").length, 1)
+  assert.equal(all(node("focus-deck-headmeta"), ".focus-detail-skeleton-meta").length, 1)
+  assert.equal(all(node("focus-deck-ribbon"), ".focus-detail-skeleton-ribbon").length, 1)
+  assert.equal(all(node("focus-detail-body"), ".focus-detail-skeleton-deck").length, 1)
+  assert.equal(all(node("focus-deck-bottom"), ".focus-detail-skeleton-bottom").length, 1)
+  assert.equal(all(node("focus-detail-body"), ".focus-detail-section-skeleton").length, 3)
+  assert.equal(node("focus-detail-badge").classList.contains("is-skeleton"), true)
+  assert.equal(node("focus-detail-title").hidden, false)
+  assert.equal(all(node("focus-detail-title"), ".skeleton-line").length > 0, true)
+  pageSkeleton.clearSkeletonLoading("focus-detail")
+
+  assert.equal(pageSkeleton.renderDetailSkeleton("focus-agent"), true)
+  const agent = node("focus-agent")
+  assert.equal(agent.getAttribute("aria-busy"), "true")
+  assert.deepEqual(texts(agent, ".skeleton-label"), ["正在读取对话"])
+  assert.equal(node("focus-agent-title").classList.contains("is-skeleton"), true)
+  assert.equal(node("focus-agent-status").classList.contains("is-skeleton"), true)
+  assert.equal(all(node("focus-agent-rows"), ".focus-agent-row").length, 5)
+  assert.equal(all(node("focus-agent-rows"), ".row-tool").length, 2)
+  assert.equal(all(node("focus-agent-rows"), ".row-agent").length, 3)
+  assert.equal(all(node("focus-agent-rows"), ".tool").length, 2)
+  pageSkeleton.clearSkeletonLoading("focus-agent")
+
+  assert.equal(pageSkeleton.renderDetailSkeleton("job"), true)
+  const job = node("job-detail")
+  assert.equal(job.getAttribute("aria-busy"), "true")
+  assert.deepEqual(texts(job, ".skeleton-label"), ["正在读取任务"])
+  assert.equal(node("job-detail-badge").classList.contains("is-skeleton"), true)
+  assert.equal(node("job-detail-task").classList.contains("is-skeleton"), true)
+  assert.equal(all(node("job-detail-task"), ".skeleton-line").length, 3)
+  assert.equal(all(node("job-detail-meta"), ".job-detail-key").length, 5)
+  assert.equal(all(node("job-detail-meta"), ".job-detail-value").length, 5)
+  assert.equal(all(node("job-detail-log"), ".tool").length, 1)
+  assert.equal(all(node("job-detail-log"), ".row-agent").length, 2)
+  assert.equal(all(node("job-detail-log"), ".ws-job-tool").length, 0)
+  pageSkeleton.clearSkeletonLoading("job")
+
+  assert.equal(pageSkeleton.renderDetailSkeleton("roles-detail"), true)
+  const roleDetail = node("roles-detail")
+  assert.equal(roleDetail.getAttribute("aria-busy"), "true")
+  assert.deepEqual(texts(roleDetail, ".skeleton-label"), ["正在读取角色"])
+  assert.equal(all(roleDetail, ".role-form-skeleton").length, 1)
+  assert.equal(all(roleDetail, ".role-field").length, 4)
+  assert.equal(all(roleDetail, ".roles-input").length, 4)
+  assert.equal(all(roleDetail, ".role-group").length, 3)
+  pageSkeleton.clearSkeletonLoading("roles-detail")
+
+  assert.equal(pageSkeleton.renderDetailSkeleton("capabilities-detail"), true)
+  const capDetail = node("capabilities-detail")
+  assert.equal(capDetail.getAttribute("aria-busy"), "true")
+  assert.deepEqual(texts(capDetail, ".skeleton-label"), ["正在读取能力"])
+  assert.equal(all(capDetail, ".cap-form-skeleton").length, 1)
+  assert.equal(all(capDetail, ".cap-field").length, 4)
+  assert.equal(all(capDetail, ".cap-input").length, 4)
+  pageSkeleton.clearSkeletonLoading("capabilities-detail")
+})
+
+test("showWorkLoading paints the target page or detail and hideWorkLoading clears only its mark", () => {
+  work.closeWork()
+  assert.equal(work.showWorkLoading("settings"), true)
+  assert.equal(work.isWorkLoading("settings"), true)
+  const settingsBody = node("settings-body")
+  assert.equal(settingsBody.getAttribute("aria-busy"), "true")
+  assert.equal(all(settingsBody, ".settings-group").length, 2)
+  assert.equal(work.hideWorkLoading("observe"), false, "another view cannot dismiss it")
+  assert.equal(work.hideWorkLoading("settings"), true)
+  assert.equal(settingsBody.getAttribute("aria-busy"), null)
+  assert.equal(all(settingsBody, ".skeleton-label").length, 0)
+
+  assert.equal(work.showWorkLoading("roles"), true)
+  assert.equal(node("roles-panel").getAttribute("aria-busy"), "true")
+  assert.equal(work.showWorkLoading("observe"), true)
+  assert.equal(node("roles-panel").getAttribute("aria-busy"), null, "switching clears the previous loading mark")
+  assert.equal(node("observe-panel").getAttribute("aria-busy"), "true")
+  assert.equal(work.hideWorkLoading("observe"), true)
+  assert.equal(node("observe-panel").getAttribute("aria-busy"), null)
+  assert.equal(element("work-skeleton"), undefined, "no overlay element is created or needed")
+
+  respondWith((call) => {
+    if (call.path.includes("/questions")) return reply({ answered: [] })
+    return reply({ items: [], unreadCount: 0 })
+  })
+  resetTimers()
+  work.closeWork()
+  node("job-detail").hidden = true
+  assert.equal(work.openWork("job", { root: true }), true)
+  assert.equal(node("job-detail").hidden, true)
+  assert.equal(work.showWorkLoading("job"), true)
+  assert.equal(node("job-detail").hidden, false, "the job skeleton opens inside the real detail container")
+  assert.equal(node("job-detail").getAttribute("aria-busy"), "true")
+  assert.deepEqual(texts(node("job-detail"), ".skeleton-label"), ["正在读取任务"])
+  assert.equal(work.hideWorkLoading("job"), true)
+  assert.equal(node("job-detail").getAttribute("aria-busy"), null)
+  assert.equal(all(node("job-detail"), ".skeleton-label").length, 0)
+  work.closeWork()
+})
+
+test("page preloading keeps the route feedback path free of the removed overlay", () => {
+  const pageSource = read("src/web/public/page-skeleton.js")
+  const workSource = read("src/web/public/work.js")
+  assert.doesNotMatch(pageSource, /work-skeleton/)
+  assert.doesNotMatch(workSource, /work-skeleton|renderWorkSkeleton/)
+  assert.match(pageSource, /renderPageSkeleton/)
+  assert.match(pageSource, /renderDetailSkeleton/)
+  assert.match(skeletonCss, /\.is-skeleton\s*\{[^}]*pointer-events:\s*none;/)
 })

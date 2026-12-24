@@ -87,8 +87,10 @@ test("the memory drawer draws a shaped skeleton while its first read is in fligh
     assert.equal(row.querySelectorAll(".memory-imp").length, 1, "the head keeps the importance slot")
     assert.equal(row.querySelectorAll(".memory-skeleton-action").length, 2, "the head keeps its two action buttons")
   }
-  const labels = node("memory-list").querySelectorAll(".skeleton-label") as FakeElement[]
+  const labels = node("memory-panel").querySelectorAll(".skeleton-label") as FakeElement[]
   assert.deepEqual(labels.map((label) => label.textContent), ["正在读记忆"], "the placeholder says what the wait is about")
+  assert.equal(node("memory-panel").getAttribute("aria-busy"), "true")
+  assert.equal(node("memory-list").querySelectorAll(".skeleton-label").length, 0)
   assert.equal(node("memory-empty").hidden, true, "loading is not the empty state")
   assert.equal(node("memory-error").hidden, true)
 })
@@ -100,6 +102,8 @@ test("the memory drawer lets the skeleton go once the list lands, empty or not",
   drawer().memoriesLoaded = true
   app.renderMemories()
   assert.deepEqual(lines("memory-list"), [], "the skeleton leaves with the load")
+  assert.equal(node("memory-panel").getAttribute("aria-busy"), null)
+  assert.equal(node("memory-panel").querySelectorAll(".skeleton-label").length, 0)
   assert.equal(node("memory-empty").hidden, false, "a loaded empty list says so")
   drawer().memories = [{ id: "m1", text: "一条记忆", kind: "fact", createdAt: "", importance: 0.5, state: "raw", pinned: false }]
   app.renderMemories()
@@ -114,6 +118,8 @@ test("a failed memory read drops the skeleton, shows the error and offers a retr
   drawer().memoriesError = "拉不到记忆：后端没接上"
   app.renderMemories()
   assert.deepEqual(lines("memory-list"), [], "a fault is not a wait: no skeleton beside the error")
+  assert.equal(node("memory-panel").getAttribute("aria-busy"), null)
+  assert.equal(node("memory-panel").querySelectorAll(".skeleton-label").length, 0)
   assert.equal(node("memory-error").hidden, false)
   assert.equal(node("memory-empty").hidden, true)
   const retry = buttons("memory-error")
@@ -148,10 +154,13 @@ test("the recent writes block waits with its own skeleton rows before the first 
     ["正在读最近的写入"],
     "the placeholder says what the wait is about",
   )
+  assert.equal(host.getAttribute("aria-busy"), "true")
   settleReply(reply({ count: 1, ops: [{ id: "mop-1", at: "2026-12-08T09:40:00.000Z", op: "promote", actor: "agent", targets: [], createdId: null, rolledBackAt: null, rollbackable: true, isRollback: false, file: "/a/AGENTS.md", diff: { added: ["x"], removed: [] }, states: [] }] }))
   await pending
   assert.deepEqual(host.querySelectorAll(".memory-write-skeleton") as FakeElement[], [], "the skeleton leaves once the writes land")
   assert.equal((host.querySelectorAll(".memory-write") as FakeElement[]).length, 1, "the real write replaces the placeholder")
+  assert.equal(host.getAttribute("aria-busy"), null)
+  assert.deepEqual(host.querySelectorAll(".skeleton-label") as FakeElement[], [])
   app.__resetMemoryDrawerForTests()
 })
 
@@ -168,15 +177,19 @@ test("a memory search keeps the old rows and shows a skeleton row while the quer
   assert.equal(rows[0]?.dataset.id, "m1", "the old row stays where it was while the search runs")
   assert.ok((node("memory-list").querySelectorAll(".memory-skeleton") as FakeElement[]).length >= 1, "a skeleton row stands beside the kept list")
   assert.deepEqual(
-    (node("memory-list").querySelectorAll(".skeleton-label") as FakeElement[]).map((label) => label.textContent),
+    (node("memory-panel").querySelectorAll(".skeleton-label") as FakeElement[]).map((label) => label.textContent),
     ["正在搜记忆"],
     "the waiting row names the search",
   )
+  assert.equal(node("memory-panel").getAttribute("aria-busy"), "true")
+  assert.equal(node("memory-list").querySelectorAll(".skeleton-label").length, 0)
   assert.match(String(node("drawer-sum").textContent), /正在搜记忆…/u, "the count line also says a search is running")
   current.memories = []
   current.memoriesLoading = false
   app.renderMemories()
   assert.deepEqual(node("memory-list").querySelectorAll(".memory-skeleton") as FakeElement[], [], "the skeleton leaves with the answer")
+  assert.equal(node("memory-panel").getAttribute("aria-busy"), null)
+  assert.equal(node("memory-panel").querySelectorAll(".skeleton-label").length, 0)
   assert.equal(node("memory-empty").hidden, false, "an empty answer says so")
   current.drawerQuery = ""
   resetDrawer()
@@ -185,22 +198,28 @@ test("a memory search keeps the old rows and shows a skeleton row while the quer
 test("the observe page draws skeletons over its charts and its rows while it loads", () => {
   resetObserve()
   app.renderObserve()
-  for (const id of ["observe-chart", "observe-lag", "observe-ring"]) {
+  for (const id of ["observe-chart", "observe-lag"]) {
     const plots = node(id).querySelectorAll(".observe-chart-plot") as FakeElement[]
     assert.equal(plots.length, 1, `#${id} keeps the chart box while the chart is missing`)
     assert.equal(plots[0].className.includes("is-skeleton"), true)
     assert.ok((plots[0].querySelectorAll(".skeleton-line") as FakeElement[]).length > 0, `#${id} stands in for the plot`)
   }
+  assert.equal(node("observe-ring").querySelectorAll(".observe-chart-plot").length, 0, "memory is text, not a chart")
+  const memorySays = node("observe-ring").querySelectorAll(".observe-say") as FakeElement[]
+  assert.ok(memorySays.length > 0, "memory waits as real say lines")
+  assert.equal(memorySays.every((line) => line.classList.contains("is-skeleton")), true)
   for (const id of ["observe-checks", "observe-storage", "observe-slow", "observe-trend", "observe-kinds"]) {
     assert.ok(lines(id).length > 0, `#${id} is a region and it waits as one`)
   }
-  assert.equal(node("observe-host-today").querySelectorAll(".ws-observe-stat").length, 4, "the host card keeps four stat blocks")
-  assert.equal(node("observe-checks").querySelectorAll(".ws-observe-row").length, 4, "the checks card keeps its row rhythm")
-  assert.equal(node("observe-trend").querySelectorAll(".ws-observe-row").length, 3, "the trend block keeps its row rhythm")
-  assert.equal(node("observe-chart").querySelectorAll(".ws-observe-bar").length, 7, "the chart waits with bars")
-  assert.equal(node("observe-ring").querySelectorAll(".ws-observe-bar").length, 7, "the ring keeps its frame")
-  assert.equal(node("observe-budget").querySelectorAll(".ws-observe-meter").length, 1, "the budget keeps its meter")
-  assert.equal(node("observe-ticks").querySelectorAll(".ws-observe-segment").length, 3, "the ticks keep their segments")
+  assert.equal(node("observe-host-today").querySelectorAll(".ui-stat").length, 4, "the host card keeps four stat cards")
+  assert.equal(node("observe-checks").querySelectorAll(".observe-check").length, 4, "the checks list keeps four rows")
+  assert.equal(node("observe-trend").querySelectorAll(".observe-trend-row").length, 2, "the trend table keeps two data rows")
+  assert.equal(node("observe-chart").querySelectorAll(".observe-chart-bar").length, 7, "the chart waits with bars")
+  assert.equal(node("observe-kinds").querySelectorAll(".observe-chart-bar").length, 5, "kinds keeps its own bar count")
+  assert.equal(node("observe-ring").querySelectorAll(".observe-chart-bar").length, 0, "memory keeps no bars")
+  assert.equal(node("observe-budget").querySelectorAll(".ui-track").length, 1, "the budget keeps its meter")
+  assert.equal(node("observe-ticks").querySelectorAll(".observe-dist").length, 1, "the ticks keep their distribution block")
+  assert.equal(node("observe-panel").querySelectorAll(".skeleton-label").length, 1, "one loading label covers the whole panel")
   assert.equal(node("observe-empty").hidden, true, "loading is not the empty state")
   assert.equal(node("observe-error").hidden, true)
 })

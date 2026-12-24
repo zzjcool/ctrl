@@ -1,6 +1,7 @@
 import { messageOf, request } from "./api.js"
 import { CAPABILITIES_API } from "./constants.js"
-import { skeletonLine } from "./skeleton.js"
+import { clearLoading, markLoading } from "./skeleton.js"
+import { capabilitySkeletonRows } from "./capabilities-skeleton.js"
 import { el, fill, retryButton } from "./web-utils.js"
 
 const capabilitiesState = {
@@ -198,21 +199,6 @@ function capRow(capability) {
   return row
 }
 
-function skeletonRow(index) {
-  const row = el("li", "cap-skeleton-row")
-  const card = el("div", "cap-skeleton")
-  const title = skeletonLine()
-  title.classList.add("cap-skeleton-title")
-  card.append(title, skeletonLine(), skeletonLine(), skeletonLine())
-  if (index === 0) card.append(el("span", "skeleton-label", "正在读取能力"))
-  row.append(card)
-  return row
-}
-
-function skeletonRows() {
-  return [skeletonRow(0), skeletonRow(1), skeletonRow(2)]
-}
-
 function buildTabs() {
   const host = byId("capabilities-tabs")
   if (host === null) return []
@@ -307,12 +293,15 @@ export function renderCapabilities() {
   renderWarnings()
   const list = byId("capabilities-list")
   const empty = byId("capabilities-empty")
+  const panel = byId("capabilities-panel")
   if (list === null || empty === null) return
   if (capabilitiesState.loading && !capabilitiesState.loaded) {
     empty.hidden = true
-    fill(list, skeletonRows())
+    fill(list, capabilitySkeletonRows())
+    markLoading(panel, "正在读取能力")
     return
   }
+  clearLoading(panel)
   if (capabilitiesState.error !== "" && !capabilitiesState.loaded) {
     empty.hidden = true
     fill(list, [])

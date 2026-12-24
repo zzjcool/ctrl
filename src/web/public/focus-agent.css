@@ -500,3 +500,117 @@
     overflow-x: clip;
   }
 }
+
+.focus-agent-title.is-skeleton {
+  display: flex;
+  align-items: center;
+  min-height: var(--space-5);
+}
+
+.focus-agent-title.is-skeleton .skeleton-line {
+  display: block;
+  width: 64%;
+  height: var(--space-3);
+}
+
+.focus-agent-status.is-skeleton {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-4);
+}
+
+.focus-agent-status.is-skeleton .skeleton-line {
+  display: block;
+  flex: 0 0 auto;
+  width: var(--space-7);
+  height: var(--space-2);
+}
+
+.focus-agent-status.is-skeleton .focus-agent-skeleton-status-line-short {
+  width: var(--space-6);
+}
+
+.focus-agent-row.is-skeleton .focus-agent-skeleton-lines {
+  gap: var(--space-2);
+}
+
+.focus-agent-row.is-skeleton .focus-agent-skeleton-lines .skeleton-line {
+  display: block;
+  height: var(--space-2);
+}
+
+.tool.focus-skeleton-tool .tool-mark .skeleton-line {
+  display: block;
+  width: var(--space-3);
+  height: var(--space-2);
+}
+
+.tool.focus-skeleton-tool .tool-title .skeleton-line,
+.tool.focus-skeleton-tool .tool-dur .skeleton-line,
+.tool.focus-skeleton-tool .tool-meta .skeleton-line,
+.tool.focus-skeleton-tool .tool-act .skeleton-line {
+  display: block;
+  height: var(--space-2);
+}
+
+.tool.focus-skeleton-tool .tool-dur .skeleton-line {
+  width: var(--space-6);
+}
+
+.tool.focus-skeleton-tool .tool-state .skeleton-line {
+  display: block;
+  width: 100%;
+  height: var(--space-2);
+}
+
+.tool.focus-skeleton-tool .tool-row-label .skeleton-line {
+  display: block;
+  width: var(--space-6);
+  height: var(--space-2);
+}
+
+.tool.focus-skeleton-tool .tool-args-line {
+  display: flex;
+  align-items: center;
+}
+
+.tool.focus-skeleton-tool .tool-args-line .skeleton-line {
+  display: block;
+  height: var(--space-2);
+}
+
+.tool.focus-skeleton-tool .tool-meta .skeleton-line {
+  width: var(--space-7);
+}
+
+.tool.focus-skeleton-tool .tool-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tool.focus-skeleton-tool .tool-act .skeleton-line {
+  width: var(--space-4);
+}
+
+.job-log-skeleton {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+}
+
+.job-log-skeleton .focus-job-skeleton-row {
+  width: 100%;
+  min-width: 0;
+}
+
+.job-log-skeleton .focus-job-skeleton-row .skeleton-lines {
+  gap: var(--space-2);
+}
+
+.job-log-skeleton .focus-job-skeleton-row .skeleton-line {
+  display: block;
+  height: var(--space-2);
+}

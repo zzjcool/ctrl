@@ -18,6 +18,7 @@ import { focusSkeletonCardEl } from "./focus-skeleton.js"
 import { installFocusDone, refreshFocusDoneHead, renderFocusDoneControls } from "./focus-done.js"
 import { focusSearchView, hideFocusDoneControls, paintFocusSearch, wireFocusSearch } from "./focus-search.js"
 import { paintPendingDot } from "./rail-marks.js"
+import { clearLoading, markLoading } from "./skeleton.js"
 
 const FOCUS_NEXT = { open: "doing", queued: "open", waiting: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open", failed: "open" }
 const FOCUS_CHAIN_DEPTH = 3
@@ -545,7 +546,7 @@ function renderFocus() {
   const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length
   const queuedCount = queuedRows.filter((entry) => entry.more !== true && entry.item.state === "queued").length
   const reviewCount = reviewRows.filter((entry) => entry.more !== true && entry.item.state === "review").length
-  const loading = !state.focusLoaded && !state.focusError
+  const loading = !state.focusLoaded && !state.focusError; if (loading) markLoading(els.focusPanel, "正在读取 focus"); else clearLoading(els.focusPanel)
   const skeletonNode = (index) => focusSkeletonCardEl(index)
   drawFocusGroup(els.focusWait, els.focusWaitHead, `等你处理 ${waiting.length}`, waitRows, waitNode)
   if (els.focusWait) focusDraftInput(els.focusWait, keepFocus)

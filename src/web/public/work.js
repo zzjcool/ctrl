@@ -4,7 +4,8 @@ import { state } from "./store.js"
 import { formatHash } from "./route.js"
 import { refreshMemories } from "./polling.js"
 import { closePreview, closePreviewNow } from "./preview.js"
-import { renderWorkSkeleton } from "./work-skeleton.js"
+import { clearLoading } from "./skeleton.js"
+import { clearSkeletonLoading, renderDetailSkeleton, renderPageSkeleton } from "./page-skeleton.js"
 import { cancelFocusFlights } from "./focus-flip.js"
 import { cancelWorkFlight, hasWorkSkeleton, playWorkEnter } from "./work-motion.js"
 
@@ -47,7 +48,6 @@ const SHEET_QUERY = "(max-width: 900px)"
 const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
 const BACK_SETTLE_MS = 500
-const WORK_SKELETON_ID = "work-skeleton"
 
 export const WORK_NAMES = ["focus", "job", "memory", "observe", "roles", "capabilities", "settings"]
 
@@ -67,6 +67,14 @@ const DETAIL_FALLBACK = { job: "focus" }
 
 const DETAIL_SUBS = { "focus-agent": "agent" }
 
+const DETAIL_LOADING = {
+  "focus-detail": "focus",
+  "focus-agent": "focus-agent",
+  job: "job",
+  "roles-detail": "roles",
+  "capabilities-detail": "capabilities",
+}
+
 let wired = false
 let home = null
 let shownWork = ""
@@ -81,6 +89,7 @@ let depthKnown = false
 let backPending = false
 let focusListScroll = null
 let pageEnter = ""
+let loadingView = ""
 
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
@@ -250,7 +259,7 @@ function playPageEnter(name, view) {
   const page = pageNodeOf(name)
   if (page === null || page.hidden === true) return false
   pageEnter = ""
-  playWorkEnter(page, hasWorkSkeleton(page) ? "page-soft" : "page")
+  playWorkEnter(page, "page")
   return true
 }
 
@@ -319,7 +328,6 @@ export function openDetail(name, title, onExit, label) {
   box.hidden = false
   if (entering) scrolls.detail.scrollTop = 0
   setDetailTitle(label === undefined ? title : label)
-  hideWorkLoading()
   cancelFocusFlights()
   cancelWorkFlight(box)
   if (!hasWorkSkeleton(box)) playWorkEnter(box, "detail")
@@ -342,7 +350,10 @@ export function closeDetail() {
     list = byId(host[0])
     const box = byId(host[1])
     if (list !== null) list.hidden = false
-    if (box !== null) box.hidden = true
+    if (box !== null) {
+      box.hidden = true
+      clearLoading(box)
+    }
   }
   if (focusDetailName(name) && focusListScroll !== null) {
     focusListScroll.element.scrollTop = focusListScroll.top
@@ -415,21 +426,38 @@ export function workPage() {
   return workOpen() ? shownWork : ""
 }
 
-export function showWorkLoading(view) {
-  const box = byId(WORK_SKELETON_ID)
-  if (box === null) return false
-  if (!renderWorkSkeleton(box, view)) renderWorkSkeleton(box, "focus")
-  box.hidden = false
-  box.classList.remove("is-leaving")
+export function isWorkLoading(view) {
+  if (loadingView === "") return false
+  if (typeof view === "string" && view !== "") return loadingView === view
   return true
 }
 
+export function showWorkLoading(view) {
+  if (loadingView !== "" && loadingView !== view) {
+    clearSkeletonLoading(loadingView)
+    loadingView = ""
+  }
+  const detail = DETAIL_LOADING[view]
+  if (detail !== undefined) {
+    let opened = false
+    whileHeld(() => {
+      opened = openDetail(detail, "", undefined, "")
+    })
+    if (!opened) return false
+    loadingView = view
+    return renderDetailSkeleton(view)
+  }
+  if (!WORK_NAMES.includes(view)) return false
+  loadingView = view
+  return renderPageSkeleton(view)
+}
+
 export function hideWorkLoading(view) {
-  const box = byId(WORK_SKELETON_ID)
-  if (box === null) return false
-  if (typeof view === "string" && view !== "" && box.dataset.view !== view) return false
-  box.hidden = true
-  box.classList.remove("is-leaving")
+  if (loadingView === "") return false
+  if (typeof view === "string" && view !== "" && loadingView !== view) return false
+  const target = loadingView
+  loadingView = ""
+  clearSkeletonLoading(target)
   if (pageEnter !== "" && (typeof view !== "string" || view === "" || view === pageEnter)) playPageEnter(pageEnter, view)
   return true
 }
@@ -450,7 +478,7 @@ export function openWork(name, options) {
   if (!stayed) {
     pageEnter = ""
     cancelFocusFlights()
-    if (name === "focus") hideWorkLoading()
+    if (name === "focus" || name === "job") hideWorkLoading()
     else showWorkLoading(name)
   }
   showPage(name)

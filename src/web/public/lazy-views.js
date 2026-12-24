@@ -1,6 +1,6 @@
 import { refreshMemories, refreshPanel } from "./polling.js"
 import { applySettingsTheme } from "./theme-mode.js"
-import { detailOpen, hideWorkLoading, setWorkViews, showWorkLoading, workPage } from "./work.js"
+import { closeDetail, detailOpen, detailPage, hideWorkLoading, isWorkLoading, setWorkViews, showWorkLoading, workPage } from "./work.js"
 
 let pendingFocusId = ""
 
@@ -149,9 +149,8 @@ let observeStartQueued = false
 export function startObserve() {
   const mod = loadedView("observe")
   if (mod) {
-    const result = mod.startObserve()
     hideWorkLoading("observe")
-    return result
+    return mod.startObserve()
   }
   if (!observeStartQueued) {
     observeStartQueued = true
@@ -159,7 +158,9 @@ export function startObserve() {
       .then((loaded) => {
         observeStartQueued = false
         if (workPage() === "observe" && !detailOpen()) {
+          hideWorkLoading("observe")
           loaded.startObserve()
+        } else {
           hideWorkLoading("observe")
         }
       })
@@ -234,14 +235,16 @@ export function rollbackMemoryOp(memoryId, opId) {
 export function renderMemories() {
   const mod = loadedView("memory")
   if (mod) {
-    mod.renderMemories()
     hideWorkLoading("memory")
+    mod.renderMemories()
     return
   }
   void loadMemory()
     .then((loaded) => {
       if (workPage() === "memory" && !detailOpen()) {
+        hideWorkLoading("memory")
         loaded.renderMemories()
+      } else {
         hideWorkLoading("memory")
       }
     })
@@ -266,7 +269,6 @@ function openFocusDetailReady(mod, id) {
   const token = (focusDetailToken += 1)
   if (mod.openFocusDetail(id) === true) {
     pendingFocusId = ""
-    hideWorkLoading("focus-detail")
     return true
   }
   if (workPage() !== "focus") return false
@@ -274,7 +276,6 @@ function openFocusDetailReady(mod, id) {
   pendingFocusId = id
   if (mod.openFocusDetailPending(id) !== true) {
     pendingFocusId = ""
-    hideWorkLoading("focus-detail")
     return false
   }
   void mod.fetchFocusDetail(id).then((item) => {
@@ -289,17 +290,24 @@ function openFocusDetailReady(mod, id) {
 
 export function openFocusDetail(id) {
   const mod = loadedView("focus-detail")
-  if (mod) return openFocusDetailReady(mod, id)
+  if (mod) {
+    hideWorkLoading("focus-detail")
+    return openFocusDetailReady(mod, id)
+  }
   showWorkLoading("focus-detail")
   void loadFocusDetail()
     .then((loaded) => {
-      if (workPage() !== "focus" || detailOpen()) {
+      if (workPage() !== "focus" || (detailOpen() && !isWorkLoading("focus-detail"))) {
         hideWorkLoading("focus-detail")
         return
       }
+      hideWorkLoading("focus-detail")
       openFocusDetailReady(loaded, id)
     })
-    .catch(() => hideWorkLoading("focus-detail"))
+    .catch(() => {
+      if (detailPage() === "focus") closeDetail()
+      hideWorkLoading("focus-detail")
+    })
   return false
 }
 
@@ -310,17 +318,24 @@ export function fetchFocusDetail(id) {
 
 export function openJobDetail(id, returnTo) {
   const mod = loadedView("job-detail")
-  if (mod) return mod.openJobDetail(id, returnTo)
+  if (mod) {
+    hideWorkLoading("job")
+    return mod.openJobDetail(id, returnTo)
+  }
   showWorkLoading("job")
   void loadJobDetail()
     .then((loaded) => {
-      if (workPage() !== "job" || detailOpen()) {
+      if (workPage() !== "job" || (detailOpen() && !isWorkLoading("job"))) {
         hideWorkLoading("job")
         return
       }
+      hideWorkLoading("job")
       if (!loaded.openJobDetail(id, returnTo)) hideWorkLoading("job")
     })
-    .catch(() => hideWorkLoading("job"))
+    .catch(() => {
+      if (detailPage() === "job") closeDetail()
+      hideWorkLoading("job")
+    })
   return false
 }
 
@@ -332,14 +347,16 @@ export function closeJobDetail() {
 function settingsPageOpen() {
   const mod = loadedView("settings")
   if (mod) {
-    mod.settingsPageOpen()
     hideWorkLoading("settings")
+    mod.settingsPageOpen()
     return
   }
   void settingsView()
     .then((loaded) => {
       if (workPage() === "settings" && !detailOpen()) {
+        hideWorkLoading("settings")
         loaded.settingsPageOpen()
+      } else {
         hideWorkLoading("settings")
       }
     })
@@ -349,14 +366,16 @@ function settingsPageOpen() {
 function rolesPageOpen() {
   const mod = loadedView("roles")
   if (mod && loadedView("roles-detail")) {
-    mod.rolesPageOpen()
     hideWorkLoading("roles")
+    mod.rolesPageOpen()
     return
   }
   void Promise.all([loadRolesList(), loadRolesDetail()])
     .then(([loaded]) => {
       if (workPage() === "roles" && !detailOpen()) {
+        hideWorkLoading("roles")
         loaded.rolesPageOpen()
+      } else {
         hideWorkLoading("roles")
       }
     })
@@ -366,14 +385,16 @@ function rolesPageOpen() {
 function capabilitiesPageOpen() {
   const mod = loadedView("capabilities")
   if (mod && loadedView("capabilities-detail")) {
-    mod.capabilitiesPageOpen()
     hideWorkLoading("capabilities")
+    mod.capabilitiesPageOpen()
     return
   }
   void Promise.all([loadCapabilitiesList(), loadCapabilitiesDetail()])
     .then(([loaded]) => {
       if (workPage() === "capabilities" && !detailOpen()) {
+        hideWorkLoading("capabilities")
         loaded.capabilitiesPageOpen()
+      } else {
         hideWorkLoading("capabilities")
       }
     })

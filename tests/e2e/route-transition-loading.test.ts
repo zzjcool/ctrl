@@ -372,27 +372,27 @@ async function runFocusClickScenario(devtools: Devtools, url: string, viewport: 
     const time = await probeClick(
       page,
       `document.querySelector('li.focus-item[data-id="${FOCUS_ID}"]').click()`,
-      `!document.getElementById('work-skeleton').hidden && document.getElementById('work-skeleton').dataset.view === 'focus-detail'`,
-      `!document.getElementById('focus-detail').hidden && document.getElementById('focus-detail-title').textContent.includes(${JSON.stringify(FOCUS_TITLE)})`,
+      `!document.getElementById('focus-detail').hidden && document.querySelector('#focus-detail .skeleton-line') !== null`,
+      `!document.getElementById('focus-detail').hidden && document.getElementById('focus-detail-title').textContent.includes(${JSON.stringify(FOCUS_TITLE)}) && document.querySelector('#focus-detail .skeleton-line') === null`,
     )
     assert.equal(time.firstFeedback < 250, true, `focus detail skeleton shows in ${time.firstFeedback}ms`)
     assert.equal(time.ready >= time.firstFeedback, true, `detail resolves after feedback (${time.ready}ms)`)
     assert.equal(await page.evaluate<string>(`location.hash`), `#/focus/${FOCUS_ID}`)
-    assert.equal(await page.evaluate<boolean>(`document.getElementById('work-skeleton').hidden`), true, "the skeleton leaves once the detail lands")
+    assert.equal(await page.evaluate<boolean>(`document.getElementById('focus-detail').getAttribute('aria-busy') === null`), true, "the loading mark leaves once the detail lands")
     assert.equal(await noOverflow(page), true, "the focus detail does not overflow horizontally")
     delays.length = 0
     await page.evaluate(`(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return true })()`)
     await page.waitFor(`document.getElementById('focus-detail').hidden && !document.getElementById('focus-panel').classList.contains('is-hidden')`)
-    const instant = await page.evaluate<{ detailHidden: boolean; skeletonHidden: boolean; title: string }>(`(() => {
+    const instant = await page.evaluate<{ detailHidden: boolean; skeletonLines: number; title: string }>(`(() => {
       document.querySelector('li.focus-item[data-id="${FOCUS_ID}"]').click()
       return {
         detailHidden: document.getElementById('focus-detail').hidden,
-        skeletonHidden: document.getElementById('work-skeleton').hidden,
+        skeletonLines: document.querySelectorAll('#focus-detail .skeleton-line').length,
         title: document.getElementById('focus-detail-title').textContent,
       }
     })()`)
     assert.equal(instant.detailHidden, false, "a warm module opens the detail in the same frame")
-    assert.equal(instant.skeletonHidden, true, "a warm module never flashes the work skeleton")
+    assert.equal(instant.skeletonLines, 0, "a warm module never flashes the detail skeleton")
     assert.equal(instant.title.includes(FOCUS_TITLE), true)
   } finally {
     resetDelays()
@@ -406,7 +406,7 @@ async function runSettingsSaveScenario(devtools: Devtools, url: string): Promise
   const page = await openPage(devtools, url, DESKTOP_VIEWPORT)
   try {
     await page.evaluate(`(() => { document.querySelector('[data-work-open="settings"]').click(); return true })()`)
-    await page.waitFor(`Boolean(document.querySelector('#settings-body .setting-row'))`)
+    await page.waitFor(`Boolean(document.querySelector('#settings-body .setting-row:not(.is-skeleton)'))`)
     await page.evaluate(`(() => {
       document.querySelector('.settings-advanced').click()
       const input = document.querySelector('.setting-row[data-key="focusMaxConcurrent"] .setting-input')
@@ -440,12 +440,12 @@ async function runDeepLinkScenario(devtools: Devtools, url: string): Promise<voi
   const page = await openPage(devtools, url + "#/focus/" + FOCUS_ID, DESKTOP_VIEWPORT)
   try {
     const skeletonVisible = await page.evaluate<boolean>(
-      `(!document.getElementById('work-skeleton').hidden && ['focus-detail','focus'].includes(document.getElementById('work-skeleton').dataset.view)) || (!document.getElementById('focus-detail').hidden && document.querySelector('#focus-detail .skeleton-line') !== null)`,
+      `!document.getElementById('focus-detail').hidden && document.querySelector('#focus-detail .skeleton-line') !== null`,
     )
     assert.equal(skeletonVisible, true, "the deep link starts on a skeleton, not a blank column")
     assert.equal(await noOverflow(page), true)
-    await page.waitFor(`!document.getElementById('focus-detail').hidden && document.getElementById('focus-detail-title').textContent.includes(${JSON.stringify(FOCUS_TITLE)})`, 10_000)
-    assert.equal(await page.evaluate<boolean>(`document.getElementById('work-skeleton').hidden`), true)
+    await page.waitFor(`!document.getElementById('focus-detail').hidden && document.getElementById('focus-detail-title').textContent.includes(${JSON.stringify(FOCUS_TITLE)}) && document.querySelector('#focus-detail .skeleton-line') === null`, 10_000)
+    assert.equal(await page.evaluate<boolean>(`document.getElementById('focus-detail').getAttribute('aria-busy') === null`), true)
     assert.equal(await page.evaluate<string>(`location.hash`), `#/focus/${FOCUS_ID}`)
     assert.deepEqual(consoleErrors(devtools.events, from), [])
   } finally {
@@ -459,23 +459,21 @@ async function runSidebarPagesScenario(devtools: Devtools, url: string): Promise
   resetDelays()
   const page = await openPage(devtools, url, DESKTOP_VIEWPORT)
   try {
-    const pages: Array<[string, string, string]> = [
-      ["settings", "settings.js", `document.querySelectorAll('#settings-body .setting-row').length > 0`],
-      ["roles", "roles.js", `document.querySelectorAll('.role-card, .roles-skeleton').length > 0`],
-      ["capabilities", "capabilities.js", `document.querySelectorAll('.cap-card, .cap-skeleton').length > 0`],
-      ["memory", "memory-drawer.js", `document.querySelectorAll('#memory-list .memory-item, #memory-list .memory-skeleton').length > 0 || !document.getElementById('memory-empty').hidden`],
-      ["observe", "observe.js", `document.querySelectorAll('#observe-panel .observe-chart, #observe-panel .observe-metric, #observe-panel .ws-observe-stats').length > 0`],
+    const pages: Array<[string, string, string, string]> = [
+      ["settings", "settings.js", `document.querySelectorAll('#settings-body .setting-row.is-skeleton').length > 0`, `document.querySelectorAll('#settings-body .setting-row:not(.is-skeleton)').length > 0 && document.getElementById('settings-body').getAttribute('aria-busy') !== 'true'`],
+      ["roles", "roles.js", `document.querySelectorAll('#roles-list .role-card.is-skeleton').length > 0`, `document.getElementById('roles-panel').getAttribute('aria-busy') !== 'true' && (document.querySelectorAll('#roles-list .role-card:not(.is-skeleton)').length > 0 || !document.getElementById('roles-empty').hidden || !document.getElementById('roles-error').hidden)`],
+      ["capabilities", "capabilities.js", `document.querySelectorAll('#capabilities-list .cap-card.is-skeleton').length > 0`, `document.getElementById('capabilities-panel').getAttribute('aria-busy') !== 'true' && (document.querySelectorAll('#capabilities-list .cap-card:not(.is-skeleton)').length > 0 || !document.getElementById('capabilities-empty').hidden || !document.getElementById('capabilities-error').hidden)`],
+      ["memory", "memory-drawer.js", `document.getElementById('memory-panel').getAttribute('aria-busy') === 'true' && document.querySelectorAll('#memory-list .skeleton-line').length > 0`, `document.getElementById('memory-panel').getAttribute('aria-busy') !== 'true' && (document.querySelectorAll('#memory-list .memory-item:not(.memory-skeleton)').length > 0 || !document.getElementById('memory-empty').hidden)`],
+      ["observe", "observe.js", `document.getElementById('observe-panel').getAttribute('aria-busy') === 'true' && document.querySelectorAll('#observe-panel .is-skeleton').length > 0`, `document.getElementById('observe-panel').getAttribute('aria-busy') !== 'true' && document.getElementById('observe-host-machine').dataset.state === 'ready' && document.querySelectorAll('#observe-panel .is-skeleton').length === 0`],
     ]
-    for (const [name, moduleName, readyExpression] of pages) {
+    for (const [name, moduleName, feedbackExpression, readyExpression] of pages) {
       resetDelays()
       delays.push({ pattern: moduleName, ms: 350 })
       const time = await probeClick(
         page,
         `document.querySelector('[data-work-open="${name}"]').click()`,
-        name === "settings"
-          ? `(!document.getElementById('work-skeleton').hidden && document.getElementById('work-skeleton').dataset.view === 'settings') || document.querySelectorAll('#settings-body .setting-row').length > 0`
-          : `!document.getElementById('work-skeleton').hidden && document.getElementById('work-skeleton').dataset.view === '${name}'`,
-        `document.getElementById('work-skeleton').hidden && (${readyExpression})`,
+        feedbackExpression,
+        readyExpression,
       )
       assert.equal(time.firstFeedback < 250, true, `${name} feedback shows in ${time.firstFeedback}ms`)
       assert.equal(time.ready >= time.firstFeedback, true, `${name} resolves after feedback (${time.ready}ms)`)
@@ -489,7 +487,7 @@ async function runSidebarPagesScenario(devtools: Devtools, url: string): Promise
       page,
       `document.querySelector('.role-card').click()`,
       `!document.getElementById('roles-detail').hidden && document.querySelector('#roles-detail .role-form-skeleton') !== null`,
-      `!document.getElementById('roles-detail').hidden && document.querySelectorAll('#roles-detail .roles-input').length > 0`,
+      `!document.getElementById('roles-detail').hidden && document.querySelector('#roles-detail .role-form:not(.role-form-skeleton) .roles-input') !== null`,
     )
     assert.equal(roleTime.firstFeedback < 250, true, `role detail skeleton shows in ${roleTime.firstFeedback}ms`)
     assert.equal(roleTime.ready >= roleTime.firstFeedback, true, `role detail resolves after feedback (${roleTime.ready}ms)`)

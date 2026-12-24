@@ -306,12 +306,16 @@ test("a deep link opens the agent view through the same router", async () => {
 
 test("the pending agent paints message rows and tool-card rows", () => {
   assert.equal(agent.openFocusAgentPending("foc-pending-agent"), true)
+  const host = nodes("focus-agent")
   const list = nodes("focus-agent-rows")
   assert.equal(list.querySelectorAll(".focus-agent-row").length, 5, "five transcript rows stand in")
-  assert.equal(list.querySelectorAll(".ws-agent-tool").length, 2, "every second row keeps the tool-card box")
+  assert.equal(list.querySelectorAll(".tool").length, 2, "every second row keeps the tool-card box")
   assert.equal(list.querySelectorAll(".row-tool").length, 2, "tool rows carry the timeline tool class")
   assert.equal(list.querySelectorAll(".row-agent").length, 3, "message rows stay plain agent rows")
-  const labels = list.querySelectorAll(".skeleton-label") as FakeElement[]
+  assert.equal(list.querySelectorAll(".focus-agent-meta").length, 3, "message rows keep their meta line")
+  assert.equal(list.querySelectorAll(".skeleton-label").length, 0, "rows do not repeat the loading label")
+  const labels = host.querySelectorAll(".skeleton-label") as FakeElement[]
   assert.deepEqual(labels.map((label) => label.textContent), ["正在读取对话"], "the placeholder says what the wait is about")
+  assert.equal(host.getAttribute("aria-busy"), "true")
   agent.closeFocusAgent()
 })

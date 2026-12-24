@@ -48,17 +48,28 @@ function paint(loaded: boolean, error: string, rows: Array<Record<string, unknow
 
 test("the settings body waits with skeleton rows instead of a blank page", () => {
   paint(false, "", [])
+  const body = node("settings-body")
   const drawn = bars()
   assert.ok(drawn.length >= 8, `a waiting body draws a column of bars, got ${drawn.length}`)
-  assert.ok(node("settings-body").querySelectorAll(".setting-row").length >= 4, "the bars stand in for setting rows")
-  assert.equal(node("settings-body").querySelectorAll(".settings-group").length, 2, "the rows stand in for groups, not one flat list")
-  assert.equal(node("settings-body").querySelectorAll(".ws-setting-group-name").length, 2, "each group keeps its name line")
-  assert.equal(node("settings-body").querySelectorAll(".ws-setting-group-count").length, 2, "each group keeps its count slot")
-  assert.equal(node("settings-body").querySelectorAll(".ws-setting-group-fold").length, 2, "each group keeps its fold control")
-  assert.equal(node("settings-body").querySelectorAll(".ws-setting-help").length, 8, "each row keeps its help slot")
-  assert.equal(node("settings-body").querySelectorAll(".ws-setting-bar-line").length, 8, "each row keeps its one action line")
-  assert.equal(node("settings-body").querySelectorAll(".panel-empty").length, 0, "a page still loading is not a page with nothing in it")
+  assert.ok(body.querySelectorAll(".setting-row").length >= 4, "the bars stand in for setting rows")
+  assert.equal(body.querySelectorAll(".settings-group").length, 2, "the rows stand in for groups, not one flat list")
+  assert.equal(body.querySelectorAll(".settings-group-head").length, 2, "each group keeps the real group head")
+  assert.equal(body.querySelectorAll(".settings-group-body").length, 2, "each group keeps the real group body")
+  assert.equal(body.querySelectorAll(".settings-group-name").length, 2, "each group keeps its name slot")
+  assert.equal(body.querySelectorAll(".settings-group-count").length, 2, "each group keeps its count slot")
+  assert.equal(body.querySelectorAll(".settings-group-fold").length, 2, "each group keeps its fold control")
+  assert.equal(body.querySelectorAll(".setting-label-line").length >= 4, true, "each row keeps its label line")
+  assert.equal(body.querySelectorAll(".setting-meta").length >= 4, true, "each row keeps its meta line")
+  assert.equal(body.querySelectorAll(".setting-control").length >= 4, true, "each row keeps its control slot")
+  const inputs = body.querySelectorAll(".setting-input") as FakeElement[]
+  assert.equal(inputs.length >= 4, true, "each row keeps a real input box")
+  for (const input of inputs) assert.equal(input.classList.contains("is-skeleton"), true)
+  assert.equal(body.querySelectorAll(".setting-desc").length, 0, "the hidden description is not rendered")
+  assert.equal(body.querySelectorAll(".setting-main").length, 0, "the old flat row shell is gone")
+  assert.equal(body.querySelectorAll(".setting-bar").length, 0, "the old action band is gone")
+  assert.equal(body.querySelectorAll(".panel-empty").length, 0, "a page still loading is not a page with nothing in it")
   assert.equal(node("settings-error").hidden, true, "nothing has failed yet")
+  assert.equal(body.getAttribute("aria-busy"), "true", "the wait is announced")
 })
 
 test("the skeleton carries the sentence it stands in for, clipped out of view", () => {
@@ -72,18 +83,23 @@ test("the first reply takes every bar away", () => {
   paint(true, "", [settingOf("focusMaxConcurrent")])
   assert.equal(bars().length, 0, "a painted body keeps no placeholder")
   assert.equal(node("settings-body").querySelectorAll(".setting-row").length, 1, "the real rows are what is left")
+  assert.equal(node("settings-body").getAttribute("aria-busy"), null, "the wait announcement leaves with the skeleton")
+  assert.equal(node("settings-body").querySelectorAll(".skeleton-label").length, 0)
 })
 
 test("a reply holding no settings swaps the bars for the empty sentence", () => {
   paint(true, "", [])
   assert.equal(bars().length, 0)
   assert.equal(node("settings-body").querySelectorAll(".panel-empty").length, 1, "an empty answer is a sentence, not a skeleton")
+  assert.equal(node("settings-body").getAttribute("aria-busy"), null)
 })
 
 test("a failed load drops the bars and shows the failure line with a retry button", () => {
   paint(false, "设置拉不到：boom", [])
   assert.equal(bars().length, 0, "bars and a failure line never share the body")
   assert.equal(node("settings-body").querySelectorAll(".panel-empty").length, 0, "a failure is not an empty list")
+  assert.equal(node("settings-body").getAttribute("aria-busy"), null)
+  assert.equal(node("settings-body").querySelectorAll(".skeleton-label").length, 0)
   const errorLine = node("settings-error")
   assert.equal(errorLine.hidden, false)
   const retry = errorLine.querySelectorAll(".ui-retry") as FakeElement[]

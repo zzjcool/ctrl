@@ -97,8 +97,137 @@
   min-width: 0;
 }
 
-.observe-cost-body .observe-chart-plot.is-skeleton .ws-observe-bars {
+.observe-skeleton-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 48px;
+  min-height: 32px;
+  padding: 0 var(--space-2);
+}
+
+.observe-skeleton-pill .skeleton-line {
+  display: block;
+  width: 24px;
+  height: var(--space-2);
+}
+
+.observe-badge .skeleton-line {
+  display: block;
+  width: 96px;
+  height: var(--space-2);
+}
+
+.observe-check.is-skeleton .observe-check-name .skeleton-line {
+  display: block;
+  width: 72%;
+  height: var(--space-2);
+}
+
+.observe-check.is-skeleton .observe-check-value .skeleton-line {
+  display: block;
+  width: 40px;
+  height: var(--space-2);
+}
+
+.observe-trend-table th .skeleton-line,
+.observe-trend-table td .skeleton-line {
+  display: block;
+  min-width: 24px;
+  height: var(--space-2);
+}
+
+.observe-budget-say.is-skeleton span {
+  display: inline-block;
+}
+
+.observe-budget-say.is-skeleton .observe-budget-name {
+  width: 32px;
+}
+
+.observe-budget-say.is-skeleton .observe-budget-name .skeleton-line {
+  display: block;
+  width: 100%;
+}
+
+.observe-budget-say.is-skeleton > span:last-child {
+  width: 120px;
+}
+
+.observe-budget-say.is-skeleton > span:last-child .skeleton-line {
+  display: block;
+  width: 100%;
+}
+
+.observe-budget-say + .ui-track.is-skeleton .ui-fill {
+  width: 40%;
+  background: var(--line-strong);
+  border-radius: var(--radius-lg);
+}
+
+.observe-cache .observe-cache-text .skeleton-line {
+  display: block;
+  width: 96px;
+  height: var(--space-2);
+}
+
+.observe-chart-plot.is-skeleton .observe-chart-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  height: 112px;
+  padding: 0 var(--space-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.observe-chart-plot.is-skeleton .observe-chart-bar {
+  display: block;
+  flex: 1 1 0;
+  width: auto;
+  height: 48%;
+  border-radius: var(--radius-xs);
+}
+
+.observe-chart-plot.is-skeleton .observe-chart-bar:nth-child(1) { height: 36%; }
+.observe-chart-plot.is-skeleton .observe-chart-bar:nth-child(2) { height: 64%; }
+.observe-chart-plot.is-skeleton .observe-chart-bar:nth-child(3) { height: 48%; }
+.observe-chart-plot.is-skeleton .observe-chart-bar:nth-child(4) { height: 88%; }
+.observe-chart-plot.is-skeleton .observe-chart-bar:nth-child(5) { height: 56%; }
+.observe-chart-plot.is-skeleton .observe-chart-bar:nth-child(6) { height: 76%; }
+.observe-chart-plot.is-skeleton .observe-chart-bar:nth-child(7) { height: 44%; }
+
+.observe-chart[data-size="tall"] .observe-chart-plot.is-skeleton .observe-chart-bars {
   height: 168px;
+}
+
+.observe-chart-plot.is-skeleton .host-chart-skeleton {
+  visibility: visible;
+}
+
+.observe-metric[data-loading="true"] .observe-legend .observe-legend-item {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 44px;
+}
+
+.observe-metric .observe-legend .skeleton-line {
+  display: block;
+  width: 100%;
+  height: var(--space-2);
+}
+
+.observe-cost-btn.is-skeleton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.observe-cost-btn.is-skeleton .skeleton-line,
+.observe-cost-split.is-skeleton .skeleton-line {
+  display: block;
+  width: 24px;
+  height: var(--space-2);
 }
 
 .observe-cost-status {
@@ -119,6 +248,7 @@
 }
 
 @media (max-width: 919px) {
+  .observe-skeleton-pill,
   .observe-cost-btn,
   .observe-cost-split {
     min-height: 44px;

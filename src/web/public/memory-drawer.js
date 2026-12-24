@@ -3,7 +3,8 @@ import { messageOf, request, toast } from "./api.js"
 import { state, els } from "./store.js"
 import { absoluteTime, timeAgo } from "./time-format.js"
 import { el, oneLine, retryButton, setBusy } from "./web-utils.js"
-import { skeletonLine } from "./skeleton.js"
+import { clearLoading, markLoading } from "./skeleton.js"
+import { memorySkeletonRows, memoryWriteSkeletonNodes } from "./memory-skeleton.js"
 
 const MEMORY_ACTIVE_STATES = new Set(["raw", "live"])
 
@@ -24,8 +25,6 @@ const opsExpanded = new Set()
 const opsError = new Map()
 
 const writesView = { list: [], error: "", loading: false }
-
-const MEMORY_WRITES_SKELETON_ROWS = 3
 
 const writesDiff = new Set()
 
@@ -235,53 +234,9 @@ export async function toggleMemoryPin(memory) {
   renderMemories()
 }
 
-const MEMORY_SKELETON_ROWS = [
-  { pinned: true, lines: 2 },
-  { pinned: false, lines: 1 },
-  { pinned: false, lines: 2 },
-  { pinned: false, lines: 1 },
-]
-
-function memorySkeletonRow(spec) {
-  const row = el("li", "memory-item memory-skeleton")
-  row.dataset.pinned = spec.pinned ? "true" : "false"
-  const head = el("div", "memory-head")
-  const kind = el("span", "memory-kind")
-  kind.appendChild(skeletonLine())
-  const state = el("span", "memory-flag memory-skeleton-flag")
-  state.appendChild(skeletonLine())
-  const time = el("span", "memory-time")
-  time.appendChild(skeletonLine())
-  const imp = el("span", "memory-imp memory-skeleton-imp")
-  imp.appendChild(skeletonLine())
-  const actions = el("span", "memory-skeleton-actions")
-  for (let count = 0; count < 2; count += 1) {
-    const action = el("span", "memory-skeleton-action")
-    action.appendChild(skeletonLine())
-    actions.appendChild(action)
-  }
-  head.append(kind, state, time, imp, actions)
-  row.appendChild(head)
-  for (let index = 0; index < spec.lines; index += 1) {
-    const line = el("p", "memory-text")
-    line.appendChild(skeletonLine())
-    row.appendChild(line)
-  }
-  return row
-}
-
-function memorySkeleton() {
-  const rows = MEMORY_SKELETON_ROWS.map(memorySkeletonRow)
-  rows[0].appendChild(el("span", "skeleton-label", "正在读记忆"))
-  return rows
-}
-
-function memorySearchSkeleton() {
-  const query = oneLine(state.drawerQuery)
-  const label = query === "" ? "正在读记忆" : "正在搜记忆"
-  const rows = MEMORY_SKELETON_ROWS.slice(0, 3).map(memorySkeletonRow)
-  rows[0].appendChild(el("span", "skeleton-label", label))
-  return rows
+function memoryPanel() {
+  if (typeof document === "undefined" || typeof document.getElementById !== "function") return null
+  return document.getElementById("memory-panel")
 }
 
 function retryMemories() {
@@ -300,15 +255,20 @@ function memoryRetryButton() {
 
 export function renderMemories() {
   const list = state.memories
+  const panel = memoryPanel()
   els.memoryList.replaceChildren()
+  clearLoading(panel)
   const loading = !state.memoriesLoaded && state.memoriesError === ""
   const searching = state.memoriesLoading === true && state.memoriesLoaded && state.memoriesError === ""
-  if (loading) els.memoryList.append(...memorySkeleton())
-  else {
+  if (loading) {
+    els.memoryList.append(...memorySkeletonRows())
+    markLoading(panel, "正在读记忆")
+  } else {
     for (const memory of list) els.memoryList.appendChild(memoryItemEl(memory))
     if (searching) {
-      const rows = memorySearchSkeleton()
-      els.memoryList.append(...(list.length === 0 ? rows : rows.slice(0, 1)))
+      const rows = memorySkeletonRows()
+      els.memoryList.append(...(list.length === 0 ? rows.slice(0, 3) : rows.slice(0, 1)))
+      markLoading(panel, oneLine(state.drawerQuery) === "" ? "正在读记忆" : "正在搜记忆")
     }
   }
 
@@ -483,39 +443,15 @@ function memoryWriteEl(write) {
   return item
 }
 
-function memoryWriteSkeletonRow(index) {
-  const item = el("li", "memory-write memory-write-skeleton")
-  const head = el("div", "memory-head")
-  const kind = el("span", "memory-kind")
-  kind.appendChild(skeletonLine())
-  const time = el("span", "memory-time")
-  time.appendChild(skeletonLine())
-  const target = el("span", "memory-write-target")
-  target.appendChild(skeletonLine())
-  head.append(kind, time, target)
-  item.appendChild(head)
-  const note = el("p", "memory-note")
-  note.appendChild(skeletonLine())
-  item.appendChild(note)
-  if (index === 0) item.appendChild(el("span", "skeleton-label", "正在读最近的写入"))
-  return item
-}
-
-function memoryWritesSkeleton() {
-  const blocks = [el("p", "memory-writes-title", "最近的写入")]
-  const list = el("ul", "memory-write-list is-skeleton")
-  for (let index = 0; index < MEMORY_WRITES_SKELETON_ROWS; index += 1) list.appendChild(memoryWriteSkeletonRow(index))
-  blocks.push(list)
-  return blocks
-}
-
 export function renderMemoryWrites() {
   const host = els.memoryWrites
   if (!host) return
   host.replaceChildren()
-  if (writesView.loading === true && writesView.error === "" && writesView.list.length === 0) {
-    host.append(...memoryWritesSkeleton())
+  const loading = writesView.loading === true && writesView.error === ""
+  if (loading && writesView.list.length === 0) {
+    host.append(...memoryWriteSkeletonNodes())
     host.hidden = false
+    markLoading(host, "正在读最近的写入")
     return
   }
   const blocks = []
@@ -532,6 +468,8 @@ export function renderMemoryWrites() {
   }
   host.append(...blocks)
   host.hidden = writesView.error === "" && writesView.list.length === 0
+  if (loading) markLoading(host, "正在读最近的写入")
+  else clearLoading(host)
 }
 
 export async function refreshMemoryWrites() {

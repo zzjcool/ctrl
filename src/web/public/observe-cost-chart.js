@@ -360,6 +360,7 @@ function buildCostShell(host) {
   root.append(controls, body, status)
   host.replaceChildren(root)
   costChartView.refs = { host, root, metrics, shapes, split, splitValue, body, status }
+  costChartView.rendered = ""
   syncCostControls()
 }
 

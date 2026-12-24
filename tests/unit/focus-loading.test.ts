@@ -29,7 +29,7 @@ function skeletonCards(): FakeElement[] {
 }
 
 function labels(): FakeElement[] {
-  return FOCUS_GROUPS.flatMap((id) => node(id).querySelectorAll(".skeleton-label") as FakeElement[])
+  return node("focus-panel").querySelectorAll(".skeleton-label") as FakeElement[]
 }
 
 function focusOf(id: string, stateName: string): Record<string, unknown> {
@@ -72,11 +72,13 @@ test("the skeleton carries the sentence it stands in for, clipped out of view", 
   const label = labels()
   assert.equal(label.length, 1, "one clipped label names what the bars are")
   assert.match(String(label[0].textContent), /正在读取 focus/u)
+  assert.equal(node("focus-panel").getAttribute("aria-busy"), "true")
 })
 
 test("the first reply takes every bar away", () => {
   paint(true, false, [focusOf("foc-1", "doing")])
   assert.equal(bars().length, 0, "a painted list keeps no placeholder")
+  assert.equal(node("focus-panel").getAttribute("aria-busy"), null)
   assert.equal(node("focus-run").querySelectorAll(".focus-item").length, 1, "the real row is what is left, in 在跑")
   assert.equal(node("focus-review").querySelectorAll(".focus-item").length, 0, "the review group drops its placeholder")
   assert.equal(node("focus-list").querySelectorAll(".focus-item").length, 0, "a doing row never draws twice")

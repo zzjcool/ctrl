@@ -233,9 +233,26 @@ test("capability list waits with three skeletons then paints count, cards, healt
   respondWith(() => pending)
   work.openWork("capabilities", { root: true })
   await settle()
-  assert.equal(node("capabilities-list").querySelectorAll(".cap-skeleton").length, 3)
+  assert.equal(node("capabilities-list").querySelectorAll(".cap-row").length, 3)
+  const skeletonCards = node("capabilities-list").querySelectorAll(".cap-card") as FakeElement[]
+  assert.equal(skeletonCards.length, 3)
+  assert.equal(skeletonCards.every((card) => card.classList.contains("is-skeleton")), true)
+  assert.equal(node("capabilities-list").querySelectorAll(".cap-card-top").length, 3)
+  assert.equal(node("capabilities-list").querySelectorAll(".cap-name").length, 3)
+  assert.equal(node("capabilities-list").querySelectorAll(".cap-kind").length, 3)
+  assert.equal(node("capabilities-list").querySelectorAll(".cap-health").length, 3)
+  assert.equal(node("capabilities-list").querySelectorAll(".cap-dot").length, 3)
+  assert.equal(node("capabilities-list").querySelectorAll(".cap-health-text").length, 3)
+  assert.equal(node("capabilities-list").querySelectorAll(".cap-desc").length, 3)
+  assert.equal(node("capabilities-list").querySelectorAll(".cap-meta").length, 3)
+  assert.equal(node("capabilities-list").querySelectorAll(".cap-source").length, 3)
+  assert.equal(node("capabilities-list").querySelectorAll(".cap-refs").length, 3)
   assert.ok(node("capabilities-list").querySelectorAll(".skeleton-line").length >= 6)
-  assert.equal(text(node("capabilities-list").querySelector(".skeleton-label")), "正在读取能力")
+  assert.equal(node("capabilities-list").querySelectorAll(".skeleton-label").length, 0)
+  const loadingLabels = node("capabilities-panel").querySelectorAll(".skeleton-label") as FakeElement[]
+  assert.deepEqual(loadingLabels.map((label) => label.textContent), ["正在读取能力"])
+  assert.equal(node("capabilities-panel").getAttribute("aria-busy"), "true")
+  assert.equal(node("capabilities-empty").hidden, true)
   assert.equal(node("capabilities-count").textContent, "—")
   const list = [
     capOf({ id: "cap-bad", name: "broken", kind: "mcp", validation: { ok: false, error: "bad" }, refs: 0, source: { type: "mcp-json" } }),
@@ -246,6 +263,8 @@ test("capability list waits with three skeletons then paints count, cards, healt
   release(reply({ capabilities: list, errors: [{ source: "skills", message: "无法读取目录" }] }))
   await settleTwice()
   assert.equal(node("capabilities-count").textContent, "4 项能力")
+  assert.equal(node("capabilities-panel").getAttribute("aria-busy"), null)
+  assert.equal(node("capabilities-panel").querySelectorAll(".skeleton-label").length, 0)
   assert.equal(node("capabilities-warnings").hidden, false)
   assert.match(text(node("capabilities-warnings")), /skills: 无法读取目录/)
   const cards = node("capabilities-list").querySelectorAll(".cap-card") as FakeElement[]

@@ -200,3 +200,25 @@ test("the series normalizer accepts server buckets and rejects non-series payloa
   assert.equal(readCostSeries({ range: "24h" }), null)
   assert.equal(readCostSeries({ range: "24h", buckets: [] }).buckets.length, 0)
 })
+
+test("the cost chart loading body uses the shared observe chart skeleton inside the real shell", () => {
+  chart.costChartView.started = true
+  chart.costChartView.loading = true
+  chart.costChartView.error = false
+  chart.costChartView.data = null
+  chart.costChartView.loaded = false
+  chart.costChartView.rendered = ""
+  const host = fakeElement("observe-cost-chart")
+  chart.renderCostChart(host, null)
+  assert.equal(host.dataset.state, "loading")
+  assert.equal(host.querySelectorAll(".observe-cost-controls").length, 1, "the real controls stay above the loading plot")
+  assert.equal(host.querySelectorAll(".observe-cost-tabs").length, 1)
+  assert.equal(host.querySelectorAll(".observe-cost-body").length, 1)
+  const charts = host.querySelectorAll(".observe-chart") as FakeElement[]
+  assert.equal(charts.length, 1, "the loading body holds one observe chart")
+  assert.equal(charts[0].dataset.size, "tall")
+  assert.equal(charts[0].querySelectorAll(".observe-chart-bar").length, 7, "the shared factory keeps seven skeleton bars")
+  const plots = host.querySelectorAll(".observe-chart-plot") as FakeElement[]
+  assert.equal(plots.length, 1)
+  assert.equal(plots[0].classList.contains("is-skeleton"), true)
+})

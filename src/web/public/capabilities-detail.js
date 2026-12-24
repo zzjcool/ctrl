@@ -1,7 +1,8 @@
 import { messageOf, request, toast } from "./api.js"
 import { CAPABILITIES_API } from "./constants.js"
 import { applyCapability, capabilityById, kindLabel, normalizeCapability, removeCapability, setCapabilityOpener } from "./capabilities.js"
-import { skeletonLine } from "./skeleton.js"
+import { clearLoading } from "./skeleton.js"
+import { paintCapabilityDetailSkeleton } from "./capabilities-skeleton.js"
 import { el, fill, retryButton } from "./web-utils.js"
 import { closeDetail, openDetail, setDetailTitle } from "./work.js"
 const NEW_LABEL = "添加能力"
@@ -117,16 +118,11 @@ function validationStateOf(result, source) {
   const warnings = Array.isArray(value.warnings) ? value.warnings.filter((entry) => typeof entry === "string") : []
   return { source, ok: value.ok === true, at: textOf(value.at), error: textOf(value.error), details, warnings }
 }
-function loadingView() {
-  const box = el("div", "cap-form-status")
-  const card = el("div", "cap-form-skeleton")
-  const title = skeletonLine()
-  title.classList.add("cap-skeleton-title")
-  card.append(title, skeletonLine(), skeletonLine(), skeletonLine(), el("span", "skeleton-label", "正在读取能力"))
-  box.append(card)
-  return box
+function loadingView(host) {
+  return paintCapabilityDetailSkeleton(host)
 }
 function renderStateError(host, message, onRetry) {
+  clearLoading(host)
   const box = el("div", "cap-form-status")
   const line = el("p", "panel-note is-fail cap-state-fail")
   line.setAttribute("role", "alert")
@@ -157,7 +153,7 @@ export async function openCapabilityDetail(id) {
   detail = state
   const host = byId("capabilities-detail")
   if (host === null) return true
-  fill(host, [loadingView()])
+  loadingView(host)
   if (!isNew && cached === null) {
     const result = await loadCapability(key)
     if (detail !== state) return true
@@ -170,12 +166,16 @@ export async function openCapabilityDetail(id) {
     applyCapability(result.capability)
   }
   if (!isNew && state.capability !== null) setDetailTitle(state.capability.name)
+  clearLoading(host)
   fill(host, [buildForm(state)])
   return true
 }
 function renderForm(state) {
   const host = byId("capabilities-detail")
-  if (host !== null) fill(host, [buildForm(state)])
+  if (host !== null) {
+    clearLoading(host)
+    fill(host, [buildForm(state)])
+  }
 }
 function syncFields(state) {
   const refs = state.refs

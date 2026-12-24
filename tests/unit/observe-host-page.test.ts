@@ -124,9 +124,11 @@ test("opening the observe page keeps the live host card mounted instead of cover
   app.startObserve()
   const machine = node("observe-host-machine")
   assert.equal(machine.querySelectorAll(".observe-metric").length, 3, "the three cards are mounted while the observe snapshot is still loading")
+  assert.equal(machine.querySelectorAll(".observe-chart-canvas").length, 3, "the live chart canvases stay mounted while loading")
   assert.equal(machine.querySelectorAll(".skeleton-lines").length, 0, "the loading skeleton never replaces the live card: a chart block that leaves the document loses its canvas and never comes back")
   await settle()
   assert.equal(machine.querySelectorAll(".observe-metric").length, 3, "and the same three cards are still there once the snapshot lands")
+  assert.equal(machine.querySelectorAll(".observe-chart-canvas").length, 3, "and their canvases never left the document")
   app.stopObserve()
   app.observeView.loaded = saved.loaded
   app.observeView.error = saved.error
@@ -718,15 +720,25 @@ test("the host card waits with metric and chart skeletons before the first sampl
   assert.equal(stamp.classList.contains("is-loading"), true)
   const metrics = machine.querySelectorAll(".observe-metric") as FakeElement[]
   assert.equal(metrics.length, 3, "all three cards stand while they wait")
+  assert.deepEqual(
+    metrics.map((metric) => ((metric.children[0] as FakeElement).children[0] as FakeElement).textContent),
+    ["CPU", "内存", "网络"],
+    "the loading cards keep their real labels",
+  )
   for (const metric of metrics) {
     assert.equal(metric.dataset.loading, "true", "each card marks its loading state")
+    assert.equal(metric.querySelectorAll(".observe-metric-head").length, 1, "the real head row stays mounted")
     assert.ok(metric.querySelectorAll(".skeleton-line").length > 0, "the head row is drawn as skeleton lines")
+    const charts = metric.querySelectorAll(".observe-chart") as FakeElement[]
+    assert.equal(charts.length, 1)
+    assert.equal(charts[0]?.dataset.size, "flat")
+    assert.equal(charts[0]?.dataset.shape, "line")
     const plots = metric.querySelectorAll(".observe-chart-plot") as FakeElement[]
     assert.equal(plots.length, 1, "the chart keeps its plot box mounted")
     assert.equal(plots[0]?.classList.contains("is-skeleton"), true, "the chart keeps its height as a skeleton plot")
     const boxes = metric.querySelectorAll(".host-chart-skeleton") as FakeElement[]
     assert.equal(boxes.length, 1, "the plot holds one skeleton overlay")
-    assert.equal(boxes[0]?.querySelectorAll(".skeleton-line").length, 4, "the plot placeholder is a column of bars")
+    assert.equal(boxes[0]?.querySelectorAll(".skeleton-line").length, 4, "the plot placeholder is a column of lines")
   }
   assert.equal(textOf("observe-host-machine").includes("—"), false, "loading is not a dash or a missing reading")
   const notes = machine.querySelectorAll(".observe-chart-note") as FakeElement[]

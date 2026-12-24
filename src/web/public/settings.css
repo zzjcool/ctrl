@@ -639,6 +639,58 @@
   color: var(--fg-faint);
 }
 
+.setting-input.is-skeleton {
+  display: flex;
+  align-items: center;
+}
+
+.setting-input.is-skeleton > .skeleton-line {
+  width: 64%;
+}
+
+.setting-row.is-skeleton .setting-label .skeleton-line {
+  display: block;
+  width: var(--space-7);
+  height: var(--space-3);
+}
+
+.setting-row.is-skeleton .setting-help .skeleton-line {
+  display: block;
+  width: var(--space-4);
+  height: var(--space-3);
+}
+
+.setting-row.is-skeleton .setting-key .skeleton-line {
+  display: block;
+  width: var(--space-7);
+}
+
+.setting-row.is-skeleton .setting-meta-text .skeleton-line {
+  display: block;
+  width: var(--space-8);
+}
+
+.settings-group.is-skeleton .settings-group-name .skeleton-line {
+  display: block;
+  width: var(--space-7);
+  height: var(--space-3);
+}
+
+.settings-group.is-skeleton .settings-group-count .skeleton-line {
+  display: block;
+  width: var(--space-4);
+}
+
+.settings-group.is-skeleton .settings-group-fold .skeleton-line {
+  display: block;
+  width: var(--space-6);
+}
+
+.settings-group-fold.is-skeleton,
+.settings-advanced.is-skeleton {
+  cursor: default;
+}
+
 .setting-input:hover,
 .setting-select:hover {
   border-color: var(--fg-faint);

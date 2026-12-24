@@ -2,7 +2,8 @@ import { messageOf, request, toast } from "./api.js"
 import { ROLES_API } from "./constants.js"
 import { applyRole, ensureRoleOptions, normalizeRole, removeRole, roleById, setRoleOpener } from "./roles.js"
 import { createRoleFocusesSection } from "./role-focuses.js"
-import { skeletonLine } from "./skeleton.js"
+import { clearLoading } from "./skeleton.js"
+import { paintRoleDetailSkeleton } from "./roles-skeleton.js"
 import { el, fill, retryButton } from "./web-utils.js"
 import { closeDetail, openDetail, setDetailTitle } from "./work.js"
 
@@ -98,18 +99,12 @@ function createState(key, mode, role) {
   }
 }
 
-function loadingView() {
-  const box = el("div", "role-form-status")
-  const card = el("div", "role-form-skeleton")
-  const title = skeletonLine()
-  title.classList.add("role-skeleton-title")
-  card.append(title, skeletonLine(), skeletonLine(), skeletonLine(), skeletonLine())
-  card.append(el("span", "skeleton-label", "正在读取角色"))
-  box.append(card)
-  return box
+function loadingView(host) {
+  return paintRoleDetailSkeleton(host)
 }
 
 function renderStateError(host, message, onRetry) {
+  clearLoading(host)
   const box = el("div", "role-form-status")
   const line = el("p", "panel-note is-fail role-state-fail")
   line.setAttribute("role", "alert")
@@ -143,7 +138,7 @@ export async function openRoleDetail(id) {
   detail = state
   const host = byId("roles-detail")
   if (host === null) return true
-  fill(host, [loadingView()])
+  loadingView(host)
   const optionsTask = ensureRoleOptions()
     .then((options) => ({ options, error: "" }))
     .catch((error) => ({ options: null, error: messageOf(error) }))
@@ -162,6 +157,7 @@ export async function openRoleDetail(id) {
   state.optionsError = optionResult.error
   state.form = { name: role.name, description: role.description, workdir: role.workdir, systemPrompt: role.systemPrompt }
   state.selected = selectedOf(role)
+  clearLoading(host)
   fill(host, [buildForm(state)])
   return true
 }
@@ -169,6 +165,7 @@ export async function openRoleDetail(id) {
 function renderForm(state) {
   const host = byId("roles-detail")
   if (host === null) return
+  clearLoading(host)
   fill(host, [buildForm(state)])
 }
 

@@ -1,6 +1,7 @@
 import { messageOf, request } from "./api.js"
 import { ROLES_API } from "./constants.js"
-import { skeletonLine } from "./skeleton.js"
+import { clearLoading, markLoading } from "./skeleton.js"
+import { roleSkeletonRows } from "./roles-skeleton.js"
 import { el, fill, retryButton } from "./web-utils.js"
 
 const rolesState = {
@@ -194,21 +195,6 @@ function roleRow(role) {
   return row
 }
 
-function skeletonRow(index) {
-  const row = el("li", "roles-skeleton")
-  const card = el("div", "role-skeleton")
-  const title = skeletonLine()
-  title.classList.add("role-skeleton-title")
-  card.append(title, skeletonLine(), skeletonLine(), skeletonLine())
-  if (index === 0) card.append(el("span", "skeleton-label", "正在读取角色"))
-  row.append(card)
-  return row
-}
-
-function skeletonRows() {
-  return [skeletonRow(0), skeletonRow(1), skeletonRow(2)]
-}
-
 function renderCount() {
   const count = byId("roles-count")
   if (count === null) return
@@ -233,12 +219,15 @@ export function renderRoles() {
   renderError()
   const list = byId("roles-list")
   const empty = byId("roles-empty")
+  const panel = byId("roles-panel")
   if (list === null || empty === null) return
   if (rolesState.loading && !rolesState.loaded) {
     empty.hidden = true
-    fill(list, skeletonRows())
+    fill(list, roleSkeletonRows())
+    markLoading(panel, "正在读取角色")
     return
   }
+  clearLoading(panel)
   if (rolesState.error !== "" && !rolesState.loaded) {
     empty.hidden = true
     fill(list, [])
