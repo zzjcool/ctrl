@@ -406,11 +406,7 @@ export function appendEvents(events, options) {
   }
   scheduleTaskMeasure()
   scheduleStickToBottom()
-  const ended = state.turn && state.turn.running === false && records.some((record) => {
-    const type = record.el && record.el.dataset ? record.el.dataset.type : ""
-    return type === "assistant_message" || type === "error"
-  })
-  if (ended) {
+  if (state.turn && state.turn.running === false && records.some((record) => record.el && record.el.dataset && record.el.dataset.type === "assistant_message")) {
     reconcileLive()
     if (typeof dropUnclaimedDrafts === "function") {
       const dropped = dropUnclaimedDrafts()
