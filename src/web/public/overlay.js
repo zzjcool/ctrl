@@ -237,5 +237,12 @@ export function topOverlay() {
 }
 
 export function escapeTaken(event) {
+  const doc = documentOf()
+  const dialog = doc && typeof doc.querySelector === "function" ? doc.querySelector("dialog[open]") : null
+  if (dialog !== null && dialog !== undefined) {
+    if (event && event.cancelable !== false && typeof event.preventDefault === "function") event.preventDefault()
+    if (typeof dialog.close === "function") dialog.close()
+    return true
+  }
   return Boolean(event) && handled.has(event)
 }

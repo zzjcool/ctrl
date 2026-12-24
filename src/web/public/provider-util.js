@@ -1,0 +1,215 @@
+import { el } from "./web-utils.js"
+
+const PROTOCOLS = [
+  { value: "openai-completions", label: "OpenAI 兼容 (openai-completions)" },
+  { value: "openai-responses", label: "OpenAI Responses (openai-responses)" },
+  { value: "anthropic-messages", label: "Anthropic Messages (anthropic-messages)" },
+  { value: "google-generative-ai", label: "Google Generative AI (google-generative-ai)" },
+]
+
+const ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
+
+const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+
+function textOf(value) {
+  return value === null || value === undefined ? "" : String(value)
+}
+
+function readApiKey(raw) {
+  const source = raw && (raw.source === "env" || raw.source === "config") ? raw.source : "none"
+  return {
+    configured: Boolean(raw && raw.configured === true),
+    masked: textOf(raw && raw.masked),
+    source,
+    envOverride: Boolean(raw && raw.envOverride === true),
+  }
+}
+
+function readHeaders(raw) {
+  const headers = {}
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return headers
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === "") continue
+    headers[key] = textOf(value)
+  }
+  return headers
+}
+
+function readModels(raw) {
+  const models = []
+  if (!Array.isArray(raw)) return models
+  for (const item of raw) {
+    if (typeof item === "string") {
+      const id = item.trim()
+      if (id !== "") models.push({ id })
+      continue
+    }
+    if (!item || typeof item !== "object") continue
+    const id = textOf(item.id).trim()
+    if (id === "") continue
+    const model = { id }
+    if (typeof item.name === "string" && item.name !== "") model.name = item.name
+    if (typeof item.contextWindow === "number") model.contextWindow = item.contextWindow
+    if (typeof item.maxTokens === "number") model.maxTokens = item.maxTokens
+    if (typeof item.reasoning === "boolean") model.reasoning = item.reasoning
+    models.push(model)
+  }
+  return models
+}
+
+function readProvider(raw) {
+  if (!raw || typeof raw !== "object") return null
+  const id = textOf(raw.id)
+  if (id === "") return null
+  const provider = {
+    id,
+    name: textOf(raw.name) || id,
+    protocol: textOf(raw.protocol),
+    baseUrl: textOf(raw.baseUrl),
+    enabled: raw.enabled === true,
+    isDefault: raw.isDefault === true,
+    apiKey: readApiKey(raw.apiKey),
+    headers: readHeaders(raw.headers),
+    models: readModels(raw.models),
+    defaultModel: textOf(raw.defaultModel),
+  }
+  if (typeof raw.timeoutMs === "number" && Number.isFinite(raw.timeoutMs)) provider.timeoutMs = raw.timeoutMs
+  return provider
+}
+
+function protocolLabel(value) {
+  if (value === "openai-completions") return "OpenAI 兼容"
+  if (value === "openai-responses") return "OpenAI Responses"
+  if (value === "anthropic-messages") return "Anthropic"
+  if (value === "google-generative-ai") return "Gemini"
+  return value || "未知协议"
+}
+
+function parseHeaderLines(raw) {
+  const headers = Object.create(null)
+  const lines = textOf(raw).split(/\r?\n/)
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trim()
+    if (line === "") continue
+    const colon = line.indexOf(":")
+    if (colon <= 0) return { error: `请求头第 ${index + 1} 行格式应为 Key: Value` }
+    const key = line.slice(0, colon).trim()
+    const value = line.slice(colon + 1).trim()
+    if (key === "" || !HEADER_NAME_PATTERN.test(key)) return { error: `请求头第 ${index + 1} 行的键名不合法` }
+    headers[key] = value
+  }
+  return { headers }
+}
+
+function parseTimeoutField(raw) {
+  const text = textOf(raw).trim()
+  if (text === "") return { value: undefined }
+  if (!/^\d+$/.test(text)) return { error: "超时需为 1000 到 600000 之间的整数（毫秒）" }
+  const value = Number(text)
+  if (!Number.isInteger(value) || value < 1000 || value > 600000) return { error: "超时需为 1000 到 600000 之间的整数（毫秒）" }
+  return { value }
+}
+
+function isHttpUrl(value) {
+  try {
+    const parsed = new URL(value)
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+  } catch {
+    return false
+  }
+}
+
+function headerLinesOf(headers) {
+  return Object.entries(headers).map(([key, value]) => `${key}: ${value}`).join("\n")
+}
+
+function fieldWrap(labelText, control, hintText, targetId) {
+  const wrap = el("div", "provider-field")
+  const label = el("label", "provider-field-label", labelText)
+  label.setAttribute("for", targetId || control.id)
+  wrap.append(label, control)
+  if (hintText) wrap.append(el("span", "provider-field-hint", hintText))
+  return wrap
+}
+
+function makeInput(id, type, value, options) {
+  const input = el("input", "provider-input")
+  input.id = id
+  input.type = type
+  input.value = textOf(value)
+  input.setAttribute("autocomplete", "off")
+  input.setAttribute("spellcheck", "false")
+  if (options && options.readOnly) input.readOnly = true
+  if (options && options.placeholder) input.placeholder = options.placeholder
+  if (options && options.required) input.required = true
+  if (options && options.min !== undefined) input.setAttribute("min", options.min)
+  if (options && options.max !== undefined) input.setAttribute("max", options.max)
+  if (options && options.step !== undefined) input.setAttribute("step", options.step)
+  if (options && options.list) input.setAttribute("list", options.list)
+  return input
+}
+
+function makeTextarea(id, value, placeholder) {
+  const area = el("textarea", "provider-textarea")
+  area.id = id
+  area.rows = 2
+  area.value = textOf(value)
+  if (placeholder) area.placeholder = placeholder
+  area.setAttribute("autocomplete", "off")
+  area.setAttribute("spellcheck", "false")
+  return area
+}
+
+function makeProtocolSelect(value) {
+  const select = el("select", "provider-select")
+  select.id = "provider-protocol"
+  const values = []
+  for (const protocol of PROTOCOLS) {
+    const option = el("option", "", protocol.label)
+    option.value = protocol.value
+    select.append(option)
+    values.push(protocol.value)
+  }
+  if (value !== "" && !values.includes(value)) {
+    const option = el("option", "", value)
+    option.value = value
+    select.append(option)
+    values.push(value)
+  }
+  select.value = value !== "" && values.includes(value) ? value : PROTOCOLS[0].value
+  return select
+}
+
+function makeSwitchField(labelText, id, checked, disabled, text) {
+  const field = el("div", "provider-field provider-switch-field")
+  const label = el("span", "provider-field-label", labelText)
+  const wrap = el("label", "provider-switch")
+  const input = el("input", "provider-switch-input")
+  input.type = "checkbox"
+  input.id = id
+  input.checked = checked === true
+  input.disabled = disabled === true
+  const track = el("span", "provider-switch-track")
+  track.setAttribute("aria-hidden", "true")
+  const textNode = el("span", "provider-switch-text", text)
+  wrap.append(input, track, textNode)
+  field.append(label, wrap)
+  return { field, input, textNode }
+}
+
+export {
+  PROTOCOLS,
+  ID_PATTERN,
+  textOf,
+  readProvider,
+  protocolLabel,
+  parseHeaderLines,
+  parseTimeoutField,
+  isHttpUrl,
+  headerLinesOf,
+  fieldWrap,
+  makeInput,
+  makeTextarea,
+  makeProtocolSelect,
+  makeSwitchField,
+}

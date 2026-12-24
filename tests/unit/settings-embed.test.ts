@@ -130,7 +130,12 @@ test("the settings rows are one node, and that node is the sixth page of the wor
   assert.match(search, /aria-label="搜索设置项"/, "a screen reader names the field too")
   assert.match(search, /id="settings-search-clear"/, "clearing has its own control")
   assert.ok(page.indexOf('class="settings-search"') < page.indexOf('id="settings-body"'), "the search sits above the rows")
-  assert.match(page, /id="settings-search-empty"[^>]*hidden>没有匹配的设置项</, "the empty state ships hidden until a search misses")
+  const emptyStart = page.indexOf('id="settings-search-empty"')
+  const empty = page.slice(page.lastIndexOf("<", emptyStart), page.indexOf("</div>", emptyStart))
+  assert.match(empty, /role="status"/, "the empty state speaks as a status")
+  assert.match(empty, /\shidden(?:\s|>)/, "the empty state ships hidden until a search misses")
+  assert.match(empty, /没有匹配的设置项/, "the empty state names the miss")
+  assert.match(empty, /id="settings-search-reset"/, "the empty state offers clearing the search")
 })
 
 test("the settings row opens the page the column already holds", () => {
@@ -267,5 +272,5 @@ test("the column opens the settings page directly, with the search box bound onc
   const bind = settingsJs.slice(settingsJs.indexOf("function settingsSearchBind("), settingsJs.indexOf("export {"))
   assert.match(bind, /input\.addEventListener\("input"/, "typing filters live")
   assert.match(bind, /clear\.addEventListener\("click", settingsSearchClear\)/, "清空 restores the page")
-  assert.match(settingsJs, /section\.dataset\.empty = allowed === 0 \? "1" : "0"/, "a block with no match hides")
+  assert.match(settingsJs, /section\.dataset\.empty = searching && hits === 0 \? "1" : "0"/, "a block with no match marks itself empty")
 })

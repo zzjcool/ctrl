@@ -101,6 +101,7 @@ function shown(target: FakeElement): boolean {
   let current: FakeElement | null = target
   while (current !== null) {
     if (current.hidden) return false
+    if (current.tagName === "DETAILS" && current.open !== true) return false
     current = current.parentElement
   }
   return true
@@ -133,7 +134,12 @@ test("the settings page renders no rail and carries the search field at its head
   assert.match(html, /placeholder="搜索设置项…"/, "its placeholder names what it searches")
   assert.match(html, /aria-label="搜索设置项"/, "a screen reader names the search too")
   assert.match(html, /id="settings-search-clear"[^>]*type="button"[^>]*aria-label="清空搜索"/, "clearing is a labelled button")
-  assert.match(html, /id="settings-search-empty"[^>]*role="status"[^>]*hidden>没有匹配的设置项</, "the empty state ships hidden")
+  const emptyStart = html.indexOf('id="settings-search-empty"')
+  const empty = html.slice(html.lastIndexOf("<", emptyStart), html.indexOf("</div>", emptyStart))
+  assert.match(empty, /role="status"/, "the empty state announces itself")
+  assert.match(empty, /\shidden(?:\s|>)/, "the empty state ships hidden")
+  assert.match(empty, /没有匹配的设置项/, "the empty state names the miss")
+  assert.match(empty, /id="settings-search-reset"/, "the empty state offers clearing the search")
 })
 
 test("typing filters rows by label, notes and key, case-insensitively, and expands the matching group", async () => {
@@ -150,7 +156,8 @@ test("typing filters rows by label, notes and key, case-insensitively, and expan
     "a Chinese label match filters to the matching row",
   )
   assert.equal(shown(model), true, "a matching group opens even when it was folded")
-  assert.equal(fold.hidden, true, "the fold control steps aside while searching")
+  assert.equal(fold.hidden, false, "the fold control stays in place while searching")
+  assert.equal(fold.getAttribute("aria-expanded"), "true", "the matching group reads expanded while searching")
   assert.equal(groupOf("model").querySelector(".settings-group-count")?.textContent, "1", "the count reports the matches")
 
   search("WORKER")

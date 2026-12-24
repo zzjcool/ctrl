@@ -145,6 +145,7 @@ async function openPage(devtools: Devtools, url: string, width: number, height: 
   await context.evaluate(`(() => { const b = document.querySelector('[data-work-open="settings"]'); b.click(); return true })()`)
   await context.waitFor(`document.querySelectorAll('.setting-row:not(.is-skeleton)').length > 0`)
   await context.waitFor(`!document.querySelector('[data-work-page="settings"]').hidden`)
+  await context.waitFor(`document.querySelector('[data-key="observeMaxWorktrees"]')`)
   await sleep(250)
   return { sessionId, targetId, context }
 }
@@ -184,7 +185,7 @@ function consoleErrors(events: Array<{ method: string; params: Record<string, un
   return errors
 }
 
-async function checkLayoutAndPlaceholder(context: PageContext, width: number): Promise<void> {
+async function checkLayoutAndMeta(context: PageContext, width: number): Promise<void> {
   await context.evaluate(`(() => {
     const group = document.querySelector('.settings-group[data-block="observe"]')
     if (group) group.scrollIntoView({ block: 'start' })
@@ -199,31 +200,39 @@ async function checkLayoutAndPlaceholder(context: PageContext, width: number): P
 
   const facts = await context.evaluate<{
     meta: number
+    rows: number
     tooltip: number
-    bounds: string
-    fallback: string
+    desc: number
+    metaText: string
     placeholder: string
     value: string
     shown: boolean
+    descHidden: boolean
   }>(`(() => {
     const row = document.querySelector('[data-key="observeMaxWorktrees"]')
     const input = row.querySelector('.setting-input')
     return {
       meta: document.querySelectorAll('.setting-meta').length,
+      rows: document.querySelectorAll('.setting-row:not(.is-skeleton)').length,
       tooltip: document.querySelectorAll('.setting-notes-wrap[role="tooltip"]').length,
-      bounds: row.querySelector('.setting-bounds')?.textContent ?? '',
-      fallback: row.querySelector('.setting-default')?.textContent ?? '',
+      desc: document.querySelectorAll('.setting-desc').length,
+      metaText: row.querySelector('.setting-meta').textContent,
       placeholder: input.placeholder,
       value: input.value,
-      shown: input.matches(':placeholder-shown')
+      shown: input.matches(':placeholder-shown'),
+      descHidden: row.querySelector('.setting-desc').hidden
     }
   })()`)
-  assert.equal(facts.meta, 0, `${width}px keeps no standalone meta line`)
-  assert.ok(facts.tooltip >= 5, `${width}px every observe row carries a tooltip layer`)
-  assert.match(facts.bounds, /0 – 999 个/, `${width}px tooltip carries the range and unit`)
-  assert.match(facts.fallback, /默认 \d+/, `${width}px tooltip carries the default`)
+  assert.ok(facts.rows >= 13, `${width}px renders the basic settings rows`)
+  assert.equal(facts.meta, facts.rows, `${width}px every row carries its compact meta line`)
+  assert.equal(facts.desc, facts.rows, `${width}px every row carries an inline description`)
+  assert.equal(facts.tooltip, 0, `${width}px no floating tooltip layer survives`)
+  assert.match(facts.metaText, /observeMaxWorktrees/, `${width}px meta line carries the setting key`)
+  assert.match(facts.metaText, /0 – 999 个/, `${width}px meta line carries the range and unit`)
+  assert.match(facts.metaText, /默认 \d+/, `${width}px meta line carries the default`)
   assert.match(facts.placeholder, /^0 – 999 个 · 默认 \d+$/, `${width}px empty-input placeholder carries range and default`)
   assert.equal(facts.shown, false, `${width}px a filled input hides its placeholder`)
+  assert.equal(facts.descHidden, true, `${width}px the description starts shut`)
   const cleared = await context.evaluate<boolean>(`(() => {
     const input = document.querySelector('[data-key="observeMaxWorktrees"] .setting-input')
     const original = input.value
@@ -237,74 +246,119 @@ async function checkLayoutAndPlaceholder(context: PageContext, width: number): P
   assert.equal(cleared, true, `${width}px an empty input shows its placeholder`)
 }
 
-async function checkTooltipTrigger(devtools: Devtools, session: Session, width: number, mobile: boolean): Promise<void> {
+async function checkInlineDescription(devtools: Devtools, session: Session, width: number, mobile: boolean): Promise<void> {
   const context = session.context
   const rowSelector = '[data-key="observeMaxWorktrees"]'
   const labelRect = await rectOf(context, `${rowSelector} .setting-label`)
   const inputRect = await rectOf(context, `${rowSelector} .setting-input`)
   const x = labelRect.left + labelRect.width / 2
   const y = labelRect.top + labelRect.height / 2
-  if (mobile) await context.click(x, y, true)
-  else await context.hover(x, y)
-  const opened = await context.evaluate<{ hidden: boolean; text: string; rect: { left: number; top: number; right: number; bottom: number }; viewport: { w: number; h: number } }>(`(() => {
-    const wrap = document.querySelector('[data-key="observeMaxWorktrees"] .setting-notes-wrap')
-    const box = wrap.getBoundingClientRect()
+  if (!mobile) {
+    await context.hover(x, y)
+    assert.equal(await context.evaluate<boolean>(`document.querySelector(${JSON.stringify(`${rowSelector} .setting-desc`)}).hidden`), true, `${width}px hover alone does not open the inline description`)
+  }
+  await context.click(x, y, mobile)
+  const opened = await context.evaluate<{
+    hidden: boolean
+    text: string
+    meta: string
+    rect: { left: number; top: number; right: number; bottom: number }
+    viewport: { w: number; h: number }
+    inputTop: number
+    labelExpanded: string | null
+    helpExpanded: string | null
+    helpLabel: string | null
+  }>(`(() => {
+    const row = document.querySelector(${JSON.stringify(rowSelector)})
+    const desc = row.querySelector('.setting-desc')
+    const box = desc.getBoundingClientRect()
     return {
-      hidden: wrap.hidden,
-      text: wrap.textContent,
+      hidden: desc.hidden,
+      text: desc.textContent,
+      meta: row.querySelector('.setting-meta').textContent,
       rect: { left: box.left, top: box.top, right: box.right, bottom: box.bottom },
-      viewport: { w: window.innerWidth, h: window.innerHeight }
+      viewport: { w: window.innerWidth, h: window.innerHeight },
+      inputTop: row.querySelector('.setting-input').getBoundingClientRect().top,
+      labelExpanded: row.querySelector('.setting-label').getAttribute('aria-expanded'),
+      helpExpanded: row.querySelector('.setting-more').getAttribute('aria-expanded'),
+      helpLabel: row.querySelector('.setting-more').getAttribute('aria-label')
     }
   })()`)
-  assert.equal(opened.hidden, false, `${width}px ${mobile ? "tapping" : "hovering"} the label opens the tooltip`)
-  assert.match(opened.text, /0 – 999 个/, `${width}px opened tooltip shows the range`)
-  assert.match(opened.text, /默认 \d+/, `${width}px opened tooltip shows the default`)
-  assert.ok(opened.rect.left >= 0 && opened.rect.right <= opened.viewport.w + 0.5, `${width}px tooltip stays inside the horizontal viewport: ${JSON.stringify(opened.rect)}`)
-  assert.ok(opened.rect.top >= 0 && opened.rect.bottom <= opened.viewport.h + 0.5, `${width}px tooltip stays inside the vertical viewport: ${JSON.stringify(opened.rect)}`)
-  const overlap = !(opened.rect.right <= inputRect.left || opened.rect.left >= inputRect.right || opened.rect.bottom <= inputRect.top || opened.rect.top >= inputRect.bottom)
-  assert.equal(overlap, false, `${width}px tooltip does not cover its input`)
-  if (mobile) {
-    await context.click(x, y, true)
-    assert.equal(await context.evaluate<boolean>(`document.querySelector('[data-key="observeMaxWorktrees"] .setting-notes-wrap').hidden`), true, `${width}px a second tap closes the tooltip`)
-    return
+  assert.equal(opened.hidden, false, `${width}px clicking the label opens the inline description`)
+  assert.ok(opened.text.trim().length > 4, `${width}px the inline description carries a note`)
+  assert.equal(opened.labelExpanded, "true", `${width}px the label reports expanded`)
+  assert.equal(opened.helpExpanded, "true", `${width}px the help control reports the same state`)
+  assert.equal(opened.helpLabel, "说明：滞留 worktree 上限", `${width}px the help control names its row`)
+  assert.ok(opened.rect.left >= 0 && opened.rect.right <= opened.viewport.w + 0.5, `${width}px description stays inside the horizontal viewport: ${JSON.stringify(opened.rect)}`)
+  assert.ok(opened.rect.right > opened.rect.left && opened.rect.bottom <= opened.inputTop + 0.5, `${width}px description flows above its control`)
+  assert.equal(opened.text.includes("保持") || opened.text.length > 0, true)
+
+  const helpRect = await rectOf(context, `${rowSelector} .setting-more`)
+  const hx = helpRect.left + helpRect.width / 2
+  const hy = helpRect.top + helpRect.height / 2
+  await context.click(hx, hy, mobile)
+  assert.equal(await context.evaluate<boolean>(`document.querySelector(${JSON.stringify(`${rowSelector} .setting-desc`)}).hidden`), true, `${width}px clicking the help control again closes the description`)
+  await context.click(hx, hy, mobile)
+  assert.equal(await context.evaluate<boolean>(`document.querySelector(${JSON.stringify(`${rowSelector} .setting-desc`)}).hidden`), false, `${width}px clicking the help control opens the description`)
+  if (!mobile) {
+    await devtools.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, session.sessionId)
+    await devtools.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, session.sessionId)
+    await sleep(100)
+    assert.equal(await context.evaluate<boolean>(`document.querySelector(${JSON.stringify(`${rowSelector} .setting-desc`)}).hidden`), true, `${width}px Escape closes the inline description`)
   }
-  await context.evaluate(`(() => { document.querySelector('[data-key="observeMaxWorktrees"] .setting-label').focus(); return true })()`)
-  await sleep(100)
-  assert.equal(await context.evaluate<boolean>(`!document.querySelector('[data-key="observeMaxWorktrees"] .setting-notes-wrap').hidden`), true, `${width}px keyboard focus opens the tooltip`)
-  await devtools.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, session.sessionId)
-  await devtools.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, session.sessionId)
-  await sleep(100)
-  assert.equal(await context.evaluate<boolean>(`document.querySelector('[data-key="observeMaxWorktrees"] .setting-notes-wrap').hidden`), true, `${width}px Escape closes the tooltip`)
+
+  await context.click(hx, hy, mobile)
+  const otherSelector = '.settings-group[data-block="model"] .setting-row'
+  await context.evaluate(`(() => { document.querySelector(${JSON.stringify(otherSelector)}).scrollIntoView({ block: 'center' }); return true })()`)
+  await sleep(80)
+  const otherLabel = await rectOf(context, `${otherSelector} .setting-label`)
+  await context.click(otherLabel.left + otherLabel.width / 2, otherLabel.top + otherLabel.height / 2, mobile)
+  const afterOther = await context.evaluate<{ first: boolean; other: boolean }>(`(() => {
+    const first = document.querySelector(${JSON.stringify(`${rowSelector} .setting-desc`)})
+    const other = document.querySelector(${JSON.stringify(`${otherSelector} .setting-desc`)})
+    return { first: first.hidden, other: other.hidden }
+  })()`)
+  assert.equal(afterOther.first, true, `${width}px opening another description closes the first`)
+  assert.equal(afterOther.other, false, `${width}px the other description opens`)
+  await context.evaluate(`(() => { document.querySelector('[data-work-page="settings"] .work-body').scrollTop = 0; return true })()`)
+  await sleep(80)
+  const metaRect = await rectOf(context, '.settings-meta-row')
+  await context.click(metaRect.left + 24, metaRect.top + metaRect.height / 2, mobile)
+  assert.equal(await context.evaluate<boolean>(`document.querySelector(${JSON.stringify(`${otherSelector} .setting-desc`)}).hidden`), true, `${width}px a press outside closes the open description`)
 }
 
-async function checkBottomTooltip(context: PageContext, width: number, mobile: boolean): Promise<void> {
+async function checkBottomDescription(context: PageContext, width: number, mobile: boolean): Promise<void> {
   await context.evaluate(`(() => {
-    const rows = Array.from(document.querySelectorAll('.settings-group[data-block="observe"] .setting-row'))
+    const group = document.querySelector('.settings-group[data-block="observe"]')
+    const rows = Array.from(group.querySelectorAll('.setting-row'))
     rows[rows.length - 1].scrollIntoView({ block: 'end' })
     return true
   })()`)
   await sleep(180)
   const label = await rectOf(context, '.settings-group[data-block="observe"] .setting-row:last-child .setting-label')
-  const x = label.left + label.width / 2
-  const y = label.top + label.height / 2
-  if (mobile) await context.click(x, y, true)
-  else await context.hover(x, y)
-  const flipped = await context.evaluate<{ hidden: boolean; bottom: number; top: number; viewport: number }>(`(() => {
-    const wrap = document.querySelector('.settings-group[data-block="observe"] .setting-row:last-child .setting-notes-wrap')
-    const box = wrap.getBoundingClientRect()
-    return { hidden: wrap.hidden, top: box.top, bottom: box.bottom, viewport: window.innerHeight }
+  await context.click(label.left + label.width / 2, label.top + label.height / 2, mobile)
+  const shown = await context.evaluate<{ hidden: boolean; left: number; right: number; viewportW: number; height: number }>(`(() => {
+    const desc = document.querySelector('.settings-group[data-block="observe"] .setting-row:last-child .setting-desc')
+    const box = desc.getBoundingClientRect()
+    return { hidden: desc.hidden, left: box.left, right: box.right, viewportW: window.innerWidth, height: box.height }
   })()`)
-  assert.equal(flipped.hidden, false, `${width}px bottom-row tooltip opens`)
-  assert.ok(flipped.top >= 0 && flipped.bottom <= flipped.viewport + 0.5, `${width}px bottom-row tooltip stays inside the viewport`)
+  assert.equal(shown.hidden, false, `${width}px bottom-row description opens`)
+  assert.ok(shown.height > 0 && shown.left >= 0 && shown.right <= shown.viewportW + 0.5, `${width}px bottom-row description stays inside the viewport`)
+  const overflow = await measureOverflow(context)
+  assert.equal(overflow.doc, 0, `${width}px open description causes no document overflow`)
+  assert.equal(overflow.rows, 0, `${width}px open description causes no row overflow`)
 }
 
 async function verifyViewport(devtools: Devtools, url: string, width: number, height: number, mobile: boolean): Promise<void> {
   const session = await openPage(devtools, url, width, height, mobile)
-  await checkLayoutAndPlaceholder(session.context, width)
-  await checkTooltipTrigger(devtools, session, width, mobile)
-  await checkBottomTooltip(session.context, width, mobile)
-  assert.deepEqual(consoleErrors(devtools.events), [], `${width}px console has errors`)
-  await devtools.send("Target.closeTarget", { targetId: session.targetId })
+  try {
+    await checkLayoutAndMeta(session.context, width)
+    await checkInlineDescription(devtools, session, width, mobile)
+    await checkBottomDescription(session.context, width, mobile)
+    assert.deepEqual(consoleErrors(devtools.events), [], `${width}px console has errors`)
+  } finally {
+    await devtools.send("Target.closeTarget", { targetId: session.targetId })
+  }
 }
 
 test("the settings hints stay inline, reachable and inside the viewport at 1280 and 390", async () => {

@@ -140,6 +140,10 @@
   --code-bg: #F6F1E8;
   --accent: #CC4929;
   --accent-soft: rgba(204, 73, 41, 0.12);
+  --swatch-candy: #CC4929;
+  --swatch-terracotta: #A65B3E;
+  --swatch-forest: #3F6B55;
+  --swatch-dusk: #5A5478;
   --scrim: rgba(0, 0, 0, 0.42);
   --on-accent: #FFFFFF;
   --shadow-overlay: 0 8px 32px rgba(0, 0, 0, 0.1);

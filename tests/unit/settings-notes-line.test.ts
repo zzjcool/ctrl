@@ -108,36 +108,32 @@ test("a setting note is one whole layer that scrolls inside the row it belongs t
   assert.equal(settingsJs.includes("scrollHeight"), false, "a rendered line count is not the reason to hide a note either")
 })
 
-test("a question mark opens the note, and exists only when the row has one", () => {
-  const layer = base(".setting-notes-wrap")
-  assert.equal(layer.get("z-index"), "5", "the layer paints over the rows under it")
-  assert.equal(base(".setting-more").get("flex"), "0 0 auto", "the label may not squeeze the question mark")
-  assert.equal(base(".setting-notes-wrap [hidden]").get("display"), "none", "a shut layer leaves no box on the row")
-  assert.match(settingsJs, /const SETTING_HELP_LABEL = "说明"/, "the mark's word is 说明, not a second 详情")
-  assert.match(settingsJs, /more\.setAttribute\("aria-label", SETTING_HELP_LABEL\)/, "the icon alone carries the accessible name")
-  assert.match(settingsJs, /more\.setAttribute\("aria-describedby", id\)/, "and the note it opens is its description")
-  assert.match(settingsJs, /more\.innerHTML = iconMarkup\("help"\)/, "the mark is the vendored icon, never a ? glyph")
-  assert.match(settingsJs, /const label = el\("button", "setting-label", setting\.label\)/, "the field name is the other trigger")
-  assert.match(settingsJs, /label\.setAttribute\("aria-describedby", id\)/, "the field name describes the same layer")
-  assert.match(settingsJs, /wrap\.append\(settingHelpMetaEl\(setting\)\)/, "the range and default live inside the layer")
-  assert.equal(settingsJs.includes('more.hidden = notes === ""'), false, "every row carries help because every row has a default")
-  assert.match(settingsJs, /wrap\.hidden = !open/, "the layer stays shut until the mark opens it")
-  assert.match(settingsJs, /body\.addEventListener\("pointerdown", settingsHelpDismiss\)/, "a press outside the layer closes it")
+test("a question mark opens the inline description, and exists only when the row has one", () => {
+  const rowsJs = readFileSync(path.join(repoRoot, "src/web/public/settings-rows.js"), "utf8")
+  assert.match(rowsJs, /const more = el\("button", "setting-help setting-more"\)/, "the mark keeps the vendored icon button")
+  assert.match(rowsJs, /more\.setAttribute\("aria-label", `说明：\$\{setting\.label\}`\)/, "the icon alone carries an accessible name naming its field")
+  assert.match(rowsJs, /more\.setAttribute\("aria-controls", descId\)/, "the mark controls its inline description")
+  assert.match(rowsJs, /more\.setAttribute\("aria-describedby", descId\)/, "and describes the same description")
+  assert.match(rowsJs, /more\.innerHTML = iconMarkup\("help"\)/, "the mark is the vendored icon, never a ? glyph")
+  assert.match(rowsJs, /const label = el\("button", "setting-label", setting\.label\)/, "the field name is the other trigger")
+  assert.match(rowsJs, /label\.setAttribute\("aria-controls", descId\)/, "the field name controls the same description")
+  assert.match(rowsJs, /const desc = el\("p", "setting-desc", notes === "" \? settingHintText\(setting\) : notes\)/, "the inline description carries the note or hint")
+  assert.match(rowsJs, /desc\.hidden = !open/, "the description stays shut until opened")
+  assert.match(rowsJs, /row\.append\(parts\.line, settingMetaEl\(setting\), desc, parts\.control\)/, "the description sits inline under the meta line")
+  assert.match(settingsJs, /body\.addEventListener\("pointerdown", settingsHelpDismiss\)/, "a press outside closes the description")
   assert.match(settingsJs, /event\.key !== "Escape"/, "and Escape closes it from the keyboard")
-  assert.match(settingsJs, /trigger\.addEventListener\("pointerenter", enterHover\)/, "hovering a trigger opens the layer")
-  assert.match(settingsJs, /trigger\.addEventListener\("pointerleave", leaveHover\)/, "leaving it closes the layer")
-  assert.match(settingsJs, /event\.pointerType === "touch"/, "a touch does not depend on hover")
-  assert.match(settingsJs, /function settingsHelpKey\(event\) \{[\s\S]*?stopPropagation\(\)[\s\S]*?settingsHelpClose\(\)/, "Escape stops at the note layer instead of falling through to the layers behind it")
+  assert.match(settingsJs, /function settingsHelpKey\(event\) \{[\s\S]*?stopPropagation\(\)[\s\S]*?settingsHelpAllClose\(\)/, "Escape stops at the description layer instead of falling through to the layers behind it")
 })
 
 test("an empty action band folds through hidden instead of a fixed row", () => {
-  assert.equal(phone(".settings-body .setting-bar:not(:has(> :not([hidden])))").size, 0, "the bar folds through its hidden attribute, not a phone-only :has rule")
-  assert.match(settingsJs, /bar\.hidden = save\.hidden && reset\.hidden/, "a clean row takes no action band height")
-  assert.equal(base(".setting-bar").get("min-height"), "44px", "a band that does carry words keeps the 44px press target")
+  const rowsJs = readFileSync(path.join(repoRoot, "src/web/public/settings-rows.js"), "utf8")
+  const settingsCss = readFileSync(path.join(repoRoot, "src/web/public/settings.css"), "utf8")
+  assert.match(rowsJs, /parts\.actions\.hidden = parts\.save\.hidden && parts\.reset\.hidden && feedbackText === ""/, "a clean row takes no action band height")
+  assert.equal(declarationsIn(settingsCss, ".setting-actions").get("min-height"), "28px", "the action band keeps a 4px-grid target")
   assert.equal(
-    base(".setting-notes-wrap").get("padding"),
+    declarationsIn(settingsCss, ".setting-desc").get("padding"),
     "var(--space-2) var(--space-3)",
-    "the layer pays its own inset, so no line pads it for the text",
+    "the inline description pays its own inset",
   )
 })
 

@@ -422,6 +422,72 @@ async function fetchProviderModels(
   return models
 }
 
+export async function testProviderConnection(
+  input: unknown,
+  options: ProviderStoreOptions = {},
+): Promise<{ ok: true; latencyMs: number; modelCount: number }> {
+  if (!isRecord(input)) throw new ProviderError(400, "请求体必须是 JSON 对象")
+  const loaded = loadInternal(options)
+  const env = options.env ?? process.env
+  const requestedId = nonEmpty(input.id)
+  let existing: ProviderRecord | undefined
+  if (requestedId !== undefined) {
+    existing = loaded.config.providers.find((entry) => entry.id === requestedId)
+    if (existing === undefined) throw new ProviderError(404, `没有这个接入点：${requestedId}`)
+  }
+  const protocol = validProtocol(input.protocol === undefined ? existing?.protocol : input.protocol)
+  const baseUrl = validBaseUrl(input.baseUrl === undefined ? existing?.baseUrl : input.baseUrl)
+  const headers = input.headers === undefined ? { ...(existing?.headers ?? {}) } : validHeaders(input.headers)
+  const rawTimeout = input.timeoutMs === undefined ? (existing?.timeoutMs ?? 0) : validTimeout(input.timeoutMs)
+  const timeoutMs = rawTimeout > 0 ? rawTimeout : PROVIDER_DEFAULT_TIMEOUT_MS
+  let apiKey = ""
+  const providedKey = nonEmpty(input.apiKey)
+  if (providedKey !== undefined) {
+    apiKey = providedKey
+  } else if (existing !== undefined) {
+    const active = activeProvider(loaded.config)
+    apiKey = effectiveFor(existing, active?.id, env).apiKey
+  }
+  const provider: ProviderRecord = {
+    id: existing?.id ?? "draft",
+    name: existing?.name ?? "draft",
+    protocol,
+    baseUrl,
+    apiKey: "",
+    headers,
+    timeoutMs: 0,
+    enabled: true,
+    models: [],
+    defaultModel: "",
+  }
+  const request = modelsRequest(provider, baseUrl, apiKey)
+  const timeout = AbortSignal.timeout(timeoutMs)
+  const signal = options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout])
+  const fetchImpl = options.fetchImpl ?? fetch
+  const started = Date.now()
+  let response: Response
+  try {
+    response = await fetchImpl(request.url, { headers: request.headers, signal })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    throw new ProviderError(502, redact(`连接测试失败：${message}`, apiKey))
+  }
+  if (!response.ok) {
+    const body = await response.text().catch(() => "")
+    const detail = body === "" ? "" : ` ${body}`
+    throw new ProviderError(502, redact(`连接测试失败：${response.status} ${response.statusText}${detail}`, apiKey))
+  }
+  let payload: unknown
+  try {
+    payload = await response.json()
+  } catch {
+    throw new ProviderError(502, "连接测试失败：返回内容不是合法 JSON")
+  }
+  const modelCount = providerModelsFromPayload(payload, protocol, baseUrl).length
+  const latencyMs = Math.max(0, Math.round(Date.now() - started))
+  return { ok: true, latencyMs, modelCount }
+}
+
 export async function refreshProviderCatalog(
   id: string,
   options: ProviderStoreOptions = {},

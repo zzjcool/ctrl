@@ -1,1194 +1,930 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { request as httpRequest } from "node:http"
 import { mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { after, before, test } from "node:test"
-import { fileURLToPath } from "node:url"
+import { after, afterEach, before, test } from "node:test"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
-import { appSources, moduleText } from "../unit/app-source.ts"
+import { closeChrome, connect, consoleErrors, freePort, sleep, spawnChrome, waitForSocket, type Devtools } from "../support/cdp-page.ts"
 import { rmTree } from "../support/scratch.ts"
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
-const appJs = appSources()
-const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
-const workStyles = readFileSync(path.join(repoRoot, "src/web/public/work.css"), "utf8")
-const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
-
-function sliceFrom(source: string, marker: string, until: string): string {
-  const start = source.indexOf(marker)
-  assert.ok(start >= 0, `app.js is missing ${marker}`)
-  const end = source.indexOf(until, start)
-  assert.ok(end > start, `app.js is missing ${until} after ${marker}`)
-  return source.slice(start, end)
+type Setting = {
+  key: string; group: string; block: string; tier: string; kind: string; value: unknown; fallback: unknown; label: string; notes: string; overridden: boolean
+  restartRequired?: boolean; valueUnknown?: boolean; min?: number; max?: number; unit?: string; options?: string[]
+}
+type SettingsPayload = { settings: Setting[]; clamped?: unknown[] }
+type FetchCall = { url: string; method: string; body: string }
+type Page = {
+  devtools: Devtools; sessionId: string; targetId: string
+  evaluate: <T>(expression: string) => Promise<T>
+  waitFor: (expression: string, timeoutMs?: number) => Promise<void>
+  click: (x: number, y: number, touch?: boolean) => Promise<void>
+  close: () => Promise<void>
+}
+let fixture: {
+  running: RunningServer; root: string; workspace: string; profile: string
+  chrome: ReturnType<typeof spawnChrome>; devtools: Devtools; origin: string; url: string; payload: SettingsPayload
 }
 
-interface FakeNode {
-  tagName: string
-  className: string
-  textContent: string
-  children: FakeNode[]
-  parent: FakeNode | null
-  dataset: Record<string, string>
-  attributes: Record<string, string>
-  hidden: boolean
-  value: string
-  placeholder: string
-  type: string
-  min: string
-  max: string
-  listeners: Map<string, Array<(event: unknown) => void>>
-  innerHTML: string
-  classList: {
-    add: (name: string) => void
-    remove: (name: string) => void
-    toggle: (name: string, force?: boolean) => boolean
-    contains: (name: string) => boolean
-  }
-  append: (...nodes: FakeNode[]) => void
-  appendChild: (node: FakeNode) => FakeNode
-  replaceChildren: (...nodes: FakeNode[]) => void
-  setAttribute: (name: string, value: string) => void
-  getAttribute: (name: string) => string | null
-  addEventListener: (type: string, handler: (event: unknown) => void) => void
-  dispatch: (type: string, event?: Record<string, unknown>) => void
+const BLOCK_ORDER = ["model", "memory", "jobs", "automation", "observe", "appearance"]
+const BLOCK_LABELS: Record<string, string> = {
+  model: "模型与推理", memory: "记忆与召回", jobs: "并发与任务", automation: "自动调度", observe: "观测与告警", appearance: "外观", other: "其他",
+}
+const textOf = (value: unknown): string => (value === null || value === undefined ? "—" : String(value))
+
+function settingHint(setting: Setting): string {
+  const hasMin = typeof setting.min === "number"
+  const hasMax = typeof setting.max === "number"
+  const bounds = hasMin && hasMax ? `${setting.min} – ${setting.max}` : hasMin ? `≥ ${setting.min}` : hasMax ? `≤ ${setting.max}` : ""
+  const range = bounds === "" ? "" : setting.unit ? `${bounds} ${setting.unit}` : bounds
+  const fallback = setting.fallback === null || setting.fallback === undefined ? "—" : textOf(setting.fallback) === "" ? "空" : textOf(setting.fallback)
+  return range === "" ? `默认 ${fallback}` : `${range} · 默认 ${fallback}`
 }
 
-function makeNode(tagName: string): FakeNode {
-  const node: FakeNode = {
-    tagName: tagName.toUpperCase(),
-    className: "",
-    textContent: "",
-    children: [],
-    parent: null,
-    dataset: {},
-    attributes: {},
-    hidden: false,
-    value: "",
-    placeholder: "",
-    type: "",
-    min: "",
-    max: "",
-    listeners: new Map(),
-    innerHTML: "",
-    classList: {
-      add: (name) => {
-        node.className = [...new Set([...node.className.split(" ").filter(Boolean), name])].join(" ")
-      },
-      remove: (name) => {
-        node.className = node.className.split(" ").filter((token) => token !== name).join(" ")
-      },
-      toggle: (name, force) => {
-        const has = node.className.split(" ").includes(name)
-        const want = force === undefined ? !has : force
-        if (want) node.classList.add(name)
-        else node.classList.remove(name)
-        return want
-      },
-      contains: (name) => node.className.split(" ").includes(name),
+function settingSearchText(setting: Setting): string {
+  const options = Array.isArray(setting.options) ? setting.options.join(" ") : ""
+  return [setting.key, setting.label, setting.notes, BLOCK_LABELS[setting.block] ?? BLOCK_LABELS.other, textOf(setting.value), textOf(setting.fallback), options, setting.unit ?? ""].join(" ").toLowerCase()
+}
+
+function expectedSearchKeys(query: string): string[] {
+  const needle = query.trim().toLowerCase()
+  const ordered = [...BLOCK_ORDER, "other"].flatMap((block) => fixture.payload.settings.filter((setting) => setting.block === block))
+  return ordered.filter((setting) => settingSearchText(setting).includes(needle)).map((setting) => setting.key)
+}
+
+async function resetServer(): Promise<void> {
+  const response = await fetch(`${fixture.origin}/api/v1/settings`, { method: "DELETE" })
+  assert.equal(response.status, 200)
+  await response.text()
+}
+
+async function settingsFromServer(): Promise<SettingsPayload> {
+  const response = await fetch(`${fixture.origin}/api/v1/settings`)
+  assert.equal(response.status, 200)
+  return (await response.json()) as SettingsPayload
+}
+
+const PAGE_HOOK = `(() => {
+  const t = window.__t = {
+    q: (s) => document.querySelector(s),
+    qa: (s) => Array.from(document.querySelectorAll(s)),
+    vis: (n) => !!(n && (n.checkVisibility ? n.checkVisibility() : n.getClientRects().length > 0)),
+    row: (k) => document.querySelector('.setting-row[data-key="' + k + '"]'),
+    group: (b) => document.querySelector('.settings-group[data-block="' + b + '"]'),
+    after: (n) => { const s = getComputedStyle(n, "::after"); return { top: parseFloat(s.top) || 0, bottom: parseFloat(s.bottom) || 0, left: parseFloat(s.left) || 0, right: parseFloat(s.right) || 0 } },
+    rowState: (k) => {
+      const r = t.row(k), q = (s) => r.querySelector(s), f = q(".setting-input")
+      return {
+        value: f ? f.value : null, tagHidden: q(".setting-tag.is-changed").hidden,
+        saveHidden: q(".btn-setting-save").hidden, resetHidden: q(".btn-setting-reset").hidden,
+        actionsHidden: q(".setting-actions").hidden, errorHidden: q(".setting-error").hidden,
+        errorText: q(".setting-error").textContent, feedback: q(".row-feedback").textContent,
+        warn: Array.from(r.querySelectorAll(".setting-tag.is-warn")).map((n) => ({ text: n.textContent, hidden: n.hidden })),
+        actions: Array.from(q(".setting-actions").children).map((n) => n.className),
+        children: Array.from(r.children).map((n) => n.className),
+        radios: Array.from(r.querySelectorAll(".setting-radio-input")).map((n) => ({ name: n.name, value: n.value, checked: n.checked })),
+      }
     },
-    append: (...nodes) => {
-      for (const child of nodes) node.appendChild(child)
-    },
-    appendChild: (child) => {
-      child.parent = node
-      node.children.push(child)
-      return child
-    },
-    replaceChildren: (...nodes) => {
-      node.children = []
-      for (const child of nodes) node.appendChild(child)
-    },
-    setAttribute: (name, value) => {
-      node.attributes[name] = String(value)
-    },
-    getAttribute: (name) => (node.attributes[name] === undefined ? null : node.attributes[name]),
-    addEventListener: (type, handler) => {
-      const list = node.listeners.get(type) ?? []
-      list.push(handler)
-      node.listeners.set(type, list)
-    },
-    dispatch: (type, event) => {
-      for (const handler of [...(node.listeners.get(type) ?? [])]) handler({ type, target: node, ...(event ?? {}) })
+    searchState: () => {
+      const q = t.q, input = q("#settings-search"), clear = q("#settings-search-clear"), empty = q("#settings-search-empty"), sc = q("#settings-search-count")
+      return {
+        query: input.value, active: document.activeElement ? document.activeElement.id : "",
+        clearHidden: clear.hidden, clearVisible: t.vis(clear), emptyHidden: empty.hidden, emptyVisible: t.vis(empty), emptyText: empty.textContent,
+        searchCount: sc.textContent, searchCountHidden: sc.hidden, count: q("#settings-count").textContent,
+        providersHidden: q("#settings-providers").hidden, providersVisible: t.vis(q("#settings-providers")),
+        systemHidden: q("#settings-system").hidden, systemVisible: t.vis(q("#settings-system")), versionHidden: q("#settings-version").hidden,
+        visibleKeys: t.qa(".setting-row").filter(t.vis).map((n) => n.dataset.key),
+        visibleGroups: t.qa(".settings-group").filter(t.vis).map((n) => n.dataset.block),
+        groups: t.qa(".settings-group").reduce((o, g) => {
+          const d = g.querySelector(".settings-adv"), fold = g.querySelector(".settings-group-fold"), body = g.querySelector(".settings-group-body")
+          o[g.dataset.block] = { hidden: g.hidden, count: g.querySelector(".settings-group-count").textContent, foldHidden: fold.hidden, foldExpanded: fold.getAttribute("aria-expanded"), foldText: g.querySelector(".settings-group-fold-text").textContent, bodyHidden: body.hidden, details: d ? { open: d.open, hidden: d.hidden } : null }
+          return o
+        }, {}),
+        foldStorage: localStorage.getItem("ctrl-settings-folds"), advStorage: localStorage.getItem("ctrl-settings-advanced"),
+        advancedPressed: q(".settings-advanced").getAttribute("aria-pressed"), advancedText: q(".settings-advanced").textContent,
+      }
     },
   }
-  return node
-}
-
-const fakeDocument = {
-  createElement: (tagName: string) => makeNode(tagName),
-}
-
-function iconStub(name: string, className?: string): string {
-  return `<span class="icon${className === undefined ? "" : ` ${className}`}" aria-hidden="true"><svg data-icon="${name}"></svg></span>`
-}
-
-function walk(root: FakeNode, match: (node: FakeNode) => boolean, found: FakeNode[] = []): FakeNode[] {
-  if (match(root)) found.push(root)
-  for (const child of root.children) walk(child, match, found)
-  return found
-}
-
-function hasClass(node: FakeNode, name: string): boolean {
-  return node.className.split(" ").includes(name)
-}
-
-function textOf(node: FakeNode): string {
-  return `${node.textContent}${node.children.map(textOf).join("")}`
-}
-
-type SettingView = {
-  key: string
-  group: string
-  block: string
-  tier: string
-  kind: string
-  value: unknown
-  fallback: unknown
-  label: string
-  notes: string
-  overridden: boolean
-  restartRequired?: boolean
-  valueUnknown?: boolean
-  min?: number
-  max?: number
-  unit?: string
-  options?: string[]
-}
-
-type SettingsApi = {
-  openSettingsPage: () => void
-  renderSettings: () => void
-  saveSetting: (key: string) => Promise<void>
-  resetSetting: (key: string) => Promise<void>
-  settingsPageOpen?: () => void
-}
-
-const slice = (marker: string, until: string) => sliceFrom(appJs, marker, until)
-const settingsSlice = (marker: string, until: string) => sliceFrom(moduleText("settings.js"), marker, until)
-const constantsSource = [
-  slice('const SETTINGS_API = "/api/v1/settings"', "const UPLOAD_API"),
-  settingsSlice("const SETTING_BLOCKS = [", "function readSetting(raw)"),
-].join("\n")
-const settingsSource = [
-  settingsSlice("function readSetting(raw)", "\nexport {"),
-  slice("function openSettingsPage(", "const BOOT_REVEAL_FALLBACK_MS"),
-].join("\n")
-const helperSource = [
-  slice("function el(tag, className, text)", "function setBusy(button, busy)"),
-  slice("function setBusy(button, busy)", "function oneLine"),
-  slice("function retryButton(onRetry)", "function fill(node, rows)"),
-  slice("function messageOf(error)", "async function request"),
-  slice("async function request(fullPath, options)", "function api(path, options)"),
-].join("\n")
-
-type Reply = { status: number; body: unknown }
-
-type Call = { url: string; method: string; body: string }
-
-type Panel = {
-  els: Record<string, FakeNode>
-  state: Record<string, unknown>
-  calls: Call[]
-  queue: Reply[]
-  opened: string[]
-  storage: FakeStorage
-  api: SettingsApi
-}
-
-type FakeStorage = {
-  getItem: (key: string) => string | null
-  setItem: (key: string, value: string) => void
-  removeItem: (key: string) => void
-}
-
-function fakeStorage(): FakeStorage {
-  const data = new Map<string, string>()
-  return {
-    getItem: (key) => (data.has(key) ? (data.get(key) as string) : null),
-    setItem: (key, value) => {
-      data.set(key, String(value))
-    },
-    removeItem: (key) => {
-      data.delete(key)
-    },
+  const original = window.fetch.bind(window)
+  window.__settingsCalls = []
+  window.__settingsPlan = { getMode: "pass", payload: null, waiters: [], postQueue: [], deleteQueue: [] }
+  window.__settingsRelease = () => { const plan = window.__settingsPlan; const waiters = plan.waiters || []; plan.waiters = []; for (const resolve of waiters) resolve(true) }
+  window.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input && input.url ? input.url : String(input)
+    if (!url.includes("/api/v1/settings")) return original(input, init)
+    const method = init && init.method ? String(init.method).toUpperCase() : "GET"
+    const body = init && typeof init.body === "string" ? init.body : ""
+    window.__settingsCalls.push({ url, method, body })
+    const plan = window.__settingsPlan
+    const reply = (status, data) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } })
+    if (method === "GET") {
+      if (plan.getMode === "fail") throw new TypeError("fetch failed")
+      if (plan.getMode === "empty") return reply(200, { settings: [], clamped: [] })
+      if (plan.getMode === "payload") return reply(200, plan.payload)
+      if (plan.getMode === "hold") { await new Promise((resolve) => { plan.waiters.push(resolve) }); return reply(200, plan.payload) }
+    }
+    if (method === "POST" && plan.postQueue && plan.postQueue.length > 0) { const next = plan.postQueue.shift(); if (next.network) throw new TypeError("Failed to fetch"); return reply(next.status, next.body) }
+    if (method === "DELETE" && plan.deleteQueue && plan.deleteQueue.length > 0) { const next = plan.deleteQueue.shift(); if (next.network) throw new TypeError("Failed to fetch"); return reply(next.status, next.body) }
+    return original(input, init)
   }
-}
+})()`
 
-function panel(storage: FakeStorage = fakeStorage()): Panel {
-  const els: Record<string, FakeNode> = {
-    settingsTools: makeNode("div"),
-    settingsError: makeNode("p"),
-    settingsClamped: makeNode("p"),
-    settingsBody: makeNode("div"),
+function makePage(devtools: Devtools, sessionId: string, targetId: string): Page {
+  const evaluate = async <T>(expression: string): Promise<T> => {
+    const reply = await devtools.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, sessionId)
+    if (reply.exceptionDetails !== undefined) throw new Error(`page evaluation failed: ${expression}`)
+    return (reply.result as { value?: T } | undefined)?.value as T
   }
-  const state: Record<string, unknown> = {
-    drawerOpen: false,
-    proposalDetailOpen: false,
-    settings: [],
-    settingsLoaded: false,
-    settingsAdvanced: false,
-    settingsDrafts: {},
-    settingsNotesOpen: {},
-    settingsError: "",
-    settingsClamped: [],
-    settingsBusy: false,
+  const waitFor = async (expression: string, timeoutMs = 15_000): Promise<void> => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      try { if (await evaluate<boolean>(`Boolean(${expression})`)) return } catch {}
+      await sleep(50)
+    }
+    throw new Error(`page never satisfied ${expression}`)
   }
-  const calls: Call[] = []
-  const queue: Reply[] = []
-  const opened: string[] = []
-  const fetchStub = async (url: string, init: { method?: string; body?: string }) => {
-    calls.push({
-      url: String(url),
-      method: String(init.method ?? "GET"),
-      body: init.body === undefined ? "" : String(init.body),
-    })
-    const reply = queue.shift()
-    if (reply === undefined) throw new Error(`unexpected fetch: ${url}`)
-    const text = JSON.stringify(reply.body)
-    return { ok: reply.status >= 200 && reply.status < 300, status: reply.status, text: async () => text }
+  const click = async (x: number, y: number, touch = false): Promise<void> => {
+    if (touch) {
+      await devtools.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }, sessionId)
+      await devtools.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sessionId)
+    } else {
+      await devtools.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, sessionId)
+      await devtools.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }, sessionId)
+      await devtools.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }, sessionId)
+    }
+    await sleep(100)
   }
-  const body = [
-    constantsSource,
-    helperSource,
-    settingsSource,
-    "return { openSettingsPage, renderSettings, saveSetting, resetSetting, settingsPageOpen }",
-  ].join("\n")
-  const factory = new Function("els", "state", "document", "fetch", "window", "iconMarkup", "openWork", body) as (
-    els: Record<string, FakeNode>,
-    state: Record<string, unknown>,
-    document: unknown,
-    fetch: unknown,
-    window: unknown,
-    iconMarkup: (name: string, className?: string) => string,
-    openWork: (name: string) => boolean,
-  ) => SettingsApi
-  let inner: SettingsApi | null = null
-  const api = factory(els, state, fakeDocument, fetchStub, { localStorage: storage }, iconStub, (name: string) => {
-    opened.push(name)
-    if (name === "settings") inner?.settingsPageOpen?.()
-    return true
-  })
-  inner = api
-  return { els, state, calls, queue, storage, opened, api }
+  return { devtools, sessionId, targetId, evaluate, waitFor, click, close: async () => { await devtools.send("Target.closeTarget", { targetId }) } }
 }
 
-async function settle(): Promise<void> {
-  for (let tick = 0; tick < 8; tick += 1) await Promise.resolve()
-  await new Promise((resolve) => setTimeout(resolve, 0))
+async function createPage(options: { width?: number; height?: number; dpr?: number; mobile?: boolean; scheme?: "light" | "dark" } = {}): Promise<Page> {
+  const devtools = fixture.devtools
+  const created = await devtools.send("Target.createTarget", { url: "about:blank" })
+  const targetId = String(created.targetId ?? "")
+  const attached = await devtools.send("Target.attachToTarget", { targetId, flatten: true })
+  const sessionId = String(attached.sessionId ?? "")
+  for (const method of ["Runtime.enable", "Page.enable", "Log.enable"]) await devtools.send(method, {}, sessionId)
+  const mobile = options.mobile ?? false
+  const scheme = options.scheme ?? "light"
+  await devtools.send("Emulation.setDeviceMetricsOverride", { width: options.width ?? 1280, height: options.height ?? 900, deviceScaleFactor: options.dpr ?? 1, mobile }, sessionId)
+  if (mobile) await devtools.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, sessionId)
+  await devtools.send("Emulation.setEmulatedMedia", { media: "", features: [{ name: "prefers-color-scheme", value: scheme }, { name: "hover", value: mobile ? "none" : "hover" }, { name: "pointer", value: mobile ? "coarse" : "fine" }] }, sessionId)
+  await devtools.send("Page.addScriptToEvaluateOnNewDocument", { source: PAGE_HOOK }, sessionId)
+  return makePage(devtools, sessionId, targetId)
 }
 
-function rows(body: FakeNode): FakeNode[] {
-  return walk(body, (node) => hasClass(node, "setting-row"))
+async function openSettings(page: Page, options: { cleanStorage?: boolean; beforeOpen?: (page: Page) => Promise<void>; waitRows?: boolean | number; waitFor?: string } = {}): Promise<void> {
+  await page.devtools.send("Page.navigate", { url: fixture.url }, page.sessionId)
+  await page.waitFor(`document.getElementById('timeline') && !document.getElementById('timeline').classList.contains('is-booting')`, 25_000)
+  if (options.beforeOpen !== undefined) await options.beforeOpen(page)
+  if (options.cleanStorage !== false) await page.evaluate(`(() => { for (const key of ["ctrl-settings-advanced", "ctrl-settings-folds", "ctrl-theme", "ctrl-palette"]) localStorage.removeItem(key); return true })()`)
+  await page.evaluate(`(() => { document.querySelector('[data-work-open="settings"]').click(); return true })()`)
+  await page.waitFor(`document.querySelector('.work-page[data-work-page="settings"]') && !document.querySelector('.work-page[data-work-page="settings"]').hidden`)
+  if (options.waitRows === true) await page.waitFor(`document.querySelectorAll('.setting-row:not(.is-skeleton)').length === 53`)
+  else if (typeof options.waitRows === "number") await page.waitFor(`document.querySelectorAll('.setting-row:not(.is-skeleton)').length === ${options.waitRows}`)
+  if (options.waitFor !== undefined) await page.waitFor(options.waitFor)
+  await sleep(120)
 }
 
-function shownNode(node: FakeNode): boolean {
-  let current: FakeNode | null = node
-  while (current !== null) {
-    if (current.hidden) return false
-    current = current.parent
-  }
-  return true
+async function openSettingsPage(options: { width?: number; height?: number; dpr?: number; mobile?: boolean; scheme?: "light" | "dark"; cleanStorage?: boolean; beforeOpen?: (page: Page) => Promise<void>; waitRows?: boolean | number; waitFor?: string } = {}): Promise<Page> {
+  const page = await createPage(options)
+  await openSettings(page, options)
+  return page
 }
 
-function shownRows(body: FakeNode): FakeNode[] {
-  return rows(body).filter(shownNode)
+async function setPlan(page: Page, plan: Record<string, unknown>): Promise<void> {
+  await page.evaluate(`(() => { window.__settingsPlan = { ...window.__settingsPlan, ...${JSON.stringify(plan)} }; return true })()`)
 }
-
-function blocksOf(body: FakeNode): FakeNode[] {
-  return walk(body, (node) => hasClass(node, "settings-group") && shownNode(node))
+const fetchCalls = (page: Page): Promise<FetchCall[]> => page.evaluate<FetchCall[]>("window.__settingsCalls || []")
+async function clickSelector(page: Page, selector: string): Promise<void> {
+  await page.evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) throw new Error("missing " + ${JSON.stringify(selector)}); node.click(); return true })()`)
+  await sleep(40)
 }
-
-function advancedToggleOf(view: Panel): FakeNode {
-  const found = walk(view.els.settingsTools, (node) => hasClass(node, "settings-advanced"))
-  assert.equal(found.length, 1, "the page needs exactly one advanced switch")
-  return found[0]
+async function setField(page: Page, selector: string, value: string): Promise<void> {
+  await page.evaluate(`(() => { const node = document.querySelector(${JSON.stringify(selector)}); if (!node) throw new Error("missing " + ${JSON.stringify(selector)}); node.value = ${JSON.stringify(value)}; node.dispatchEvent(new Event("input", { bubbles: true })); return true })()`)
+  await sleep(30)
 }
-
-function blockCounts(body: FakeNode): Array<[string, string]> {
-  return blocksOf(body).map((section) => {
-    const count = walk(section, (node) => hasClass(node, "settings-group-count"))
-    assert.equal(count.length, 1, `block ${section.dataset.block} needs one count`)
-    return [String(section.dataset.block), count[0].textContent]
-  })
+async function setSearch(page: Page, query: string): Promise<void> {
+  await page.evaluate(`(() => { const input = document.getElementById("settings-search"); input.value = ${JSON.stringify(query)}; input.dispatchEvent(new Event("input", { bubbles: true })); return true })()`)
+  await sleep(40)
 }
-
-function rowFor(body: FakeNode, key: string): FakeNode {
-  const found = rows(body).find((node) => node.dataset.key === key)
-  assert.ok(found !== undefined, `no row rendered for ${key}`)
-  return found
+async function pressEscape(page: Page): Promise<void> {
+  await page.devtools.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, page.sessionId)
+  await page.devtools.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, page.sessionId)
+  await sleep(80)
 }
-
-function controlOf(row: FakeNode): FakeNode {
-  const found = walk(row, (node) => node.tagName === "INPUT" || node.tagName === "SELECT")
-  assert.ok(found.length > 0, "row has no control")
-  return found[0]
-}
-
-function saveButtonOf(row: FakeNode): FakeNode {
-  const found = walk(row, (node) => hasClass(node, "btn-setting-save"))
-  assert.ok(found.length === 1, "row has no save button")
-  return found[0]
-}
-
-function resetButtonOf(row: FakeNode): FakeNode {
-  const found = walk(row, (node) => hasClass(node, "btn-setting-reset"))
-  assert.ok(found.length === 1, "row has no reset button")
-  return found[0]
-}
-
-let fixture: { running: RunningServer; root: string; workspace: string }
-let payload: { settings: SettingView[] }
-
-function request(port: number, method: string, requestPath: string, body?: unknown): Promise<{ status: number; json: any }> {
-  return new Promise<{ status: number; json: any }>((resolve, reject) => {
-    const encoded = body === undefined ? undefined : JSON.stringify(body)
-    const req = httpRequest(
-      {
-        host: "127.0.0.1",
-        port,
-        method,
-        path: requestPath,
-        headers:
-          encoded === undefined
-            ? {}
-            : { "content-type": "application/json", "content-length": Buffer.byteLength(encoded) },
-      },
-      (response) => {
-        const chunks: Buffer[] = []
-        response.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-        response.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8")
-          let json: unknown
-          try {
-            json = JSON.parse(text)
-          } catch {
-            json = undefined
-          }
-          resolve({ status: response.statusCode ?? 0, json })
-        })
-      },
-    )
-    req.on("error", reject)
-    if (encoded !== undefined) req.write(encoded)
-    req.end()
-  })
-}
+const searchState = (page: Page): Promise<any> => page.evaluate<any>("__t.searchState()")
+const rowState = (page: Page, key: string): Promise<any> => page.evaluate<any>(`__t.rowState(${JSON.stringify(key)})`)
 
 before(async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "ctrl-settings-ui-root-"))
-  const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-settings-ui-work-"))
-  const running = await startServer({
-    root,
-    agent: "settings-ui",
-    workspace,
-    port: 0,
-    host: "127.0.0.1",
-    dream: false,
-    scheduler: { enabled: false },
-  })
-  fixture = { running, root, workspace }
-  const reply = await request(running.port, "GET", "/api/settings")
-  assert.equal(reply.status, 200)
-  payload = reply.json as { settings: SettingView[] }
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-settings-e2e-root-"))
+  const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-settings-e2e-work-"))
+  const profile = await mkdtemp(path.join(tmpdir(), "ctrl-settings-e2e-chrome-"))
+  const running = await startServer({ root, agent: "settings-ui", workspace, port: 0, host: "127.0.0.1", dream: false, scheduler: { enabled: false } })
+  const devtoolsPort = await freePort()
+  const chrome = spawnChrome(profile, devtoolsPort)
+  const devtools = await connect(await waitForSocket(devtoolsPort))
+  const origin = `http://127.0.0.1:${running.port}`
+  const response = await fetch(`${origin}/api/v1/settings`)
+  assert.equal(response.status, 200)
+  fixture = { running, root, workspace, profile, chrome, devtools, origin, url: `${origin}/`, payload: (await response.json()) as SettingsPayload }
+})
+
+afterEach(async () => {
+  if (fixture === undefined) return
+  const response = await fetch(`${fixture.origin}/api/v1/settings`, { method: "DELETE" })
+  assert.equal(response.status, 200)
+  await response.text()
 })
 
 after(async () => {
+  fixture.devtools.close()
+  await closeChrome(fixture.chrome)
   await fixture.running.close()
   await rmTree(fixture.root)
   await rmTree(fixture.workspace)
+  await rmTree(fixture.profile)
 })
 
-test("the page renders every setting the API describes, in fixed functional blocks", async () => {
-  assert.equal(payload.settings.length, 53, `API returned ${payload.settings.length} settings`)
-  const view = panel()
-  view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
-
-  const rendered = rows(view.els.settingsBody)
-  assert.equal(rendered.length, 53, `the page rendered ${rendered.length} rows`)
-  assert.deepEqual(
-    rendered.map((row) => row.dataset.key).sort(),
-    payload.settings.map((setting) => setting.key).slice().sort(),
-    "every setting must render exactly once",
-  )
-
-  const sections = walk(view.els.settingsBody, (node) => hasClass(node, "settings-group"))
-  assert.deepEqual(
-    sections.map((section) => section.dataset.block),
-    ["model", "memory", "jobs", "automation", "observe", "appearance"],
-    "the blocks must render in a fixed order",
-  )
-
-  const byBlock = new Map<string, string[]>()
-  for (const row of rendered) {
-    const block = String(row.dataset.block)
-    const list = byBlock.get(block) ?? []
-    list.push(row.dataset.key)
-    byBlock.set(block, list)
-  }
-  for (const section of sections) {
-    const block = String(section.dataset.block)
-    const expected = payload.settings.filter((setting) => setting.block === block).map((setting) => setting.key)
-    assert.ok(expected.length > 0, `block ${block} owns no setting`)
-    assert.deepEqual(byBlock.get(block), expected, `block ${block} must own its rows in API order`)
-    assert.equal(rows(section).length, expected.length, `block ${block} rendered the wrong row count`)
-  }
-  assert.equal(byBlock.size, sections.length, "no row may escape its block")
-  const observeSection = sections.find((section) => section.dataset.block === "observe")
-  assert.ok(observeSection !== undefined, "the observe block must render")
-  assert.equal(textOf(walk(observeSection, (node) => hasClass(node, "settings-group-name"))[0]), "观测与告警")
-
-  for (const setting of payload.settings) {
-    const row = rowFor(view.els.settingsBody, setting.key)
-    assert.ok(textOf(row).includes(setting.label), `row ${setting.key} is missing its API label`)
-    assert.ok(textOf(row).includes(setting.notes.slice(0, 20)), `row ${setting.key} is missing its API notes`)
-    assert.ok(
-      textOf(row).includes(`默认 ${setting.fallback}`),
-      `row ${setting.key} is missing its fallback`,
-    )
-    assert.equal(controlOf(row).value, String(setting.value), `row ${setting.key} shows the wrong value`)
-  }
-
-  assert.deepEqual(view.opened, ["settings"], "the row opens the settings page of the work column, and nothing else")
-})
-
-test("advanced settings stay hidden until the switch is on", async () => {
-  const view = panel()
-  view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsPage()
-  await settle()
-
-  const basic = payload.settings.filter((setting) => setting.tier === "basic").map((setting) => setting.key)
-  const advanced = payload.settings.filter((setting) => setting.tier === "advanced").map((setting) => setting.key)
-  assert.ok(basic.length > 0, "the basic tier must not be empty")
-  assert.ok(advanced.length > 0, "the advanced tier must not be empty")
-
-  const toggle = advancedToggleOf(view)
-  assert.equal(toggle.getAttribute("aria-pressed"), "false")
-  assert.match(textOf(toggle), /显示高级配置/)
-  assert.equal(toggle.getAttribute("aria-controls"), "settings-body")
-  assert.equal(html.includes('id="settings-tools"'), true, "the page needs a slot for the switch outside the scrolling list")
-
-  assert.deepEqual(
-    shownRows(view.els.settingsBody).map((row) => row.dataset.key).sort(),
-    basic.slice().sort(),
-    "only the basic tier is visible by default",
-  )
-  for (const key of advanced) assert.equal(rowFor(view.els.settingsBody, key).hidden, true, `${key} must start hidden`)
-  assert.deepEqual(
-    blocksOf(view.els.settingsBody).map((section) => section.dataset.block),
-    ["model", "memory", "jobs", "observe", "appearance"],
-    "a block with only advanced rows stays collapsed; observe and appearance are open because their rows are basic",
-  )
-  assert.deepEqual(
-    blockCounts(view.els.settingsBody),
-    ["model", "memory", "jobs", "observe", "appearance"].map((block) => [block, String(payload.settings.filter((setting) => setting.block === block && setting.tier === "basic").length)]),
-    "a block must count only the rows it shows",
-  )
-  assert.equal(
-    textOf(toggle),
-    `${basic.length} 项 · 显示高级配置`,
-    "the folded page reports the count it shows instead of the unseen remainder",
-  )
-  assert.equal(
-    textOf(toggle).includes("/"),
-    false,
-    "the folded page must not print a total denominator",
-  )
-
-  toggle.dispatch("click")
-  assert.equal(toggle.getAttribute("aria-pressed"), "true")
-  assert.match(textOf(toggle), /隐藏高级配置/)
-  assert.equal(shownRows(view.els.settingsBody).length, 53, "the switch must reveal every advanced row")
-  assert.deepEqual(
-    blocksOf(view.els.settingsBody).map((section) => section.dataset.block),
-    ["model", "memory", "jobs", "automation", "observe", "appearance"],
-  )
-  assert.deepEqual(
-    blockCounts(view.els.settingsBody),
-    ["model", "memory", "jobs", "automation", "observe", "appearance"].map((block) => [block, String(payload.settings.filter((setting) => setting.block === block).length)]),
-    "an open block must count every row it owns",
-  )
-  assert.equal(
-    textOf(toggle),
-    `${payload.settings.length} 项 · 隐藏高级配置`,
-    "the open page keeps the whole count",
-  )
-})
-
-test("the advanced switch survives a reload", async () => {
-  const storage = fakeStorage()
-  const first = panel(storage)
-  first.queue.push({ status: 200, body: payload })
-  first.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(first).dispatch("click")
-  assert.equal(storage.getItem("ctrl-settings-advanced"), "1", "the switch must be stored")
-
-  const second = panel(storage)
-  second.queue.push({ status: 200, body: payload })
-  second.api.openSettingsPage()
-  await settle()
-  assert.equal(advancedToggleOf(second).getAttribute("aria-pressed"), "true", "a reload must keep the switch on")
-  assert.equal(shownRows(second.els.settingsBody).length, 53)
-})
-
-test("a stored value the whitelist no longer offers stays visible and is called out", async () => {
-  const stale = "workbuddy/retired-model"
-  const view = panel()
-  view.queue.push({
-    status: 200,
-    body: {
-      settings: payload.settings.map((setting) =>
-        setting.key === "turnModel" ? { ...setting, value: stale, overridden: true, valueUnknown: true } : setting,
-      ),
-    },
-  })
-  view.api.openSettingsPage()
-  await settle()
-
-  const row = rowFor(view.els.settingsBody, "turnModel")
-  const select = controlOf(row)
-  assert.equal(select.value, stale, "the dropdown must select the stored value, not the first option")
-  const staleOption = select.children.find((node) => node.value === stale)
-  assert.ok(staleOption !== undefined, "the dropdown must keep the stored value as a selectable option")
-  assert.ok(textOf(staleOption).includes("当前值已不可用"), "the stale option must say it is unavailable")
-  assert.ok(textOf(row).includes("当前值已不可用"), "the row must flag the stale value")
-  assert.deepEqual(
-    select.children.map((node) => node.value),
-    [...(payload.settings.find((setting) => setting.key === "turnModel")?.options ?? []), stale],
-    "the whitelist options must stay and the stale value is added last",
-  )
-
-  const current = payload.settings.find((setting) => setting.key === "turnModel")
-  assert.ok(current !== undefined)
-  assert.equal((current.options ?? []).includes(stale), false, "the whitelist itself must not grow")
-})
-
-test("editing an int and saving posts the exact values body", async () => {
-  const target = "focusMaxConcurrent"
-  const perRow = payload.settings.find((setting) => setting.key === target)
-  assert.ok(perRow !== undefined, "the API must describe focusMaxConcurrent")
-
-  const view = panel()
-  view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
-
-  const row = rowFor(view.els.settingsBody, target)
-  const input = controlOf(row)
-  assert.equal(input.type, "number")
-  assert.equal(saveButtonOf(row).hidden, true, "an untouched row must not show a save button")
-
-  input.value = "7"
-  input.dispatch("input")
-  assert.equal(saveButtonOf(row).hidden, false, "a dirty row must show a save button")
-
-  const saved = payload.settings.map((setting) => (setting.key === target ? { ...setting, value: 7 } : setting))
-  view.queue.push({ status: 200, body: { settings: saved, clamped: [] } })
-  saveButtonOf(row).dispatch("click")
-  await settle()
-
-  const post = view.calls.filter((call) => call.method === "POST")
-  assert.equal(post.length, 1, "one click must send one POST")
-  assert.equal(post[0].url, "/api/v1/settings")
-  assert.equal(post[0].body, JSON.stringify({ values: { [target]: 7 } }))
-  assert.equal(controlOf(rowFor(view.els.settingsBody, target)).value, "7", "the response must update the panel")
-  assert.equal(saveButtonOf(rowFor(view.els.settingsBody, target)).hidden, true, "a clean row hides save again")
-})
-
-test("every int row takes its floor and ceiling from the API instead of a local copy", async () => {
-  const view = panel()
-  view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
-  for (const setting of payload.settings.filter((row) => row.kind === "int")) {
-    const input = controlOf(rowFor(view.els.settingsBody, setting.key))
-    assert.deepEqual([input.min, input.max], [String(setting.min), String(setting.max)], `${setting.key} must take both ends of its range from the API`)
-    assert.deepEqual([input.getAttribute("min"), input.getAttribute("max")], [String(setting.min), String(setting.max)], `${setting.key} must set the min and max attributes too`)
-  }
-})
-
-test("a 400 shows the server error at the top of the panel", async () => {
-  const target = "focusMaxConcurrent"
-  const view = panel()
-  view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
-
-  const row = rowFor(view.els.settingsBody, target)
-  controlOf(row).value = "99"
-  controlOf(row).dispatch("input")
-  view.queue.push({ status: 400, body: { error: "focusMaxConcurrent must be between 1 and 999" } })
-  saveButtonOf(row).dispatch("click")
-  await settle()
-
-  assert.equal(view.els.settingsError.hidden, false, "the error line must be visible")
-  assert.match(textOf(view.els.settingsError), /focusMaxConcurrent must be between 1 and 999/)
-  assert.match(html, /<p class="panel-note is-fail" id="settings-error"[^>]*role="alert"[^>]*hidden>/)
-})
-
-test("a network failure says retry instead of staying silent", async () => {
-  const view = panel()
-  view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
-
-  const row = rowFor(view.els.settingsBody, "focusMaxConcurrent")
-  controlOf(row).value = "4"
-  controlOf(row).dispatch("input")
-  view.queue.push({ status: 470, body: { error: "boom" } })
-  saveButtonOf(row).dispatch("click")
-  await settle()
-
-  assert.equal(view.els.settingsError.hidden, false)
-  assert.match(textOf(view.els.settingsError), /保存失败，请重试/)
-})
-
-test("reset to default asks the API for one key and shows the fallback value", async () => {
-  const target = "focusMaxConcurrent"
-  const view = panel()
-  view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
-
-  const overridden = payload.settings.map((setting) => (setting.key === target ? { ...setting, value: 7 } : setting))
-  view.queue.push({ status: 200, body: { settings: overridden, clamped: [] } })
-  await view.api.saveSetting(target)
-  await settle()
-  assert.equal(controlOf(rowFor(view.els.settingsBody, target)).value, "7")
-
-  const before = view.calls.length
-  const reset = payload.settings.find((setting) => setting.key === target)
-  assert.ok(reset !== undefined)
-  view.queue.push({ status: 200, body: { settings: [{ ...reset, value: reset.fallback }] } })
-  resetButtonOf(rowFor(view.els.settingsBody, target)).dispatch("click")
-  await settle()
-
-  const del = view.calls.slice(before).filter((call) => call.method === "DELETE")
-  assert.equal(del.length, 1, "reset must send one DELETE")
-  assert.equal(del[0].url, `/api/v1/settings?key=${target}`)
-
-  const row = rowFor(view.els.settingsBody, target)
-  assert.equal(controlOf(row).value, String(reset.fallback), "the input must show the fallback")
-  assert.ok(textOf(row).includes(`默认 ${reset.fallback}`), "the fallback line stays visible")
-})
-
-test("the settings code hardcodes no key and no blurb of its own", () => {
-  for (const setting of payload.settings) {
-    assert.equal(
-      settingsSource.includes(setting.key),
-      false,
-      `${setting.key} must come from /api/v1/settings, not from app.js`,
-    )
-    assert.equal(
-      settingsSource.includes(setting.label),
-      false,
-      `the label ${setting.label} must come from /api/v1/settings`,
-    )
-  }
-  assert.equal(settingsSource.includes("notes"), true, "notes must be read from the payload")
-  assert.equal(settingsSource.includes("fallback"), true, "fallback must be read from the payload")
-})
-
-function mediaBlock(query: string): string {
-  const open = styles.indexOf(`@media ${query} {`)
-  assert.ok(open >= 0, `styles.css has no ${query} block`)
-  const start = styles.indexOf("{", open) + 1
-  let depth = 1
-  let index = start
-  while (index < styles.length && depth > 0) {
-    if (styles[index] === "{") depth += 1
-    else if (styles[index] === "}") depth -= 1
-    index += 1
-  }
-  assert.ok(depth === 0, `@media ${query} never closes`)
-  return styles.slice(start, index - 1)
-}
-
-test("a touch host reaches the row actions at 44 or more, and only the drawn box stays quiet", () => {
-  const reach = [".btn-setting-save", ".btn-setting-reset", ".setting-more", ".settings-group-fold"]
-  for (const selector of reach) {
-    const drawn = lengthPx(declarationsOf(selector, withoutMedia(styles)).get("min-height") ?? "0")
-    const parts = (declarationsOf(`${selector}::after`, withoutMedia(styles)).get("inset") ?? "0").trim().split(/\s+/).map(lengthPx)
-    const top = parts[0] ?? 0
-    const bottom = parts.length >= 3 ? (parts[2] ?? top) : top
-    const target = drawn + Math.abs(top) + Math.abs(bottom)
-    assert.ok(target >= 44, `${selector} offers a ${target}px tall target; a touch screen needs 44`)
-    assert.ok(drawn <= 24, `${selector} draws ${drawn}px; a taller box would equal the 44px band it sits in and stop being the quieter of the two`)
-  }
-  assert.match(mediaBlock("(max-width: 620px)"), /\.setting-input,[\s\S]*?min-height: 44px/)
-  assert.match(mediaBlock("(max-width: 900px)"), /\.btn-setting-save,[\s\S]*?\.settings-group-fold \{/, "a tablet held upright is a touch screen, so the 900px block still lays the actions out")
-  for (const query of ["(max-width: 900px)", "(max-width: 620px)"]) {
-    const block = mediaBlock(query)
-    for (const selector of reach) {
-      assert.doesNotMatch(block, new RegExp(`\\${selector}::after[\\s\\S]*?inset:`), `${query} must not shrink ${selector}'s reach band below the 47px the base draws`)
-    }
-  }
-})
-
-function declarationsOf(selector: string, source: string = styles): Map<string, string> {
-  const found = new Map<string, string>()
-  for (const match of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const selectors = match[1].split(",").map((part) => part.trim())
-    if (!selectors.includes(selector)) continue
-    for (const chunk of match[2].split(";")) {
-      const colon = chunk.indexOf(":")
-      if (colon <= 0) continue
-      found.set(chunk.slice(0, colon).trim(), chunk.slice(colon + 1).trim())
-    }
-  }
-  return found
-}
-
-function withoutMedia(source: string): string {
-  let out = ""
-  let index = 0
-  while (index < source.length) {
-    const at = source.indexOf("@media", index)
-    if (at < 0) {
-      out += source.slice(index)
-      break
-    }
-    out += source.slice(index, at)
-    let depth = 0
-    let cursor = source.indexOf("{", at)
-    while (cursor < source.length) {
-      if (source[cursor] === "{") depth += 1
-      else if (source[cursor] === "}") {
-        depth -= 1
-        if (depth === 0) {
-          cursor += 1
-          break
+async function collectSettingsFacts(page: Page): Promise<any> {
+  return await page.evaluate<any>(`(() => {
+    const q = __t.q, qa = __t.qa, vis = __t.vis
+    const rows = qa(".setting-row"), groups = qa(".settings-group"), adv = q(".settings-advanced")
+    return {
+      structure: {
+        page: !!q('.work-page[data-work-page="settings"] .settings-content > .work-body > .settings-panel'),
+        searchIcon: !!q(".settings-search .settings-search-icon"), searchType: q("#settings-search").type,
+        clearHidden: q("#settings-search-clear").hidden, clearLabel: q("#settings-search-clear").getAttribute("aria-label"), clearIcon: !!q("#settings-search-clear .icon"),
+        providersBeforeBody: (q("#settings-providers").compareDocumentPosition(q("#settings-body")) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        bodyBeforeSystem: (q("#settings-body").compareDocumentPosition(q("#settings-system")) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        systemBeforeVersion: (q("#settings-system").compareDocumentPosition(q("#settings-version")) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        errorHidden: q("#settings-error").hidden, clampedHidden: q("#settings-clamped").hidden, emptyHidden: q("#settings-search-empty").hidden,
+        searchCountHidden: q("#settings-search-count").hidden, advancedControl: !!q("#settings-tools .settings-advanced"), advText: adv.textContent, advPressed: adv.getAttribute("aria-pressed"),
+      },
+      rows: rows.map((row) => {
+        const control = row.querySelector(".setting-control"), field = control.querySelector(".setting-input")
+        const select = field && field.tagName === "SELECT" ? field : null, input = field && field.tagName !== "SELECT" ? field : null
+        const label = row.querySelector(".setting-label"), desc = row.querySelector(".setting-desc"), more = row.querySelector(".setting-more"), meta = row.querySelector(".setting-meta")
+        const save = row.querySelector(".btn-setting-save"), reset = row.querySelector(".btn-setting-reset"), actions = row.querySelector(".setting-actions"), unit = row.querySelector(".setting-unit")
+        const actionsKids = Array.from(actions.children)
+        return {
+          key: row.dataset.key, settingKey: row.dataset.settingKey, block: row.dataset.block, tier: row.dataset.tier,
+          childClasses: Array.from(row.children).map((n) => n.className), label: label.textContent, labelTag: label.tagName, labelType: label.type,
+          labelExpanded: label.getAttribute("aria-expanded"), labelControls: label.getAttribute("aria-controls"), descId: desc.id, descHidden: desc.hidden, descText: desc.textContent,
+          moreLabel: more.getAttribute("aria-label"), moreExpanded: more.getAttribute("aria-expanded"), moreControls: more.getAttribute("aria-controls"), moreSvg: !!more.querySelector("svg"), moreText: more.textContent.trim(),
+          metaKey: meta.querySelector(".setting-key").textContent, metaText: meta.textContent,
+          fieldId: field ? field.id : null, fieldTag: field ? field.tagName : null, fieldType: input ? input.type : null, fieldValue: field ? field.value : null,
+          fieldMin: input ? input.min : null, fieldMax: input ? input.max : null, fieldMinAttr: input ? input.getAttribute("min") : null, fieldMaxAttr: input ? input.getAttribute("max") : null,
+          placeholder: input ? input.placeholder : null, unit: unit ? unit.textContent : null,
+          selectOptions: select ? Array.from(select.options).map((option) => ({ value: option.value, text: option.textContent })) : null,
+          radios: Array.from(control.querySelectorAll(".setting-radio-input")).map((radio) => ({ name: radio.name, value: radio.value, checked: radio.checked, type: radio.type, className: radio.className })),
+          segmented: row.querySelectorAll(".setting-segmented .setting-segment").length, paletteOptions: row.querySelectorAll(".setting-palette-grid .setting-palette-option").length,
+          swatches: Array.from(row.querySelectorAll(".setting-palette-swatch")).map((n) => n.className),
+          saveHidden: save.hidden, saveText: save.textContent, resetHidden: reset.hidden, resetText: reset.textContent, actionsHidden: actions.hidden,
+          actionOrder: actionsKids.map((n) => n.className), actionFeedback: actionsKids[0].className,
+          changedHidden: row.querySelector(".setting-tag.is-changed").hidden, changedText: row.querySelector(".setting-tag.is-changed").textContent,
+          warnTags: Array.from(row.querySelectorAll(".setting-tag.is-warn")).map((n) => ({ text: n.textContent, hidden: n.hidden })),
         }
+      }),
+      groups: groups.map((group) => {
+        const details = group.querySelector(".settings-adv")
+        return { block: group.dataset.block, name: group.querySelector(".settings-group-name").textContent, count: group.querySelector(".settings-group-count").textContent, rows: group.querySelectorAll(".setting-row").length, detailsOpen: details ? details.open : null, detailsHidden: details ? details.hidden : null, detailsSummary: details ? details.querySelector(".settings-adv-summary").textContent : null }
+      }),
+      counts: { rows: rows.length, visible: rows.filter(vis).length, count: q("#settings-count").textContent, changedHidden: q("#settings-changed-count").hidden },
+      oldNodes: qa(".setting-values, .setting-value, .setting-head, .setting-notes-wrap, .setting-badge").length,
+      labelCounts: qa(".setting-label").reduce((o, n) => { o[n.textContent] = (o[n.textContent] || 0) + 1; return o }, {}),
+    }
+  })()`)
+}
+
+function assertSettingsPageFacts(facts: any): void {
+  assert.equal(fixture.payload.settings.length, 53)
+  assert.deepEqual(facts.structure, {
+    page: true, searchIcon: true, searchType: "search", clearHidden: true, clearLabel: "清空搜索", clearIcon: true,
+    providersBeforeBody: true, bodyBeforeSystem: true, systemBeforeVersion: true, errorHidden: true, clampedHidden: true, emptyHidden: true,
+    searchCountHidden: true, advancedControl: true, advText: "显示高级配置", advPressed: "false",
+  })
+  assert.deepEqual(facts.counts, { rows: 53, visible: 13, count: "13 项", changedHidden: true })
+  assert.deepEqual(facts.groups.map((g: any) => g.block), BLOCK_ORDER)
+  assert.deepEqual(facts.groups.map((g: any) => g.name), BLOCK_ORDER.map((block) => BLOCK_LABELS[block]))
+  for (const group of facts.groups) {
+    const owned = fixture.payload.settings.filter((setting) => setting.block === group.block)
+    const advanced = owned.filter((setting) => setting.tier === "advanced")
+    assert.equal(group.rows, owned.length)
+    assert.equal(group.count, String(owned.length))
+    if (advanced.length > 0) assert.deepEqual([group.detailsOpen, group.detailsHidden, group.detailsSummary], [false, false, `高级配置 ${advanced.length} 项`])
+    else assert.deepEqual([group.detailsOpen, group.detailsSummary], [null, null])
+  }
+  const expectedOrder = BLOCK_ORDER.flatMap((block) => {
+    const owned = fixture.payload.settings.filter((setting) => setting.block === block)
+    return [...owned.filter((setting) => setting.tier !== "advanced"), ...owned.filter((setting) => setting.tier === "advanced")].map((setting) => setting.key)
+  })
+  assert.deepEqual(facts.rows.map((row: any) => row.key), expectedOrder)
+  assert.equal(facts.oldNodes, 0)
+  assert.equal(Object.keys(facts.labelCounts).length, 53)
+  for (const count of Object.values(facts.labelCounts)) assert.equal(count, 1)
+}
+
+function assertSettingRows(facts: any): void {
+  for (const setting of fixture.payload.settings) {
+    const row = facts.rows.find((entry: any) => entry.key === setting.key)
+    assert.ok(row !== undefined, `missing row ${setting.key}`)
+    assert.deepEqual([row.settingKey, row.block, row.tier], [setting.key, setting.block, setting.tier])
+    assert.deepEqual(row.childClasses, ["setting-label-line", "setting-meta", "setting-desc", "setting-control"])
+    assert.deepEqual([row.label, row.labelTag, row.labelType, row.labelExpanded], [setting.label, "BUTTON", "button", "false"])
+    assert.equal(row.descId, `desc-${setting.key}`)
+    assert.equal(row.labelControls, row.descId)
+    assert.deepEqual([row.moreLabel, row.moreExpanded, row.moreControls, row.moreSvg, row.moreText], [`说明：${setting.label}`, "false", row.descId, true, ""])
+    assert.equal(row.descHidden, true)
+    assert.ok(row.descText.includes(setting.notes.slice(0, 20)))
+    assert.equal(row.metaKey, setting.key)
+    assert.ok(row.metaText.includes(settingHint(setting)), `${setting.key} meta missing ${settingHint(setting)}`)
+    assert.deepEqual([row.saveHidden, row.saveText, row.resetHidden, row.resetText, row.actionsHidden], [true, "保存", true, "恢复默认", true])
+    assert.deepEqual(row.actionOrder, ["row-feedback", "btn-setting-save", "btn-setting-reset"])
+    assert.deepEqual([row.changedHidden, row.changedText], [true, "已改"])
+    const restart = row.warnTags.find((tag: any) => tag.text === "需重启")
+    if (setting.restartRequired === true) assert.deepEqual([restart !== undefined, restart.hidden], [true, false])
+    else assert.equal(restart, undefined)
+    if (setting.key === "theme") {
+      assert.deepEqual([row.segmented, row.paletteOptions, row.fieldTag], [3, 0, null])
+      assert.deepEqual(row.radios.map((radio: any) => radio.name), ["setting-theme", "setting-theme", "setting-theme"])
+      assert.deepEqual(row.radios.map((radio: any) => radio.value), ["auto", "light", "dark"])
+      assert.deepEqual(row.radios.filter((radio: any) => radio.checked).map((radio: any) => radio.value), [String(setting.value)])
+      for (const radio of row.radios) assert.deepEqual([radio.type, radio.className.includes("setting-radio"), radio.className.includes("setting-radio-input")], ["radio", true, true])
+    } else if (setting.key === "palette") {
+      assert.deepEqual([row.paletteOptions, row.segmented, row.fieldTag], [4, 0, null])
+      assert.deepEqual(row.radios.map((radio: any) => radio.name), Array(4).fill("setting-palette"))
+      assert.deepEqual(row.radios.map((radio: any) => radio.value), ["candy", "terracotta", "forest", "dusk"])
+      assert.deepEqual(row.radios.filter((radio: any) => radio.checked).map((radio: any) => radio.value), [String(setting.value)])
+      assert.deepEqual(row.swatches, ["setting-palette-swatch is-candy", "setting-palette-swatch is-terracotta", "setting-palette-swatch is-forest", "setting-palette-swatch is-dusk"])
+    } else if (setting.kind === "enum" && Array.isArray(setting.options)) {
+      assert.deepEqual([row.fieldTag, row.fieldId, row.fieldValue], ["SELECT", `set-${setting.key}`, String(setting.value)])
+      assert.deepEqual(row.selectOptions.map((option: any) => option.value), setting.options)
+    } else {
+      assert.deepEqual([row.fieldTag, row.fieldId, row.fieldValue, row.placeholder], ["INPUT", `set-${setting.key}`, String(setting.value), settingHint(setting)])
+      if (setting.kind === "int") assert.deepEqual([row.fieldType, row.fieldMin, row.fieldMax, row.fieldMinAttr, row.fieldMaxAttr], ["number", String(setting.min), String(setting.max), String(setting.min), String(setting.max)])
+      else assert.equal(row.fieldType, "text")
+      assert.equal(row.unit, setting.unit ?? null)
+    }
+  }
+}
+
+async function collectRepeatedSelectValues(page: Page): Promise<string[][]> {
+  return await page.evaluate<string[][]>(`(() => {
+    const out = []
+    for (const row of document.querySelectorAll(".setting-row")) {
+      const select = row.querySelector("select.setting-select")
+      if (!select || select.selectedIndex < 0) continue
+      const chosen = (select.options[select.selectedIndex].textContent || "").trim()
+      if (chosen === "") continue
+      for (const node of row.querySelectorAll("*")) {
+        if (node === select || select.contains(node) || node.closest(".setting-control") || node.closest(".setting-desc")) continue
+        if (node.textContent.trim() === chosen && !node.closest(".setting-default")) out.push([row.dataset.key, node.className])
       }
-      cursor += 1
     }
-    index = cursor
+    return out
+  })()`)
+}
+
+async function assertAdvancedGate(page: Page): Promise<void> {
+  await clickSelector(page, ".settings-advanced")
+  const on = await page.evaluate<any>(`(() => ({ text: __t.q(".settings-advanced").textContent, pressed: __t.q(".settings-advanced").getAttribute("aria-pressed"), storage: localStorage.getItem("ctrl-settings-advanced"), count: __t.q("#settings-count").textContent, visible: __t.qa(".setting-row").filter(__t.vis).length, details: __t.qa("details.settings-adv").map((n) => ({ open: n.open, hidden: n.hidden })) }))()`)
+  assert.deepEqual([on.text, on.pressed, on.storage, on.count, on.visible], ["隐藏高级配置", "true", "1", "53 项", 53])
+  for (const detail of on.details) assert.deepEqual([detail.open, detail.hidden], [true, false])
+  await clickSelector(page, ".settings-advanced")
+  const off = await page.evaluate<any>(`(() => ({ text: __t.q(".settings-advanced").textContent, pressed: __t.q(".settings-advanced").getAttribute("aria-pressed"), storage: localStorage.getItem("ctrl-settings-advanced"), count: __t.q("#settings-count").textContent, visible: __t.qa(".setting-row").filter(__t.vis).length, details: __t.qa("details.settings-adv").map((n) => ({ open: n.open, hidden: n.hidden })) }))()`)
+  assert.deepEqual([off.text, off.pressed, off.storage, off.count, off.visible], ["显示高级配置", "false", null, "13 项", 13])
+  for (const detail of off.details) assert.deepEqual([detail.open, detail.hidden], [false, false])
+}
+
+test("the page renders all 53 API settings in six fixed groups with metadata and the advanced gate", async () => {
+  await resetServer()
+  const start = fixture.devtools.events.length
+  const page = await openSettingsPage({ waitRows: true })
+  try {
+    const facts = await collectSettingsFacts(page)
+    assertSettingsPageFacts(facts)
+    assertSettingRows(facts)
+    const repeatedValues = await collectRepeatedSelectValues(page)
+    assert.deepEqual(repeatedValues, [])
+    assert.equal(fixture.payload.settings.filter((setting) => setting.tier === "basic").length, 13)
+    assert.equal(fixture.payload.settings.filter((setting) => setting.tier === "advanced").length, 40)
+    await assertAdvancedGate(page)
+    assert.deepEqual(consoleErrors(fixture.devtools.events, start), [])
+  } finally {
+    await page.close()
   }
-  return out
-}
+})
 
-function baseDeclarations(selector: string): Map<string, string> {
-  return declarationsOf(selector, withoutMedia(styles))
-}
+test("the advanced switch and group folds survive a reload while details follow the tier gate", async () => {
+  const start = fixture.devtools.events.length
+  const page = await openSettingsPage({ waitRows: true })
+  try {
+    await clickSelector(page, ".settings-advanced")
+    assert.equal(await page.evaluate<string>("localStorage.getItem('ctrl-settings-advanced')"), "1")
+    await clickSelector(page, '.settings-group[data-block="model"] .settings-group-fold')
+    const folded = await page.evaluate<any>(`(() => { const g = __t.group("model"); return { text: g.querySelector(".settings-group-fold-text").textContent, expanded: g.querySelector(".settings-group-fold").getAttribute("aria-expanded"), bodyHidden: g.querySelector(".settings-group-body").hidden, count: g.querySelector(".settings-group-count").textContent, visible: __t.qa(".setting-row").filter(__t.vis).length, storage: localStorage.getItem("ctrl-settings-folds") } })()`)
+    assert.deepEqual(folded, { text: "展开", expanded: "false", bodyHidden: true, count: "10", visible: 43, storage: "model" })
+    await openSettings(page, { cleanStorage: false, waitRows: true })
+    const reloaded = await page.evaluate<any>(`(() => { const g = __t.group("model"); return { text: __t.q(".settings-advanced").textContent, pressed: __t.q(".settings-advanced").getAttribute("aria-pressed"), advStorage: localStorage.getItem("ctrl-settings-advanced"), foldText: g.querySelector(".settings-group-fold-text").textContent, foldExpanded: g.querySelector(".settings-group-fold").getAttribute("aria-expanded"), bodyHidden: g.querySelector(".settings-group-body").hidden, count: __t.q("#settings-count").textContent, visible: __t.qa(".setting-row").filter(__t.vis).length, details: __t.qa("details.settings-adv").map((n) => ({ open: n.open, hidden: n.hidden })), blocks: __t.qa(".settings-group").map((n) => n.dataset.block) } })()`)
+    assert.deepEqual([reloaded.text, reloaded.pressed, reloaded.advStorage, reloaded.foldText, reloaded.foldExpanded, reloaded.bodyHidden, reloaded.count, reloaded.visible], ["隐藏高级配置", "true", "1", "展开", "false", true, "53 项", 43])
+    assert.equal(reloaded.details.length, 4)
+    for (const detail of reloaded.details) assert.deepEqual([detail.open, detail.hidden], [true, false])
+    assert.deepEqual(reloaded.blocks, BLOCK_ORDER)
+    await clickSelector(page, '.settings-group[data-block="model"] .settings-group-fold')
+    const unfolded = await page.evaluate<any>(`(() => { const g = __t.group("model"); return { storage: localStorage.getItem("ctrl-settings-folds"), bodyHidden: g.querySelector(".settings-group-body").hidden, text: g.querySelector(".settings-group-fold-text").textContent, expanded: g.querySelector(".settings-group-fold").getAttribute("aria-expanded"), visible: __t.qa(".setting-row").filter(__t.vis).length } })()`)
+    assert.deepEqual(unfolded, { storage: null, bodyHidden: false, text: "收起", expanded: "true", visible: 53 })
+    await clickSelector(page, ".settings-advanced")
+    const gated = await page.evaluate<any>(`(() => { const a = __t.group("automation"); return { pressed: __t.q(".settings-advanced").getAttribute("aria-pressed"), text: __t.q(".settings-advanced").textContent, count: __t.q("#settings-count").textContent, visible: __t.qa(".setting-row").filter(__t.vis).length, details: __t.qa("details.settings-adv").map((n) => ({ open: n.open, hidden: n.hidden })), automationVisible: __t.vis(a), summary: a.querySelector(".settings-adv-summary").textContent, automationRows: Array.from(a.querySelectorAll(".setting-row")).filter(__t.vis).length, automationCount: a.querySelector(".settings-group-count").textContent, blocks: __t.qa(".settings-group").map((n) => n.dataset.block) } })()`)
+    assert.deepEqual([gated.pressed, gated.text, gated.count, gated.visible, gated.automationVisible, gated.summary, gated.automationRows, gated.automationCount], ["false", "显示高级配置", "13 项", 13, true, "高级配置 21 项", 0, "21"])
+    assert.deepEqual(gated.blocks, BLOCK_ORDER)
+    for (const detail of gated.details) assert.deepEqual([detail.open, detail.hidden], [false, false])
+    assert.deepEqual(consoleErrors(fixture.devtools.events, start), [])
+  } finally {
+    await page.close()
+  }
+})
 
-function mediaBodies(query: string): string {
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  const opener = new RegExp(`@media ${escaped} \\{`, "g")
-  let out = ""
-  for (const match of styles.matchAll(opener)) {
-    const start = (match.index ?? 0) + match[0].length
-    let depth = 1
-    let index = start
-    while (index < styles.length && depth > 0) {
-      if (styles[index] === "{") depth += 1
-      else if (styles[index] === "}") depth -= 1
-      index += 1
+test("stale stored values stay selected and are called out without changing the whitelist", async () => {
+  const stale = "workbuddy/retired-model"
+  const source = fixture.payload.settings
+  const originalTheme = source.find((setting) => setting.key === "theme")
+  const originalTurn = source.find((setting) => setting.key === "turnModel")
+  assert.ok(originalTheme !== undefined && originalTurn !== undefined)
+  const stalePayload: SettingsPayload = {
+    settings: source.map((setting) => {
+      if (setting.key === "turnModel") return { ...setting, value: stale, overridden: true, valueUnknown: true }
+      if (setting.key === "theme") return { ...setting, value: "sepia", overridden: true, valueUnknown: true }
+      if (setting.key === "observeMaxWorktrees") return { ...setting, value: 32, overridden: true }
+      return setting
+    }),
+    clamped: [],
+  }
+  const start = fixture.devtools.events.length
+  const page = await openSettingsPage({ waitRows: true, beforeOpen: (target) => setPlan(target, { getMode: "payload", payload: stalePayload }) })
+  try {
+    const facts = await page.evaluate<any>(`(() => {
+      const turn = __t.row("turnModel"), theme = __t.row("theme"), observe = __t.row("observeMaxWorktrees"), select = turn.querySelector("select.setting-select")
+      const st = (key) => __t.rowState(key)
+      return {
+        turn: { ...st("turnModel"), selectValue: select.value, options: Array.from(select.options).map((o) => ({ value: o.value, text: o.textContent })), placeholder: turn.querySelector(".setting-input").placeholder, meta: turn.querySelector(".setting-meta").textContent },
+        theme: { ...st("theme"), labels: Array.from(theme.querySelectorAll(".setting-segment")).map((n) => n.textContent) },
+        observe: { ...st("observeMaxWorktrees"), meta: observe.querySelector(".setting-meta").textContent, placeholder: observe.querySelector(".setting-input").placeholder },
+        changedCount: __t.q("#settings-changed-count").textContent, changedCountHidden: __t.q("#settings-changed-count").hidden,
+      }
+    })()`)
+    const originalOptions = originalTurn.options ?? []
+    assert.equal(facts.turn.selectValue, stale)
+    assert.deepEqual(facts.turn.options.map((option: any) => option.value), [...originalOptions, stale])
+    assert.equal(facts.turn.options[facts.turn.options.length - 1].text, `${stale}（当前值已不可用）`)
+    assert.deepEqual([facts.turn.tagHidden, facts.turn.saveHidden, facts.turn.resetHidden, facts.turn.actionsHidden], [false, true, false, false])
+    assert.ok(facts.turn.warn.some((tag: any) => tag.text === "当前值已不可用" && tag.hidden === false))
+    assert.deepEqual(facts.theme.radios.map((radio: any) => radio.value), ["auto", "light", "dark", "sepia"])
+    assert.deepEqual(facts.theme.radios.filter((radio: any) => radio.checked).map((radio: any) => radio.value), ["sepia"])
+    assert.ok(facts.theme.labels.some((label: string) => label.includes("sepia（当前值已不可用）")))
+    assert.ok(facts.theme.warn.some((tag: any) => tag.text === "当前值已不可用" && tag.hidden === false))
+    assert.deepEqual([facts.theme.tagHidden, facts.theme.resetHidden], [false, false])
+    assert.equal(facts.observe.value, "32")
+    assert.deepEqual([facts.observe.tagHidden, facts.observe.resetHidden, facts.observe.saveHidden], [false, false, true])
+    assert.ok(facts.observe.meta.includes("默认 10"))
+    assert.ok(facts.observe.placeholder.includes("0 – 999 个"))
+    assert.deepEqual([facts.changedCountHidden, facts.changedCount], [false, "已改 3 项"])
+    assert.deepEqual(consoleErrors(fixture.devtools.events, start), [])
+  } finally {
+    await page.close()
+  }
+})
+
+test("rows follow the API payload and the page source hardcodes no setting key or label", async () => {
+  const dynamicPayload: SettingsPayload = {
+    settings: [
+      { key: "zzqAlpha", group: "core", block: "observe", tier: "basic", kind: "int", min: 1, max: 9, fallback: 5, value: 6, label: "动态数值项", notes: "动态接口说明 Alpha", overridden: false },
+      { key: "zzqBeta", group: "core", block: "appearance", tier: "advanced", kind: "string", fallback: "hi", value: "hello", label: "动态文本项", notes: "动态接口说明 Beta", overridden: false },
+      { key: "zzqGamma", group: "core", block: "model", tier: "basic", kind: "enum", options: ["one", "two"], fallback: "one", value: "two", label: "动态枚举项", notes: "动态接口说明 Gamma", overridden: false },
+    ],
+    clamped: [],
+  }
+  const start = fixture.devtools.events.length
+  const page = await openSettingsPage({ beforeOpen: (target) => setPlan(target, { getMode: "payload", payload: dynamicPayload }), waitFor: `document.querySelectorAll(".setting-row:not(.is-skeleton)").length === 3` })
+  try {
+    const facts = await page.evaluate<any>(`(() => {
+      const rows = __t.qa(".setting-row"), groups = __t.qa(".settings-group")
+      return {
+        keys: rows.map((r) => r.dataset.key), labels: rows.map((r) => r.querySelector(".setting-label").textContent),
+        meta: rows.map((r) => r.querySelector(".setting-meta").textContent), descs: rows.map((r) => r.querySelector(".setting-desc").textContent),
+        groupBlocks: groups.map((g) => g.dataset.block), groupNames: groups.map((g) => g.querySelector(".settings-group-name").textContent),
+        visibleKeys: rows.filter(__t.vis).map((r) => r.dataset.key), count: __t.q("#settings-count").textContent,
+        selectValue: __t.q('[data-key="zzqGamma"] select').value, selectOptions: Array.from(__t.q('[data-key="zzqGamma"] select').options).map((o) => o.value),
+        bodyText: __t.q("#settings-body").textContent,
+      }
+    })()`)
+    assert.deepEqual(facts.keys, ["zzqGamma", "zzqAlpha", "zzqBeta"])
+    assert.deepEqual(facts.labels, ["动态枚举项", "动态数值项", "动态文本项"])
+    assert.deepEqual(facts.groupBlocks, ["model", "observe", "appearance"])
+    assert.deepEqual(facts.groupNames, ["模型与推理", "观测与告警", "外观"])
+    assert.deepEqual(facts.visibleKeys, ["zzqGamma", "zzqAlpha"])
+    assert.equal(facts.count, "2 项")
+    assert.deepEqual([facts.selectValue, facts.selectOptions], ["two", ["one", "two"]])
+    assert.ok(facts.meta[0].includes("默认 one"))
+    assert.ok(facts.meta[1].includes("1 – 9 · 默认 5"))
+    assert.ok(facts.descs[1].includes("动态接口说明 Alpha"))
+    assert.equal(facts.bodyText.includes("focusMaxConcurrent"), false)
+    await clickSelector(page, ".settings-advanced")
+    assert.deepEqual(await page.evaluate<any>(`(() => ({ count: __t.q("#settings-count").textContent, visible: __t.qa(".setting-row").filter(__t.vis).length }))()`), { count: "3 项", visible: 3 })
+    const source = `${readFileSync(new URL("../../src/web/public/settings.js", import.meta.url), "utf8")}\n${readFileSync(new URL("../../src/web/public/settings-rows.js", import.meta.url), "utf8")}`
+    for (const setting of fixture.payload.settings) {
+      if (setting.key !== "theme" && setting.key !== "palette") assert.equal(source.includes(setting.key), false, `${setting.key} must come from /api/v1/settings`)
+      assert.equal(source.includes(setting.label), false, `the label ${setting.label} must come from /api/v1/settings`)
     }
-    out += styles.slice(start, index - 1)
+    assert.ok(source.includes("notes") && source.includes("fallback"))
+    assert.deepEqual(consoleErrors(fixture.devtools.events, start), [])
+  } finally {
+    await page.close()
   }
-  return out
+})
+
+async function assertIntInitialState(page: Page, target: string, original: Setting): Promise<void> {
+  const initial = await page.evaluate<any>(`(() => { const row = __t.row("${target}"), input = row.querySelector(".setting-input"); return { type: input.type, value: input.value, min: input.min, max: input.max, minAttr: input.getAttribute("min"), maxAttr: input.getAttribute("max"), state: __t.rowState("${target}") } })()`)
+  assert.deepEqual([initial.type, initial.value, initial.min, initial.max, initial.minAttr, initial.maxAttr], ["number", String(original.value), String(original.min), String(original.max), String(original.min), String(original.max)])
+  assert.deepEqual([initial.state.saveHidden, initial.state.resetHidden, initial.state.actionsHidden, initial.state.tagHidden], [true, true, true, true])
 }
 
-function narrowDeclarations(selector: string, query = "(max-width: 620px)"): Map<string, string> {
-  return declarationsOf(selector, mediaBodies(query))
+async function saveTruncatedInt(page: Page, target: string): Promise<void> {
+  await setField(page, `[data-key="${target}"] .setting-input`, "7.9")
+  const dirty = await rowState(page, target)
+  assert.deepEqual([dirty.value, dirty.saveHidden, dirty.resetHidden, dirty.actionsHidden, dirty.tagHidden], ["7.9", false, false, false, false])
+  assert.equal(await page.evaluate<string>(`document.querySelector("#settings-changed-count").textContent`), "已改 1 项")
+  await page.evaluate(`(() => { document.querySelector('.work-page[data-work-page="settings"] .work-body').scrollTop = 240; return true })()`)
+  const scrollBefore = await page.evaluate<number>(`document.querySelector('.work-page[data-work-page="settings"] .work-body').scrollTop`)
+  assert.ok(scrollBefore > 0)
+  await clickSelector(page, `[data-key="${target}"] .btn-setting-save`)
+  await page.waitFor(`__t.row("${target}").querySelector(".setting-input").value === "7" && __t.row("${target}").querySelector(".btn-setting-save").hidden`)
+  const scrollAfter = await page.evaluate<number>(`document.querySelector('.work-page[data-work-page="settings"] .work-body').scrollTop`)
+  assert.ok(Math.abs(scrollAfter - scrollBefore) <= 1)
+  const post1 = (await fetchCalls(page)).filter((call) => call.method === "POST")
+  assert.equal(post1.length, 1)
+  assert.deepEqual([post1[0].url, post1[0].body], ["/api/v1/settings", JSON.stringify({ values: { [target]: 7 } })])
+  const saved = await rowState(page, target)
+  assert.deepEqual([saved.value, saved.saveHidden, saved.resetHidden, saved.actionsHidden, saved.tagHidden], ["7", true, false, false, false])
+  assert.equal(await page.evaluate<boolean>(`__t.q("#settings-error").hidden`), true)
+  const stored = (await settingsFromServer()).settings.find((setting) => setting.key === target)
+  assert.ok(stored !== undefined)
+  assert.deepEqual([stored.value, stored.overridden], [7, true])
 }
 
-
-function tokenPx(name: string): number {
-  const match = new RegExp(`\\${name}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(styles)
-  assert.ok(match !== null, `styles.css must declare ${name}`)
-  return Number(match[1])
+async function assertIntEmptyRejected(page: Page, target: string): Promise<void> {
+  await setField(page, `[data-key="${target}"] .setting-input`, "")
+  await clickSelector(page, `[data-key="${target}"] .btn-setting-save`)
+  await page.waitFor(`!__t.row("${target}").querySelector(".setting-error").hidden && __t.row("${target}").querySelector(".setting-error").textContent.includes("请输入数字")`)
+  const invalid = await rowState(page, target)
+  assert.deepEqual([invalid.errorHidden, invalid.errorText], [false, "请输入数字"])
+  assert.equal(await page.evaluate<boolean>(`__t.q("#settings-error").hidden`), true)
+  assert.equal(await page.evaluate<boolean>(`__t.row("${target}").querySelector(".setting-input").getAttribute("aria-invalid") === "true"`), true)
+  assert.equal((await fetchCalls(page)).filter((call) => call.method === "POST").length, 1)
 }
 
-function lengthPx(value: string): number {
-  if (value.trim() === "0") return 0
-  const token = /var\((--[a-z0-9-]+)\)/.exec(value)
-  if (token !== null) return tokenPx(token[1])
-  const literal = /(-?\d+(?:\.\d+)?)px/.exec(value)
-  assert.ok(literal !== null, `not a length: ${value}`)
-  return Number(literal[1])
+async function assertIntServerError(page: Page, target: string): Promise<void> {
+  await setPlan(page, { postQueue: [{ status: 400, body: { error: "focusMaxConcurrent must be between 1 and 999" } }] })
+  await setField(page, `[data-key="${target}"] .setting-input`, "99")
+  await clickSelector(page, `[data-key="${target}"] .btn-setting-save`)
+  await page.waitFor(`!__t.q("#settings-error").hidden && __t.q("#settings-error").textContent.includes("focusMaxConcurrent must be between 1 and 999")`)
+  const post2 = (await fetchCalls(page)).filter((call) => call.method === "POST")
+  assert.equal(post2.length, 2)
+  assert.equal(post2[1].body, JSON.stringify({ values: { [target]: 99 } }))
 }
 
-function minHeightOf(selector: string): number {
-  const declared = declarationsOf(selector).get("min-height")
-  assert.ok(declared !== undefined, `${selector} must declare a floor height`)
-  return lengthPx(declared)
+async function assertIntNetworkRetry(page: Page, target: string): Promise<void> {
+  await setPlan(page, { postQueue: [{ network: true }] })
+  await setField(page, `[data-key="${target}"] .setting-input`, "4")
+  await clickSelector(page, `[data-key="${target}"] .btn-setting-save`)
+  await page.waitFor(`!__t.q("#settings-error").hidden && __t.q("#settings-error").textContent.includes("保存失败，请重试")`)
+  const network = await rowState(page, target)
+  assert.deepEqual([network.value, network.saveHidden, network.resetHidden, network.actionsHidden], ["4", false, false, false])
+  assert.ok((await page.evaluate<string>(`__t.q("#settings-error").textContent`)).includes("保存失败，请重试"))
+  await clickSelector(page, `[data-key="${target}"] .btn-setting-save`)
+  await page.waitFor(`__t.row("${target}").querySelector(".setting-input").value === "4" && __t.row("${target}").querySelector(".btn-setting-save").hidden && __t.q("#settings-error").hidden`)
+  const post4 = (await fetchCalls(page)).filter((call) => call.method === "POST")
+  assert.equal(post4.length, 4)
+  assert.deepEqual([post4[2].body, post4[3].body], [JSON.stringify({ values: { [target]: 4 } }), JSON.stringify({ values: { [target]: 4 } })])
 }
 
-test("a setting row keeps the label beside its control on a wide host and stacks them on a narrow one", async () => {
-  const view = panel()
-  view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
+async function assertIntResetFlow(page: Page, target: string, fallback: unknown): Promise<void> {
+  await clickSelector(page, `[data-key="${target}"] .btn-setting-reset`)
+  await page.waitFor(`__t.row("${target}").querySelector(".setting-input").value === "${fallback}" && __t.row("${target}").querySelector(".btn-setting-reset").hidden && __t.row("${target}").querySelector(".row-feedback").textContent === "" && __t.row("${target}").querySelector(".setting-actions").hidden`)
+  const deletes = (await fetchCalls(page)).filter((call) => call.method === "DELETE")
+  assert.equal(deletes.length, 1)
+  assert.equal(deletes[0].url, `/api/v1/settings?key=${target}`)
+  const resetRow = await rowState(page, target)
+  assert.deepEqual([resetRow.value, resetRow.saveHidden, resetRow.resetHidden, resetRow.actionsHidden, resetRow.tagHidden], [String(fallback), true, true, true, true])
+  assert.equal(await page.evaluate<boolean>(`__t.q("#settings-changed-count").hidden`), true)
+  const metaText = await page.evaluate<string>(`__t.row("${target}").querySelector(".setting-meta").textContent`)
+  assert.ok(metaText.includes(`默认 ${fallback}`))
+  const serverReset = (await settingsFromServer()).settings.find((setting) => setting.key === target)
+  assert.ok(serverReset !== undefined)
+  assert.deepEqual([serverReset.value, serverReset.overridden], [fallback, false])
+  await setField(page, `[data-key="${target}"] .setting-input`, "6")
+  await clickSelector(page, `[data-key="${target}"] .btn-setting-save`)
+  await page.waitFor(`__t.row("${target}").querySelector(".setting-input").value === "6" && __t.row("${target}").querySelector(".btn-setting-save").hidden`)
+  await setPlan(page, { deleteQueue: [{ status: 400, body: { error: "reset rejected by server" } }, { network: true }] })
+  await clickSelector(page, `[data-key="${target}"] .btn-setting-reset`)
+  await page.waitFor(`!__t.q("#settings-error").hidden && __t.q("#settings-error").textContent.includes("reset rejected by server")`)
+  assert.deepEqual(await page.evaluate<any>(`(() => ({ value: __t.row("${target}").querySelector(".setting-input").value, resetHidden: __t.row("${target}").querySelector(".btn-setting-reset").hidden }))()`), { value: "6", resetHidden: false })
+  await clickSelector(page, `[data-key="${target}"] .btn-setting-reset`)
+  await page.waitFor(`!__t.q("#settings-error").hidden && __t.q("#settings-error").textContent.includes("恢复失败，请重试")`)
+  assert.deepEqual(await page.evaluate<any>(`(() => ({ value: __t.row("${target}").querySelector(".setting-input").value, resetHidden: __t.row("${target}").querySelector(".btn-setting-reset").hidden }))()`), { value: "6", resetHidden: false })
+  await clickSelector(page, `[data-key="${target}"] .btn-setting-reset`)
+  await page.waitFor(`__t.row("${target}").querySelector(".setting-input").value === "${fallback}" && __t.row("${target}").querySelector(".btn-setting-reset").hidden && __t.q("#settings-error").hidden`)
+  const allDeletes = (await fetchCalls(page)).filter((call) => call.method === "DELETE")
+  assert.equal(allDeletes.length, 4)
+  for (const call of allDeletes) assert.equal(call.url, `/api/v1/settings?key=${target}`)
+}
 
-  for (const row of rows(view.els.settingsBody)) {
-    assert.deepEqual(
-      row.children.map((child) => child.className),
-      ["setting-main", "setting-bar", "setting-notes-wrap"],
-      `row ${row.dataset.key} must stack exactly label+control, actions, notes`,
-    )
-    const main = row.children[0]
-    assert.deepEqual(
-      main.children.map((child) => child.className),
-      ["setting-head", "setting-control"],
-      `row ${row.dataset.key} must keep the label line above the control line`,
-    )
-    assert.equal(
-      walk(main, (node) => node.tagName === "INPUT" || node.tagName === "SELECT").length,
-      1,
-      `row ${row.dataset.key} must place its control under its label`,
-    )
-    const bar = row.children[1]
-    assert.deepEqual(
-      walk(bar, (node) => node.tagName === "BUTTON").map((node) => node.className),
-      ["btn-setting-save", "btn-setting-reset"],
-      `row ${row.dataset.key} must carry one action bar`,
-    )
-    const meta = walk(bar, (node) => hasClass(node, "setting-meta"))
-    assert.equal(meta.length, 0, `row ${row.dataset.key} must not keep a standalone meta line in the action bar`)
-    const save = saveButtonOf(row)
-    const reset = resetButtonOf(row)
-    assert.equal(save.parent, bar, `save escaped the action bar of ${row.dataset.key}`)
-    assert.equal(reset.parent, bar, `reset escaped the action bar of ${row.dataset.key}`)
-    const head = walk(row, (node) => hasClass(node, "setting-head"))
-    assert.equal(head.length, 1, `row ${row.dataset.key} needs one label line`)
-    const more = walk(row, (node) => hasClass(node, "setting-more"))
-    assert.equal(more.length, 1, `row ${row.dataset.key} needs one 说明 mark`)
-    assert.equal(more[0]?.parent, head[0], `说明 must ride the label line of ${row.dataset.key}, not the action band`)
-    const label = walk(head[0], (node) => hasClass(node, "setting-label"))
-    assert.deepEqual([label.length, label[0]?.parent === head[0], label[0]?.tagName], [1, true, "BUTTON"], `row ${row.dataset.key} needs one keyboard label trigger on the label line`)
-    const tooltipMeta = walk(row.children[2], (node) => hasClass(node, "setting-notes-meta"))
-    assert.equal(tooltipMeta.length, 1, `row ${row.dataset.key} keeps its bounds and default inside the tooltip`)
-    for (const node of walk(tooltipMeta[0], (inner) => hasClass(inner, "setting-bounds") || hasClass(inner, "setting-badge"))) {
-      assert.equal(node.parent, tooltipMeta[0], `${node.className} must share the tooltip summary of ${row.dataset.key}`)
+test("editing an int saves a truncated body, reports failures, retries and restores defaults", async () => {
+  await resetServer()
+  const start = fixture.devtools.events.length
+  const target = "focusMaxConcurrent"
+  const original = fixture.payload.settings.find((setting) => setting.key === target)
+  assert.ok(original !== undefined)
+  const fallback = original.fallback
+  const page = await openSettingsPage({ waitRows: true })
+  try {
+    await assertIntInitialState(page, target, original)
+    await saveTruncatedInt(page, target)
+    await assertIntEmptyRejected(page, target)
+    await assertIntServerError(page, target)
+    await assertIntNetworkRetry(page, target)
+    await assertIntResetFlow(page, target, fallback)
+    assert.deepEqual(consoleErrors(fixture.devtools.events, start), [])
+  } finally {
+    await page.close()
+  }
+})
+
+test("label and help controls open one inline description and Escape or an outside press closes it", async () => {
+  const start = fixture.devtools.events.length
+  const page = await openSettingsPage({ waitRows: true })
+  try {
+    const first = fixture.payload.settings.find((setting) => setting.key === "turnModel")
+    assert.ok(first !== undefined)
+    const initial = await page.evaluate<any>(`(() => { const r = __t.row("turnModel"), l = r.querySelector(".setting-label"), m = r.querySelector(".setting-more"), d = r.querySelector(".setting-desc"); return { tag: l.tagName, type: l.type, expanded: l.getAttribute("aria-expanded"), controls: l.getAttribute("aria-controls"), descId: d.id, descHidden: d.hidden, moreLabel: m.getAttribute("aria-label"), moreExpanded: m.getAttribute("aria-expanded"), moreControls: m.getAttribute("aria-controls"), moreSvg: !!m.querySelector("svg"), moreText: m.textContent.trim() } })()`)
+    assert.deepEqual(initial, { tag: "BUTTON", type: "button", expanded: "false", controls: "desc-turnModel", descId: "desc-turnModel", descHidden: true, moreLabel: "说明：对话模型", moreExpanded: "false", moreControls: "desc-turnModel", moreSvg: true, moreText: "" })
+    await clickSelector(page, '[data-key="turnModel"] .setting-label')
+    const opened = await page.evaluate<any>(`(() => { const r = __t.row("turnModel"); return { hidden: r.querySelector(".setting-desc").hidden, text: r.querySelector(".setting-desc").textContent, label: r.querySelector(".setting-label").getAttribute("aria-expanded"), more: r.querySelector(".setting-more").getAttribute("aria-expanded") } })()`)
+    assert.equal(opened.hidden, false)
+    assert.ok(opened.text.includes(first.notes.slice(0, 20)))
+    assert.deepEqual([opened.label, opened.more], ["true", "true"])
+    await clickSelector(page, '[data-key="turnModel"] .setting-label')
+    assert.deepEqual(await page.evaluate<any>(`(() => { const r = __t.row("turnModel"); return { hidden: r.querySelector(".setting-desc").hidden, label: r.querySelector(".setting-label").getAttribute("aria-expanded"), more: r.querySelector(".setting-more").getAttribute("aria-expanded") } })()`), { hidden: true, label: "false", more: "false" })
+    await clickSelector(page, '[data-key="turnModel"] .setting-more')
+    assert.equal(await page.evaluate<boolean>(`__t.row("turnModel").querySelector(".setting-desc").hidden`), false)
+    await clickSelector(page, '[data-key="focusMaxConcurrent"] .setting-label')
+    assert.deepEqual(await page.evaluate<any>(`(() => { const a = __t.row("turnModel"), b = __t.row("focusMaxConcurrent"); return { aHidden: a.querySelector(".setting-desc").hidden, aLabel: a.querySelector(".setting-label").getAttribute("aria-expanded"), bHidden: b.querySelector(".setting-desc").hidden, bLabel: b.querySelector(".setting-label").getAttribute("aria-expanded"), bMore: b.querySelector(".setting-more").getAttribute("aria-expanded") } })()`), { aHidden: true, aLabel: "false", bHidden: false, bLabel: "true", bMore: "true" })
+    await page.evaluate(`__t.row("focusMaxConcurrent").querySelector(".setting-more").focus()`)
+    await pressEscape(page)
+    assert.deepEqual(await page.evaluate<any>(`(() => { const r = __t.row("focusMaxConcurrent"); return { hidden: r.querySelector(".setting-desc").hidden, label: r.querySelector(".setting-label").getAttribute("aria-expanded"), more: r.querySelector(".setting-more").getAttribute("aria-expanded") } })()`), { hidden: true, label: "false", more: "false" })
+    await clickSelector(page, '[data-key="focusMaxConcurrent"] .setting-more')
+    const searchPoint = await page.evaluate<{ x: number; y: number }>(`(() => { const r = __t.q("#settings-search").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
+    await page.click(searchPoint.x, searchPoint.y)
+    assert.equal(await page.evaluate<boolean>(`__t.row("focusMaxConcurrent").querySelector(".setting-desc").hidden`), true)
+    assert.equal(await page.evaluate<string>(`__t.row("focusMaxConcurrent").querySelector(".setting-label").getAttribute("aria-expanded")`), "false")
+    await clickSelector(page, '[data-key="focusMaxConcurrent"] .setting-more')
+    const headPoint = await page.evaluate<{ x: number; y: number }>(`(() => { const r = __t.group("model").querySelector(".settings-group-name").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
+    await page.click(headPoint.x, headPoint.y)
+    assert.equal(await page.evaluate<boolean>(`__t.row("focusMaxConcurrent").querySelector(".setting-desc").hidden`), true)
+    assert.equal(await page.evaluate<string>(`__t.row("focusMaxConcurrent").querySelector(".setting-more").getAttribute("aria-expanded")`), "false")
+    assert.deepEqual(consoleErrors(fixture.devtools.events, start), [])
+  } finally {
+    await page.close()
+  }
+})
+
+test("search filters by every field, auto-opens matching advanced details and restores folds and state", async () => {
+  const start = fixture.devtools.events.length
+  const page = await openSettingsPage({ waitRows: true })
+  try {
+    await clickSelector(page, '.settings-group[data-block="model"] .settings-group-fold')
+    const before = await searchState(page)
+    assert.deepEqual([before.foldStorage, before.visibleKeys.length, before.versionHidden], ["model", 11, true])
+    for (const query of ["SDKMAXTOKENS", "外观", "FIFO", "TERRACOTTA", "inherit", "workQueueLimit", "对话模型"]) {
+      await setSearch(page, query)
+      const snap = await searchState(page)
+      const expected = expectedSearchKeys(query)
+      assert.ok(expected.length > 0, `query ${query} must match`)
+      assert.deepEqual(snap.visibleKeys, expected, `query ${query} matched wrong rows`)
+      const expectedGroups = expected.map((key) => fixture.payload.settings.find((setting) => setting.key === key)?.block).filter((block, index, list) => list.indexOf(block) === index)
+      assert.deepEqual(snap.visibleGroups, expectedGroups)
+      assert.deepEqual([snap.searchCountHidden, snap.searchCount, snap.clearHidden, snap.clearVisible, snap.emptyHidden, snap.providersHidden, snap.systemHidden, snap.providersVisible, snap.systemVisible], [false, `· 匹配 ${expected.length} 项`, false, true, true, true, true, false, false])
+      assert.deepEqual([snap.groups.model.foldHidden, snap.groups.model.foldExpanded, snap.groups.model.foldText, snap.foldStorage], [false, "true", "收起", "model"])
+      if (query === "SDKMAXTOKENS") {
+        assert.deepEqual([snap.groups.model.details.open, snap.groups.model.details.hidden, snap.groups.model.bodyHidden], [true, false, false])
+        await clickSelector(page, '.settings-group[data-block="model"] .settings-group-fold')
+        const afterFold = await searchState(page)
+        assert.deepEqual([afterFold.visibleKeys, afterFold.groups.model.bodyHidden, afterFold.groups.model.foldExpanded, afterFold.foldStorage], [expected, false, "true", "model"])
+      }
+      if (query === "FIFO") assert.deepEqual([snap.groups.jobs.details.open, snap.groups.jobs.details.hidden], [true, false])
+      if (query === "workQueueLimit") assert.deepEqual([snap.groups.jobs.details.open, snap.groups.jobs.details.hidden], [false, true])
     }
-  }
-
-  const main = baseDeclarations(".setting-main")
-  assert.equal(
-    main.get("grid-template-columns"),
-    "200px minmax(0, 1fr)",
-    "the page keeps two tracks with one shared 200px label column, so the control starts on the same x in every row",
-  )
-  assert.equal(main.get("align-items"), "center", "the control is centred against the label that shares its line")
-  const stacked = narrowDeclarations(".setting-main")
-  assert.equal(stacked.get("grid-template-columns"), "minmax(0, 1fr)", "a phone has one track, so the control starts under its label")
-  assert.equal(stacked.get("align-items"), "start", "stacked lines align to the top, not against each other")
-  const sheet = narrowDeclarations(".settings-body .setting-main", "(max-width: 900px)")
-  assert.equal(sheet.get("grid-template-columns"), "minmax(0, 1fr)", "the sheet sets one track too, because a select's widest option beside the label collapsed that column to 0px")
-})
-
-test("no plain text line repeats the value the control already shows", async () => {
-  const view = panel()
-  view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
-
-  assert.equal(
-    walk(view.els.settingsBody, (node) => hasClass(node, "setting-values") || hasClass(node, "setting-value")).length,
-    0,
-    "a row must not print a standalone value line next to the control that shows it",
-  )
-
-  const enums = payload.settings.filter((setting) => setting.kind === "enum" && Array.isArray(setting.options))
-  assert.ok(enums.length > 0, "the payload must expose at least one select")
-  for (const setting of enums) {
-    const row = rowFor(view.els.settingsBody, setting.key)
-    const select = controlOf(row)
-    const chosen = select.children.find((node) => node.value === select.value)
-    assert.ok(chosen !== undefined, `row ${setting.key} lost its selected option`)
-    const chosenText = textOf(chosen).trim()
-    const strays = walk(
-      row,
-      (node) =>
-        node !== select &&
-        walk(select, (inner) => inner === node).length === 0 &&
-        !hasClass(node, "setting-default") &&
-        textOf(node).trim() === chosenText,
-    )
-    assert.deepEqual(
-      strays.map((node) => node.className),
-      [],
-      `row ${setting.key} repeats "${chosenText}" outside the select`,
-    )
+    await setSearch(page, "zzzz-no-such-setting")
+    const empty = await searchState(page)
+    assert.deepEqual([empty.visibleKeys, empty.visibleGroups, empty.searchCount, empty.clearHidden, empty.emptyHidden, empty.emptyVisible, empty.providersHidden, empty.systemHidden], [[], [], "· 匹配 0 项", false, false, true, true, true])
+    assert.ok(empty.emptyText.includes("没有匹配的设置项"))
+    assert.equal(await page.evaluate<boolean>(`!!__t.q("#settings-search-empty #settings-search-reset")`), true)
+    await clickSelector(page, "#settings-search-reset")
+    const restored = await searchState(page)
+    assert.deepEqual([restored.query, restored.active, restored.clearHidden, restored.emptyHidden, restored.searchCountHidden, restored.providersHidden, restored.providersVisible, restored.systemHidden, restored.systemVisible, restored.versionHidden, restored.visibleGroups.length], ["", "settings-search", true, true, true, false, true, false, true, before.versionHidden, 6])
+    assert.deepEqual(restored.visibleKeys, before.visibleKeys)
+    assert.deepEqual([restored.groups.model.foldExpanded, restored.groups.model.foldText, restored.groups.model.bodyHidden, restored.foldStorage, restored.advancedPressed], ["false", "展开", true, "model", "false"])
+    for (const group of Object.values(restored.groups) as any[]) if (group.details !== null) assert.deepEqual([group.details.open, group.details.hidden], [false, false])
+    await clickSelector(page, ".settings-advanced")
+    const advancedOn = await searchState(page)
+    assert.deepEqual([advancedOn.advancedPressed, advancedOn.advStorage, advancedOn.count, advancedOn.visibleKeys.length, advancedOn.groups.model.bodyHidden], ["true", "1", "53 项", 43, true])
+    await setSearch(page, "外观")
+    assert.deepEqual((await searchState(page)).visibleKeys, expectedSearchKeys("外观"))
+    await clickSelector(page, "#settings-search-clear")
+    const cleared = await searchState(page)
+    assert.deepEqual([cleared.query, cleared.active, cleared.clearHidden, cleared.emptyHidden, cleared.searchCountHidden, cleared.providersHidden, cleared.systemHidden, cleared.versionHidden, cleared.advancedPressed, cleared.advStorage, cleared.count, cleared.visibleKeys.length, cleared.groups.model.foldExpanded, cleared.groups.model.bodyHidden, cleared.foldStorage], ["", "settings-search", true, true, true, false, false, before.versionHidden, "true", "1", "53 项", 43, "false", true, "model"])
+    for (const group of Object.values(cleared.groups) as any[]) if (group.details !== null) assert.equal(group.details.open, true)
+    await setSearch(page, "外观")
+    await page.evaluate(`__t.q("#settings-search").focus()`)
+    await pressEscape(page)
+    const escaped = await searchState(page)
+    assert.deepEqual([escaped.query, escaped.active, escaped.clearHidden, escaped.emptyHidden, escaped.advancedPressed, escaped.advStorage, escaped.visibleKeys.length, escaped.groups.model.bodyHidden, escaped.foldStorage], ["", "settings-search", true, true, "true", "1", 43, true, "model"])
+    for (const group of Object.values(escaped.groups) as any[]) if (group.details !== null) assert.equal(group.details.open, true)
+    assert.deepEqual(consoleErrors(fixture.devtools.events, start), [])
+  } finally {
+    await page.close()
   }
 })
 
-test("a clean row hides the save button and reserves no band for it", async () => {
-  const view = panel()
-  view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
-
-  const row = rowFor(view.els.settingsBody, "turnModel")
-  const save = saveButtonOf(row)
-  assert.equal(save.hidden, true, "an untouched row must not offer a save button")
-
-  const bar = row.children[1]
-  assert.equal(hasClass(bar, "setting-bar"), true)
-  assert.equal(
-    row.children.filter((child) => walk(child, (node) => node === save).length > 0).length,
-    1,
-    "the save button lives in one band only",
-  )
-  assert.match(
-    styles,
-    /\.setting-bar \[hidden\] \{\s*display: none;\s*\}/,
-    "a hidden action must not keep its box, so the bar never carries an empty 44px slot",
-  )
-
-  controlOf(row).value = "workbuddy/deepseek-v4.1-flash"
-  controlOf(row).dispatch("change")
-  assert.equal(save.hidden, false, "editing the row brings the save button back")
-})
-
-test("a settings row budgets 128px on a phone", async () => {
-  const view = panel()
-  view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
-
-  const visible = shownRows(view.els.settingsBody)
-  assert.equal(visible.length, 53, "the whole table must be measured")
-  for (const row of visible) {
-    assert.deepEqual(
-      row.children.map((child) => child.className),
-      ["setting-main", "setting-bar", "setting-notes-wrap"],
-      `row ${row.dataset.key} must not add a fourth stacked band`,
-    )
+test("loading shows the shaped skeleton, failures retry into a fresh request and empty lists explain themselves", async () => {
+  const loading = await openSettingsPage({ beforeOpen: (target) => setPlan(target, { getMode: "hold", payload: fixture.payload }) })
+  try {
+    await loading.waitFor(`document.querySelectorAll(".settings-group.is-skeleton").length === 2`)
+    const waiting = await loading.evaluate<any>(`(() => ({ groups: __t.qa(".settings-group.is-skeleton").length, rows: __t.qa(".setting-row.is-skeleton").length, lines: __t.qa("#settings-body .skeleton-line").length, label: __t.q("#settings-body .skeleton-label").textContent, realRows: __t.qa(".setting-row:not(.is-skeleton)").length, count: __t.q("#settings-count").textContent, errorHidden: __t.q("#settings-error").hidden }))()`)
+    assert.deepEqual([waiting.groups, waiting.rows, waiting.realRows, waiting.count, waiting.errorHidden], [2, 8, 0, "— 项", true])
+    assert.ok(waiting.lines >= 8)
+    assert.match(waiting.label, /正在读取设置/)
+    await loading.evaluate(`(() => { window.__settingsPlan.getMode = "pass"; window.__settingsRelease(); return true })()`)
+    await loading.waitFor(`document.querySelectorAll(".setting-row:not(.is-skeleton)").length === 53`)
+    assert.deepEqual(await loading.evaluate<any>(`(() => ({ skeletons: __t.qa(".settings-group.is-skeleton").length, skeletonRows: __t.qa(".setting-row.is-skeleton").length, count: __t.q("#settings-count").textContent, errorHidden: __t.q("#settings-error").hidden }))()`), { skeletons: 0, skeletonRows: 0, count: "13 项", errorHidden: true })
+  } finally {
+    await loading.close()
   }
-
-  const padding = (declarationsOf(".setting-row").get("padding") ?? "").trim().split(/\s+/)
-  assert.equal(padding.length, 2, "the row padding must stay a two value shorthand")
-  const paddingBlock = 2 * lengthPx(padding[0] ?? "0")
-  const gap = lengthPx(declarationsOf(".setting-row").get("gap") ?? "0")
-  const head = baseDeclarations(".setting-main .setting-head")
-  const labelLine = Math.round(lengthPx(head.get("font-size") ?? "14px") * Number(head.get("line-height") ?? "1"))
-  const mainGap = lengthPx(baseDeclarations(".setting-main").get("gap") ?? "0")
-  const controlBand = Math.max(44, Number(minHeightOf(".setting-input")))
-  const actionBand = Math.max(44, lengthPx(baseDeclarations(".setting-bar").get("min-height") ?? "0"))
-  const metaBand = Math.max(minHeightOf(".btn-setting-save"), minHeightOf(".setting-more"), minHeightOf(".btn-setting-reset"))
-  const budget = paddingBlock + labelLine + mainGap + controlBand + actionBand + gap + 1
-
-  assert.ok(
-    budget <= 128,
-    `a row budgets ${budget}px at 390 (2x${paddingBlock / 2} padding + ${labelLine} label line + ${mainGap} gap + ${controlBand} control + ${actionBand} action band + 1 hairline) — the ceiling is 128`,
-  )
-  assert.ok(metaBand >= 24, "the inline row actions still owe a 24px box")
-  assert.ok(metaBand < actionBand, "the drawn action box stays quieter than the band it sits in")
-  assert.ok(actionBand >= 44, "the action band owes a 44px touch target even though its boxes draw 24px")
-  assert.ok(controlBand >= 44, "the control still owes a 44px touch target")
-})
-
-test("说明 opens the note as a layer over the row, and folds it again", async () => {
-  const view = panel()
-  view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsPage()
-  await settle()
-
-  const row = rowFor(view.els.settingsBody, "turnModel")
-  const more = walk(row, (node) => hasClass(node, "setting-more"))
-  assert.equal(more.length, 1, "the row needs one 说明 mark")
-  const wrap = row.children[2]
-  assert.equal(hasClass(wrap, "setting-notes-wrap"), true)
-  assert.equal(wrap.hidden, true, "the note starts shut")
-  assert.equal(textOf(more[0]), "", "the mark draws no word of its own")
-  assert.equal(more[0].getAttribute("aria-label"), "说明", "its accessible name is the word the icon stands in for")
-  assert.equal(more[0].getAttribute("aria-describedby"), wrap.getAttribute("id"), "and it describes the note it opens")
-  assert.match(more[0].innerHTML, /data-icon="help"/, "the mark is the vendored icon")
-  assert.equal(more[0].getAttribute("aria-expanded"), "false")
-
-  more[0].dispatch("click")
-  assert.equal(wrap.hidden, false, "说明 must open the note")
-  assert.equal(more[0].getAttribute("aria-expanded"), "true")
-  const notes = walk(wrap, (node) => hasClass(node, "setting-notes"))
-  assert.equal(notes.length, 1)
-  assert.ok(textOf(wrap).includes("model"), "the opened note must be the API's own text")
-
-  more[0].dispatch("click")
-  assert.equal(wrap.hidden, true, "a second click folds it again")
-  assert.equal(more[0].getAttribute("aria-expanded"), "false")
-})
-
-test("说明 rides the label line, while bounds, default and chips live inside the tooltip in one order", async () => {
-  const marked = {
-    settings: payload.settings.map((setting) =>
-      setting.key === "maxSearchChars" ? { ...setting, overridden: true } : setting,
-    ),
+  const failure = await openSettingsPage({ beforeOpen: (target) => setPlan(target, { getMode: "fail" }) })
+  try {
+    await failure.waitFor(`!__t.q("#settings-error").hidden`)
+    const failed = await failure.evaluate<any>(`(() => { const error = __t.q("#settings-error"), retry = error.querySelector(".ui-retry"); return { text: error.textContent, hidden: error.hidden, retryCount: error.querySelectorAll(".ui-retry").length, retryText: retry ? retry.textContent : "", retryType: retry ? retry.type : "", skeletons: __t.qa(".settings-group.is-skeleton").length, skeletonLines: __t.qa("#settings-body .skeleton-line").length, rows: __t.qa(".setting-row").length, count: __t.q("#settings-count").textContent, calls: window.__settingsCalls.filter((call) => call.method === "GET").length } })()`)
+    assert.equal(failed.hidden, false)
+    assert.ok(failed.text.includes("设置列表加载失败"))
+    assert.deepEqual([failed.retryCount, failed.retryText, failed.retryType, failed.skeletons, failed.skeletonLines, failed.rows, failed.count], [1, "重试", "button", 0, 0, 0, "— 项"])
+    assert.ok(failed.calls >= 1)
+    await setPlan(failure, { getMode: "hold", payload: fixture.payload })
+    await clickSelector(failure, "#settings-error .ui-retry")
+    await failure.waitFor(`__t.q("#settings-error").hidden && __t.qa(".settings-group.is-skeleton").length === 2`)
+    const retrying = await failure.evaluate<any>(`(() => ({ errorHidden: __t.q("#settings-error").hidden, skeletons: __t.qa(".settings-group.is-skeleton").length, skeletonRows: __t.qa(".setting-row.is-skeleton").length, calls: window.__settingsCalls.filter((call) => call.method === "GET").length }))()`)
+    assert.deepEqual([retrying.errorHidden, retrying.skeletons, retrying.skeletonRows], [true, 2, 8])
+    assert.ok(retrying.calls > failed.calls)
+    await failure.evaluate(`(() => { window.__settingsPlan.getMode = "pass"; window.__settingsRelease(); return true })()`)
+    await failure.waitFor(`document.querySelectorAll(".setting-row:not(.is-skeleton)").length === 53 && __t.q("#settings-error").hidden`)
+    assert.deepEqual(await failure.evaluate<any>(`(() => ({ rows: __t.qa(".setting-row:not(.is-skeleton)").length, errorHidden: __t.q("#settings-error").hidden, skeletons: __t.qa(".settings-group.is-skeleton").length, count: __t.q("#settings-count").textContent }))()`), { rows: 53, errorHidden: true, skeletons: 0, count: "13 项" })
+  } finally {
+    await failure.close()
   }
-  const view = panel()
-  view.queue.push({ status: 200, body: marked })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
-
-  const row = rowFor(view.els.settingsBody, "maxSearchChars")
-  assert.equal(walk(row.children[1], (node) => hasClass(node, "setting-meta")).length, 0, "the action bar carries no meta line")
-  const wrap = row.children[2]
-  assert.equal(hasClass(wrap, "setting-notes-wrap"), true)
-  const meta = walk(wrap, (node) => hasClass(node, "setting-notes-meta"))
-  assert.equal(meta.length, 1, "the row needs exactly one tooltip summary line")
-  const line = meta[0]
-  assert.deepEqual(
-    line.children.map((child) => child.className),
-    ["setting-bounds", "setting-default", "setting-badge"],
-    "bounds+unit, default and the 已改 chip share the tooltip summary, and the order is fixed",
-  )
-  assert.match(textOf(line.children[0] ?? line), /200 – 1000000 字符/, "the range carries its unit")
-  assert.match(textOf(line.children[1] ?? line), /默认/, "the default keeps its word")
-  assert.equal(textOf(line.children[2] ?? line), "已改", "the chip keeps its own text")
-  assert.equal(walk(line, (node) => node.tagName === "BUTTON").length, 0, "the tooltip summary carries no control")
-  const head = walk(row, (node) => hasClass(node, "setting-head"))
-  assert.equal(head.length, 1, "the row needs exactly one label line")
-  assert.deepEqual(head[0].children.map((child) => child.className), ["setting-label", "setting-badge", "setting-more"], "the label, its 已改 chip and its 说明 mark share the label line, and the order is fixed")
-  assert.equal(textOf(head[0].children[1] ?? head[0]), "已改", "已改 stays visible beside the label")
-  assert.equal(walk(row.children[1] ?? row, (node) => hasClass(node, "setting-notes-meta")).length, 0, "the tooltip summary lives in the layer, not in the action bar")
-  assert.equal(/\.setting-notes-meta[^{}]*\{[^{}]*(?:order|flex-direction)\s*:/.test(styles), false, "nothing may reorder the tooltip summary, so 390 and 1280 read the same")
-  assert.equal(declarationsOf(".setting-notes-meta").get("flex-direction"), undefined, "the summary wraps left to right at every width")
+  const emptyPage = await openSettingsPage({ beforeOpen: (target) => setPlan(target, { getMode: "empty" }), waitFor: `__t.q("#settings-body .panel-empty")` })
+  try {
+    const empty = await emptyPage.evaluate<any>(`(() => ({ count: __t.qa("#settings-body .panel-empty").length, text: __t.q("#settings-body .panel-empty").textContent, rows: __t.qa(".setting-row").length, skeletonLines: __t.qa("#settings-body .skeleton-line").length, errorHidden: __t.q("#settings-error").hidden, total: __t.q("#settings-count").textContent }))()`)
+    assert.deepEqual(empty, { count: 1, text: "没有可调的设置。", rows: 0, skeletonLines: 0, errorHidden: true, total: "0 项" })
+  } finally {
+    await emptyPage.close()
+  }
 })
 
-test("the rows take the work column's own width instead of a box of their own", () => {
-  assert.equal(declarationsOf(".settings-box").size, 0, "the drawer's box left with the drawer")
-  assert.match(workStyles, /\.page\.has-work \{\n {2}--work: 440px;\n\}/, "设置 is one page of the 440px work column, so its rows are as wide as that track")
-  const body = declarationsOf(".settings-body")
-  assert.equal(body.get("min-width"), "0", "the rows shrink to the column instead of pushing it wider")
-  assert.equal(
-    declarationsOf('.work-page[data-work-page="settings"] .settings-body', workStyles).get("overflow"),
-    "visible",
-    "the page body scrolls the rows; the rows keep no scroll box of their own",
-  )
+test("theme and palette controls draft, save and stay selected after a reload", async () => {
+  await resetServer()
+  const start = fixture.devtools.events.length
+  const page = await openSettingsPage({ waitRows: true })
+  try {
+    const initial = await page.evaluate<any>(`(() => {
+      const row = (key) => __t.row(key), theme = row("theme"), palette = row("palette"), controls = (node) => __t.rowState(node.dataset.key)
+      return {
+        root: { theme: document.documentElement.getAttribute("data-theme"), mode: document.documentElement.getAttribute("data-theme-mode"), palette: document.documentElement.getAttribute("data-palette"), scheme: getComputedStyle(document.documentElement).colorScheme },
+        theme: { segmented: theme.querySelectorAll(".setting-segmented .setting-segment").length, grid: theme.querySelectorAll(".setting-palette-grid").length, select: !!theme.querySelector("select"), labels: Array.from(theme.querySelectorAll(".setting-segment-text")).map((n) => n.textContent), state: controls(theme) },
+        palette: { grid: palette.querySelectorAll(".setting-palette-grid .setting-palette-option").length, segmented: palette.querySelectorAll(".setting-segmented").length, select: !!palette.querySelector("select"), swatches: Array.from(palette.querySelectorAll(".setting-palette-swatch")).map((n) => n.className), state: controls(palette) },
+      }
+    })()`)
+    assert.deepEqual(initial.root, { theme: null, mode: "auto", palette: null, scheme: "light" })
+    assert.deepEqual([initial.theme.segmented, initial.theme.grid, initial.theme.select, initial.theme.labels], [3, 0, false, ["跟随系统", "浅色", "深色"]])
+    assert.deepEqual(initial.theme.state.radios, [{ name: "setting-theme", value: "auto", checked: true }, { name: "setting-theme", value: "light", checked: false }, { name: "setting-theme", value: "dark", checked: false }])
+    assert.deepEqual([initial.theme.state.saveHidden, initial.theme.state.resetHidden], [true, true])
+    assert.deepEqual([initial.palette.grid, initial.palette.segmented, initial.palette.select, initial.palette.swatches], [4, 0, false, ["setting-palette-swatch is-candy", "setting-palette-swatch is-terracotta", "setting-palette-swatch is-forest", "setting-palette-swatch is-dusk"]])
+    assert.deepEqual(initial.palette.state.radios, [{ name: "setting-palette", value: "candy", checked: true }, { name: "setting-palette", value: "terracotta", checked: false }, { name: "setting-palette", value: "forest", checked: false }, { name: "setting-palette", value: "dusk", checked: false }])
+    assert.deepEqual([initial.palette.state.saveHidden, initial.palette.state.resetHidden], [true, true])
+    await clickSelector(page, '[data-key="theme"] .setting-radio-input[value="dark"]')
+    const themeDraft = await page.evaluate<any>(`(() => ({ state: __t.rowState("theme"), changedCount: __t.q("#settings-changed-count").textContent, changedHidden: __t.q("#settings-changed-count").hidden, mode: document.documentElement.getAttribute("data-theme-mode") }))()`)
+    assert.deepEqual(themeDraft.state.radios.map((radio: any) => [radio.value, radio.checked]), [["auto", false], ["light", false], ["dark", true]])
+    assert.deepEqual([themeDraft.state.saveHidden, themeDraft.state.resetHidden, themeDraft.state.actionsHidden, themeDraft.state.tagHidden, themeDraft.changedCount, themeDraft.changedHidden, themeDraft.mode], [false, false, false, false, "已改 1 项", false, "auto"])
+    await clickSelector(page, '[data-key="theme"] .btn-setting-save')
+    await page.waitFor(`document.documentElement.getAttribute("data-theme-mode") === "dark" && __t.row("theme").querySelector('.setting-radio-input[value="dark"]').checked && __t.row("theme").querySelector(".btn-setting-save").hidden`)
+    const themePosts = (await fetchCalls(page)).filter((call) => call.method === "POST")
+    assert.equal(themePosts.length, 1)
+    assert.equal(themePosts[0].body, JSON.stringify({ values: { theme: "dark" } }))
+    assert.deepEqual(await page.evaluate<any>(`(() => ({ theme: document.documentElement.getAttribute("data-theme"), mode: document.documentElement.getAttribute("data-theme-mode"), storage: localStorage.getItem("ctrl-theme"), tagHidden: __t.rowState("theme").tagHidden, resetHidden: __t.rowState("theme").resetHidden }))()`), { theme: "dark", mode: "dark", storage: "dark", tagHidden: false, resetHidden: false })
+    const storedTheme = (await settingsFromServer()).settings.find((setting) => setting.key === "theme")
+    assert.ok(storedTheme !== undefined)
+    assert.deepEqual([storedTheme.value, storedTheme.overridden], ["dark", true])
+    await clickSelector(page, '[data-key="palette"] .setting-radio-input[value="terracotta"]')
+    const paletteDraft = await page.evaluate<any>(`(() => ({ state: __t.rowState("palette"), changedCount: __t.q("#settings-changed-count").textContent }))()`)
+    assert.deepEqual(paletteDraft.state.radios.map((radio: any) => [radio.value, radio.checked]), [["candy", false], ["terracotta", true], ["forest", false], ["dusk", false]])
+    assert.deepEqual([paletteDraft.state.saveHidden, paletteDraft.state.resetHidden, paletteDraft.state.tagHidden, paletteDraft.changedCount], [false, false, false, "已改 2 项"])
+    await clickSelector(page, '[data-key="palette"] .btn-setting-save')
+    await page.waitFor(`document.documentElement.getAttribute("data-palette") === "terracotta" && __t.row("palette").querySelector('.setting-radio-input[value="terracotta"]').checked && __t.row("palette").querySelector(".btn-setting-save").hidden`)
+    const palettePosts = (await fetchCalls(page)).filter((call) => call.method === "POST")
+    assert.equal(palettePosts.length, 2)
+    assert.equal(palettePosts[1].body, JSON.stringify({ values: { palette: "terracotta" } }))
+    assert.deepEqual(await page.evaluate<any>(`(() => ({ storage: localStorage.getItem("ctrl-palette"), attr: document.documentElement.getAttribute("data-palette") }))()`), { storage: "terracotta", attr: "terracotta" })
+    const storedPalette = (await settingsFromServer()).settings.find((setting) => setting.key === "palette")
+    assert.ok(storedPalette !== undefined)
+    assert.deepEqual([storedPalette.value, storedPalette.overridden], ["terracotta", true])
+    await openSettings(page, { cleanStorage: false, waitRows: true })
+    const reloaded = await page.evaluate<any>(`(() => ({ root: { theme: document.documentElement.getAttribute("data-theme"), mode: document.documentElement.getAttribute("data-theme-mode"), palette: document.documentElement.getAttribute("data-palette") }, storage: { theme: localStorage.getItem("ctrl-theme"), palette: localStorage.getItem("ctrl-palette") }, theme: __t.rowState("theme"), palette: __t.rowState("palette"), changedCount: __t.q("#settings-changed-count").textContent, changedHidden: __t.q("#settings-changed-count").hidden, count: __t.q("#settings-count").textContent }))()`)
+    assert.deepEqual(reloaded.root, { theme: "dark", mode: "dark", palette: "terracotta" })
+    assert.deepEqual(reloaded.storage, { theme: "dark", palette: "terracotta" })
+    assert.deepEqual(reloaded.theme.radios.filter((radio: any) => radio.checked).map((radio: any) => radio.value), ["dark"])
+    assert.deepEqual(reloaded.palette.radios.filter((radio: any) => radio.checked).map((radio: any) => radio.value), ["terracotta"])
+    assert.deepEqual([reloaded.theme.tagHidden, reloaded.theme.resetHidden, reloaded.palette.tagHidden, reloaded.palette.resetHidden, reloaded.changedCount, reloaded.changedHidden, reloaded.count], [false, false, false, false, "已改 2 项", false, "13 项"])
+    assert.deepEqual(consoleErrors(fixture.devtools.events, start), [])
+  } finally {
+    await page.close()
+  }
 })
 
-const OFF_DEFAULT_KEYS = ["turnModel", "sdkMaxTokens", "maxSearchChars", "jobTimeoutMinutes", "heartbeatMaxPerDay", "stallMinutes", "theme"]
-
-function offDefaultValue(setting: SettingView): unknown {
-  if (setting.kind === "enum" && Array.isArray(setting.options)) {
-    const pick = setting.options.find((option) => option !== String(setting.fallback))
-    return pick === undefined ? setting.fallback : pick
-  }
-  if (setting.kind === "int") {
-    const min = typeof setting.min === "number" ? setting.min : 0
-    const max = typeof setting.max === "number" ? setting.max : Number.MAX_SAFE_INTEGER
-    const base = Number(setting.fallback)
-    const up = Number.isFinite(base) ? base + 1 : min
-    return up <= max ? up : Math.max(min, base - 1)
-  }
-  return `${setting.fallback}-x`
-}
-
-function offDefaultPayload(): { settings: SettingView[] } {
-  return {
-    settings: payload.settings.map((setting) =>
-      OFF_DEFAULT_KEYS.includes(setting.key) ? { ...setting, value: offDefaultValue(setting) } : setting,
-    ),
+async function checkLayout(options: { name: string; width: number; height: number; dpr: number; mobile: boolean; scheme: "light" | "dark" }): Promise<void> {
+  const start = fixture.devtools.events.length
+  const page = await openSettingsPage({ ...options, waitRows: true })
+  try {
+    await clickSelector(page, ".settings-advanced")
+    const facts = await page.evaluate<any>(`(() => {
+      const q = __t.q, qa = __t.qa, overflowOf = (n) => Math.max(0, n.scrollWidth - n.clientWidth)
+      const containers = [".work-page[data-work-page='settings']", ".settings-content", ".settings-content .work-body", ".settings-panel", ".settings-body", ".settings-providers", ".settings-system", "#settings-version", ".settings-search", ".settings-meta-row"]
+      const containerOverflow = containers.flatMap((selector) => qa(selector).map((n) => [selector, overflowOf(n)]).filter(([, diff]) => diff > 1))
+      const rows = qa(".setting-row"), rowOverflow = rows.map((n) => [n.dataset.key, overflowOf(n)]).filter(([, diff]) => diff > 1)
+      const rgb = (getComputedStyle(document.body).backgroundColor.match(/\\d+/g) || []).map(Number)
+      const panel = q("#settings-panel").getBoundingClientRect(), style = getComputedStyle(rows[0])
+      return {
+        viewport: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio, hoverNone: matchMedia("(hover: none)").matches, pointerCoarse: matchMedia("(pointer: coarse)").matches, dark: matchMedia("(prefers-color-scheme: dark)").matches, touch: navigator.maxTouchPoints },
+        overflow: { doc: document.documentElement.scrollWidth - document.documentElement.clientWidth, body: document.body.scrollWidth - document.body.clientWidth, containers: containerOverflow, rows: rowOverflow },
+        panel: { width: panel.width, left: panel.left, right: panel.right, height: panel.height },
+        row: { display: style.display, flexDirection: style.flexDirection, childClasses: Array.from(rows[0].children).map((n) => n.className) },
+        bgSum: rgb.slice(0, 3).reduce((a, b) => a + b, 0), visibleRows: rows.filter(__t.vis).length, count: q("#settings-count").textContent,
+      }
+    })()`)
+    assert.equal(facts.overflow.doc <= 1, true, `${options.name} document overflows ${facts.overflow.doc}px`)
+    assert.equal(facts.overflow.body <= 1, true, `${options.name} body overflows ${facts.overflow.body}px`)
+    assert.deepEqual(facts.overflow.containers, [], `${options.name} containers overflow`)
+    assert.deepEqual(facts.overflow.rows, [], `${options.name} rows overflow`)
+    assert.deepEqual([facts.visibleRows, facts.count, facts.row.display, facts.row.flexDirection, facts.row.childClasses], [53, "53 项", "flex", "column", ["setting-label-line", "setting-meta", "setting-desc", "setting-control"]])
+    assert.ok(facts.panel.width >= 300 && facts.panel.height > 0 && facts.panel.left >= -0.5 && facts.panel.right <= options.width + 0.5, `${options.name} panel bounds ${JSON.stringify(facts.panel)}`)
+    assert.deepEqual([facts.viewport.w, facts.viewport.h, facts.viewport.dpr, facts.viewport.dark], [options.width, options.height, options.dpr, options.scheme === "dark"])
+    if (options.scheme === "dark") assert.ok(facts.bgSum < 300, `${options.name} dark bg ${facts.bgSum}`)
+    else assert.ok(facts.bgSum > 500, `${options.name} light bg ${facts.bgSum}`)
+    if (options.mobile) {
+      assert.deepEqual([facts.viewport.hoverNone, facts.viewport.pointerCoarse, Math.abs(facts.panel.width - options.width) <= 1], [true, true, true])
+      assert.ok(facts.viewport.touch > 0)
+      const controls = await page.evaluate<any>(`(() => {
+        const input = __t.row("focusMaxConcurrent").querySelector(".setting-input")
+        input.value = "7"; input.dispatchEvent(new Event("input", { bubbles: true }))
+        const measure = (selector) => { const n = __t.q(selector); if (!n) throw new Error("missing " + selector); const r = n.getBoundingClientRect(), a = __t.after(n); return { width: r.width, height: r.height, reachWidth: r.width + Math.abs(a.left) + Math.abs(a.right), reachHeight: r.height + Math.abs(a.top) + Math.abs(a.bottom) } }
+        return {
+          targets: { advanced: measure(".settings-advanced"), fold: measure(".settings-group-fold"), more: measure(".setting-more"), save: measure('[data-key="focusMaxConcurrent"] .btn-setting-save'), reset: measure('[data-key="focusMaxConcurrent"] .btn-setting-reset') },
+          fonts: __t.qa("#settings-panel input, #settings-panel select, #settings-panel textarea").map((n) => ({ className: n.className, type: n.type, size: parseFloat(getComputedStyle(n).fontSize) })),
+        }
+      })()`)
+      for (const font of controls.fonts) assert.ok(font.size >= 16, `${options.name} input ${font.className} type ${font.type} font ${font.size}px`)
+      for (const [name, target] of Object.entries(controls.targets) as Array<[string, any]>) {
+        assert.ok(target.width > 0 && target.height > 0, `${options.name} ${name} not drawn`)
+        assert.ok(target.reachHeight >= 44 || target.height >= 44, `${options.name} ${name} reach height ${target.reachHeight}`)
+        if (name !== "save") assert.ok(target.reachWidth >= 44 || target.width >= 44, `${options.name} ${name} reach width ${target.reachWidth}`)
+      }
+      const searchFacts = await page.evaluate<any>(`(() => {
+        const input = __t.q("#settings-search"); input.value = "zzzz-no-match"; input.dispatchEvent(new Event("input", { bubbles: true }))
+        const measure = (selector) => { const n = __t.q(selector); const r = n.getBoundingClientRect(), a = __t.after(n); return { width: r.width, height: r.height, reachHeight: r.height + Math.abs(a.top) + Math.abs(a.bottom) } }
+        return { clear: measure("#settings-search-clear"), reset: measure("#settings-search-reset"), emptyVisible: __t.vis(__t.q("#settings-search-empty")), emptyText: __t.q("#settings-search-empty").textContent, docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, bodyOverflow: document.body.scrollWidth - document.body.clientWidth }
+      })()`)
+      assert.equal(searchFacts.emptyVisible, true)
+      assert.ok(searchFacts.emptyText.includes("没有匹配的设置项"))
+      assert.ok(searchFacts.clear.width >= 44 && searchFacts.clear.height >= 44, `${options.name} clear ${JSON.stringify(searchFacts.clear)}`)
+      assert.ok(searchFacts.reset.reachHeight >= 44 || searchFacts.reset.height >= 44)
+      assert.ok(searchFacts.docOverflow <= 1 && searchFacts.bodyOverflow <= 1)
+    }
+    assert.deepEqual(consoleErrors(fixture.devtools.events, start), [])
+  } finally {
+    await page.close()
   }
 }
 
-test("恢复默认 reaches the screen only on the rows whose value is off its default, a touch screen too", async () => {
-  const body = offDefaultPayload()
-  const view = panel()
-  view.queue.push({ status: 200, body })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
-
-  const offDefault = body.settings.filter((setting) => String(setting.value) !== String(setting.fallback))
-  assert.equal(offDefault.length, OFF_DEFAULT_KEYS.length, "the fixture must land every chosen key off its default")
-  const shown = shownRows(view.els.settingsBody)
-  assert.equal(shown.length, 53, "the whole table must be measured")
-
-  const offered = shown.filter((row) => resetButtonOf(row).hidden === false)
-  assert.deepEqual(
-    offered.map((row) => String(row.dataset.key)).sort(),
-    offDefault.map((setting) => setting.key).sort(),
-    "恢复默认 belongs to exactly the rows whose value is not the default",
-  )
-  assert.ok(
-    offered.length < 12,
-    `the table offers ${offered.length} reset buttons for 53 rows; a value driven reset cannot be offered everywhere`,
-  )
-
-  const idle = shown
-    .map((row) => resetButtonOf(row))
-    .filter((reset) => reset.classList.contains("is-idle"))
-  assert.deepEqual(idle, [], "no clean row carries the fade that only a hover can undo")
-})
-
-test("every row anchors its actions to one right edge, so 恢复默认 shares an x and 保存 cannot push it", async () => {
-  const view = panel()
-  view.queue.push({ status: 200, body: offDefaultPayload() })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
-
-  for (const row of shownRows(view.els.settingsBody)) {
-    const bar = row.children[1]
-    assert.equal(hasClass(bar, "setting-bar"), true, `row ${row.dataset.key} lost its action bar`)
-    assert.deepEqual(
-      bar.children.map((child) => child.className),
-      ["btn-setting-save", "btn-setting-reset"],
-      `row ${row.dataset.key} must keep one fixed action order`,
-    )
-    assert.equal(bar.children[1], resetButtonOf(row), `恢复默认 must be the rightmost box in ${row.dataset.key}`)
-  }
-
-  const widths = shownRows(view.els.settingsBody).map((row) => row.children[1].children.length)
-  assert.deepEqual([...new Set(widths)], [2], "every row keeps the same two action boxes on its action line, hidden or not")
-  for (const row of shownRows(view.els.settingsBody)) assert.equal(row.children[1].hidden, saveButtonOf(row).hidden && resetButtonOf(row).hidden, `row ${row.dataset.key} folds its empty action band`)
-})
-
-test("a settings group folds from its title and remembers the fold", async () => {
-  const storage = fakeStorage()
-  const view = panel(storage)
-  view.queue.push({ status: 200, body: payload })
-  view.api.openSettingsPage()
-  await settle()
-  advancedToggleOf(view).dispatch("click")
-
-  const model = view.els.settingsBody.children[0]
-  assert.equal(model.dataset.block, "model")
-  const title = model.children[0]
-  const toggle = title.children.find((child) => child.dataset.toggle === "1")
-  assert.ok(toggle !== undefined, "the group title carries one fold control")
-  assert.equal(textOf(toggle), "收起")
-  assert.equal(toggle.getAttribute("aria-expanded"), "true")
-  const modelRows = rows(model)
-  assert.equal(modelRows.length, 10, "the first block owns ten rows")
-
-  toggle.dispatch("click")
-  assert.equal(textOf(toggle), "展开")
-  assert.equal(toggle.getAttribute("aria-expanded"), "false")
-  for (const row of modelRows) assert.equal(row.hidden, true, `${row.dataset.key} must fold away`)
-  assert.equal(shownRows(view.els.settingsBody).length, 43, "the other blocks keep their rows")
-  assert.equal(storage.getItem("ctrl-settings-folds"), "model")
-  assert.equal(textOf(title.children[1]), "10", "a folded group still counts the rows it owns")
-
-  const second = panel(storage)
-  second.queue.push({ status: 200, body: payload })
-  second.api.openSettingsPage()
-  await settle()
-  assert.equal(advancedToggleOf(second).getAttribute("aria-pressed"), "true", "the tier switch is still on after a reload")
-  const again = second.els.settingsBody.children[0].children[0].children.find((child) => child.dataset.toggle === "1")
-  assert.ok(again !== undefined)
-  assert.equal(again.getAttribute("aria-expanded"), "false", "the fold survives a reload")
-  assert.equal(shownRows(second.els.settingsBody).length, 43)
-
-  again.dispatch("click")
-  assert.equal(shownRows(second.els.settingsBody).length, 53)
-  assert.equal(storage.getItem("ctrl-settings-folds"), null, "an unfolded rail keeps no fold state")
+test("the settings page stays within the viewport at 1280 light, 1600 dark and 390x844 DPR3 touch", async () => {
+  await checkLayout({ name: "desktop-light-1280", width: 1280, height: 900, dpr: 1, mobile: false, scheme: "light" })
+  await checkLayout({ name: "desktop-dark-1600", width: 1600, height: 1000, dpr: 1, mobile: false, scheme: "dark" })
+  await checkLayout({ name: "mobile-light-390", width: 390, height: 844, dpr: 3, mobile: true, scheme: "light" })
+  await checkLayout({ name: "mobile-dark-390", width: 390, height: 844, dpr: 3, mobile: true, scheme: "dark" })
 })

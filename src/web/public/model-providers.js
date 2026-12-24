@@ -1,18 +1,10 @@
 import { apiRoot, messageOf } from "./api.js"
 import { el, retryButton } from "./web-utils.js"
+import { iconMarkup } from "./icons.js"
+import { PROTOCOLS, ID_PATTERN, textOf, readProvider, protocolLabel, isHttpUrl } from "./provider-util.js"
+import { createProviderEditor } from "./provider-editor.js"
 
 const PROVIDERS_API = "/providers"
-
-const PROTOCOLS = [
-  { value: "openai-completions", label: "OpenAI Completions" },
-  { value: "openai-responses", label: "OpenAI Responses" },
-  { value: "anthropic-messages", label: "Anthropic Messages" },
-  { value: "google-generative-ai", label: "Google Generative AI" },
-]
-
-const ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
-
-const HEADER_NAME_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 
 const providersState = {
   defaultProvider: "",
@@ -20,23 +12,28 @@ const providersState = {
   providers: [],
   loaded: false,
   loading: false,
-  editingId: null,
-  editingProvider: null,
-  armedDeleteId: "",
+  selectedId: null,
+  editorOpen: false,
+  mode: "default",
+  pendingClearKey: false,
+  feedback: "",
+  feedbackKind: "",
+  health: {},
   busy: false,
+  initialized: false,
+  dialogProviderId: "",
+  draftModels: [],
 }
 
 let wired = false
 
-let armedButton = null
+let editorNode = null
+
+let rowRefs = new Map()
 
 function byId(id) {
   if (typeof document === "undefined" || typeof document.getElementById !== "function") return null
   return document.getElementById(id)
-}
-
-function textOf(value) {
-  return value === null || value === undefined ? "" : String(value)
 }
 
 function setStatus(text) {
@@ -62,68 +59,6 @@ function showError(message, allowRetry) {
   node.hidden = false
 }
 
-function readApiKey(raw) {
-  const source = raw && (raw.source === "env" || raw.source === "config") ? raw.source : "none"
-  return {
-    configured: Boolean(raw && raw.configured === true),
-    masked: textOf(raw && raw.masked),
-    source,
-    envOverride: Boolean(raw && raw.envOverride === true),
-  }
-}
-
-function readHeaders(raw) {
-  const headers = {}
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return headers
-  for (const [key, value] of Object.entries(raw)) {
-    if (key === "") continue
-    headers[key] = textOf(value)
-  }
-  return headers
-}
-
-function readModels(raw) {
-  const models = []
-  if (!Array.isArray(raw)) return models
-  for (const item of raw) {
-    if (typeof item === "string") {
-      const id = item.trim()
-      if (id !== "") models.push({ id })
-      continue
-    }
-    if (!item || typeof item !== "object") continue
-    const id = textOf(item.id).trim()
-    if (id === "") continue
-    const model = { id }
-    if (typeof item.name === "string" && item.name !== "") model.name = item.name
-    if (typeof item.contextWindow === "number") model.contextWindow = item.contextWindow
-    if (typeof item.maxTokens === "number") model.maxTokens = item.maxTokens
-    if (typeof item.reasoning === "boolean") model.reasoning = item.reasoning
-    models.push(model)
-  }
-  return models
-}
-
-function readProvider(raw) {
-  if (!raw || typeof raw !== "object") return null
-  const id = textOf(raw.id)
-  if (id === "") return null
-  const provider = {
-    id,
-    name: textOf(raw.name) || id,
-    protocol: textOf(raw.protocol),
-    baseUrl: textOf(raw.baseUrl),
-    enabled: raw.enabled === true,
-    isDefault: raw.isDefault === true,
-    apiKey: readApiKey(raw.apiKey),
-    headers: readHeaders(raw.headers),
-    models: readModels(raw.models),
-    defaultModel: textOf(raw.defaultModel),
-  }
-  if (typeof raw.timeoutMs === "number" && Number.isFinite(raw.timeoutMs)) provider.timeoutMs = raw.timeoutMs
-  return provider
-}
-
 function applyPayload(data) {
   if (!data || typeof data !== "object") return
   if (Array.isArray(data.providers)) {
@@ -143,115 +78,60 @@ function isDefaultOf(provider) {
   return provider.isDefault === true || (providersState.defaultProvider !== "" && provider.id === providersState.defaultProvider)
 }
 
-function badge(text, className) {
-  return el("span", className ? `provider-badge ${className}` : "provider-badge", text)
+function selectedProvider() {
+  return providersState.providers.find((provider) => provider.id === providersState.selectedId) || null
 }
 
-function keyNode(provider) {
-  const apiKey = provider.apiKey
-  const wrap = el("span", "provider-key")
-  const value = apiKey.configured ? apiKey.masked || "已配置" : "未配置"
-  wrap.append(el("span", apiKey.configured ? "provider-key-value" : "provider-key-value is-missing", value))
-  const sourceText = apiKey.source === "env" ? "来源：环境变量" : apiKey.source === "config" ? "来源：配置" : "来源：未配置"
-  wrap.append(el("span", "provider-key-hint", sourceText))
-  if (apiKey.envOverride) wrap.append(el("span", "provider-key-hint is-warn", "环境变量覆盖"))
-  return wrap
+function providerStatus(provider) {
+  const health = providersState.health[provider.id]
+  if (!provider.enabled) return { tone: "off", text: "未启用" }
+  if (health && health.ok === true) return { tone: "ok", text: `已连接 · ${health.latencyMs}ms` }
+  if (health && health.ok === false) return { tone: "fail", text: "连接失败" }
+  if (!provider.apiKey.configured) return { tone: "warn", text: "密钥未配置" }
+  return { tone: "idle", text: "未测试" }
 }
 
-function metaRow(label, content, valueClass) {
-  const row = el("div", "provider-meta-row")
-  const dd = el("dd", valueClass || "provider-meta-value")
-  if (typeof content === "string") dd.textContent = content
-  else if (content) dd.append(content)
-  row.append(el("dt", "", label), dd)
+function updateRowStatus(provider) {
+  const refs = rowRefs.get(provider.id)
+  if (!refs) return
+  const status = providerStatus(provider)
+  refs.state.textContent = status.text
+  refs.dot.className = `provider-dot is-${status.tone}`
+}
+
+function renderRowMeta(provider) {
+  const status = provider.enabled ? "已启用" : "未启用"
+  const keyText = provider.apiKey.configured ? `密钥 ${provider.apiKey.masked || "已配置"}` : "密钥未配置"
+  const override = provider.apiKey.envOverride ? " · 环境变量覆盖" : ""
+  return `${status} · ${protocolLabel(provider.protocol)} · ${keyText}${override} · ${provider.models.length} 个模型`
+}
+
+function providerRow(provider) {
+  const row = el("button", "provider-row")
+  row.type = "button"
+  row.dataset.provider = provider.id
+  row.setAttribute("aria-controls", "provider-editor")
+  const open = providersState.editorOpen && providersState.selectedId === provider.id
+  row.setAttribute("aria-expanded", open ? "true" : "false")
+  row.setAttribute("aria-label", `选择供应商 ${provider.name}`)
+  const status = providerStatus(provider)
+  const top = el("span", "provider-row-top")
+  const dot = el("span", `provider-dot is-${status.tone}`)
+  dot.setAttribute("aria-hidden", "true")
+  const name = el("span", "provider-row-name", provider.name)
+  const defaultTag = el("span", "provider-default-tag", "默认")
+  defaultTag.hidden = !isDefaultOf(provider)
+  const stateNode = el("span", "provider-row-state", status.text)
+  const chev = el("span", "icon provider-row-chev")
+  chev.setAttribute("aria-hidden", "true")
+  chev.innerHTML = iconMarkup("chevron-down")
+  top.append(dot, name, defaultTag, stateNode, chev)
+  const endpoint = el("span", "provider-row-endpoint", provider.baseUrl || "未设置")
+  const meta = el("span", "provider-row-meta", renderRowMeta(provider))
+  row.append(top, endpoint, meta)
+  row.addEventListener("click", () => selectProvider(provider.id))
+  rowRefs.set(provider.id, { dot, state: stateNode })
   return row
-}
-
-function providerMeta(provider) {
-  const meta = el("dl", "provider-meta")
-  const endpoint = el("code", "provider-endpoint", provider.baseUrl || "未设置")
-  meta.append(metaRow("接入点", endpoint))
-  meta.append(metaRow("协议", el("span", "provider-protocol", provider.protocol || "未设置")))
-  meta.append(metaRow("API Key", keyNode(provider)))
-  meta.append(metaRow("默认模型", el("span", "provider-default-model", provider.defaultModel || "未设置")))
-  if (typeof provider.timeoutMs === "number") {
-    meta.append(metaRow("超时", el("span", "provider-timeout", `${provider.timeoutMs} ms`)))
-  }
-  return meta
-}
-
-function headersNode(provider) {
-  const entries = Object.entries(provider.headers)
-  if (entries.length === 0) return null
-  const wrap = el("div", "provider-headers")
-  wrap.append(el("span", "provider-label", "请求头"))
-  for (const [key, value] of entries) wrap.append(el("p", "provider-header", `${key}: ${value}`))
-  return wrap
-}
-
-function modelsNode(provider) {
-  const wrap = el("div", "provider-models-block")
-  wrap.append(el("span", "provider-label", "模型"))
-  const chips = el("div", "provider-models")
-  if (provider.models.length === 0) chips.append(el("span", "provider-empty-models", "尚未配置模型"))
-  else {
-    for (const model of provider.models) {
-      const chip = el("span", "provider-model", model.id)
-      if (model.name) chip.setAttribute("title", model.name)
-      chips.append(chip)
-    }
-  }
-  wrap.append(chips)
-  return wrap
-}
-
-function badgesNode(provider) {
-  const wrap = el("div", "provider-badges")
-  if (isDefaultOf(provider)) wrap.append(badge("默认", "is-default"))
-  wrap.append(badge(provider.enabled ? "已启用" : "已停用", provider.enabled ? "is-enabled" : "is-disabled"))
-  wrap.append(badge(provider.protocol || "未知协议", "is-protocol"))
-  return wrap
-}
-
-function providerHead(provider) {
-  const head = el("header", "provider-head")
-  const title = el("div", "provider-title")
-  title.append(el("h4", "provider-name", provider.name), el("span", "provider-id", provider.id))
-  head.append(title, badgesNode(provider))
-  return head
-}
-
-function actionButton(action, label, onClick) {
-  const button = el("button", "provider-action", label)
-  button.type = "button"
-  button.setAttribute("data-action", action)
-  button.dataset.action = action
-  button.addEventListener("click", onClick)
-  return button
-}
-
-function providerActions(provider) {
-  const actions = el("div", "provider-actions")
-  actions.append(actionButton("edit", "编辑", () => openEditor(provider)))
-  if (!isDefaultOf(provider) && provider.enabled) {
-    actions.append(actionButton("default", "设为默认", () => { void makeDefault(provider) }))
-  }
-  actions.append(actionButton("toggle", provider.enabled ? "停用" : "启用", () => { void toggleProvider(provider) }))
-  actions.append(actionButton("refresh", "拉取模型", () => { void refreshProvider(provider) }))
-  const remove = actionButton("delete", "删除", () => handleDeleteClick(provider, remove))
-  actions.append(remove)
-  return actions
-}
-
-function providerCard(provider) {
-  const card = el("article", "provider-card")
-  card.setAttribute("data-provider-id", provider.id)
-  card.dataset.providerId = provider.id
-  card.append(providerHead(provider), providerMeta(provider), modelsNode(provider))
-  const headers = headersNode(provider)
-  if (headers) card.append(headers)
-  card.append(providerActions(provider))
-  return card
 }
 
 function envNote() {
@@ -262,19 +142,32 @@ function envNote() {
 }
 
 function renderList() {
-  armedButton = null
-  providersState.armedDeleteId = ""
   const list = byId("providers-list")
   if (!list) return
+  rowRefs = new Map()
   const nodes = []
+  let editorPlaced = false
   if (providersState.envOverrides.baseUrl || providersState.envOverrides.apiKey) nodes.push(envNote())
   if (providersState.loading && !providersState.loaded) {
     nodes.push(el("p", "panel-empty providers-empty", "正在加载接入点…"))
   } else if (providersState.loaded && providersState.providers.length === 0) {
-    nodes.push(el("p", "panel-empty providers-empty", "还没有配置接入点，点击“新建接入点”开始配置。"))
+    nodes.push(el("p", "panel-empty providers-empty", "还没有配置接入点，点击“添加供应商”开始配置。"))
   } else {
-    for (const provider of providersState.providers) nodes.push(providerCard(provider))
+    for (const provider of providersState.providers) {
+      const item = el("div", "provider-item")
+      item.dataset.providerId = provider.id
+      item.dataset.providerItem = provider.id
+      const open = providersState.editorOpen && providersState.selectedId === provider.id
+      if (open) item.classList.add("is-open")
+      item.append(providerRow(provider))
+      if (open && editorNode) {
+        item.append(editorNode)
+        editorPlaced = true
+      }
+      nodes.push(item)
+    }
   }
+  if (editorNode && !editorPlaced) nodes.push(editorNode)
   list.replaceChildren(...nodes)
 }
 
@@ -282,20 +175,106 @@ function renderAll() {
   const count = byId("providers-count")
   if (count) count.textContent = String(providersState.providers.length)
   renderList()
+  editor.render(selectedProvider())
+}
+
+function closeDialog(dialog) {
+  if (!dialog) return
+  if (typeof dialog.close === "function") {
+    if (dialog.open) dialog.close()
+  } else if (dialog.removeAttribute) {
+    dialog.removeAttribute("open")
+    dialog.hidden = true
+  }
+}
+
+function openDialog(dialog) {
+  if (!dialog) return
+  if (typeof dialog.showModal === "function") {
+    if (!dialog.open) dialog.showModal()
+  } else {
+    dialog.hidden = false
+    if (dialog.setAttribute) dialog.setAttribute("open", "")
+  }
+}
+
+function selectProvider(id) {
+  if (providersState.selectedId === id && providersState.editorOpen) {
+    closeEditor()
+    return
+  }
+  providersState.selectedId = id
+  providersState.editorOpen = true
+  providersState.mode = "default"
+  providersState.pendingClearKey = false
+  providersState.feedback = ""
+  providersState.feedbackKind = ""
+  hideError()
+  renderAll()
+}
+
+function closeEditor() {
+  providersState.editorOpen = false
+  providersState.mode = "default"
+  providersState.pendingClearKey = false
+  providersState.feedback = ""
+  providersState.feedbackKind = ""
+  renderAll()
+}
+
+function cancelEditor() {
+  providersState.mode = "default"
+  providersState.pendingClearKey = false
+  providersState.feedback = ""
+  providersState.feedbackKind = ""
+  renderAll()
+}
+
+function openClearDialog(provider) {
+  const dialog = byId("provider-clear-dialog")
+  providersState.dialogProviderId = provider.id
+  const target = byId("provider-clear-target")
+  if (target) target.textContent = `${provider.name} · ${provider.apiKey.masked || "未配置"}`
+  openDialog(dialog)
+  const cancel = byId("provider-clear-cancel")
+  if (cancel && typeof cancel.focus === "function") cancel.focus()
+}
+
+function openDeleteDialog(provider) {
+  const dialog = byId("provider-delete-dialog")
+  providersState.dialogProviderId = provider.id
+  const target = byId("provider-delete-target")
+  if (target) target.textContent = provider.name
+  openDialog(dialog)
+  const cancel = byId("provider-delete-cancel")
+  if (cancel && typeof cancel.focus === "function") cancel.focus()
 }
 
 async function loadProviders() {
   providersState.loading = true
   hideError()
-  if (!providersState.loaded) renderList()
+  if (!providersState.loaded) renderAll()
   try {
     const data = await apiRoot(PROVIDERS_API)
     applyPayload(data)
     providersState.loading = false
+    if (!providersState.initialized) {
+      providersState.initialized = true
+      const initial = providersState.providers.find(isDefaultOf) || providersState.providers[0] || null
+      if (initial) {
+        providersState.selectedId = initial.id
+        providersState.editorOpen = true
+        providersState.mode = "default"
+      }
+    }
+    if (providersState.selectedId && !providersState.providers.some((provider) => provider.id === providersState.selectedId)) {
+      providersState.selectedId = providersState.providers[0] ? providersState.providers[0].id : null
+      providersState.editorOpen = providersState.selectedId !== null
+    }
     renderAll()
   } catch (error) {
     providersState.loading = false
-    renderList()
+    renderAll()
     showError(`加载接入点失败：${messageOf(error)}`, true)
   }
 }
@@ -307,12 +286,19 @@ async function makeDefault(provider) {
   try {
     const data = await apiRoot(`${PROVIDERS_API}/${encodeURIComponent(provider.id)}/default`, { method: "POST", body: {} })
     applyPayload(data)
+    providersState.selectedId = provider.id
+    providersState.editorOpen = true
+    providersState.mode = "default"
+    providersState.feedback = "已设为默认接入点"
+    providersState.feedbackKind = "ok"
     renderAll()
     setStatus(`已设为默认接入点：${provider.name}`)
   } catch (error) {
-    showError(messageOf(error))
+    editor.setFeedback(messageOf(error), "error")
+    if (editor.hasRefs()) providersState.mode = "error"
   } finally {
     providersState.busy = false
+    editor.updateChrome()
   }
 }
 
@@ -343,12 +329,17 @@ async function toggleProvider(provider) {
       body: togglePayload(provider, enabled),
     })
     applyPayload(data)
+    providersState.selectedId = provider.id
+    providersState.editorOpen = true
+    providersState.mode = "default"
     renderAll()
     setStatus(enabled ? `已启用接入点：${provider.name}` : `已停用接入点：${provider.name}`)
   } catch (error) {
-    showError(messageOf(error))
+    editor.setFeedback(messageOf(error), "error")
+    if (editor.hasRefs()) providersState.mode = "error"
   } finally {
     providersState.busy = false
+    editor.updateChrome()
   }
 }
 
@@ -366,12 +357,19 @@ async function refreshProvider(provider) {
   try {
     const data = await apiRoot(`${PROVIDERS_API}/${encodeURIComponent(provider.id)}/refresh-models`, { method: "POST", body: {} })
     applyPayload(data)
+    providersState.selectedId = provider.id
+    providersState.editorOpen = true
+    providersState.mode = "default"
+    providersState.feedback = `已拉取 ${fetchedCount(data)} 个模型`
+    providersState.feedbackKind = "ok"
     renderAll()
     setStatus(`已拉取 ${fetchedCount(data)} 个模型`)
   } catch (error) {
-    showError(messageOf(error))
+    editor.setFeedback(messageOf(error), "error")
+    if (editor.hasRefs()) providersState.mode = "error"
   } finally {
     providersState.busy = false
+    editor.updateChrome()
   }
 }
 
@@ -382,332 +380,227 @@ async function deleteProvider(provider) {
   try {
     const data = await apiRoot(`${PROVIDERS_API}/${encodeURIComponent(provider.id)}`, { method: "DELETE" })
     applyPayload(data)
-    if (providersState.editingId === provider.id) closeEditor()
+    if (providersState.selectedId === provider.id) {
+      const next = providersState.providers.find(isDefaultOf) || providersState.providers[0] || null
+      providersState.selectedId = next ? next.id : null
+      providersState.editorOpen = next !== null
+      providersState.mode = "default"
+      providersState.pendingClearKey = false
+      providersState.feedback = ""
+      providersState.feedbackKind = ""
+    }
+    closeDialog(byId("provider-delete-dialog"))
     renderAll()
     setStatus(`已删除接入点：${provider.name}`)
   } catch (error) {
+    closeDialog(byId("provider-delete-dialog"))
     showError(messageOf(error))
   } finally {
     providersState.busy = false
+    editor.updateChrome()
   }
 }
 
-function clearArmedDelete() {
-  if (armedButton) {
-    armedButton.removeAttribute("data-armed")
-    delete armedButton.dataset.armed
-    armedButton.textContent = "删除"
-  }
-  armedButton = null
-  providersState.armedDeleteId = ""
-}
-
-function handleDeleteClick(provider, button) {
-  if (providersState.armedDeleteId === provider.id) {
-    clearArmedDelete()
-    void deleteProvider(provider)
-    return
-  }
-  clearArmedDelete()
-  providersState.armedDeleteId = provider.id
-  armedButton = button
-  button.setAttribute("data-armed", "true")
-  button.dataset.armed = "true"
-  button.textContent = "确认删除"
-}
-
-function parseModelLines(raw) {
-  const seen = new Set()
-  const models = []
-  const lines = textOf(raw).split(/\r?\n/)
-  for (const line of lines) {
-    const id = line.trim()
-    if (id === "" || seen.has(id)) continue
-    seen.add(id)
-    models.push(id)
-  }
-  return models
-}
-
-function parseHeaderLines(raw) {
-  const headers = Object.create(null)
-  const lines = textOf(raw).split(/\r?\n/)
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index].trim()
-    if (line === "") continue
-    const colon = line.indexOf(":")
-    if (colon <= 0) return { error: `请求头第 ${index + 1} 行格式应为 Key: Value` }
-    const key = line.slice(0, colon).trim()
-    const value = line.slice(colon + 1).trim()
-    if (key === "" || !HEADER_NAME_PATTERN.test(key)) return { error: `请求头第 ${index + 1} 行的键名不合法` }
-    headers[key] = value
-  }
-  return { headers }
-}
-
-function parseTimeoutField(raw) {
-  const text = textOf(raw).trim()
-  if (text === "") return { value: undefined }
-  if (!/^\d+$/.test(text)) return { error: "超时需为 1000 到 600000 之间的整数（毫秒）" }
-  const value = Number(text)
-  if (!Number.isInteger(value) || value < 1000 || value > 600000) return { error: "超时需为 1000 到 600000 之间的整数（毫秒）" }
-  return { value }
-}
-
-function isHttpUrl(value) {
-  try {
-    const parsed = new URL(value)
-    return parsed.protocol === "http:" || parsed.protocol === "https:"
-  } catch {
-    return false
-  }
-}
-
-function readFormPayload(fields, editing) {
-  const name = fields.name.value.trim()
-  if (name === "") return { error: "请填写接入点名称" }
-  const id = fields.id.value.trim()
-  if (!editing && id !== "" && !ID_PATTERN.test(id)) {
-    return { error: "ID 需以小写字母或数字开头，仅含小写字母、数字、下划线或连字符，最多 64 位" }
-  }
-  const baseUrl = fields.baseUrl.value.trim()
-  if (baseUrl === "") return { error: "请填写接入点地址（baseUrl）" }
-  if (!isHttpUrl(baseUrl)) return { error: "接入点地址必须是 http 或 https URL" }
-  const timeout = parseTimeoutField(fields.timeout.value)
-  if (timeout.error) return { error: timeout.error }
-  const parsedHeaders = parseHeaderLines(fields.headers.value)
-  if (parsedHeaders.error) return { error: parsedHeaders.error }
-  const payload = {
-    name,
-    protocol: fields.protocol.value,
-    baseUrl,
-    headers: parsedHeaders.headers,
-    models: parseModelLines(fields.models.value),
-    defaultModel: fields.defaultModel.value.trim(),
-    enabled: fields.enabled.checked === true,
-    default: fields.isDefault.checked === true,
-  }
-  if (id !== "") payload.id = id
-  if (timeout.value !== undefined) payload.timeoutMs = timeout.value
-  const apiKeyValue = fields.apiKey.value.trim()
-  const clearKey = Boolean(fields.clearKey && fields.clearKey.checked === true)
-  if (editing) {
-    if (clearKey) payload.clearApiKey = true
-    else if (apiKeyValue !== "") payload.apiKey = apiKeyValue
-  } else {
-    payload.apiKey = apiKeyValue
-  }
-  return { payload }
-}
-
-function fieldWrap(labelText, control, hintText) {
-  const wrap = el("div", "provider-field")
-  const label = el("label", "provider-field-label", labelText)
-  label.setAttribute("for", control.id)
-  wrap.append(label, control)
-  if (hintText) wrap.append(el("span", "provider-field-hint", hintText))
-  return wrap
-}
-
-function makeInput(id, type, value, options) {
-  const input = el("input", "provider-input")
-  input.id = id
-  input.type = type
-  input.value = textOf(value)
-  input.setAttribute("autocomplete", "off")
-  input.setAttribute("spellcheck", "false")
-  if (options && options.readOnly) input.readOnly = true
-  if (options && options.placeholder) input.placeholder = options.placeholder
-  if (options && options.required) input.required = true
-  if (options && options.min !== undefined) input.setAttribute("min", options.min)
-  if (options && options.max !== undefined) input.setAttribute("max", options.max)
-  if (options && options.step !== undefined) input.setAttribute("step", options.step)
-  if (options && options.list) input.setAttribute("list", options.list)
-  return input
-}
-
-function makeTextarea(id, value, placeholder) {
-  const area = el("textarea", "provider-textarea")
-  area.id = id
-  area.rows = 3
-  area.value = textOf(value)
-  if (placeholder) area.placeholder = placeholder
-  area.setAttribute("autocomplete", "off")
-  area.setAttribute("spellcheck", "false")
-  return area
-}
-
-function makeProtocolSelect(value) {
-  const select = el("select", "provider-select")
-  select.id = "provider-protocol"
-  const values = []
-  for (const protocol of PROTOCOLS) {
-    const option = el("option", "", `${protocol.label} (${protocol.value})`)
-    option.value = protocol.value
-    select.append(option)
-    values.push(protocol.value)
-  }
-  if (value !== "" && !values.includes(value)) {
-    const option = el("option", "", value)
-    option.value = value
-    select.append(option)
-    values.push(value)
-  }
-  select.value = value !== "" && values.includes(value) ? value : PROTOCOLS[0].value
-  return select
-}
-
-function makeCheckRow(id, text, checked, disabled) {
-  const row = el("div", "provider-check")
-  const input = el("input", "provider-checkbox provider-check-input")
-  input.type = "checkbox"
-  input.id = id
-  input.checked = checked === true
-  input.disabled = disabled === true
-  const label = el("label", "provider-check-label", text)
-  label.setAttribute("for", id)
-  row.append(input, label)
-  return { row, input }
-}
-
-function headerLinesOf(headers) {
-  return Object.entries(headers).map(([key, value]) => `${key}: ${value}`).join("\n")
-}
-
-function updateModelDatalist(datalist, raw) {
-  const options = parseModelLines(raw).map((id) => {
-    const option = el("option")
-    option.value = id
-    return option
-  })
-  datalist.replaceChildren(...options)
-}
-
-function buildProviderForm(provider) {
-  const editing = provider !== null
-  const form = el("form", "provider-form")
-  form.id = "provider-form"
-  form.noValidate = true
-  form.setAttribute("novalidate", "")
-  form.append(el("h4", "provider-editor-title", editing ? "编辑接入点" : "新建接入点"))
-  const nameInput = makeInput("provider-name", "text", editing ? provider.name : "", { required: true, placeholder: "接入点名称" })
-  form.append(fieldWrap("名称", nameInput))
-  const idInput = makeInput("provider-id", "text", editing ? provider.id : "", { readOnly: editing, placeholder: editing ? "" : "留空自动生成" })
-  form.append(fieldWrap(editing ? "ID" : "ID（可选）", idInput, editing ? null : "小写字母、数字、下划线或连字符，留空由后端生成"))
-  const protocolSelect = makeProtocolSelect(editing ? provider.protocol : "")
-  form.append(fieldWrap("协议", protocolSelect))
-  const baseUrlInput = makeInput("provider-baseurl", "url", editing ? provider.baseUrl : "", { required: true, placeholder: "https://api.example.com/v1" })
-  form.append(fieldWrap("接入点地址（baseUrl）", baseUrlInput))
-  const keyConfigured = editing && provider.apiKey.configured
-  const apiKeyInput = makeInput("provider-apikey", "password", "", { placeholder: keyConfigured ? "已配置，留空保持不变" : "输入 API Key（可选）" })
-  apiKeyInput.setAttribute("autocomplete", keyConfigured ? "off" : "new-password")
-  form.append(fieldWrap("API Key", apiKeyInput))
-  let clearKeyInput = null
-  if (keyConfigured) {
-    const clearRow = makeCheckRow("provider-clear-key", "清除现有 API Key", false, false)
-    clearKeyInput = clearRow.input
-    form.append(clearRow.row)
-  }
-  const headersInput = makeTextarea("provider-headers", editing ? headerLinesOf(provider.headers) : "", "每行一个：Key: Value")
-  form.append(fieldWrap("请求头（每行 Key: Value）", headersInput))
-  const timeoutValue = editing && typeof provider.timeoutMs === "number" ? String(provider.timeoutMs) : ""
-  const timeoutInput = makeInput("provider-timeout", "number", timeoutValue, { placeholder: "1000-600000", min: "1000", max: "600000", step: "1" })
-  form.append(fieldWrap("超时（毫秒，可选）", timeoutInput))
-  const modelLines = editing ? provider.models.map((model) => model.id).join("\n") : ""
-  const modelsInput = makeTextarea("provider-models", modelLines, "每行一个模型 ID")
-  form.append(fieldWrap("模型（每行一个）", modelsInput))
-  const datalist = el("datalist")
-  datalist.id = "provider-model-options"
-  const defaultModelInput = makeInput("provider-default-model", "text", editing ? provider.defaultModel : "", { placeholder: "选择或输入默认模型", list: "provider-model-options" })
-  const defaultField = fieldWrap("默认模型", defaultModelInput)
-  defaultField.append(datalist)
-  form.append(defaultField)
-  updateModelDatalist(datalist, modelsInput.value)
-  modelsInput.addEventListener("input", () => updateModelDatalist(datalist, modelsInput.value))
-  const enabledRow = makeCheckRow("provider-enabled", "启用此接入点", editing ? provider.enabled : true, false)
-  form.append(enabledRow.row)
-  const currentDefault = editing && isDefaultOf(provider)
-  const defaultRow = makeCheckRow("provider-default", "设为默认接入点", currentDefault, currentDefault)
-  form.append(defaultRow.row)
-  const actionRow = el("div", "provider-form-actions")
-  const saveButton = el("button", "provider-btn provider-primary", "保存")
-  saveButton.id = "provider-save"
-  saveButton.type = "submit"
-  const cancelButton = el("button", "provider-btn", "取消")
-  cancelButton.id = "provider-cancel"
-  cancelButton.type = "button"
-  cancelButton.addEventListener("click", closeEditor)
-  actionRow.append(saveButton, cancelButton)
-  form.append(actionRow)
-  const fields = {
-    name: nameInput,
-    id: idInput,
-    protocol: protocolSelect,
-    baseUrl: baseUrlInput,
-    apiKey: apiKeyInput,
-    clearKey: clearKeyInput,
-    headers: headersInput,
-    timeout: timeoutInput,
-    models: modelsInput,
-    defaultModel: defaultModelInput,
-    enabled: enabledRow.input,
-    isDefault: defaultRow.input,
-  }
-  form.addEventListener("submit", (event) => {
-    if (event && typeof event.preventDefault === "function") event.preventDefault()
-    void saveForm(fields, editing, saveButton)
-  })
-  return { form, nameInput }
-}
-
-function openEditor(provider) {
-  clearArmedDelete()
-  const editor = byId("provider-editor")
-  if (!editor) return
-  providersState.editingId = provider ? provider.id : null
-  providersState.editingProvider = provider || null
-  const built = buildProviderForm(provider || null)
-  editor.replaceChildren(built.form)
-  editor.hidden = false
-  if (typeof built.nameInput.focus === "function") built.nameInput.focus()
-}
-
-function closeEditor() {
-  const editor = byId("provider-editor")
-  providersState.editingId = null
-  providersState.editingProvider = null
-  if (!editor) return
-  editor.hidden = true
-  editor.replaceChildren()
-}
-
-async function saveForm(fields, editing, saveButton) {
+async function clearProviderKey(provider) {
   if (providersState.busy) return
-  const result = readFormPayload(fields, editing)
-  if (result.error) {
-    showError(result.error)
+  hideError()
+  providersState.busy = true
+  try {
+    const data = await apiRoot(`${PROVIDERS_API}/${encodeURIComponent(provider.id)}`, { method: "PUT", body: { clearApiKey: true } })
+    applyPayload(data)
+    providersState.selectedId = provider.id
+    providersState.editorOpen = true
+    providersState.pendingClearKey = false
+    providersState.mode = "default"
+    providersState.feedback = "密钥已清除"
+    providersState.feedbackKind = "ok"
+    closeDialog(byId("provider-clear-dialog"))
+    renderAll()
+    setStatus(`已清除密钥：${provider.name}`)
+  } catch (error) {
+    closeDialog(byId("provider-clear-dialog"))
+    editor.setFeedback(messageOf(error), "error")
+  } finally {
+    providersState.busy = false
+    editor.updateChrome()
+  }
+}
+
+async function saveEditor(provider) {
+  if (providersState.busy) return
+  const read = editor.readFields(provider, true)
+  if (read.error) {
+    providersState.mode = "error"
+    editor.setFeedback(read.error, "error")
+    editor.updateChrome()
     return
   }
   hideError()
   providersState.busy = true
-  if (saveButton) saveButton.disabled = true
+  providersState.mode = "editing"
+  editor.setFeedback("", "")
+  editor.updateChrome()
   try {
-    const path = editing ? `${PROVIDERS_API}/${encodeURIComponent(providersState.editingId)}` : PROVIDERS_API
-    const data = await apiRoot(path, { method: editing ? "PUT" : "POST", body: result.payload })
+    const data = await apiRoot(`${PROVIDERS_API}/${encodeURIComponent(provider.id)}`, { method: "PUT", body: read.payload })
     applyPayload(data)
-    const saved = data && data.provider && typeof data.provider.name === "string" && data.provider.name !== ""
-      ? data.provider.name
-      : result.payload.name
-    closeEditor()
+    providersState.selectedId = provider.id
+    providersState.editorOpen = true
+    providersState.pendingClearKey = false
+    providersState.mode = "saved"
+    providersState.feedback = "已保存更改"
+    providersState.feedbackKind = "ok"
     renderAll()
-    setStatus(`已保存接入点：${saved}`)
+    setStatus(`已保存接入点：${read.payload.name}`)
   } catch (error) {
-    showError(messageOf(error))
+    providersState.mode = "error"
+    editor.setFeedback(messageOf(error), "error")
   } finally {
     providersState.busy = false
-    if (saveButton) saveButton.disabled = false
+    editor.updateChrome()
   }
 }
+
+async function testConnection(provider) {
+  if (providersState.busy) return
+  const read = editor.readFields(provider, false)
+  if (read.error) {
+    providersState.mode = "error"
+    editor.setFeedback(read.error, "error")
+    editor.updateChrome()
+    return
+  }
+  hideError()
+  providersState.busy = true
+  providersState.mode = "testing"
+  editor.setFeedback("正在连接…", "testing")
+  editor.updateChrome()
+  const body = {
+    id: provider.id,
+    protocol: read.payload.protocol,
+    baseUrl: read.payload.baseUrl,
+    headers: read.payload.headers,
+  }
+  if (read.rawKey !== "") body.apiKey = read.rawKey
+  if (read.payload.timeoutMs !== undefined) body.timeoutMs = read.payload.timeoutMs
+  try {
+    const result = await apiRoot(`${PROVIDERS_API}/test`, { method: "POST", body })
+    const latencyMs = result && typeof result.latencyMs === "number" ? result.latencyMs : 0
+    const modelCount = result && typeof result.modelCount === "number" ? result.modelCount : 0
+    providersState.health[provider.id] = { ok: true, latencyMs, modelCount }
+    providersState.mode = editor.dirty(provider) ? "editing" : "default"
+    providersState.feedback = `连接成功 · ${latencyMs} ms · ${modelCount} 个模型`
+    providersState.feedbackKind = "ok"
+  } catch (error) {
+    providersState.health[provider.id] = { ok: false }
+    providersState.mode = "error"
+    providersState.feedback = messageOf(error)
+    providersState.feedbackKind = "error"
+  } finally {
+    providersState.busy = false
+    editor.updateChrome()
+  }
+}
+
+function showAddError(message) {
+  const node = byId("provider-new-error")
+  if (!node) return
+  node.textContent = message
+  node.hidden = message === ""
+}
+
+function resetAddDialog() {
+  const form = byId("provider-add-form")
+  if (form && typeof form.reset === "function") form.reset()
+  for (const id of ["provider-new-name", "provider-new-baseurl", "provider-new-apikey", "provider-new-id"]) {
+    const node = byId(id)
+    if (node) node.value = ""
+  }
+  const protocol = byId("provider-new-protocol")
+  if (protocol) protocol.value = PROTOCOLS[0].value
+  showAddError("")
+}
+
+function openAddDialog() {
+  resetAddDialog()
+  openDialog(byId("provider-add-dialog"))
+  const name = byId("provider-new-name")
+  if (name && typeof name.focus === "function") name.focus()
+}
+
+function readAddFields() {
+  const name = textOf(byId("provider-new-name") && byId("provider-new-name").value).trim()
+  if (name === "") return { error: "请填写供应商名称" }
+  const baseUrl = textOf(byId("provider-new-baseurl") && byId("provider-new-baseurl").value).trim()
+  if (baseUrl === "") return { error: "请填写接入点地址（baseUrl）" }
+  if (!isHttpUrl(baseUrl)) return { error: "接入点地址必须是 http 或 https URL" }
+  const id = textOf(byId("provider-new-id") && byId("provider-new-id").value).trim()
+  if (id !== "" && !ID_PATTERN.test(id)) return { error: "ID 需以小写字母或数字开头，仅含小写字母、数字、下划线或连字符，最多 64 位" }
+  const protocolNode = byId("provider-new-protocol")
+  const payload = {
+    name,
+    protocol: protocolNode ? protocolNode.value : PROTOCOLS[0].value,
+    baseUrl,
+    headers: {},
+    models: [],
+    defaultModel: "",
+    enabled: true,
+    default: false,
+  }
+  if (id !== "") payload.id = id
+  const keyNode = byId("provider-new-apikey")
+  const key = keyNode ? keyNode.value.trim() : ""
+  if (key !== "") payload.apiKey = key
+  return { payload, name }
+}
+
+async function submitAddDialog() {
+  if (providersState.busy) return
+  const read = readAddFields()
+  if (read.error) {
+    showAddError(read.error)
+    return
+  }
+  showAddError("")
+  providersState.busy = true
+  try {
+    const data = await apiRoot(PROVIDERS_API, { method: "POST", body: read.payload })
+    applyPayload(data)
+    const created = data && data.provider && typeof data.provider.id === "string"
+      ? data.provider.id
+      : providersState.providers[providersState.providers.length - 1]?.id
+    providersState.selectedId = created || null
+    providersState.editorOpen = created !== undefined && created !== null
+    providersState.mode = "default"
+    providersState.pendingClearKey = false
+    providersState.feedback = ""
+    providersState.feedbackKind = ""
+    closeDialog(byId("provider-add-dialog"))
+    resetAddDialog()
+    renderAll()
+    setStatus(`已添加接入点：${read.name}`)
+  } catch (error) {
+    showAddError(messageOf(error))
+  } finally {
+    providersState.busy = false
+  }
+}
+
+const editor = createProviderEditor({
+  state: providersState,
+  getNode: () => editorNode,
+  getProvider: selectedProvider,
+  isDefault: isDefaultOf,
+  status: providerStatus,
+  updateRowStatus,
+  onSave: (provider) => { void saveEditor(provider) },
+  onCancel: () => cancelEditor(),
+  onTest: (provider) => { void testConnection(provider) },
+  onDelete: (provider) => openDeleteDialog(provider),
+  onRefresh: (provider) => { void refreshProvider(provider) },
+  onMakeDefault: (provider) => { void makeDefault(provider) },
+  onToggle: (provider) => { void toggleProvider(provider) },
+  onClearKey: (provider) => openClearDialog(provider),
+})
 
 export function wireModelProviders() {
   if (wired) return
@@ -716,7 +609,56 @@ export function wireModelProviders() {
   const add = byId("provider-add")
   if (!list && !add) return
   wired = true
-  if (add && typeof add.addEventListener === "function") add.addEventListener("click", () => openEditor(null))
+  editorNode = byId("provider-editor")
+  if (add && typeof add.addEventListener === "function") add.addEventListener("click", openAddDialog)
+  const addForm = byId("provider-add-form")
+  if (addForm && typeof addForm.addEventListener === "function") {
+    addForm.addEventListener("submit", (event) => {
+      if (event && typeof event.preventDefault === "function") event.preventDefault()
+      void submitAddDialog()
+    })
+  }
+  const addDialog = byId("provider-add-dialog")
+  if (addDialog && typeof addDialog.addEventListener === "function") {
+    addDialog.addEventListener("cancel", resetAddDialog)
+    addDialog.addEventListener("close", () => {
+      if (!addDialog.open) resetAddDialog()
+    })
+  }
+  const addCancel = byId("provider-add-cancel")
+  if (addCancel && typeof addCancel.addEventListener === "function") {
+    addCancel.addEventListener("click", () => {
+      closeDialog(addDialog)
+      resetAddDialog()
+    })
+  }
+  const clearCancel = byId("provider-clear-cancel")
+  if (clearCancel && typeof clearCancel.addEventListener === "function") clearCancel.addEventListener("click", () => closeDialog(byId("provider-clear-dialog")))
+  const clearConfirm = byId("provider-clear-confirm")
+  if (clearConfirm && typeof clearConfirm.addEventListener === "function") {
+    clearConfirm.addEventListener("click", () => {
+      const provider = providersState.providers.find((entry) => entry.id === providersState.dialogProviderId)
+      if (provider) void clearProviderKey(provider)
+    })
+  }
+  const deleteCancel = byId("provider-delete-cancel")
+  if (deleteCancel && typeof deleteCancel.addEventListener === "function") deleteCancel.addEventListener("click", () => closeDialog(byId("provider-delete-dialog")))
+  const deleteConfirm = byId("provider-delete-confirm")
+  if (deleteConfirm && typeof deleteConfirm.addEventListener === "function") {
+    deleteConfirm.addEventListener("click", () => {
+      const provider = providersState.providers.find((entry) => entry.id === providersState.dialogProviderId)
+      if (provider) void deleteProvider(provider)
+    })
+  }
+  for (const id of ["provider-add-dialog", "provider-clear-dialog", "provider-delete-dialog"]) {
+    const dialog = byId(id)
+    if (!dialog || typeof dialog.addEventListener !== "function") continue
+    dialog.addEventListener("click", (event) => {
+      if (event && event.target !== dialog) return
+      closeDialog(dialog)
+      if (dialog === addDialog) resetAddDialog()
+    })
+  }
   renderAll()
   void loadProviders()
 }

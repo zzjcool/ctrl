@@ -27,6 +27,7 @@
     <link rel="stylesheet" href="/preview.css" />
     <link rel="stylesheet" href="/work.css" />
     <link rel="stylesheet" href="/model-providers.css" />
+    <link rel="stylesheet" href="/settings.css" />
 <link rel="stylesheet" href="/observe-cost.css" />
 <link rel="stylesheet" href="/observe-refresh.css" />
     <link rel="stylesheet" href="/agent-tree.css" />
@@ -605,6 +606,7 @@
             <div class="work-body">
               <section class="settings-panel" id="settings-panel" aria-label="设置">
                 <div class="settings-search" role="search">
+                  <span class="settings-search-icon" aria-hidden="true"><span class="icon" data-icon="search"></span></span>
                   <input
                     class="settings-search-input"
                     id="settings-search"
@@ -615,38 +617,53 @@
                     autocomplete="off"
                     spellcheck="false"
                   />
-                  <button class="settings-search-clear" id="settings-search-clear" type="button" aria-label="清空搜索" hidden>清空</button>
+                  <button class="settings-search-clear" id="settings-search-clear" type="button" aria-label="清空搜索" hidden>
+                    <span class="icon" data-icon="x" aria-hidden="true"></span>
+                  </button>
                 </div>
-                <div class="settings-tools" id="settings-tools"></div>
+                <div class="settings-meta-row">
+                  <div class="settings-meta-left">
+                    <span class="settings-count" id="settings-count">— 项</span>
+                    <span class="settings-meta-sep" aria-hidden="true">·</span>
+                    <div class="settings-tools" id="settings-tools"></div>
+                    <span class="settings-search-results" id="settings-search-count" role="status" hidden></span>
+                  </div>
+                  <span class="settings-changed" id="settings-changed-count" hidden></span>
+                </div>
                 <p class="panel-note is-fail" id="settings-error" role="alert" hidden></p>
                 <p class="panel-note settings-clamped" id="settings-clamped" role="status" hidden></p>
-                <div class="settings-body" id="settings-body"></div>
-                <p class="panel-empty settings-search-empty" id="settings-search-empty" role="status" hidden>没有匹配的设置项</p>
+                <div class="settings-search-empty" id="settings-search-empty" role="status" hidden>
+                  <span>没有匹配的设置项</span>
+                  <button class="settings-search-reset" id="settings-search-reset" type="button">清空搜索</button>
+                </div>
                 <section class="settings-providers" id="settings-providers" aria-label="模型供应商与接入点">
-                  <h3 class="settings-group-title">
-                    <span class="settings-group-name">模型供应商与接入点</span>
-                    <span class="settings-group-count" id="providers-count">0</span>
-                  </h3>
-                  <p class="providers-desc">配置模型供应商的协议、接入点地址、密钥、请求头与模型列表。默认接入点用于新的对话与任务。</p>
-                  <div class="providers-toolbar">
-                    <button class="provider-add provider-primary" id="provider-add" type="button">新建接入点</button>
+                  <div class="settings-section-head">
+                    <h3 class="settings-section-title">
+                      <span>模型供应商与接入点</span>
+                      <span class="settings-section-count" id="providers-count">—</span>
+                    </h3>
+                    <button class="provider-add" id="provider-add" type="button">
+                      <span class="icon" data-icon="plus" aria-hidden="true"></span>
+                      <span>添加供应商</span>
+                    </button>
                   </div>
                   <p class="panel-note is-fail" id="providers-error" role="alert" hidden></p>
                   <p class="panel-note" id="providers-status" role="status" hidden></p>
-                  <div class="providers-list" id="providers-list"></div>
+                  <div class="providers-list" id="providers-list" role="group" aria-label="模型供应商与接入点列表"></div>
                   <div class="provider-editor" id="provider-editor" hidden></div>
                 </section>
-                <section class="settings-system" id="settings-system" aria-label="系统">
-                  <h3 class="settings-group-title">
-                    <span class="settings-group-name">系统</span>
-                  </h3>
+                <div class="settings-body" id="settings-body"></div>
+                <section class="settings-system" id="settings-system" aria-label="系统与关于">
+                  <div class="settings-section-head">
+                    <h3 class="settings-section-title"><span>系统</span></h3>
+                  </div>
                   <button
                     class="side-row side-dev"
                     id="dev-mode-toggle"
                     type="button"
                     title="开发模式：关（打开后显示提案与 self_edit 面板）"
                   >
-                    <span>dev</span>
+                    <span>开发模式</span>
                     <span class="side-count is-mono" id="dev-mode-value">关</span>
                   </button>
                   <button
@@ -996,6 +1013,71 @@
         hidden
       ></div>
     </div>
+    <dialog class="settings-dialog" id="provider-clear-dialog" aria-labelledby="provider-clear-title">
+      <div class="settings-dialog-head">
+        <h3 class="settings-dialog-title" id="provider-clear-title">清除密钥</h3>
+      </div>
+      <div class="settings-dialog-body">
+        <p class="settings-dialog-text">清除后，这个接入点将移除已保存的密钥，环境变量里的覆盖不受影响。</p>
+        <p class="settings-dialog-target" id="provider-clear-target"></p>
+      </div>
+      <div class="settings-dialog-actions">
+        <button class="provider-btn" id="provider-clear-cancel" type="button">取消</button>
+        <button class="provider-btn provider-btn-danger" id="provider-clear-confirm" type="button">确认清除</button>
+      </div>
+    </dialog>
+    <dialog class="settings-dialog" id="provider-delete-dialog" aria-labelledby="provider-delete-title">
+      <div class="settings-dialog-head">
+        <h3 class="settings-dialog-title" id="provider-delete-title">删除供应商</h3>
+      </div>
+      <div class="settings-dialog-body">
+        <p class="settings-dialog-text">删除后，这个接入点的配置与已保存的密钥都会移除，无法撤销。</p>
+        <p class="settings-dialog-target" id="provider-delete-target"></p>
+      </div>
+      <div class="settings-dialog-actions">
+        <button class="provider-btn" id="provider-delete-cancel" type="button">取消</button>
+        <button class="provider-btn provider-btn-danger" id="provider-delete-confirm" type="button">确认删除</button>
+      </div>
+    </dialog>
+    <dialog class="settings-dialog" id="provider-add-dialog" aria-labelledby="provider-add-title">
+      <form class="settings-dialog-form" id="provider-add-form" novalidate>
+        <div class="settings-dialog-head">
+          <h3 class="settings-dialog-title" id="provider-add-title">添加供应商</h3>
+        </div>
+        <div class="settings-dialog-body">
+          <div class="provider-field">
+            <label class="provider-field-label" for="provider-new-name">供应商名称</label>
+            <input class="provider-input" id="provider-new-name" type="text" placeholder="例如 any-endpoint" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="provider-field">
+            <label class="provider-field-label" for="provider-new-protocol">协议</label>
+            <select class="provider-select" id="provider-new-protocol">
+              <option value="openai-completions">OpenAI 兼容（openai-completions）</option>
+              <option value="openai-responses">OpenAI Responses（openai-responses）</option>
+              <option value="anthropic-messages">Anthropic Messages（anthropic-messages）</option>
+              <option value="google-generative-ai">Google Generative AI（google-generative-ai）</option>
+            </select>
+          </div>
+          <div class="provider-field">
+            <label class="provider-field-label" for="provider-new-baseurl">接入点 Base URL</label>
+            <input class="provider-input" id="provider-new-baseurl" type="url" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="provider-field">
+            <label class="provider-field-label" for="provider-new-apikey">API Key</label>
+            <input class="provider-input" id="provider-new-apikey" type="password" placeholder="可稍后在编辑区填写" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="provider-field">
+            <label class="provider-field-label" for="provider-new-id">ID（可选）</label>
+            <input class="provider-input" id="provider-new-id" type="text" placeholder="留空自动生成" autocomplete="off" spellcheck="false" />
+          </div>
+          <p class="provider-feedback is-error" id="provider-new-error" role="alert" hidden></p>
+        </div>
+        <div class="settings-dialog-actions">
+          <button class="provider-btn" id="provider-add-cancel" type="button">取消</button>
+          <button class="provider-btn provider-btn-primary" id="provider-add-submit" type="submit">添加供应商</button>
+        </div>
+      </form>
+    </dialog>
     <div class="rail-tip" id="rail-tip" role="tooltip" hidden></div>
     <script type="module" src="/app.js"></script>
     <script type="module" src="/revamp.js"></script>
