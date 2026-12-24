@@ -209,7 +209,22 @@ function createButton(row) {
 export function placeQuoteClock(row, time, target) {
   if (!row || !time) return null
   const oldMeta = directChild(row, "row-meta")
-  if (oldMeta) removeNode(row, oldMeta)
+  if (oldMeta) {
+    const oldTime = directChild(oldMeta, "row-time")
+    const oldButton = directChild(oldMeta, "row-quote-btn")
+    if (oldTime && oldButton) {
+      if (oldTime !== time) {
+        if (typeof time.className === "string") oldTime.className = time.className
+        if (typeof time.dateTime === "string") oldTime.dateTime = time.dateTime
+        if (typeof time.textContent === "string") oldTime.textContent = time.textContent
+        if (typeof oldTime.removeAttribute === "function") oldTime.removeAttribute("aria-hidden")
+      }
+      if (row.dataset) row.dataset.quoteRow = "true"
+      if (target) setTarget(row, target)
+      return oldMeta
+    }
+    removeNode(row, oldMeta)
+  }
   const meta = el("div", "row-meta")
   meta.appendChild(time)
   meta.appendChild(createButton(row))

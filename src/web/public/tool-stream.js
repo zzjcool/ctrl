@@ -5,6 +5,7 @@ import { createStreamFade } from "./thinking.js"
 import { createCard, scheduleTaskMeasure, callInto } from "./cards.js"
 import { invalidatePillAnchor, scheduleStickToBottom } from "./scroll.js"
 import { orderDropNode, orderLiveNext, orderPlaceRow } from "./timeline-order.js"
+import { timeLabel } from "./time-format.js"
 
 let settleTimer = 0
 
@@ -131,7 +132,7 @@ function createEntry(tool, callId, index) {
   row.dataset.type = "tool_stream"
   const body = el("div", "row-body")
   body.appendChild(card.root)
-  const reserve = el("time", "row-time row-time-reserve", "\u00a0")
+  const reserve = el("time", "row-time row-time-reserve", timeLabel(new Date()))
   reserve.setAttribute("aria-hidden", "true")
   row.append(body)
   const entry = {
@@ -231,8 +232,6 @@ export function upgradeToolStreamCard(card, data, ts) {
   if (rowAt >= 0) rowList.splice(rowAt, 1)
   if (entry.fade) entry.fade.destroy()
   if (entry.panel) removeNode(entry.panel)
-  const reserve = entry.row.querySelector ? entry.row.querySelector(".row-time-reserve") : null
-  removeNode(reserve)
   card.root.classList.remove("is-streaming")
   delete card.root.dataset.streamState
   entry.row.classList.remove("row-tool-stream")

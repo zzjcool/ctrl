@@ -20,6 +20,7 @@ import { paintQuoteBlock, paintQuoteText, parseQuoteContext, rememberQuotableMes
 import { attachEventQuote, refreshEventQuote } from "./row-quote.js"
 import { orderAnchorBefore, orderClaim, orderDropNode, orderSeq } from "./timeline-order.js"
 import { cancelEarlier, scheduleEarlierCheck, wireEarlier } from "./timeline-earlier.js"
+import { captureTimelineAnchor, restoreTimelineAnchor } from "./timeline-anchor.js"
 
 let updateHead = () => {}
 
@@ -358,6 +359,7 @@ export function appendEvents(events, options) {
     if (!Number.isFinite(b)) return -1
     return a - b
   })
+  const anchor = state.stickToBottom || typeof captureTimelineAnchor !== "function" ? null : captureTimelineAnchor(els.timeline, els.rows)
   const records = []
   const frozenTexts = []
   const settledTexts = []
@@ -395,6 +397,7 @@ export function appendEvents(events, options) {
     if (record.reused !== true) prevDay = placeTimelineRow(record, prevDay)
     insertTimelineRow(record)
   }
+  if (anchor && typeof restoreTimelineAnchor === "function" && restoreTimelineAnchor(anchor, els.timeline)) state.lastTimelineScrollTop = els.timeline.scrollTop
   if (options && options.arrive === true) proseArrive(landingArrivals(kept, streamed))
   invalidatePillAnchor()
   if (!state.stickToBottom) {
@@ -403,7 +406,11 @@ export function appendEvents(events, options) {
   }
   scheduleTaskMeasure()
   scheduleStickToBottom()
-  if (state.turn && state.turn.running === false && records.some((record) => record.el && record.el.dataset && record.el.dataset.type === "assistant_message")) {
+  const ended = state.turn && state.turn.running === false && records.some((record) => {
+    const type = record.el && record.el.dataset ? record.el.dataset.type : ""
+    return type === "assistant_message" || type === "error"
+  })
+  if (ended) {
     reconcileLive()
     if (typeof dropUnclaimedDrafts === "function") {
       const dropped = dropUnclaimedDrafts()

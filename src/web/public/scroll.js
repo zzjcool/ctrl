@@ -181,6 +181,18 @@ function watchTimelineGrowth() {
   }
 }
 
+let frameObserver = null
+
+function watchTimelineFrame() {
+  if (typeof ResizeObserver !== "function" || !els.timeline) return
+  if (frameObserver) return
+  frameObserver = new ResizeObserver(() => {
+    if (booting || !state.stickToBottom) return
+    stickOnce()
+  })
+  frameObserver.observe(els.timeline)
+}
+
 export {
   invalidatePillAnchor,
   scheduleStickToBottom,
@@ -191,6 +203,7 @@ export {
   onViewportResize,
   watchViewportSize,
   watchTimelineGrowth,
+  watchTimelineFrame,
   updateJumpPill,
   stopStickToBottom,
   setBooting,
@@ -203,4 +216,5 @@ function setBooting(value) {
 
 export function wireScroll(deps) {
   ({ settingsNotesFit, scheduleTaskMeasure } = deps)
+  watchTimelineFrame()
 }

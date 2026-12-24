@@ -164,7 +164,7 @@ export async function pollOnce() {
       trimTimeline()
       if (state.stickToBottom) scheduleStickToBottom()
     }
-    releasePartialHold()
+    if (!(state.turn && state.turn.running)) releasePartialHold()
     const total = numberOf(data && data.total)
     if (total !== null) state.eventCount = Math.max(state.eventCount, total, state.since)
 

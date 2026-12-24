@@ -139,6 +139,22 @@
   padding-bottom: calc(var(--space-6) + var(--space-1));
 }
 
+.row-thinking:has(+ .row-partial),
+.row-thinking:has(+ .row-partial-frozen) {
+  padding-bottom: 0;
+  gap: 0;
+}
+
+.row-thinking:has(+ .row-partial) > .row-meta,
+.row-thinking:has(+ .row-partial-frozen) > .row-meta {
+  display: none;
+}
+
+.row-thinking + .row-partial,
+.row-thinking + .row-partial-frozen {
+  padding-top: 0;
+}
+
 .tool-stream {
   position: absolute;
   inset: 0;
