@@ -1355,18 +1355,6 @@
   line-height: 1.5;
   text-align: left;
   cursor: pointer;
-  transition: background var(--motion-fast) var(--ease-out);
-}
-
-@media (hover: hover) {
-  .focus-card-answered-toggle:hover {
-    background: color-mix(in srgb, var(--fg) 4%, transparent);
-  }
-}
-
-.focus-card-answered-toggle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 .focus-card-answered-label {
@@ -1376,6 +1364,7 @@
   letter-spacing: 0.02em;
   color: color-mix(in srgb, var(--fg-faint) 85%, var(--fg));
   white-space: nowrap;
+  transition: color var(--motion-fast) var(--ease-out);
 }
 
 .focus-card-answered-question {
@@ -1387,6 +1376,7 @@
   color: var(--fg-body);
   white-space: nowrap;
   text-overflow: ellipsis;
+  transition: color var(--motion-fast) var(--ease-out);
 }
 
 .focus-card-answered-chev {
@@ -1396,14 +1386,27 @@
   width: 16px;
   height: 16px;
   color: var(--fg-muted);
-  transition: transform var(--motion-fast) var(--ease-out);
+  transition: transform var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
+@media (hover: hover) {
+  .focus-card-answered-toggle:hover .focus-card-answered-label { color: var(--fg-muted); }
+  .focus-card-answered-toggle:hover .focus-card-answered-question,
+  .focus-card-answered-toggle:hover .focus-card-answered-chev { color: var(--fg); }
+}
+.focus-card-answered-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.focus-card-answered-toggle:focus-visible .focus-card-answered-label { color: var(--fg-muted); }
+.focus-card-answered-toggle:focus-visible .focus-card-answered-question,
+.focus-card-answered-toggle:focus-visible .focus-card-answered-chev,
+.focus-card-answered-toggle:active .focus-card-answered-question,
+.focus-card-answered-toggle:active .focus-card-answered-chev { color: var(--fg); }
+.focus-card-answered-toggle:active .focus-card-answered-label { color: var(--fg-muted); }
 
 .focus-card-answered-chev .icon { display: inline-flex; width: 16px; height: 16px; }
 .focus-card-answered-chev svg { display: block; width: 16px; height: 16px; }
 
 .focus-card-answered-toggle[aria-expanded="true"] .focus-card-answered-chev {
   transform: rotate(180deg);
+  color: var(--fg);
   transition-duration: var(--motion-base);
 }
 
