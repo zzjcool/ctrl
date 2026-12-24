@@ -349,10 +349,19 @@ export function noteCursors(events) {
 }
 
 export function appendEvents(events, options) {
+  const ordered = Array.from(events || [])
+  ordered.sort((left, right) => {
+    const a = left && left.seq !== null && left.seq !== undefined && left.seq !== "" ? Number(left.seq) : NaN
+    const b = right && right.seq !== null && right.seq !== undefined && right.seq !== "" ? Number(right.seq) : NaN
+    if (!Number.isFinite(a) && !Number.isFinite(b)) return 0
+    if (!Number.isFinite(a)) return 1
+    if (!Number.isFinite(b)) return -1
+    return a - b
+  })
   const records = []
   const frozenTexts = []
   const settledTexts = []
-  for (const event of events) {
+  for (const event of ordered) {
     const record = recordOf(event, options)
     if (!record) continue
     if (claimOptimisticUser(event, record)) continue
@@ -361,7 +370,7 @@ export function appendEvents(events, options) {
     frozenTexts.push(text)
     if (text !== null) settledTexts.push(text)
   }
-  noteCursors(events)
+  noteCursors(ordered)
   if (!records.length) return
   const streamed = Boolean(state.partialEl)
   const settled = records.some((record) => record.el && record.el.dataset && record.el.dataset.type === "assistant_message")

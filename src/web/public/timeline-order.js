@@ -19,16 +19,17 @@ function orderClassHas(node, name) {
 export function orderEnsure(state) {
   let model = state && state.timelineOrder
   if (!model || typeof model !== "object") {
-    model = { entries: new Map(), liveCounter: 0 }
+    model = { entries: new Map(), liveCounter: 0, pendingCounter: 0 }
     if (state) state.timelineOrder = model
   }
   if (!(model.entries instanceof Map)) model.entries = new Map()
   if (!Number.isFinite(model.liveCounter)) model.liveCounter = 0
+  if (!Number.isFinite(model.pendingCounter)) model.pendingCounter = 0
   return model
 }
 
 export function orderReset(state) {
-  const model = { entries: new Map(), liveCounter: 0 }
+  const model = { entries: new Map(), liveCounter: 0, pendingCounter: 0 }
   if (state) state.timelineOrder = model
   return model
 }
@@ -55,6 +56,31 @@ export function orderLive(state, node, key, kind) {
     entry.live = true
   }
   node.__timelineKey = wanted
+  node.__timelineOrder = entry.order
+  return entry
+}
+
+export function orderPending(state, node, base) {
+  if (!node) return null
+  const model = orderEnsure(state)
+  const existingKey = node.__timelineKey
+  if (typeof existingKey === "string" && existingKey !== "") {
+    const existing = model.entries.get(existingKey)
+    if (existing && existing.node === node) return existing
+  }
+  const floor = Number.isFinite(Number(base)) ? Math.trunc(Number(base)) : 0
+  let secondary = 1
+  for (const other of model.entries.values()) {
+    if (!other || other.node === node) continue
+    const order = other.order
+    if (!Array.isArray(order) || order[0] !== floor) continue
+    if (Number.isFinite(order[1]) && order[1] > 0) secondary = Math.max(secondary, Math.floor(order[1]) + 1)
+  }
+  model.pendingCounter += 1
+  const key = `pending:${floor}:${model.pendingCounter}`
+  const entry = { key, kind: "pending", node, order: [floor, secondary], live: true }
+  model.entries.set(key, entry)
+  node.__timelineKey = key
   node.__timelineOrder = entry.order
   return entry
 }
@@ -171,7 +197,6 @@ export function orderCompare(left, right) {
 export function orderOf(state, node) {
   if (!node || typeof node !== "object") return null
   if (orderClassHas(node, "sep")) return null
-  if (orderClassHas(node, "row-optimistic")) return [Number.NEGATIVE_INFINITY, 0]
   const entry = orderEntry(state, node)
   if (entry && Array.isArray(entry.order)) return entry.order
   if (Array.isArray(node.__timelineOrder)) return node.__timelineOrder
@@ -218,11 +243,13 @@ export function orderPlaceRow(state, host, node) {
   }
   if (anchor === null) {
     const parent = orderParent(node)
-    if (parent === host) return false
+    if (parent === host && at >= 0 && at === rows.length - 1) return false
+    if (parent === host && typeof node.remove === "function") node.remove()
     if (typeof host.appendChild === "function") host.appendChild(node)
     else if (typeof host.insertBefore === "function") host.insertBefore(node, null)
     return true
   }
+  if (orderParent(node) === host && typeof node.remove === "function") node.remove()
   if (typeof host.insertBefore === "function") host.insertBefore(node, anchor)
   else if (typeof host.appendChild === "function") host.appendChild(node)
   return true

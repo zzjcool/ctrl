@@ -8,7 +8,7 @@ import { createPartialHold } from "./partial-hold.js"
 import { revealReset, revealPush, revealShowAll, revealText } from "./reveal.js"
 import { invalidatePillAnchor, scheduleStickToBottom, updateJumpPill } from "./scroll.js"
 import { streamingText } from "./thinking.js"
-import { orderDropNode, orderLiveNext, orderPlaceRow, orderSeq } from "./timeline-order.js"
+import { orderDropNode, orderLiveNext, orderPending, orderPlaceRow, orderSeq } from "./timeline-order.js"
 import { el } from "./web-utils.js"
 
 let state
@@ -201,11 +201,24 @@ function insertOptimisticUser(text) {
   if (typeof record.day === "string") record.el.__timelineDay = record.day
   record.el.__timelineDate = record.date
   record.el.classList.add("row-optimistic")
+  let base = Number.isFinite(Number(state.since)) ? Math.trunc(Number(state.since)) - 1 : 0
+  for (const row of state.rows) {
+    if (!row || row.seq === null || row.seq === undefined || row.seq === "") continue
+    const seq = Number(row.seq)
+    if (Number.isFinite(seq)) base = Math.max(base, Math.trunc(seq))
+  }
+  if (!Number.isFinite(base) || base < 0) base = 0
   const prev = state.rows.length ? state.rows[state.rows.length - 1] : null
   const sep = prev && prev.day === record.day ? null : separator(record.date, record.day)
   if (sep) els.rows.appendChild(sep)
   els.rows.appendChild(record.el)
   state.rows.push(record)
+  orderPending(state, record.el, base)
+  orderPlaceRow(state, els.rows, record.el)
+  if (sep && sep.parentNode === els.rows && sep.nextElementSibling !== record.el) {
+    sep.remove()
+    els.rows.insertBefore(sep, record.el)
+  }
   const entry = { text, record, sep, timer: 0, unconfirmed: false }
   optimisticUserRows().push(entry)
   entry.timer = window.setTimeout(() => markUnconfirmedUser(entry), OPTIMISTIC_USER_TTL_MS)
@@ -237,6 +250,7 @@ function dropOptimisticUser(entry) {
   if (entry.timer) window.clearTimeout(entry.timer)
   const rowAt = state.rows.indexOf(entry.record)
   if (rowAt >= 0) state.rows.splice(rowAt, 1)
+  orderDropNode(state, entry.record.el)
   if (entry.record.el.parentNode === els.rows) entry.record.el.remove()
   const sep = entry.sep
   if (sep && sep.parentNode === els.rows && !sep.nextElementSibling) sep.remove()
@@ -262,6 +276,7 @@ function claimOptimisticUser(event, record) {
   const at = state.rows.indexOf(entry.record)
   if (at >= 0) state.rows.splice(at, 1)
   if (entry.record.el.parentNode !== els.rows) {
+    orderDropNode(state, entry.record.el)
     const sep = entry.sep
     if (sep && sep.parentNode === els.rows && !sep.nextElementSibling) sep.remove()
     return false
@@ -270,6 +285,7 @@ function claimOptimisticUser(event, record) {
   else state.rows.push(record)
   els.rows.insertBefore(node, entry.record.el)
   orderSeq(state, node, record.seq)
+  orderDropNode(state, entry.record.el)
   entry.record.el.remove()
   invalidatePillAnchor()
   scheduleTaskMeasure()
