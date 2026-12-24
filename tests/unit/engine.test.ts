@@ -108,7 +108,15 @@ test("a turn mirrors the loop into the log: message, tool call, tool result", as
   const call = session.events().find((event) => event.type === "tool_call")
   assert.deepEqual(call?.data, { callId: "c1", name: "search_context", args: { text: "hello" } })
   const result_event = session.events().find((event) => event.type === "tool_result")
-  assert.deepEqual(result_event?.data, { callId: "c1", name: "search_context", ok: true, output: "hit hello" })
+  const result_data = result_event?.data
+  assert.equal(result_data?.callId, "c1")
+  assert.equal(result_data?.name, "search_context")
+  assert.equal(result_data?.ok, true)
+  assert.equal(result_data?.output, "hit hello")
+  assert.equal(typeof result_data?.durationMs, "number")
+  assert.ok((result_data?.durationMs ?? -1) >= 0)
+  assert.ok(Number.isFinite(Date.parse(result_data?.startedAt ?? "")))
+  assert.ok(Number.isFinite(Date.parse(result_data?.endedAt ?? "")))
 
   assert.deepEqual(seen, [{ timeoutMs: 10_000, maxOutputChars: 8_000, args: { text: "hello" } }])
   const first = session.events()[2]

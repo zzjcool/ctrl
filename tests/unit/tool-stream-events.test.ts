@@ -248,7 +248,10 @@ test("an interrupted tool stream cancels emitted calls before retrying", async (
   assert.equal(fake.calls(), 2)
   const cancelled = sink.events.filter((event) => event.cancelled === true)
   assert.equal(cancelled.length, 1)
-  assert.deepEqual(cancelled[0], {
+  const cancelledEvent = { ...cancelled[0] } as Record<string, unknown>
+  assert.ok(Number.isFinite(Date.parse(String(cancelledEvent.startedAt))))
+  delete cancelledEvent.startedAt
+  assert.deepEqual(cancelledEvent, {
     index: 0,
     callId: "call_lost",
     name: "recall",
@@ -278,7 +281,10 @@ test("a stream error after a tool fragment cancels the emitted call", async () =
   await assert.rejects(() => fake.client.completeStream!(REQUEST, sink.onDelta), /connection reset/)
   assert.equal(sink.events.length, 2)
   assert.equal(sink.events[0]?.cancelled, undefined)
-  assert.deepEqual(sink.events[1], {
+  const cancelledEvent = { ...sink.events[1] } as Record<string, unknown>
+  assert.ok(Number.isFinite(Date.parse(String(cancelledEvent.startedAt))))
+  delete cancelledEvent.startedAt
+  assert.deepEqual(cancelledEvent, {
     index: 0,
     callId: "call_err",
     name: "recall",
