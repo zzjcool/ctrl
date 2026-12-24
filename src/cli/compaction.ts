@@ -19,6 +19,7 @@ import { startCompactionRun } from "../server/compaction-runner.ts"
 import { resolveEffortSetting, resolveModelSetting } from "../server/llm-factory.ts"
 import { lastActivityMs } from "../server/session-activity.ts"
 import { clearSettingsCache, loadSettings } from "../settings/settings.ts"
+import { providerConnection } from "../settings/providers.ts"
 import { resolveCtrlPiLocation } from "../shared/ctrl-pi.ts"
 import { ApiError, apiRequest } from "./http.ts"
 
@@ -156,11 +157,19 @@ function printFailedSummary(error: unknown, out: (line: string) => void): void {
 
 function buildLlm(root: string, env: NodeJS.ProcessEnv): { llm: LlmClient } | { error: string } {
   try {
+    const connection = providerConnection({ root, env })
     return {
       llm: createChatCompletionsClient({
         model: resolveModelSetting("compaction", env.PI_DURABLE_MODEL?.trim() || DEFAULT_TURN_MODEL),
         env,
         authPath: join(resolveCtrlPiLocation({ ctrlRoot: root, env }).agentDir, "auth.json"),
+        ...(connection === undefined
+          ? {}
+          : {
+              baseUrl: connection.baseUrl,
+              ...(connection.apiKey === undefined ? {} : { apiKey: connection.apiKey }),
+              headers: connection.headers,
+            }),
         reasoningEffort: () => resolveEffortSetting("compaction", undefined),
       }),
     }

@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { MODEL_CHOICES, MODEL_INHERIT } from "../shared/llm-defaults.ts"
 import { remoteModels } from "./remote-models.ts"
+import { providerModelNames } from "./providers.ts"
 
 const MODELS_ENV = "CTRL_MODELS"
 
@@ -69,7 +70,11 @@ function modelKeyMatches(name: string, key: string): boolean {
 }
 
 export function knownModels(env: NodeJS.ProcessEnv = process.env, root?: string): readonly string[] {
-  const configured = [...configModels(root ?? ctrlRoot(env)), ...envModels(env), ...BUILTIN_MODELS]
+  const providerModels = providerModelNames({
+    env,
+    ...(root === undefined ? {} : { root }),
+  })
+  const configured = [...configModels(root ?? ctrlRoot(env)), ...envModels(env), ...providerModels, ...BUILTIN_MODELS]
   return [MODEL_INHERIT, ...sortNames([...configured, ...remoteModels()])]
 }
 

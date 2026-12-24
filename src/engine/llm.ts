@@ -83,6 +83,7 @@ export interface ChatCompletionsClientOptions {
   baseUrl?: string
   model?: string
   apiKey?: string
+  headers?: Record<string, string>
   fetch?: typeof fetch
   sleep?: (milliseconds: number, signal?: AbortSignal) => Promise<void>
   attempts?: number
@@ -104,10 +105,7 @@ export interface ChatCompletionsClientOptions {
 
 export const CLIENT_NAME = "ctrl"
 
-export function clientVersion(env: NodeJS.ProcessEnv): string {
-  const raw = env.CTRL_VERSION
-  return raw !== undefined && raw.trim() !== "" ? raw.trim() : "0.0.1"
-}
+export function clientVersion(env: NodeJS.ProcessEnv): string { const raw = env.CTRL_VERSION; return raw !== undefined && raw.trim() !== "" ? raw.trim() : "0.0.1" }
 
 export function identityHeaders(identity: { agent?: string; task?: string } | undefined, env: NodeJS.ProcessEnv): Record<string, string> {
   const agent = identity?.agent !== undefined && identity.agent !== "" ? identity.agent : "ctrl"
@@ -152,7 +150,7 @@ export function createChatCompletionsClient(
       let cacheKey: string | undefined = cache.cacheKey
       let replayThinking = replay.allowed() && messagesHaveThinking(req.messages)
       let payload = serializeRequest(toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens, cacheKey, replayThinking), trace)
-      const headers = withCacheHeaders({ ...identityHeaders(opts.identity, env), authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, cache.sessionId)
+      const headers = withCacheHeaders({ ...opts.headers, ...identityHeaders(opts.identity, env), authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, cache.sessionId)
       let lastError: Error | undefined
       for (let attempt = 1; attempt <= policy.attempts; attempt++) {
         let response: Response | undefined
@@ -203,7 +201,7 @@ export function createChatCompletionsClient(
       let replayThinking = replay.allowed() && messagesHaveThinking(req.messages)
       const withUsage = (includeUsage: boolean, includeThinking: boolean): ChatCompletionRequestBody => ({ ...toRequestBody(model, req, policy.reasoningEffort, defaultMaxTokens, cacheKey, includeThinking), stream: true, ...(includeUsage ? { stream_options: { include_usage: true } } : {}) })
       let includeUsage = streamUsage, payload = serializeRequest(withUsage(includeUsage, replayThinking), trace)
-      const headers = withCacheHeaders({ ...identityHeaders(opts.identity, env), authorization: `Bearer ${apiKey}`, "content-type": "application/json", accept: "text/event-stream" }, cache.sessionId)
+      const headers = withCacheHeaders({ ...opts.headers, ...identityHeaders(opts.identity, env), authorization: `Bearer ${apiKey}`, "content-type": "application/json", accept: "text/event-stream" }, cache.sessionId)
       let lastError: Error | undefined
       for (let attempt = 1; attempt <= policy.attempts; attempt++) {
         if (attempt > 1) onDelta("", { reset: true, resetReason: "retry" })

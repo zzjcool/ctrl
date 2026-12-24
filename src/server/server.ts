@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url"
 import { openSession } from "../engine/durable.ts"
 import type { LlmClient } from "../engine/durable.ts"
 import { DEFAULT_REASONING_EFFORT, DEFAULT_TURN_MODEL } from "../engine/llm.ts"
+import { DEFAULT_LLM_BASE_URL } from "../shared/llm-defaults.ts"
+import { providerConnection } from "../settings/providers.ts"
 import { ensureCtrlPiAgentDir, resolveCtrlPiLocation } from "../shared/ctrl-pi.ts"
 import { JobRunner } from "../jobs/runner.ts"
 import { jobRecordFromView, syncJobRecord } from "../jobs/records.ts"
@@ -323,7 +325,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   refuseOutOfRangeSeeds(cliSeeds(config))
   const env = config.env ?? process.env
   const workspace = config.workspace?.trim() || process.cwd()
-  const model = config.model?.trim() || env.PI_DURABLE_MODEL || DEFAULT_MODEL
   const reasoningEffort =
     config.reasoningEffort?.trim() || env.PI_DURABLE_REASONING_EFFORT || DEFAULT_REASONING_EFFORT
   const maxTokens =
@@ -331,9 +332,22 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       ? Math.floor(config.maxTokens as number)
       : DEFAULT_MAX_TOKENS
   const root = resolveRoot(config.root, env)
+  const agentDir = prepareCtrlPi(root, env)
+  const connection = providerConnection({ root, env })
+  const model = config.model?.trim() || env.PI_DURABLE_MODEL || connection?.model || DEFAULT_MODEL
   const requestedAgent = config.agent?.trim()
   const agentName = requestedAgent !== undefined && requestedAgent !== "" ? requestedAgent : DEFAULT_AGENT
-  const llmOptions = { baseModel: model, baseEffort: reasoningEffort, env, maxTokens, agent: agentName, clientOptions: { authPath: join(prepareCtrlPi(root, env), "auth.json") } }
+  const clientOptions = {
+    authPath: join(agentDir, "auth.json"),
+    ...(connection === undefined
+      ? {}
+      : {
+          baseUrl: connection.baseUrl,
+          ...(connection.apiKey === undefined ? {} : { apiKey: connection.apiKey }),
+          headers: connection.headers,
+        }),
+  }
+  const llmOptions = { baseModel: model, baseEffort: reasoningEffort, env, maxTokens, agent: agentName, clientOptions }
   const settingsLlm = createSettingLlmFactory({
     ...llmOptions,
     wrap: (client, kind) =>
@@ -899,7 +913,9 @@ function usageKindOf(value: string): UsageKind {
 }
 
 function startLoops(ctx: AppContext, config: ServerConfig, sweepIntervalMs: number): BackgroundLoops {
-  const modelsUri = (): string => resolveModelsUri(config.env ?? process.env, getSetting("modelsUri"))
+  const env = config.env ?? process.env
+  const connection = (): ReturnType<typeof providerConnection> => providerConnection({ root: ctx.root, env })
+  const modelsUri = (): string => resolveModelsUri(env, getSetting("modelsUri"), connection()?.baseUrl)
   const idleMs = config.dreamIdleMs
   const intervalMs = config.dreamIntervalMs
   const compaction = startCompactionLoop(ctx, {
@@ -907,7 +923,11 @@ function startLoops(ctx: AppContext, config: ServerConfig, sweepIntervalMs: numb
     ...(idleMs === undefined ? {} : { idleMinutes: idleMs / 60_000 }),
     ...(intervalMs === undefined ? {} : { intervalMs }),
   })
-  return startBackgroundLoops(() => sweepJobs(ctx), sweepIntervalMs, modelsUri, compaction, () => ctx.memory.handle())
+  const modelOptions = {
+    apiKey: () => connection()?.apiKey,
+    baseUrl: () => connection()?.baseUrl ?? env.PI_DURABLE_BASE_URL ?? DEFAULT_LLM_BASE_URL,
+  }
+  return startBackgroundLoops(() => sweepJobs(ctx), sweepIntervalMs, modelsUri, compaction, () => ctx.memory.handle(), modelOptions)
 }
 
 export async function startServer(config: ServerConfig = {}): Promise<RunningServer> {

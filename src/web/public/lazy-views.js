@@ -101,11 +101,12 @@ let settingsHooked = false
 
 function settingsView() {
   return view("settings", () =>
-    import("./settings.js").then((mod) => {
+    Promise.all([import("./settings.js"), import("./model-providers.js")]).then(([mod, providers]) => {
       if (!settingsHooked) {
         settingsHooked = true
         mod.onSettingsApplied(applySettingsTheme)
       }
+      providers.wireModelProviders()
       return mod
     }),
   )

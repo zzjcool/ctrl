@@ -32,6 +32,7 @@ import { handleJobsRoute } from "./job-routes.ts"
 import { handleRoleCapabilityRoutes } from "./capabilities-routes.ts"
 import { resolveFocusPiConfig } from "../runtime/pi-config.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
+import { PROVIDERS_PATH, handleProvidersRoute } from "./providers-routes.ts"
 import {
   METRICS_SERIES_PATH,
   OBSERVE_COST_PATH,
@@ -165,7 +166,6 @@ export async function handleApiRequest(
       handleCountsRoute(response, ctx, method)
       return true
     }
-
     if (url.pathname === SSE_PATH) {
       if (method !== "GET") {
         methodNotAllowed(response, method)
@@ -183,7 +183,6 @@ export async function handleApiRequest(
       sendJson(response, 200, { eventsReads: eventsReadStats(), sessionCache: agentSessionCacheEnabled() })
       return true
     }
-
     if (url.pathname === DIAGNOSTICS_PATH || url.pathname === OBSERVE_PATH || url.pathname === OBSERVE_COST_PATH || url.pathname === METRICS_SERIES_PATH || isHostPath(url.pathname)) {
       await handleReadoutRoute(response, ctx, url, method)
       return true
@@ -226,6 +225,7 @@ export async function handleApiRequest(
       await handleSettingsRoute(request, response, ctx, url, method)
       return true
     }
+    if (url.pathname === PROVIDERS_PATH || url.pathname.startsWith(`${PROVIDERS_PATH}/`)) return await handleProvidersRoute(request, response, ctx, url, method)
 
     if (url.pathname === UPDATE_API_PATH) {
       await handleUpdateRoute(request, response, method, ctx.env)

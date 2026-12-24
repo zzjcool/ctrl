@@ -99,6 +99,7 @@ export interface CtrlPiLocation {
   ctrlRoot: string
   sourceDir: string | undefined
   memoryDbPath?: string
+  env: NodeJS.ProcessEnv
 }
 
 export function resolveCtrlPiLocation(opts: CtrlPiLocationOptions = {}): CtrlPiLocation {
@@ -114,7 +115,7 @@ export function resolveCtrlPiLocation(opts: CtrlPiLocationOptions = {}): CtrlPiL
     : path.resolve(ctrlRoot) === path.resolve(defaultRoot)
       ? path.join(home, ".pi", "agent")
       : undefined
-  return { agentDir, ctrlRoot, sourceDir }
+  return { agentDir, ctrlRoot, sourceDir, env }
 }
 
 export function ctrlPiAgentDir(opts: CtrlPiLocationOptions = {}): string {

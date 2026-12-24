@@ -9,20 +9,20 @@ export interface ModelFetchInit {
   headers: Record<string, string>
 }
 
-export interface ModelFetchResponse {
-  ok: boolean
-  json: () => Promise<unknown>
-}
-
-export type ModelFetch = (uri: string, init: ModelFetchInit) => Promise<ModelFetchResponse>
-
-interface ModelRefreshOptions {
+export interface ModelRefreshOptions {
   fetchImpl?: ModelFetch
   timeoutMs?: number
   intervalMs?: number
   apiKey?: () => string | undefined
   baseUrl?: () => string
 }
+
+export interface ModelFetchResponse {
+  ok: boolean
+  json: () => Promise<unknown>
+}
+
+export type ModelFetch = (uri: string, init: ModelFetchInit) => Promise<ModelFetchResponse>
 
 const noModels: readonly string[] = []
 
@@ -44,10 +44,15 @@ export function resetRemoteModels(): void {
   stopModelRefresh()
 }
 
-export function resolveModelsUri(env: NodeJS.ProcessEnv = process.env, configured: unknown = ""): string {
+export function resolveModelsUri(
+  env: NodeJS.ProcessEnv = process.env,
+  configured: unknown = "",
+  providerBaseUrl?: string,
+): string {
   const explicit = typeof configured === "string" ? configured.trim() : ""
   if (explicit !== "") return explicit
-  const base = (env.PI_DURABLE_BASE_URL ?? DEFAULT_LLM_BASE_URL).trim().replace(/\/+$/, "")
+  const provider = typeof providerBaseUrl === "string" ? providerBaseUrl.trim() : ""
+  const base = (provider !== "" ? provider : (env.PI_DURABLE_BASE_URL ?? DEFAULT_LLM_BASE_URL)).trim().replace(/\/+$/, "")
   return `${base}/models`
 }
 

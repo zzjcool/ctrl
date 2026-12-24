@@ -26,6 +26,7 @@
     <link rel="stylesheet" href="/quote.css" />
     <link rel="stylesheet" href="/preview.css" />
     <link rel="stylesheet" href="/work.css" />
+    <link rel="stylesheet" href="/model-providers.css" />
 <link rel="stylesheet" href="/observe-cost.css" />
 <link rel="stylesheet" href="/observe-refresh.css" />
     <link rel="stylesheet" href="/agent-tree.css" />
@@ -613,6 +614,20 @@
                 <p class="panel-note settings-clamped" id="settings-clamped" role="status" hidden></p>
                 <div class="settings-body" id="settings-body"></div>
                 <p class="panel-empty settings-search-empty" id="settings-search-empty" role="status" hidden>没有匹配的设置项</p>
+                <section class="settings-providers" id="settings-providers" aria-label="模型供应商与接入点">
+                  <h3 class="settings-group-title">
+                    <span class="settings-group-name">模型供应商与接入点</span>
+                    <span class="settings-group-count" id="providers-count">0</span>
+                  </h3>
+                  <p class="providers-desc">配置模型供应商的协议、接入点地址、密钥、请求头与模型列表。默认接入点用于新的对话与任务。</p>
+                  <div class="providers-toolbar">
+                    <button class="provider-add provider-primary" id="provider-add" type="button">新建接入点</button>
+                  </div>
+                  <p class="panel-note is-fail" id="providers-error" role="alert" hidden></p>
+                  <p class="panel-note" id="providers-status" role="status" hidden></p>
+                  <div class="providers-list" id="providers-list"></div>
+                  <div class="provider-editor" id="provider-editor" hidden></div>
+                </section>
                 <section class="settings-system" id="settings-system" aria-label="系统">
                   <h3 class="settings-group-title">
                     <span class="settings-group-name">系统</span>

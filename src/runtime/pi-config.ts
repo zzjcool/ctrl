@@ -115,7 +115,7 @@ class SharedFocusPiResources implements FocusPiResources {
 
   private extensionFactories(pi: typeof import("@earendil-works/pi-coding-agent")) {
     return [
-      { name: "ctrl-provider", factory: createCtrlProviderExtension(this.config.agentDir, this.identity), replaceable: true },
+      { name: "ctrl-provider", factory: createCtrlProviderExtension(this.config.agentDir, this.identity, { ctrlRoot: this.config.ctrlRoot, env: this.config.env }), replaceable: true },
       { name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
     ]
   }
