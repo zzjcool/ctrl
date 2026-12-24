@@ -2,6 +2,7 @@ import { HTML_REFLOW_MESSAGE, htmlFit, htmlMount } from "./html.js"
 import { iconMarkup } from "./icons.js"
 import { mediaUrl } from "./images.js"
 import { previewParse } from "./markdown.js"
+import { PASTE_PREVIEW_MODE, pastePreviewAttachment, pastePreviewChrome, pastePreviewMount, pastePreviewTitle } from "./preview-paste.js"
 import { escapeTaken, overlayDepth } from "./overlay.js"
 import { createSheetDrawer, prepareSheet } from "./drawer.js"
 import { previewConceal, previewContentBusy, previewDeadline, previewEnterContent, previewHideDone, previewLeaveContent, previewReduced, previewReveal, previewSleep } from "./preview-motion.js"
@@ -370,6 +371,7 @@ function previewDirectImage(trigger) {
 function previewAttachment(trigger) {
   if (!trigger || typeof trigger.getAttribute !== "function") return null
   const kind = String(trigger.getAttribute(PREVIEW_KIND) ?? "")
+  if (kind === PASTE_PREVIEW_MODE) return pastePreviewAttachment(trigger)
   if (kind !== "text" && kind !== "html" && kind !== "pdf") return null
   const raw = String(trigger.getAttribute(PREVIEW_URL) ?? "")
   if (!raw.startsWith(PREVIEW_ATTACHMENT_PREFIX)) return null
@@ -471,6 +473,7 @@ async function previewLoad(doc, file, seq) {
   const body = previewElement(doc, PREVIEW_BODY)
   if (!body || typeof body.replaceChildren !== "function") return null
   previewStopWatch()
+  if (previewMode === PASTE_PREVIEW_MODE) return pastePreviewMount(doc, body, previewTrigger)
   const leave = previewContentBusy(body) ? previewLeaveContent(body, doc) : 0
   if (leave === 0) previewStatus(doc, body, PREVIEW_LOADING, false)
   if (previewImages.length > 0) {
@@ -603,7 +606,7 @@ export function openPreview(file, trigger) {
   previewOverlayFor(doc).open()
   panel.setAttribute("aria-hidden", "false")
   const label = previewElement(doc, PREVIEW_NAME)
-  if (label) label.textContent = direct !== "" ? previewImageName(direct) : previewName(path)
+  if (label) label.textContent = pastePreviewTitle(trigger, direct !== "" ? previewImageName(direct) : previewName(path))
   const tab = previewElement(doc, PREVIEW_TAB)
   if (tab) {
     const imageHref = previewImages.length > 0 && path !== "" ? mediaUrl(path) : ""
@@ -619,6 +622,7 @@ export function openPreview(file, trigger) {
             : previewRequest(path)
     tab.setAttribute("href", href)
   }
+  pastePreviewChrome(doc, trigger)
   previewListen()
   return previewLoad(doc, path, seq)
 }

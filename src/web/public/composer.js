@@ -1,6 +1,6 @@
 import { api, apiRoot, messageOf, toast } from "./api.js"
 import { MAX_INPUT_HEIGHT, POLL_RUNNING_MS } from "./constants.js"
-import { addAttachment, composeMessage, composeMessageExact, putAttachments, setAttachChange, setAttachNotify, setPasteFormatter, takeAttachments } from "./composer-attach.js"
+import { addAttachment, attachmentList, composeMessage, composeMessageExact, putAttachments, setAttachChange, setAttachNotify, setPasteFormatter, takeAttachments } from "./composer-attach.js"
 import { attachmentMaxBytes, fileKind, rememberAttachment } from "./images.js"
 import { state, els } from "./store.js"
 import { createProgress, uploadAttachment } from "./upload.js"
@@ -179,24 +179,6 @@ function wireComposerFocus() {
   wireComposerPress()
 }
 
-function syncPasteState(count) {
-  if (!els.composer || !els.composer.classList) return
-  const has = count > 0
-  if (els.composer.classList.contains("is-pasted") === has) return
-  if (has) {
-    els.composer.classList.toggle("is-pasted", true)
-    return
-  }
-  const follow = state.stickToBottom === true
-  const resting = composerShape.snapshot()
-  els.composer.classList.toggle("is-pasted", false)
-  const changed = composerShape.sync(resting)
-  if (changed) {
-    restickWhileBoxMoves(follow)
-    scheduleStickToBottom()
-  }
-}
-
 function updateComposer() {
   setBusy(els.send, state.sending)
   els.send.title = sendTitle(wideOpen())
@@ -278,7 +260,6 @@ function idempotencyKeyFor(text) {
 async function sendMessage() {
   const draft = els.input.value
   const quoteSnapshot = captureQuoteComposer()
-  const pasteSnapshot = pasteComposer ? pasteComposer.captureBlocks() : []
   const trimmedText = () => {
     const text = composeMessage(draft).trim()
     return text
@@ -296,7 +277,6 @@ async function sendMessage() {
   try {
     if (els.input.value === draft) {
       els.input.value = ""
-      if (pasteComposer) pasteComposer.clearBlocks()
       closeMentionAutocomplete()
       clearQuoteComposer()
       inFlight = takeAttachments()
@@ -319,8 +299,8 @@ async function sendMessage() {
     dropOptimisticUser(optimistic)
     retrySend = { key, text }
     els.input.value = draft
+    if (pasteComposer) pasteComposer.syncValue(draft)
     restoreQuoteComposer(quoteSnapshot)
-    if (pasteComposer) pasteComposer.restoreBlocks(pasteSnapshot)
     putAttachments(inFlight)
     autosize()
     updateComposer()
@@ -406,19 +386,19 @@ export function wireComposer(deps) {
   setAttachChange((count) => {
     els.composer.classList.toggle("is-attached", count > 0)
     autosize()
+    if (pasteComposer) pasteComposer.flush()
   })
   setAttachNotify((message) => toast(message))
   setPasteFormatter((text) => (pasteComposer ? pasteComposer.resolveText(text) : text))
   pasteComposer = createComposerPaste({
     input: els.input,
-    container: els.composerPaste,
     hooks: {
       captureQuotes: () => captureQuoteComposer(),
       restoreQuotes: (snapshot) => {
         if (Array.isArray(snapshot)) restoreQuoteComposer(snapshot)
         else syncQuoteComposerFromValue()
       },
-      onBlocksChanged: (count) => syncPasteState(count),
+      captureAttachments: () => attachmentList(),
       onTextReplaced: () => {
         syncQuoteComposerFromValue()
         autosize()

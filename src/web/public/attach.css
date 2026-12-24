@@ -33,12 +33,30 @@
 }
 
 .composer-attach {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% - var(--space-1));
+  width: min(var(--content-max), calc(100% - 2 * var(--space-5)));
+  margin-inline: auto;
+  z-index: 22;
   display: flex;
   flex-wrap: wrap;
+  align-content: flex-end;
   align-items: stretch;
   gap: var(--space-2);
   min-width: 0;
-  margin: 0 0 var(--space-2);
+  max-height: var(--clamp-attach);
+  padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  pointer-events: none;
+}
+
+.composer-attach::-webkit-scrollbar {
+  display: none;
 }
 
 .composer-attach[hidden] {
@@ -58,6 +76,7 @@
   font-family: var(--font-sans);
   font-size: var(--text-micro);
   color: var(--fg);
+  pointer-events: auto;
   transition:
     background var(--motion-fast) ease,
     border-color var(--motion-fast) ease;
@@ -193,10 +212,17 @@
 
 @media (max-width: 620px) {
   .composer-attach {
+    left: var(--space-4);
+    right: var(--space-4);
+    width: auto;
+    margin-inline: 0;
     flex-wrap: nowrap;
+    max-height: none;
     overflow-x: auto;
     overflow-y: hidden;
     padding-bottom: var(--space-1);
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
     scrollbar-width: none;
   }
 
@@ -206,5 +232,11 @@
 
   .composer-chip {
     flex: 0 0 240px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-chip {
+    transition: none;
   }
 }

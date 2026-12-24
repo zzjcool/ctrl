@@ -104,7 +104,7 @@
   --clamp-shot: min(80dvh, 720px);
   --clamp-composer: calc(2 * 1.65 * var(--text-body) + var(--space-1) + var(--space-2));
   --clamp-composer-wide: min(44dvh, 30em);
-  --clamp-paste: min(260px, 44dvh);
+  --clamp-attach: min(260px, 44dvh);
   --clamp-drawer: min(80vh, 760px);
   --clamp-drawer-mobile: 80dvh;
   --clamp-rail-sheet: min(80dvh, 680px);
@@ -2216,6 +2216,7 @@ body[data-conn="down"] .face-mouth-glow { fill: var(--conn-down); }
 
 .composer {
   padding: var(--space-3) var(--space-gutter) var(--space-5);
+  position: relative;
   border-top: 1px solid var(--line);
   background: transparent;
 }

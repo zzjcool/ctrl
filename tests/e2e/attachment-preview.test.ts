@@ -161,6 +161,8 @@ async function openPage(devtools: Devtools, url: string, viewport: Viewport): Pr
   await devtools.send("Page.navigate", { url }, sessionId)
   await waitFor(ready)
   await evaluate(`(() => { localStorage.clear(); document.documentElement.setAttribute('data-theme', 'light'); return true })()`)
+  await devtools.send("Page.reload", {}, sessionId)
+  await waitFor(ready)
   return {
     devtools,
     sessionId,

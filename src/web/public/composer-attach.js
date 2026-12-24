@@ -60,6 +60,8 @@ function hoverCapable() {
 
 const pointerTrack = { x: 0, y: 0, at: 0, seen: false, watching: false }
 
+const pointerPress = { at: 0 }
+
 function pointerNow() {
   return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()
 }
@@ -72,19 +74,25 @@ function notePointer(event) {
   pointerTrack.seen = true
 }
 
+function notePress() {
+  pointerPress.at = pointerNow()
+}
+
+function hoverRecentPress() {
+  return pointerPress.at > 0 && pointerNow() - pointerPress.at < 350
+}
+
 function watchPointer() {
   if (pointerTrack.watching || typeof document === "undefined" || !document || typeof document.addEventListener !== "function") return
   document.addEventListener("mousemove", notePointer, true)
   document.addEventListener("pointermove", notePointer, true)
+  document.addEventListener("pointerdown", notePress, true)
   pointerTrack.watching = true
 }
 
-function hoverEnterAllowed(event) {
-  if (!pointerTrack.seen || !event || typeof event.clientX !== "number" || typeof event.clientY !== "number") return true
-  const sameX = Math.abs(event.clientX - pointerTrack.x) < 1
-  const sameY = Math.abs(event.clientY - pointerTrack.y) < 1
-  if (!sameX || !sameY) return true
-  return pointerNow() - pointerTrack.at <= 80
+function hoverEnterAllowed() {
+  if (!pointerTrack.seen) return false
+  return pointerNow() - pointerTrack.at <= 200
 }
 
 export function basenameOf(file) {
@@ -93,6 +101,7 @@ export function basenameOf(file) {
 }
 
 export function markerOf(attachment) {
+  if (attachment && attachment.kind === "paste") return ""
   const kind = attachment && attachment.kind === "image" ? "image" : "file"
   return `[${kind}:${attachment.path}]`
 }
@@ -103,8 +112,48 @@ export function chipText(file, bytes) {
   return Number.isFinite(size) && size > 0 ? `${label} · ${byteText(size)}` : label
 }
 
+function pasteChipChars(text) {
+  return [...String(text ?? "")].length
+}
+
+function pasteChipLines(text) {
+  return String(text ?? "").split(/\r\n|\r|\n/u).length
+}
+
+function pasteChipPreview(text) {
+  const flat = String(text ?? "").replace(/\s+/gu, " ").trim()
+  if (flat === "") return "空白文本"
+  const chars = [...flat]
+  if (chars.length <= 56) return chars.join("")
+  return `${chars.slice(0, 55).join("")}…`
+}
+
+function pasteChipMeta(text) {
+  return `${pasteChipChars(text)} 字 · ${pasteChipLines(text)} 行`
+}
+
+function cloneItem(item) {
+  if (!item) return item
+  if (item.kind === "paste") return { kind: "paste", id: item.id, text: item.text, at: item.at, order: item.order }
+  return { path: item.path, kind: item.kind, bytes: item.bytes }
+}
+
+function validPasteItem(item) {
+  if (!item || item.kind !== "paste" || typeof item.id !== "string" || item.id === "") return null
+  if (typeof item.text !== "string" || item.text === "") return null
+  const rawAt = Number(item.at)
+  const rawOrder = Number(item.order)
+  return {
+    kind: "paste",
+    id: item.id,
+    text: item.text,
+    at: Number.isFinite(rawAt) ? Math.max(0, Math.trunc(rawAt)) : 0,
+    order: Number.isFinite(rawOrder) ? rawOrder : 0,
+  }
+}
+
 export function messageText(prose, attachments) {
-  const markers = (attachments || []).map(markerOf).join(" ")
+  const markers = (attachments || []).map(markerOf).filter((mark) => mark !== "").join(" ")
   const words = String(prose ?? "").trim()
   if (markers === "") return words
   if (words === "") return markers
@@ -142,7 +191,7 @@ function mediaNode(target) {
   const icon = () => {
     const mark = document.createElement("span")
     mark.className = "composer-chip-icon"
-    mark.innerHTML = iconMarkup(target && target.kind === "image" ? "image" : "file")
+    mark.innerHTML = iconMarkup(target && target.kind === "image" ? "image" : target && target.kind === "paste" ? "pencil" : "file")
     return mark
   }
   if (target && target.image && target.url !== "") {
@@ -187,7 +236,7 @@ function chipMeta(attachment, name) {
   return meta
 }
 
-function chipOf(attachment) {
+function fileChipOf(attachment) {
   const path = String(attachment.path)
   const name = basenameOf(path)
   const target = previewTarget(path)
@@ -196,6 +245,7 @@ function chipOf(attachment) {
   card.className = "user-file composer-chip"
   card.title = previewable ? `预览 ${name}` : `${name} · ${UNAVAILABLE_TEXT}`
   if (card.dataset) {
+    card.dataset.kind = attachment.kind
     card.dataset.path = path
     card.dataset.preview = previewable ? "true" : "false"
     if (target) card.dataset.previewKind = target.kind
@@ -235,7 +285,7 @@ function chipOf(attachment) {
       open()
     })
     card.addEventListener("mouseenter", (event) => {
-      if (!hoverCapable() || !hoverEnterAllowed(event)) return
+      if (!hoverCapable() || hoverRecentPress() || !hoverEnterAllowed(event)) return
       cancel()
       timer = startTimer(() => {
         timer = 0
@@ -262,11 +312,93 @@ function chipOf(attachment) {
   return card
 }
 
+function pasteChipOf(item, index) {
+  const meta = pasteChipMeta(item.text)
+  const preview = pasteChipPreview(item.text)
+  const title = `粘贴文本 · ${meta}`
+  const card = document.createElement("div")
+  card.className = "user-file composer-chip composer-chip-paste"
+  card.title = `预览 ${title}`
+  if (card.dataset) {
+    card.dataset.kind = "paste"
+    card.dataset.pasteId = item.id
+    card.dataset.preview = "true"
+    card.dataset.previewKind = "paste"
+  }
+  const main = document.createElement("button")
+  main.type = "button"
+  main.className = "composer-chip-main"
+  main.setAttribute("aria-label", `预览 ${title}`)
+  main.title = `预览 ${title}`
+  main.setAttribute("data-preview-kind", "paste")
+  main.setAttribute("data-preview-text", item.text)
+  main.setAttribute("data-preview-meta", meta)
+  main.setAttribute("data-preview-title", title)
+  main.appendChild(mediaNode({ kind: "paste" }))
+  const body = document.createElement("span")
+  body.className = "composer-chip-body"
+  const label = document.createElement("span")
+  label.className = "composer-chip-text"
+  label.textContent = preview
+  label.title = title
+  body.appendChild(label)
+  const size = document.createElement("span")
+  size.className = "composer-chip-size"
+  size.textContent = meta
+  body.appendChild(size)
+  main.appendChild(body)
+  const remove = document.createElement("button")
+  remove.type = "button"
+  remove.className = "composer-chip-x"
+  remove.setAttribute("aria-label", `移除粘贴文本块 ${index + 1}`)
+  remove.title = `移除粘贴文本块 ${index + 1}`
+  remove.innerHTML = iconMarkup("x")
+  let timer = 0
+  const cancel = () => {
+    if (timer !== 0) {
+      stopTimer(timer)
+      timer = 0
+    }
+  }
+  const open = () => {
+    cancel()
+    openPreview(item.id, main)
+  }
+  main.addEventListener("click", (event) => {
+    if (event && typeof event.preventDefault === "function") event.preventDefault()
+    open()
+  })
+  card.addEventListener("mouseenter", (event) => {
+    if (!hoverCapable() || hoverRecentPress() || !hoverEnterAllowed(event)) return
+    cancel()
+    timer = startTimer(() => {
+      timer = 0
+      open()
+    }, HOVER_DELAY_MS)
+  })
+  card.addEventListener("mouseleave", cancel)
+  remove.addEventListener("click", (event) => {
+    if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+    cancel()
+    if (!dropPasteBlock(item.id)) return
+    closePreviewFor(item.id, "")
+    const field = typeof document === "undefined" ? null : document.getElementById("input")
+    if (field && typeof field.focus === "function") field.focus()
+  })
+  card.appendChild(main)
+  card.appendChild(remove)
+  return card
+}
+
+function chipOf(item, index) {
+  return item && item.kind === "paste" ? pasteChipOf(item, index) : fileChipOf(item)
+}
+
 function render() {
   const box = stripBox()
   clearTimers()
   if (box !== null) {
-    const nodes = held.map(chipOf)
+    const nodes = held.map((item, index) => chipOf(item, index))
     if (typeof box.replaceChildren === "function") box.replaceChildren(...nodes)
     else {
       while (box.firstChild) box.removeChild(box.firstChild)
@@ -286,7 +418,7 @@ export function setAttachNotify(run) {
 }
 
 export function attachmentList() {
-  return held.slice()
+  return held.map(cloneItem)
 }
 
 export function addAttachment(attachment) {
@@ -299,16 +431,64 @@ export function addAttachment(attachment) {
   return true
 }
 
+export function addPasteBlock(block) {
+  const item = validPasteItem(block)
+  if (!item) return null
+  if (held.some((entry) => entry.kind === "paste" && entry.id === item.id)) return null
+  held = [...held, item]
+  render()
+  return cloneItem(item)
+}
+
+export function pasteBlocks() {
+  return held.filter((item) => item.kind === "paste").map(cloneItem)
+}
+
+export function syncPasteBlocks(blocks) {
+  const list = Array.isArray(blocks) ? blocks : []
+  const byId = new Map()
+  for (const block of list) {
+    const item = validPasteItem(block)
+    if (item) byId.set(item.id, item)
+  }
+  let changed = false
+  held = held.map((item) => {
+    if (item.kind !== "paste") return item
+    const next = byId.get(item.id)
+    if (!next) return item
+    if (next.at === item.at && next.order === item.order && next.text === item.text) return item
+    changed = true
+    return { ...item, at: next.at, order: next.order, text: next.text }
+  })
+  return changed
+}
+
+export function dropPasteBlock(id) {
+  const before = held.length
+  held = held.filter((item) => item.kind !== "paste" || item.id !== id)
+  if (held.length === before) return false
+  render()
+  return true
+}
+
+export function clearPasteBlocks() {
+  const before = held.length
+  held = held.filter((item) => item.kind !== "paste")
+  if (held.length === before) return false
+  render()
+  return true
+}
+
 export function dropAttachment(path) {
   const before = held.length
-  held = held.filter((item) => item.path !== path)
+  held = held.filter((item) => item.kind === "paste" || item.path !== path)
   if (held.length === before) return false
   render()
   return true
 }
 
 export function takeAttachments() {
-  const taken = held
+  const taken = held.map(cloneItem)
   held = []
   render()
   return taken
@@ -316,9 +496,16 @@ export function takeAttachments() {
 
 export function putAttachments(list) {
   for (const attachment of list || []) {
+    if (attachment && attachment.kind === "paste") {
+      const item = validPasteItem(attachment)
+      if (!item) continue
+      if (held.some((entry) => entry.kind === "paste" && entry.id === item.id)) continue
+      held = [...held, item]
+      continue
+    }
     const kind = attachment && attachment.kind === "image" ? "image" : "file"
     if (!attachment || typeof attachment.path !== "string" || attachment.path === "") continue
-    if (held.some((item) => item.path === attachment.path && item.kind === kind)) continue
+    if (held.some((item) => item.kind !== "paste" && item.path === attachment.path && item.kind === kind)) continue
     const bytes = Number(attachment.bytes)
     held = [...held, { path: attachment.path, kind, bytes: Number.isFinite(bytes) && bytes > 0 ? bytes : 0 }]
   }
@@ -339,7 +526,7 @@ export function composeMessage(prose) {
 
 export function composeMessageExact(prose) {
   const expanded = typeof pasteFormatter === "function" ? pasteFormatter(String(prose ?? "")) : String(prose ?? "")
-  const markers = held.map(markerOf).join(" ")
+  const markers = held.map(markerOf).filter((mark) => mark !== "").join(" ")
   let composed = expanded
   if (markers !== "") composed = expanded === "" ? markers : `${markers} ${expanded}`
   return typeof quoteFormatter === "function" ? quoteFormatter(composed) : composed

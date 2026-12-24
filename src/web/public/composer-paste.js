@@ -1,5 +1,12 @@
-import { iconMarkup } from "./icons.js"
-import { el } from "./web-utils.js"
+import {
+  addPasteBlock,
+  attachmentList,
+  clearPasteBlocks,
+  dropPasteBlock,
+  pasteBlocks,
+  putAttachments,
+  syncPasteBlocks,
+} from "./composer-attach.js"
 
 export const PASTE_COLLAPSE_CHARS = 600
 
@@ -7,7 +14,9 @@ export const PASTE_COLLAPSE_LINES = 8
 
 export const PASTE_DRAFT_KEY = "ctrl-composer-draft"
 
-const PASTE_VERSION = 1
+const PASTE_VERSION = 2
+
+const LEGACY_VERSION = 1
 
 const PREVIEW_CHARS = 56
 
@@ -111,20 +120,61 @@ export function resolvePasteText(value, blocks) {
   return out
 }
 
-export function encodeDraft(text, blocks, quotes) {
-  const list = Array.isArray(blocks)
-    ? blocks
-        .filter((block) => block && typeof block.text === "string" && block.text !== "")
-        .map((block) => ({
-          id: String(block.id ?? ""),
-          text: block.text,
-          at: Number.isFinite(Number(block.at)) ? Math.max(0, Math.trunc(Number(block.at))) : 0,
-          order: Number.isFinite(Number(block.order)) ? Number(block.order) : 0,
-        }))
-    : []
-  const payload = { v: PASTE_VERSION, text: String(text ?? ""), blocks: list }
+function encodeItem(item) {
+  if (!item || typeof item !== "object") return null
+  if (item.kind === "paste" || (item.text !== undefined && item.path === undefined)) {
+    if (typeof item.id !== "string" || typeof item.text !== "string" || item.text === "") return null
+    const rawAt = Number(item.at)
+    const rawOrder = Number(item.order)
+    return {
+      kind: "paste",
+      id: item.id,
+      text: item.text,
+      at: Number.isFinite(rawAt) ? Math.max(0, Math.trunc(rawAt)) : 0,
+      order: Number.isFinite(rawOrder) ? rawOrder : 0,
+    }
+  }
+  if (typeof item.path !== "string" || item.path === "") return null
+  const rawBytes = Number(item.bytes)
+  return {
+    kind: item.kind === "image" ? "image" : "file",
+    path: item.path,
+    bytes: Number.isFinite(rawBytes) && rawBytes > 0 ? rawBytes : 0,
+  }
+}
+
+export function encodeDraft(text, items, quotes) {
+  const list = Array.isArray(items) ? items : []
+  const clean = list.map(encodeItem).filter(Boolean)
+  const payload = { v: PASTE_VERSION, text: String(text ?? ""), items: clean }
   if (Array.isArray(quotes)) payload.quotes = quotes
   return JSON.stringify(payload)
+}
+
+function parsePasteItem(item, limit, state) {
+  if (!item || typeof item !== "object" || typeof item.text !== "string" || item.text === "") return null
+  const rawAt = Number(item.at)
+  const at = Number.isFinite(rawAt) ? Math.max(0, Math.min(limit, Math.trunc(rawAt))) : 0
+  const rawOrder = Number(item.order)
+  const order = Number.isFinite(rawOrder) ? rawOrder : state.fallbackOrder
+  state.fallbackOrder = Math.max(state.fallbackOrder, order + 1)
+  let id = typeof item.id === "string" && SAFE_ID.test(item.id) ? item.id : `paste-restored-${state.pasteCount + 1}`
+  while (state.ids.has(id)) id = `${id}-${state.pasteCount + 1}`
+  state.ids.add(id)
+  state.pasteCount += 1
+  return { kind: "paste", id, text: item.text, at, order }
+}
+
+function parseDraftItem(item, limit, state) {
+  if (!item || typeof item !== "object") return null
+  if (item.kind === "paste" || (item.text !== undefined && item.path === undefined)) return parsePasteItem(item, limit, state)
+  if (typeof item.path !== "string" || item.path === "") return null
+  const rawBytes = Number(item.bytes)
+  return {
+    kind: item.kind === "image" ? "image" : "file",
+    path: item.path,
+    bytes: Number.isFinite(rawBytes) && rawBytes > 0 ? rawBytes : 0,
+  }
 }
 
 export function parseDraft(raw, textLength) {
@@ -135,28 +185,23 @@ export function parseDraft(raw, textLength) {
   } catch {
     return null
   }
-  if (!data || typeof data !== "object" || data.v !== PASTE_VERSION) return null
+  if (!data || typeof data !== "object" || (data.v !== PASTE_VERSION && data.v !== LEGACY_VERSION)) return null
   const text = typeof data.text === "string" ? data.text : ""
   const limit = Number.isFinite(Number(textLength)) ? Math.max(0, Math.min(text.length, Math.trunc(Number(textLength)))) : text.length
-  const list = Array.isArray(data.blocks) ? data.blocks : []
-  const blocks = []
-  const ids = new Set()
-  let fallbackOrder = 0
-  for (const item of list) {
-    if (!item || typeof item !== "object" || typeof item.text !== "string" || item.text === "") continue
-    const rawAt = Number(item.at)
-    const at = Number.isFinite(rawAt) ? Math.max(0, Math.min(limit, Math.trunc(rawAt))) : 0
-    const rawOrder = Number(item.order)
-    const order = Number.isFinite(rawOrder) ? rawOrder : fallbackOrder
-    fallbackOrder = Math.max(fallbackOrder, order + 1)
-    let id = typeof item.id === "string" && SAFE_ID.test(item.id) ? item.id : `paste-restored-${blocks.length + 1}`
-    while (ids.has(id)) id = `${id}-${blocks.length + 1}`
-    ids.add(id)
-    blocks.push({ id, text: item.text, at, order })
+  const source = data.v === PASTE_VERSION && Array.isArray(data.items)
+    ? data.items
+    : (Array.isArray(data.blocks) ? data.blocks.map((block) => ({ ...block, kind: "paste" })) : [])
+  const state = { ids: new Set(), pasteCount: 0, fallbackOrder: 0 }
+  const items = []
+  for (const entry of source) {
+    const parsed = parseDraftItem(entry, limit, state)
+    if (parsed) items.push(parsed)
   }
+  const blocks = orderBlocks(items.filter((item) => item.kind === "paste"))
   return {
     text,
-    blocks: orderBlocks(blocks),
+    items,
+    blocks,
     quotes: Array.isArray(data.quotes) ? data.quotes : null,
   }
 }
@@ -170,11 +215,11 @@ export function readStoredDraft(storage) {
   }
 }
 
-export function writeStoredDraft(storage, text, blocks, quotes) {
+export function writeStoredDraft(storage, text, items, quotes) {
   if (!storage) return false
   try {
     const body = String(text ?? "")
-    const list = Array.isArray(blocks) ? blocks : []
+    const list = Array.isArray(items) ? items : []
     if (body === "" && list.length === 0) {
       if (typeof storage.removeItem === "function") storage.removeItem(PASTE_DRAFT_KEY)
       return true
@@ -227,23 +272,25 @@ function defaultStorage() {
   return null
 }
 
-function keepButtonFocus(event) {
-  if (event && typeof event.preventDefault === "function") event.preventDefault()
+function maxPasteSeq(items) {
+  let max = 0
+  for (const block of items) {
+    const match = /^paste-(\d+)$/u.exec(String(block.id))
+    if (match) max = Math.max(max, Number(match[1]) || 0)
+  }
+  return max
 }
 
 class ComposerPasteController {
   constructor(options) {
     const opts = options && typeof options === "object" ? options : {}
     this.input = opts.input ?? null
-    this.container = opts.container ?? null
     this.hooks = opts.hooks && typeof opts.hooks === "object" ? opts.hooks : {}
     this.storage = opts.storage !== undefined ? opts.storage : defaultStorage()
-    this.items = []
-    this.expanded = new Set()
-    this.partsById = new Map()
     this.mounted = false
     this.composing = false
     this.pending = []
+    this.restoring = false
     this.lastValue = this.input && typeof this.input.value === "string" ? this.input.value : ""
     this.lastPasteHandled = null
     this.idSeq = 0
@@ -257,12 +304,8 @@ class ComposerPasteController {
     this.boundCompositionEnd = () => this.handleCompositionEnd()
   }
 
-  ordered() {
-    return orderBlocks(this.items)
-  }
-
   nextBlockId() {
-    const taken = new Set(this.items.map((block) => block.id))
+    const taken = new Set(pasteBlocks().map((block) => block.id))
     let id = `paste-${this.idSeq + 1}`
     while (taken.has(id)) {
       this.idSeq += 1
@@ -273,7 +316,8 @@ class ComposerPasteController {
   }
 
   nextOrder() {
-    this.orderSeq += 1
+    const max = pasteBlocks().reduce((highest, block) => Math.max(highest, Number(block.order) || 0), 0)
+    this.orderSeq = Math.max(this.orderSeq, max) + 1
     return this.orderSeq
   }
 
@@ -300,114 +344,15 @@ class ComposerPasteController {
   }
 
   persistNow() {
+    if (this.restoring) return
     const text = this.input && typeof this.input.value === "string" ? this.input.value : ""
+    const items = typeof this.hooks.captureAttachments === "function" ? this.hooks.captureAttachments() : attachmentList()
     const quotes = typeof this.hooks.captureQuotes === "function" ? this.hooks.captureQuotes() : undefined
-    writeStoredDraft(this.storage, text, this.items, quotes)
-  }
-
-  notifyBlocks() {
-    if (typeof this.hooks.onBlocksChanged === "function") this.hooks.onBlocksChanged(this.items.length)
+    writeStoredDraft(this.storage, text, items, quotes)
   }
 
   notifyTextReplaced() {
     if (typeof this.hooks.onTextReplaced === "function") this.hooks.onTextReplaced()
-  }
-
-  blockNode(block, index) {
-    const card = el("div", "paste-block")
-    card.dataset.pasteId = block.id
-    card.setAttribute("role", "group")
-    card.setAttribute("aria-label", `粘贴文本块 ${index + 1}`)
-    const isOpen = this.expanded.has(block.id)
-    if (isOpen) card.classList.add("is-open")
-    const head = el("div", "paste-block-head")
-    const preview = el("span", "paste-block-preview", pastePreview(block.text))
-    const meta = el("span", "paste-block-meta", pasteMeta(block.text))
-    const toggle = el("button", "paste-block-toggle", isOpen ? "收起" : "展开")
-    toggle.type = "button"
-    toggle.setAttribute("aria-expanded", isOpen ? "true" : "false")
-    toggle.setAttribute("aria-label", `${isOpen ? "收起" : "展开"}粘贴文本块 ${index + 1}`)
-    const bodyId = `paste-body-${block.id}`
-    toggle.setAttribute("aria-controls", bodyId)
-    toggle.addEventListener("pointerdown", keepButtonFocus)
-    toggle.addEventListener("mousedown", keepButtonFocus)
-    toggle.addEventListener("click", (event) => {
-      if (event && typeof event.preventDefault === "function") event.preventDefault()
-      if (event && typeof event.stopPropagation === "function") event.stopPropagation()
-      this.toggleBlock(block.id)
-    })
-    const remove = el("button", "paste-block-x")
-    remove.type = "button"
-    remove.title = "删除粘贴文本块"
-    remove.setAttribute("aria-label", `删除粘贴文本块 ${index + 1}`)
-    remove.innerHTML = iconMarkup("x")
-    remove.addEventListener("pointerdown", keepButtonFocus)
-    remove.addEventListener("mousedown", keepButtonFocus)
-    remove.addEventListener("click", (event) => {
-      if (event && typeof event.preventDefault === "function") event.preventDefault()
-      if (event && typeof event.stopPropagation === "function") event.stopPropagation()
-      this.removeBlock(block.id)
-    })
-    head.append(preview, meta, toggle, remove)
-    const body = el("pre", "paste-block-body", block.text)
-    body.id = bodyId
-    body.hidden = !isOpen
-    card.append(head, body)
-    this.partsById.set(block.id, { card, body, toggle, index: index + 1 })
-    return card
-  }
-
-  render() {
-    if (!this.container) return
-    this.partsById = new Map()
-    const list = this.ordered()
-    if (list.length === 0) {
-      this.container.hidden = true
-      if (typeof this.container.replaceChildren === "function") this.container.replaceChildren()
-      else this.container.textContent = ""
-      return
-    }
-    const nodes = list.map((block, index) => this.blockNode(block, index))
-    if (typeof this.container.replaceChildren === "function") this.container.replaceChildren(...nodes)
-    else {
-      this.container.textContent = ""
-      for (const node of nodes) this.container.appendChild(node)
-    }
-    this.container.hidden = false
-  }
-
-  toggleBlock(id) {
-    const block = this.items.find((item) => item.id === id)
-    if (!block) return false
-    const next = !this.expanded.has(id)
-    if (next) this.expanded.add(id)
-    else this.expanded.delete(id)
-    const part = this.partsById.get(id)
-    if (part) {
-      part.card.classList.toggle("is-open", next)
-      part.body.hidden = !next
-      part.toggle.textContent = next ? "收起" : "展开"
-      part.toggle.setAttribute("aria-expanded", next ? "true" : "false")
-      part.toggle.setAttribute("aria-label", `${next ? "收起" : "展开"}粘贴文本块 ${part.index}`)
-    } else {
-      this.render()
-    }
-    return next
-  }
-
-  removeBlock(id) {
-    const next = this.items.filter((block) => block.id !== id)
-    if (next.length === this.items.length) return false
-    const doc = typeof document !== "undefined" ? document : null
-    const active = doc ? doc.activeElement : null
-    const hadFocus = Boolean(this.container && active && typeof this.container.contains === "function" && this.container.contains(active))
-    this.items = next
-    this.expanded.delete(id)
-    this.render()
-    this.persistNow()
-    this.notifyBlocks()
-    if (hadFocus) focusFirstToggle(this.container)
-    return true
   }
 
   addBlock(text) {
@@ -428,33 +373,24 @@ class ComposerPasteController {
         if (typeof this.input.setSelectionRange === "function") this.input.setSelectionRange(start, start)
       }
       const next = typeof this.input.value === "string" ? this.input.value : ""
-      this.items = orderBlocks(adjustBlockAnchors(prev, next, this.items))
+      syncPasteBlocks(adjustBlockAnchors(prev, next, pasteBlocks()))
       this.lastValue = next
       textRemoved = true
     }
     const at = Math.max(0, Math.min(this.lastValue.length, start))
-    const block = { id: this.nextBlockId(), text, at, order: this.nextOrder() }
-    this.items = orderBlocks(this.items.concat(block))
-    this.render()
+    const added = addPasteBlock({ kind: "paste", id: this.nextBlockId(), text, at, order: this.nextOrder() })
+    if (!added) return null
     this.persistNow()
-    this.notifyBlocks()
     if (textRemoved) this.notifyTextReplaced()
-    return block
+    return added
   }
 
   syncValue(nextValue) {
     const value = typeof nextValue === "string" ? nextValue : String(nextValue ?? "")
     if (value === this.lastValue) return false
     const previous = this.lastValue
-    const previousOrder = this.ordered()
-      .map((block) => block.id)
-      .join("\u0000")
     this.lastValue = value
-    this.items = orderBlocks(adjustBlockAnchors(previous, value, this.items))
-    const nextOrderIds = this.ordered()
-      .map((block) => block.id)
-      .join("\u0000")
-    if (nextOrderIds !== previousOrder) this.render()
+    syncPasteBlocks(adjustBlockAnchors(previous, value, pasteBlocks()))
     this.persistNow()
     return true
   }
@@ -470,15 +406,13 @@ class ComposerPasteController {
       if (typeof this.input.setSelectionRange === "function") this.input.setSelectionRange(start, start)
     }
     const finalValue = typeof this.input.value === "string" ? this.input.value : after
-    this.items = orderBlocks(adjustBlockAnchors(prev, finalValue, this.items))
+    syncPasteBlocks(adjustBlockAnchors(prev, finalValue, pasteBlocks()))
     this.lastValue = finalValue
     if (!known) {
       const at = Math.max(0, Math.min(this.lastValue.length, start))
-      this.items = orderBlocks(this.items.concat({ id: this.nextBlockId(), text: inserted, at, order: this.nextOrder() }))
+      addPasteBlock({ kind: "paste", id: this.nextBlockId(), text: inserted, at, order: this.nextOrder() })
     }
-    this.render()
     this.persistNow()
-    this.notifyBlocks()
     if (finalValue !== prev) this.notifyTextReplaced()
   }
 
@@ -561,112 +495,74 @@ class ComposerPasteController {
 
   restoreDraft() {
     if (!this.input) return false
-    if ((typeof this.input.value === "string" ? this.input.value : "") !== "" || this.items.length > 0) return false
+    if ((typeof this.input.value === "string" ? this.input.value : "") !== "" || attachmentList().length > 0) return false
     const parsed = readStoredDraft(this.storage)
     if (!parsed) return false
-    if (parsed.text === "" && parsed.blocks.length === 0) return false
+    if (parsed.text === "" && parsed.items.length === 0) return false
+    this.restoring = true
     if (parsed.text !== "") this.input.value = parsed.text
     this.lastValue = typeof this.input.value === "string" ? this.input.value : parsed.text
-    this.items = parsed.blocks
-    this.expanded = new Set()
-    this.idSeq = maxPasteSeq(this.items)
-    this.orderSeq = this.items.reduce((max, block) => Math.max(max, Number(block.order) || 0), 0)
-    this.render()
+    const paste = parsed.items.filter((item) => item.kind === "paste")
+    this.idSeq = maxPasteSeq(paste)
+    this.orderSeq = paste.reduce((max, block) => Math.max(max, Number(block.order) || 0), 0)
+    putAttachments(parsed.items)
     if (typeof this.hooks.restoreQuotes === "function") this.hooks.restoreQuotes(parsed.quotes)
-    this.notifyBlocks()
+    this.restoring = false
     if (typeof this.hooks.onRestored === "function") this.hooks.onRestored()
     return true
   }
 
   resolveText(value) {
-    return resolvePasteText(value, this.items)
+    return resolvePasteText(value, pasteBlocks())
   }
 
   captureBlocks() {
-    return this.items.map((block) => ({ ...block }))
+    return pasteBlocks()
   }
 
   restoreBlocks(snapshot) {
-    this.items = orderBlocks(
-      (Array.isArray(snapshot) ? snapshot : [])
-        .filter((block) => block && typeof block.text === "string" && block.text !== "")
-        .map((block) => ({
-          id: typeof block.id === "string" && SAFE_ID.test(block.id) ? block.id : `paste-restored-${this.idSeq + 1}`,
-          text: block.text,
-          at: Number.isFinite(Number(block.at)) ? Math.trunc(Number(block.at)) : 0,
-          order: Number.isFinite(Number(block.order)) ? Number(block.order) : this.nextOrder(),
-        })),
-    )
-    this.expanded = new Set()
-    this.lastValue = this.input && typeof this.input.value === "string" ? this.input.value : ""
-    this.idSeq = Math.max(this.idSeq, maxPasteSeq(this.items))
-    this.orderSeq = Math.max(this.orderSeq, this.items.reduce((max, block) => Math.max(max, Number(block.order) || 0), 0))
-    this.render()
+    clearPasteBlocks()
+    for (const block of Array.isArray(snapshot) ? snapshot : []) {
+      if (!block || typeof block.text !== "string" || block.text === "") continue
+      addPasteBlock({
+        kind: "paste",
+        id: typeof block.id === "string" && SAFE_ID.test(block.id) ? block.id : `paste-restored-${this.nextBlockId()}`,
+        text: block.text,
+        at: Number.isFinite(Number(block.at)) ? Math.trunc(Number(block.at)) : 0,
+        order: Number.isFinite(Number(block.order)) ? Number(block.order) : this.nextOrder(),
+      })
+    }
+    this.idSeq = Math.max(this.idSeq, maxPasteSeq(pasteBlocks()))
+    this.orderSeq = Math.max(this.orderSeq, pasteBlocks().reduce((max, block) => Math.max(max, Number(block.order) || 0), 0))
     this.persistNow()
-    this.notifyBlocks()
   }
 
   clearBlocks() {
-    this.items = []
-    this.expanded = new Set()
-    this.lastValue = this.input && typeof this.input.value === "string" ? this.input.value : ""
-    this.render()
+    const changed = clearPasteBlocks()
     this.persistNow()
-    this.notifyBlocks()
+    return changed
   }
 
-  setExpanded(id, open) {
-    const want = open === true
-    if (this.expanded.has(id) === want) return false
-    return this.toggleBlock(id)
-  }
-
-  expandBlock(id) {
-    return this.setExpanded(id, true)
-  }
-
-  collapseBlock(id) {
-    return this.setExpanded(id, false)
+  removeBlock(id) {
+    const removed = dropPasteBlock(id)
+    if (removed) this.persistNow()
+    return removed
   }
 
   blocks() {
-    return this.items.map((block) => ({ ...block }))
+    return pasteBlocks()
   }
 
   blockCount() {
-    return this.items.length
+    return pasteBlocks().length
   }
 
   hasBlocks() {
-    return this.items.length > 0
-  }
-
-  isExpanded(id) {
-    return this.expanded.has(id)
+    return pasteBlocks().length > 0
   }
 
   flush() {
     this.persistNow()
-  }
-}
-
-function maxPasteSeq(items) {
-  let max = 0
-  for (const block of items) {
-    const match = /^paste-(\d+)$/u.exec(String(block.id))
-    if (match) max = Math.max(max, Number(match[1]) || 0)
-  }
-  return max
-}
-
-function focusFirstToggle(container) {
-  if (!container || typeof container.querySelector !== "function") return
-  const button = container.querySelector(".paste-block-toggle")
-  if (!button || typeof button.focus !== "function") return
-  try {
-    button.focus({ preventScroll: true })
-  } catch {
-    button.focus()
   }
 }
 
