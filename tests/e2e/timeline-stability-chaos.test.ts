@@ -301,6 +301,9 @@ async function verifyBanner(page: PageContext, config: Config) {
     t.scrollTop = t.scrollHeight
     t.dispatchEvent(new Event("scroll"))
     await new Promise((resolve) => setTimeout(resolve, 180))
+    const versionDeadline = performance.now() + 4000
+    while (performance.now() < versionDeadline && !performance.getEntriesByType("resource").some((entry) => entry.name.includes("/api/v1/version"))) await new Promise((resolve) => setTimeout(resolve, 40))
+    await new Promise((resolve) => setTimeout(resolve, 120))
     const notice = await import("/build-notice.js")
     notice.applyVersion({ build: "stability-seed" })
     await new Promise((resolve) => setTimeout(resolve, 180))
