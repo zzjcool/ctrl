@@ -32,7 +32,7 @@ const send = async (page: any, text: string) => {
   })()`)
 }
 
-const settled = (page: any) => page.evaluate<any[]>(SNAP)
+const settled = (page: any): Promise<any[]> => page.evaluate(SNAP)
 
 test("a settled thinking draft from an aborted turn cannot reorder the next live exchange", { timeout: 120_000 }, async () => {
   const llm = await startFakeLlm()
@@ -60,7 +60,7 @@ test("a settled thinking draft from an aborted turn cannot reorder the next live
     await fetch(`${running.url}/api/v1/agent/abort`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
     await page.waitFor(`document.getElementById('run-panel').hidden === true && document.querySelector('.row-error') !== null`, 10_000)
     await sleep(400)
-    assert.ok((await settled(page)).some((row) => String(row.cls).includes("row-thinking")), "the aborted turn leaves a live thinking draft on screen")
+    assert.ok((await settled(page)).some((row: any) => String(row.cls).includes("row-thinking")), "the aborted turn leaves a live thinking draft on screen")
 
     llm.push({ stream: true, reasoning: "第二轮先想想", content: "第二轮回复，用来验证顺序。", delayMs: 60 })
     await send(page, "第二条消息")
@@ -69,7 +69,7 @@ test("a settled thinking draft from an aborted turn cannot reorder the next live
     const second = await settled(page)
     assert.deepEqual(persisted(second), ["user_message:2", "error:3", "user_message:5", "assistant_message:6"], "the late user line must sit above the reply that followed it")
     assert.deepEqual(seqs(second), [...seqs(second)].sort((left, right) => left - right), "every persisted row is ordered by its event seq")
-    assert.ok(second.some((row) => row.type === "user_message" && row.seq === "5" && row.text.includes("第二条消息")), "the second user line stays traceable")
+    assert.ok(second.some((row: any) => row.type === "user_message" && row.seq === "5" && row.text.includes("第二条消息")), "the second user line stays traceable")
 
     await send(page, "第三条消息")
     await page.waitFor(`document.getElementById('run-panel').hidden === true && Array.from(document.querySelectorAll('.row-agent:not(.row-partial)')).some((row) => row.textContent.includes('(no further script)'))`, 25_000)
@@ -86,7 +86,7 @@ test("a settled thinking draft from an aborted turn cannot reorder the next live
     assert.deepEqual(persisted(reload), persisted(live), "reload and live stream agree row for row")
     assert.deepEqual(seqs(reload), [...seqs(reload)].sort((left, right) => left - right))
     assert.deepEqual(
-      reload.filter((row) => row.type !== "").map((row) => [row.type, row.seq]),
+      reload.filter((row: any) => row.type !== "").map((row: any) => [row.type, row.seq]),
       [
         ["user_message", "2"],
         ["error", "3"],
