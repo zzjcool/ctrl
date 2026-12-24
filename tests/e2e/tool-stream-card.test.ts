@@ -764,7 +764,7 @@ function assertRunningPreview(facts: Record<string, any>): void {
   assert.notEqual(facts.nameDisplay, "none", "tool name visible on official card")
   assert.equal(facts.nameText, "preview", "official tool name shown")
   assert.equal(facts.labelDisplay, "none", "stream label hidden on official card")
-  assert.ok(String(facts.labelText).includes("preview"), "stream label keeps its old text hidden")
+  assert.equal(facts.labelText, "", "stream label text is cleared on the official card")
   assert.equal(Math.abs(Number(facts.argsHeight) - 20) < 0.05, true, "official args line is 20px")
   assert.equal(Math.abs(Number(facts.argsValueHeight) - 20) < 0.05, true, "official args text is one 20px line")
   assert.equal(facts.argsWhiteSpace, "nowrap", "official args are single line")
