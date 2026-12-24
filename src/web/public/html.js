@@ -396,7 +396,7 @@ function htmlRoom(node) {
   let current = htmlParent(node)
   while (current) {
     const classes = current.classList
-    const panel = classes && typeof classes.contains === "function" && classes.contains("preview-panel-body")
+    const panel = classes && (typeof classes.contains === "function" ? classes.contains("preview-panel-body") : typeof classes.includes === "function" && classes.includes("preview-panel-body"))
     if (panel) {
       const rect = typeof current.getBoundingClientRect === "function" ? current.getBoundingClientRect() : null
       const measured = Math.round(Number(rect && rect.height ? rect.height : 0))

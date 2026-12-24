@@ -202,6 +202,44 @@ test("a panel that narrows keeps the frame at the narrower column width", () => 
   })
 })
 
+test("a fitted preview fills the panel room and follows it while the document is viewport locked", () => {
+  withWindow((win) => {
+    const doc = new FakeDocument()
+    const panel = doc.createElement("div")
+    panel.className = "preview-panel-body"
+    let panelHeight = 500
+    Object.defineProperty(panel, "clientHeight", { get: () => panelHeight })
+    const host = doc.createElement("div")
+    host.parent = panel
+    const frame = htmlMount(host, SOURCE, true) as unknown as FakeElement
+    assert.equal(frame.style.height, "500px", "the frame opens at the panel height so 100dvh pages get a real viewport")
+    const token = String(host.getAttribute("data-html-token") ?? "")
+    const reportHeight = (height: number): void => {
+      win.deliver({ data: { type: HEIGHT_MESSAGE, token, width: 390, height }, source: frame.contentWindow })
+    }
+    reportHeight(120)
+    assert.equal(frame.style.height, "500px", "short content still fills the panel viewport")
+    reportHeight(1600)
+    assert.equal(frame.style.height, "1600px", "long content grows past the panel")
+    reportHeight(200)
+    assert.equal(frame.style.height, "500px", "a short report never drops below the panel room")
+    panelHeight = 700
+    assert.equal(htmlFit(host), true)
+    assert.equal(frame.style.height, "700px", "a panel resize moves the filled frame to the new room")
+    reportHeight(1200)
+    assert.equal(frame.style.height, "1200px")
+    panelHeight = 300
+    assert.equal(htmlFit(host), true)
+    assert.equal(frame.style.height, "1200px", "a tall content frame keeps its height when the panel moves")
+    const embeddedHost = doc.createElement("div")
+    embeddedHost.parent = panel
+    const embedded = htmlMount(embeddedHost, SOURCE) as unknown as FakeElement
+    const embeddedToken = String(embeddedHost.getAttribute("data-html-token") ?? "")
+    win.deliver({ data: { type: HEIGHT_MESSAGE, token: embeddedToken, width: 390, height: 120 }, source: embedded.contentWindow })
+    assert.equal(embedded.style.height, "120px", "a message embed keeps its own content height")
+  })
+})
+
 test("a preview frame scrolls only the panel and never resizes with a height animation", () => {
   withWindow(() => {
     const doc = new FakeDocument()
