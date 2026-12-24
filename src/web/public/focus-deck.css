@@ -26,6 +26,15 @@
   color: var(--fg);
 }
 
+#focus-detail .focus-detail-title:focus,
+#focus-detail .focus-detail-title:focus-visible {
+  outline: none;
+}
+
+body.focus-deck-open .work-head {
+  display: none;
+}
+
 #focus-detail .focus-detail-head {
   margin: 0;
   gap: var(--space-2);
@@ -859,6 +868,7 @@
 #focus-detail[data-layout="narrow"] .fd-copy,
 #focus-detail[data-layout="narrow"] .focus-detail-evidence-open,
 #focus-detail[data-layout="narrow"] .focus-detail-job-open,
+#focus-detail[data-layout="narrow"] .fd-evidence-more,
 #focus-detail[data-layout="narrow"] .focus-detail-move,
 #focus-detail[data-layout="narrow"] .focus-detail-ask-send,
 #focus-detail[data-layout="narrow"] .focus-detail-question-option,
@@ -943,6 +953,13 @@
 
 #focus-detail[data-layout="narrow"] .focus-worker-row {
   min-height: 44px;
+}
+
+#focus-detail[data-layout="narrow"] .fd-ribbon-value {
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
 }
 
 #focus-detail[data-layout="narrow"] .focus-deck-actions .c-btn {
@@ -1163,7 +1180,7 @@ body.focus-deck-drawer-open {
   }
 
   body.focus-deck-open #focus-detail {
-    padding: 0 0 var(--space-4);
+    padding: 0 var(--space-4) var(--space-6);
     border: 0;
     overflow: visible;
   }
@@ -1217,7 +1234,8 @@ body.focus-deck-drawer-open {
   body.focus-deck-open #focus-detail .focus-detail-amend-send,
   body.focus-deck-open #focus-detail .focus-detail-amend-redirect,
   body.focus-deck-open #focus-detail .focus-detail-evidence-open,
-  body.focus-deck-open #focus-detail .focus-detail-job-open {
+  body.focus-deck-open #focus-detail .focus-detail-job-open,
+  body.focus-deck-open #focus-detail .fd-evidence-more {
     min-height: 44px;
   }
 
