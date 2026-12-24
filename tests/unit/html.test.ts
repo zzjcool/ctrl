@@ -455,6 +455,8 @@ test("the frame document carries the payload, a meta CSP and the height harness"
     assert.match(srcdoc, /base-uri 'none'/)
     assert.match(srcdoc, /ctrl-html-height/)
     assert.match(srcdoc, /ctrl-html-link/)
+    assert.match(srcdoc, /shield\("localStorage"\)/)
+    assert.match(srcdoc, /shield\("sessionStorage"\)/)
     assert.ok(
       srcdoc.indexOf("ctrl-html-height") < srcdoc.indexOf(PAYLOAD),
       "the harness runs before the payload so an unclosed payload script cannot swallow it",
@@ -943,6 +945,41 @@ test("a frame mounted without the fit keeps the column's width", () => {
     assert.equal(frame.style.width ?? null, null, "a message fence never shrinks its page")
     assert.equal(frame.style.transform ?? null, null)
     assert.equal(box.style.height, "")
+  })
+})
+
+test("a fitted preview fills the panel room and follows it while the document is viewport locked", () => {
+  withWindow((win) => {
+    const doc = new FakeDocument()
+    const panel = doc.createElement("div")
+    let panelHeight = 500
+    Object.defineProperty(panel, "classList", { value: { contains: (name: string) => name === "preview-panel-body" } })
+    panel.getBoundingClientRect = () => ({ top: 0, right: 0, bottom: panelHeight, left: 0, width: 400, height: panelHeight, x: 0, y: 0, toJSON: () => ({}) })
+    const host = doc.createElement("div")
+    host.parent = panel
+    const frame = htmlMount(host, PAYLOAD, true) as FakeEl
+    assert.equal(frame.style.height, "500px", "the frame opens at the panel height so 100dvh pages get a real viewport")
+    const token = String(host.getAttribute("data-html-token"))
+    win.deliver({ data: { type: "ctrl-html-height", token, width: 390, height: 120 }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "500px", "short content still fills the panel viewport")
+    win.deliver({ data: { type: "ctrl-html-height", token, width: 390, height: 1600 }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "1600px", "long content grows past the panel")
+    win.deliver({ data: { type: "ctrl-html-height", token, width: 390, height: 200 }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "500px", "a short report never drops below the panel room")
+    panelHeight = 700
+    assert.equal(htmlFit(host), true)
+    assert.equal(frame.style.height, "700px", "a panel resize moves the filled frame to the new room")
+    win.deliver({ data: { type: "ctrl-html-height", token, width: 390, height: 1200 }, source: frame.contentWindow })
+    assert.equal(frame.style.height, "1200px")
+    panelHeight = 300
+    assert.equal(htmlFit(host), true)
+    assert.equal(frame.style.height, "1200px", "a tall content frame keeps its height when the panel moves")
+    const embeddedHost = doc.createElement("div")
+    embeddedHost.parent = panel
+    const embedded = htmlMount(embeddedHost, PAYLOAD) as FakeEl
+    const embeddedToken = String(embeddedHost.getAttribute("data-html-token"))
+    win.deliver({ data: { type: "ctrl-html-height", token: embeddedToken, width: 390, height: 120 }, source: embedded.contentWindow })
+    assert.equal(embedded.style.height, "120px", "a message embed keeps its own content height")
   })
 })
 

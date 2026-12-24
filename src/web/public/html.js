@@ -45,6 +45,29 @@ const HTML_HARNESS = [
   "  var send = function (kind, body) {",
   "    try { parent.postMessage(Object.assign({ type: kind, token: token }, body), \"*\") } catch (error) {}",
   "  };",
+  "  var memory = function () {",
+  "    var data = {};",
+  "    var keys = function () { return Object.keys(data) };",
+  "    return {",
+  "      get length() { return keys().length },",
+  "      key: function (index) { var list = keys(); return index >= 0 && index < list.length ? list[index] : null },",
+  "      getItem: function (key) { var name = String(key); return Object.prototype.hasOwnProperty.call(data, name) ? data[name] : null },",
+  "      setItem: function (key, value) { data[String(key)] = String(value) },",
+  "      removeItem: function (key) { delete data[String(key)] },",
+  "      clear: function () { data = {} },",
+  "    };",
+  "  };",
+  "  var shield = function (name) {",
+  "    try {",
+  "      var probe = window[name];",
+  "      if (probe && typeof probe.getItem === \"function\") return;",
+  "    } catch (error) {}",
+  "    try {",
+  "      Object.defineProperty(window, name, { configurable: true, enumerable: true, value: memory() });",
+  "    } catch (error) {}",
+  "  };",
+  "  shield(\"localStorage\");",
+  "  shield(\"sessionStorage\");",
   "  var extent = function () {",
   "    var root = document.documentElement;",
   "    var body = document.body;",
@@ -155,6 +178,7 @@ const htmlWatched = new WeakSet()
 let htmlSeq = 0
 let htmlListenWindow = null
 const htmlLastHeight = new WeakMap()
+const htmlRooms = new WeakMap()
 const htmlLimits = new WeakMap()
 
 function htmlWindow() {
@@ -363,11 +387,35 @@ function htmlHeightLimit(value) {
   return cap
 }
 
-function htmlResize(frame, value) {
+function htmlParent(node) {
+  if (!node) return null
+  return node.parentElement ?? node.parent ?? null
+}
+
+function htmlRoom(node) {
+  let current = htmlParent(node)
+  while (current) {
+    const classes = current.classList
+    const panel = classes && typeof classes.contains === "function" && classes.contains("preview-panel-body")
+    if (panel) {
+      const rect = typeof current.getBoundingClientRect === "function" ? current.getBoundingClientRect() : null
+      const measured = Math.round(Number(rect && rect.height ? rect.height : 0))
+      if (Number.isFinite(measured) && measured > 0) return measured
+      const client = Math.round(Number(current.clientHeight ?? 0))
+      return Number.isFinite(client) && client > 0 ? client : 0
+    }
+    current = htmlParent(current)
+  }
+  return 0
+}
+
+function htmlResize(frame, value, fit) {
   const height = Math.round(Number(value))
   if (!Number.isFinite(height) || height < 0) return false
   const cap = htmlLimits.get(frame) ?? HTML_HEIGHT_LIMIT
-  const applied = Math.min(height, cap)
+  const room = fit === true ? htmlRoom(frame) : 0
+  const applied = Math.min(Math.max(height, room), cap)
+  htmlRooms.set(frame, room)
   if (htmlLastHeight.get(frame) === applied) return false
   htmlLastHeight.set(frame, applied)
   frame.style.height = `${applied}px`
@@ -381,6 +429,18 @@ export function htmlFit(host) {
   const frame = htmlFrame(host)
   if (!frame || !frame.style) return false
   if (frame.style.width) frame.style.width = ""
+  const last = htmlLastHeight.get(frame)
+  const room = htmlRooms.get(frame)
+  if (last !== undefined && room !== undefined && last === room) {
+    const next = htmlRoom(frame)
+    if (next > 0 && next !== room) {
+      const cap = htmlLimits.get(frame) ?? HTML_HEIGHT_LIMIT
+      const applied = Math.min(next, cap)
+      htmlRooms.set(frame, next)
+      htmlLastHeight.set(frame, applied)
+      frame.style.height = `${applied}px`
+    }
+  }
   return true
 }
 
@@ -397,7 +457,7 @@ function htmlMessage(event) {
   }
   if (!frame.contentWindow || event.source !== frame.contentWindow) return
   if (data.type === HTML_HEIGHT_MESSAGE) {
-    htmlResize(frame, data.height)
+    htmlResize(frame, data.height, host.getAttribute(HTML_FIT) === "true")
     return
   }
   if (data.type === HTML_LINK_MESSAGE) htmlFollow(host, frame, data.href)
@@ -453,6 +513,10 @@ export function htmlMount(host, source, fit, limit, heightLimit) {
   frame.setAttribute("sandbox", HTML_SANDBOX)
   frame.setAttribute("referrerpolicy", "no-referrer")
   frame.setAttribute("title", "内嵌 HTML")
+  if (fit === true) {
+    const room = htmlRoom(host)
+    if (room > 0) frame.style.height = `${room}px`
+  }
   frame.srcdoc = htmlDocument(checked.source, token, doc, heightCap, fit === true)
   if (!htmlSandboxOk(frame.getAttribute("sandbox"))) {
     htmlDegrade(host, HTML_REFUSED_NOTE)

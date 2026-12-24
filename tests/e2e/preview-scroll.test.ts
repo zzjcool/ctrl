@@ -236,6 +236,48 @@ ${blocks}
 </html>`
 }
 
+function viewportPage(title: string, accent: string, rows: number): string {
+  const items = Array.from({ length: rows }, (_, index) => {
+    const number = index + 1
+    return `<p class="row" id="row-${number}">Row ${number} of ${title} with enough text to overflow the locked viewport body.</p>`
+  }).join("\n")
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { display: flex; flex-direction: column; font-family: sans-serif; color: #172033; }
+header { flex: 0 0 54px; height: 54px; padding: 0 16px; display: flex; align-items: center; font-weight: 700; color: ${accent}; border-bottom: 1px solid #ccd4e0; }
+main { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; }
+.row { height: 96px; margin: 0; padding: 8px 0; border-bottom: 1px solid #ccd4e0; }
+footer { flex: 0 0 34px; height: 34px; padding: 0 16px; display: flex; align-items: center; border-top: 1px solid #ccd4e0; }
+</style>
+</head>
+<body>
+<header id="shell-head">${title}</header>
+<main id="shell-scroll">
+${items}
+<p id="shell-end">End of ${title}</p>
+</main>
+<footer id="shell-foot">Locked footer</footer>
+<script>
+document.getElementById('shell-scroll').setAttribute('data-ready', 'true')
+var parentAccess = 'blocked'
+try { void parent.document.title; parentAccess = 'leak' } catch (error) {}
+document.getElementById('shell-head').setAttribute('data-parent', parentAccess)
+try {
+  localStorage.setItem('ctrl-preview-key', 'yes')
+  sessionStorage.setItem('ctrl-preview-session', 'yes')
+  document.getElementById('shell-head').setAttribute('data-storage', localStorage.getItem('ctrl-preview-key') + ':' + sessionStorage.getItem('ctrl-preview-session'))
+} catch (error) {
+  document.getElementById('shell-head').setAttribute('data-storage', 'error')
+}
+</script>
+</body>
+</html>`
+}
+
 async function startOuterProbe(context: PageContext): Promise<void> {
   await context.evaluate(`(() => {
     window.__scrollProbe = { active: true, samples: [] }
@@ -269,14 +311,14 @@ async function startOuterProbe(context: PageContext): Promise<void> {
   })()`)
 }
 
-async function openPreview(context: PageContext): Promise<void> {
+async function openPreview(context: PageContext, name = "long-scroll.html"): Promise<void> {
   await context.evaluate(`(async () => {
     const trigger = document.createElement('button')
     trigger.hidden = true
     document.body.appendChild(trigger)
     window.__previewTrigger = trigger
     const mod = await import('/preview.js')
-    await mod.openPreview('long-scroll.html', trigger)
+    await mod.openPreview(${JSON.stringify(name)}, trigger)
     return true
   })()`)
 }
@@ -646,6 +688,8 @@ test("preview long page scrolls in one stable surface and lands its footer at de
   try {
     await mkdir(path.join(workspace, ".previews"), { recursive: true })
     await writeFile(path.join(workspace, ".previews", "long-scroll.html"), longPage())
+    await writeFile(path.join(workspace, ".previews", "viewport-shell.html"), viewportPage("Viewport shell A", "#0b5fff", 24))
+    await writeFile(path.join(workspace, ".previews", "viewport-shell-b.html"), viewportPage("Viewport shell B", "#b45309", 16))
     running = await startServer({
       root,
       agent: "preview-scroll-e2e",
@@ -658,6 +702,7 @@ test("preview long page scrolls in one stable surface and lands its footer at de
     const devtools = await connect(await waitForSocket(port))
     const url = `http://127.0.0.1:${running.port}/`
     for (const viewport of VIEWPORTS) await verifyViewport(devtools, url, viewport)
+    for (const viewport of [VIEWPORTS[0], VIEWPORTS[2]]) await verifyViewportLocked(devtools, url, viewport)
   } finally {
     chrome.kill("SIGTERM")
     await Promise.race([new Promise((resolve) => chrome.once("exit", () => resolve(true))), sleep(5_000)])
@@ -668,3 +713,128 @@ test("preview long page scrolls in one stable surface and lands its footer at de
     await rmTree(profile)
   }
 })
+
+interface LockedFacts {
+  frameHeight: number
+  frameWidth: number
+  frameSandbox: string | null
+  frameMeasured: string | null
+  bodyHeight: number
+  innerHeight: number
+  headHeight: number
+  mainHeight: number
+  footHeight: number
+  footBottom: number
+  mainClientHeight: number
+  mainScrollHeight: number
+  mainMaxScroll: number
+  mainScrollTop: number
+  endVisible: boolean
+  ready: string | null
+  parentAccess: string | null
+  storage: string | null
+  text: string
+}
+
+async function readLocked(devtools: Devtools, parentId: string, context: PageContext): Promise<LockedFacts> {
+  const outer = await context.evaluate<{ frameHeight: number; frameWidth: number; frameSandbox: string | null; frameMeasured: string | null; bodyHeight: number }>(`(() => {
+    const body = document.getElementById('preview-panel-body')
+    const frame = body.querySelector('iframe.html-frame')
+    const rect = frame.getBoundingClientRect()
+    const bodyRect = body.getBoundingClientRect()
+    return {
+      frameHeight: rect.height,
+      frameWidth: rect.width,
+      frameSandbox: frame.getAttribute('sandbox'),
+      frameMeasured: frame.getAttribute('data-html-measured'),
+      bodyHeight: bodyRect.height,
+    }
+  })()`)
+  const iframe = await attachIframe(devtools, parentId)
+  const inner = await iframe.evaluate<{ innerHeight: number; headHeight: number; mainHeight: number; footHeight: number; footBottom: number; mainClientHeight: number; mainScrollHeight: number; mainMaxScroll: number; mainScrollTop: number; endVisible: boolean; ready: string | null; parentAccess: string | null; storage: string | null; text: string }>(`(() => {
+    const head = document.getElementById('shell-head').getBoundingClientRect()
+    const main = document.getElementById('shell-scroll')
+    const foot = document.getElementById('shell-foot').getBoundingClientRect()
+    const end = document.getElementById('shell-end')
+    const mainRect = main.getBoundingClientRect()
+    main.scrollTop = main.scrollHeight
+    const endRect = end.getBoundingClientRect()
+    const out = {
+      innerHeight: window.innerHeight,
+      headHeight: head.height,
+      mainHeight: mainRect.height,
+      footHeight: foot.height,
+      footBottom: foot.bottom,
+      mainClientHeight: main.clientHeight,
+      mainScrollHeight: main.scrollHeight,
+      mainMaxScroll: main.scrollHeight - main.clientHeight,
+      mainScrollTop: main.scrollTop,
+      endVisible: endRect.top >= mainRect.top - 1 && endRect.bottom <= mainRect.bottom + 1,
+      ready: main.getAttribute('data-ready'),
+      parentAccess: document.getElementById('shell-head').getAttribute('data-parent'),
+      storage: document.getElementById('shell-head').getAttribute('data-storage'),
+      text: document.body.innerText,
+    }
+    main.scrollTop = 0
+    return out
+  })()`)
+  return { ...outer, ...inner }
+}
+
+async function verifyViewportLocked(devtools: Devtools, url: string, viewport: Viewport): Promise<void> {
+  const from = devtools.events.length
+  const session = await openPage(devtools, url, viewport)
+  try {
+    const context = session.context
+    const verify = async (title: string): Promise<LockedFacts> => {
+      await waitSettled(context)
+      await context.waitFor(`getComputedStyle(document.getElementById('preview-panel')).transform === 'none'`)
+      await sleep(100)
+      const facts = await readLocked(devtools, session.targetId, context)
+      const label = viewport.label
+      assert.equal(facts.frameSandbox, "allow-scripts", `${label} locked preview keeps the exact sandbox`)
+      assert.equal(facts.frameMeasured, "true", `${label} locked preview reveals its frame`)
+      assert.ok(facts.frameWidth > 300, `${label} locked preview spans the panel width`)
+      assert.ok(Math.abs(facts.frameHeight - facts.bodyHeight) <= 1, `${label} locked preview fills the panel viewport ${facts.frameHeight}/${facts.bodyHeight}`)
+      assert.equal(facts.innerHeight, Math.round(facts.frameHeight), `${label} inner viewport matches the panel room`)
+      assert.ok(facts.headHeight > 20 && facts.mainHeight > 100 && facts.footHeight > 20, `${label} header, body and footer all have real boxes`)
+      assert.ok(facts.footBottom <= facts.innerHeight + 1, `${label} locked footer stays inside the frame`)
+      assert.ok(facts.mainMaxScroll > 100, `${label} locked body owns its scroll range (${facts.mainMaxScroll}px)`)
+      assert.equal(facts.mainScrollTop, facts.mainMaxScroll, `${label} locked body scrolls to the end`)
+      assert.equal(facts.endVisible, true, `${label} the last row lands inside the locked body viewport`)
+      assert.equal(facts.ready, "true", `${label} inline script ran inside the sandbox`)
+      assert.equal(facts.parentAccess, "blocked", `${label} the opaque origin keeps parent access closed`)
+      assert.equal(facts.storage, "yes:yes", `${label} sandboxed storage stays usable in memory`)
+      assert.ok(facts.text.includes(title), `${label} title text is present`)
+      assert.ok(facts.text.includes("End of " + title), `${label} end text is present`)
+      return facts
+    }
+    await openPreview(context, "viewport-shell.html")
+    const opened = await verify("Viewport shell A")
+    if (viewport.mobile) {
+      await context.evaluate(`(() => { document.getElementById('preview-max').click(); return true })()`)
+      await context.waitFor(`document.getElementById('preview-panel').classList.contains('is-max')`)
+      await sleep(150)
+      const expanded = await verify("Viewport shell A")
+      assert.ok(expanded.bodyHeight > opened.bodyHeight + 40, `${viewport.label} fullscreen grows the sheet room`)
+      assert.ok(Math.abs(expanded.frameHeight - expanded.bodyHeight) <= 1, `${viewport.label} fullscreen frame follows the sheet room`)
+      await context.evaluate(`(() => { document.getElementById('preview-max').click(); return true })()`)
+      await context.waitFor(`!document.getElementById('preview-panel').classList.contains('is-max')`)
+      await sleep(150)
+      const restored = await verify("Viewport shell A")
+      assert.ok(Math.abs(restored.frameHeight - restored.bodyHeight) <= 1, `${viewport.label} restored sheet frame follows the sheet room`)
+    }
+    await context.evaluate(`(() => { document.getElementById('preview-reload').click(); return true })()`)
+    await context.waitFor(`Boolean(document.querySelector('#preview-panel-body iframe.html-frame'))`)
+    await verify("Viewport shell A")
+    await openPreview(context, "viewport-shell-b.html")
+    await verify("Viewport shell B")
+    await context.evaluate(`(() => { document.getElementById('preview-back').click(); return true })()`)
+    await context.waitFor(`document.getElementById('preview-panel').hidden && !document.querySelector('.stage').classList.contains('has-preview')`)
+    await openPreview(context, "viewport-shell.html")
+    await verify("Viewport shell A")
+    assert.deepEqual(consoleErrors(devtools.events, from), [], `${viewport.label} locked preview logs no console, CSP or page errors`)
+  } finally {
+    await devtools.send("Target.closeTarget", { targetId: session.targetId })
+  }
+}
