@@ -37,6 +37,7 @@
     <link rel="stylesheet" href="/focus-stats.css" />
     <link rel="stylesheet" href="/memory.css" />
     <link rel="stylesheet" href="/skeleton.css" />
+    <link rel="stylesheet" href="/load-state.css" />
     <link rel="stylesheet" href="/build-notice.css" />
     <link rel="stylesheet" href="/rail.css" />
     <link rel="stylesheet" href="/revamp.css" />
@@ -855,7 +856,18 @@
             <div class="boot-row"><div class="skeleton-lines"><span class="skeleton-line"></span><span class="skeleton-line"></span><span class="skeleton-line"></span><span class="skeleton-line"></span><span class="skeleton-line"></span></div><span class="skeleton-line"></span></div>
             <div class="boot-row"><div class="skeleton-lines"><span class="skeleton-line"></span><span class="skeleton-line"></span><span class="skeleton-line"></span></div><span class="skeleton-line"></span></div>
           </div>
-          <span class="skeleton-label">正在读取会话</span>
+          <span class="skeleton-label">正在连接会话</span>
+        </div>
+
+        <div class="load-state" id="load-state" role="status" aria-live="polite" hidden>
+          <div class="load-state-body">
+            <p class="load-state-text" id="load-state-text"></p>
+            <details class="load-state-detail" id="load-state-detail" hidden>
+              <summary class="load-state-summary">详情</summary>
+              <p class="load-state-detail-text" id="load-state-detail-text"></p>
+            </details>
+          </div>
+          <button class="btn-apply load-state-retry" id="load-state-retry" type="button">重试</button>
         </div>
 
         <form class="composer" id="composer" autocomplete="off">

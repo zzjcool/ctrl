@@ -5,6 +5,12 @@ import { setBusy } from "./web-utils.js"
 
 const authSignals = { lockForAuth: () => {}, unlockForAuth: () => {} }
 
+const connectionSignals = { state: () => {} }
+
+function connectConnection(handler) {
+  connectionSignals.state = typeof handler === "function" ? handler : () => {}
+}
+
 function connectAuthLock(wiring) {
   for (const [name, handler] of Object.entries(wiring)) {
     if (!(name in authSignals)) throw new Error(`unknown auth signal ${name}`)
@@ -186,8 +192,58 @@ export function connectionState(ok, live) {
   return connStreamLive === false ? CONNECTION_STATES.polling : CONNECTION_STATES.live
 }
 
-function setConnected(ok, live) {
+let recoveryMode = ""
+
+let lastConnection = { ok: false, live: undefined }
+
+function setRecoveryMode(mode) {
+  const next = mode === "retrying" || mode === "offline" || mode === "unauthorized" ? mode : ""
+  if (next === recoveryMode) return
+  recoveryMode = next
+  if (recoveryMode) {
+    paintRecovery()
+    return
+  }
+  const conn = connectionState(lastConnection.ok, lastConnection.live)
+  if (els.barConn) els.barConn.textContent = conn.label
+  for (const grip of document.querySelectorAll(".sheet-grip")) {
+    grip.setAttribute("title", conn.label)
+    grip.setAttribute("aria-label", conn.label)
+  }
+  for (const brand of document.querySelectorAll(".side-brand")) {
+    brand.setAttribute("title", conn.label)
+    brand.setAttribute("aria-label", `ctrl · ${conn.label}`)
+  }
+  document.body.setAttribute("data-conn", conn.mode)
+  document.body.dataset.conn = conn.mode
+  document.body.classList.toggle("is-conn-ok", conn.mode === "live")
+  document.body.classList.toggle("is-conn-warn", conn.mode === "polling")
+  document.body.classList.toggle("is-conn-fail", conn.mode === "down")
+}
+
+function paintRecovery() {
+  if (!recoveryMode) return
+  const label = recoveryMode === "offline" ? "已离线" : recoveryMode === "retrying" ? "重连中" : "需要解锁"
+  const mode = recoveryMode === "retrying" ? "polling" : "down"
+  if (els.barConn) els.barConn.textContent = label
+  for (const grip of document.querySelectorAll(".sheet-grip")) {
+    grip.setAttribute("title", label)
+    grip.setAttribute("aria-label", label)
+  }
+  for (const brand of document.querySelectorAll(".side-brand")) {
+    brand.setAttribute("title", label)
+    brand.setAttribute("aria-label", `ctrl · ${label}`)
+  }
+  document.body.setAttribute("data-conn", mode)
+  document.body.dataset.conn = mode
+  document.body.classList.toggle("is-conn-ok", false)
+  document.body.classList.toggle("is-conn-warn", mode === "polling")
+  document.body.classList.toggle("is-conn-fail", mode === "down")
+}
+
+function setConnected(ok, live, error) {
   const conn = connectionState(ok, live)
+  lastConnection = { ok: ok === true, live }
   state.connected = ok
   els.barConn.textContent = conn.label
   for (const grip of document.querySelectorAll(".sheet-grip")) {
@@ -203,6 +259,10 @@ function setConnected(ok, live) {
   document.body.classList.toggle("is-conn-ok", conn.mode === "live")
   document.body.classList.toggle("is-conn-warn", conn.mode === "polling")
   document.body.classList.toggle("is-conn-fail", conn.mode === "down")
+  try {
+    connectionSignals.state(ok === true, live, error)
+  } catch {}
+  paintRecovery()
 }
 
 const TOAST_DWELL_MS = 3600
@@ -270,4 +330,4 @@ function toast(message) {
   toastFill()
 }
 
-export { messageOf, request, api, apiRoot, REQUEST_TIMEOUT_MS, LONG_REQUEST_MS, TOAST_DWELL_MS, TOAST_FADE_MS, TOAST_VISIBLE, TOAST_CAP, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock }
+export { messageOf, request, api, apiRoot, REQUEST_TIMEOUT_MS, LONG_REQUEST_MS, TOAST_DWELL_MS, TOAST_FADE_MS, TOAST_VISIBLE, TOAST_CAP, renderAuth, refreshAuth, submitAuth, setConnected, setRecoveryMode, connectConnection, toast, connectAuthLock }

@@ -1,4 +1,4 @@
-import { api, toast, messageOf } from "./api.js"
+import { api, toast } from "./api.js"
 import { numberOf, toDate, dayKey, dayLabel, timeLabel } from "./time-format.js"
 import { TAIL } from "./constants.js"
 import { state, els } from "./store.js"
@@ -50,8 +50,10 @@ async function loadTail({ scroll = true } = {}) {
     appendEvents(events, { history: true })
     clearProblem()
     if (scroll && state.stickToBottom) scrollToBottom()
+    return true
   } catch (error) {
-    showProblem(`会话加载失败：${messageOf(error)}`)
+    showProblem(error)
+    return error
   }
 }
 export function separator(date, day) {
@@ -85,7 +87,6 @@ export function userLine(body, prose) {
   }
   if (tokens.length === 0 && split.quotes !== "" && typeof paintQuoteBlock === "function") body.appendChild(paintQuoteBlock(split.quotes))
 }
-
 export function paintMessage(body, text, paintText) {
   const parsed = splitImageMarkers(text)
   if (parsed.text) paintText(body, parsed.text)
@@ -96,7 +97,6 @@ export function paintMessage(body, text, paintText) {
   }
   return Boolean(parsed.text) || parsed.images.length > 0
 }
-
 function buildUserRow(row, body, data) {
   if (data.kind === "job") return false
   const text = String(data.text ?? "")

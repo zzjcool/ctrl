@@ -196,8 +196,12 @@ export async function pollOnce() {
     updateEmpty()
     syncRunPanel()
     updateComposer()
-  } catch {
-    if (pollCycle === cycle) state.errors += 1, setConnected(false), next = Math.min(1000 * state.errors, 6000)
+  } catch (error) {
+    if (pollCycle === cycle) {
+      state.errors += 1
+      setConnected(false, undefined, error)
+      next = Math.min(1000 * 2 ** Math.min(Math.max(state.errors - 1, 0), 3), 8000)
+    }
   } finally {
     if (pollCycle === cycle) polling = false, pollingSince = 0, schedulePoll(next)
   }

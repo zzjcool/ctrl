@@ -170,7 +170,7 @@ test("every bar in the boot skeleton is a skeleton line with a spoken label", as
   for (const placeholder of rows.children) assert.equal((placeholder as FakeElement).className, "boot-row")
   const label = box.children[1] as FakeElement
   assert.equal(label.className, "skeleton-label")
-  assert.equal(label.textContent, "正在读取会话", "the placeholder says what the wait is about")
+  assert.equal(label.textContent, "正在连接会话", "the placeholder says what the wait is about")
 })
 
 test("the boot skeleton fills the first screen and stops at a bounded row count", async () => {

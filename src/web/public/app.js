@@ -19,7 +19,7 @@ import { numberOf, pad2, toDate, dayLabel, timeLabel, timeAgo, absoluteTime, for
 import { AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_HIDDEN_MS, MEMORY_SEARCH_MS } from "./constants.js"
 import { oneLine } from "./web-utils.js"
 import { noteSkeleton, bootRow, fillBootRows } from "./skeleton.js"
-import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton, bootPause, revealTimelineStatus, showTimelineProblem, clearTimelineProblem } from "./boot-skeleton.js"
+import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton, bootPause, revealTimelineStatus, showTimelineProblem, clearTimelineProblem, noteSlowBoot, handleConnectionState, setLoadOnline, beginLoadRecovery } from "./boot-skeleton.js"
 import { buildPartial, clearPartial, completePartialReveal, dropOptimisticUser, freezePartialRow, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial, wireComposerQueue } from "./composer-queue.js"
 import { mountComposerShape } from "./composer-shape.js"
 import { abortTurn, attachFiles, autosize, composerKey, droppedImages, pastedImages, sendMessage, stopWork, toggleWide, updateComposer, wireComposer } from "./composer.js"
@@ -28,7 +28,7 @@ import { state, els } from "./store.js"
 import { MERMAID_CDN, mermaidNote, mermaidSkeleton } from "./mermaid.js"
 import { focusWorkersEl } from "./workers.js"
 import { REVEAL_RATE_WINDOW_MS, revealSealBoot, revealReducedMotion, revealStop, revealResume } from "./reveal.js"
-import { messageOf, request, api, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock } from "./api.js"
+import { messageOf, request, api, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock, connectConnection } from "./api.js"
 import { renderFocus, refreshFocus, submitFocusForm, noteFocusComposition, focusFieldKey, wireFocusWorkerNotes } from "./focus.js"
 import { wireFocusDelivery } from "./focus-unread.js"
 import { syncDocumentTitle, wireUnreadNotify } from "./unread-notify.js"
@@ -60,7 +60,9 @@ wireComposerQueue({
   stopWork,
 })
 connectAuthLock({ lockForAuth, unlockForAuth })
-wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer) })
+connectConnection(handleConnectionState)
+wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer), onLoadedRetry: () => schedulePoll(0) })
+window.addEventListener("online", () => setLoadOnline(true)); window.addEventListener("offline", () => setLoadOnline(false)); setLoadOnline(typeof navigator === "undefined" || navigator.onLine !== false)
 wireThinking({ invalidatePillAnchor, scheduleStickToBottom, onRowToggle })
 wireTimeline({ updateHead, showProblem: showTimelineProblem, clearProblem: clearTimelineProblem, revealStatus: revealTimelineStatus, openFocus: openFocusDeepLink })
 wireFocusWorkerNotes(focusWorkersEl)
@@ -538,29 +540,25 @@ async function refreshHead() {
 }
 
 async function tryLoadAgent() {
-  try {
-    const data = await api("")
-    applyAgent(data)
-    lastAgentSnapshot = Date.now()
-    setConnected(true)
-    updateHead()
-    void countsRail.refreshCounts()
-    void refreshJobs()
-    await Promise.all([state.eventCount > 0 ? loadTail({ scroll: false }) : null])
-    state.loaded = true
-    if (typeof applyInitialReadingPosition === "function") applyInitialReadingPosition()
-    if (state.stickToBottom) scrollToBottom()
-    updateHead()
-    updateEmpty()
-    scheduleEarlierCheck()
-    syncRunPanel()
-    updateComposer()
-    scheduleStickToBottom()
-    return true
-  } catch {
-    setConnected(false)
-    return false
-  }
+  let data
+  try { data = await api("") } catch (error) { setConnected(false, undefined, error); return false }
+  applyAgent(data)
+  lastAgentSnapshot = Date.now()
+  setConnected(true)
+  updateHead()
+  void countsRail.refreshCounts()
+  void refreshJobs()
+  if (state.eventCount > 0 && (await loadTail({ scroll: false })) !== true) return false
+  state.loaded = true
+  if (typeof applyInitialReadingPosition === "function") applyInitialReadingPosition()
+  if (state.stickToBottom) scrollToBottom()
+  updateHead()
+  updateEmpty()
+  scheduleEarlierCheck()
+  syncRunPanel()
+  updateComposer()
+  scheduleStickToBottom()
+  return true
 }
 
 function submitComposer(event) {
@@ -831,7 +829,8 @@ async function boot() {
   if (els.file) els.file.accept = ATTACHMENT_ACCEPT
   bind()
   mountBootSkeleton()
-  window.setTimeout(revealTimeline, BOOT_REVEAL_FALLBACK_MS)
+  beginLoadRecovery()
+  window.setTimeout(noteSlowBoot, BOOT_REVEAL_FALLBACK_MS)
   autosize()
   renderFocus()
   renderAutonomy()
@@ -855,16 +854,12 @@ async function boot() {
   void refreshInbox()
   void refreshDevMode()
 
-  let attempt = 0
-  const bootStartedAt = Date.now()
-  while (!state.loaded) {
-    attempt += 1
-    const ok = await tryLoadAgent()
-    if (ok) break
-    if (attempt === 1) toast("暂时无法连接 ctrl，正在重试…")
-    showTimelineProblem(`暂时无法连接 ctrl，正在重试（第 ${attempt} 次 · 已等待 ${Math.round((Date.now() - bootStartedAt) / 1000)} 秒）`)
-    await bootPause(Math.min(1200 * attempt, 8000))
+  while (!state.loaded && !state.auth.locked) {
+    if ((await tryLoadAgent()) === true) break
+    if (state.auth.locked) break
+    await bootPause()
   }
+  if (state.auth.locked) { setBooting(false); if (state.stickToBottom) scrollToBottom(); revealTimeline(); renderAuth(); return }
 
   if (state.eventCount === 0) clearTimelineProblem()
   setBooting(false)

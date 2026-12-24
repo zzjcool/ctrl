@@ -334,7 +334,10 @@ function bootHarness(options: { timeline?: Partial<Timeline>; state?: Partial<St
   const stubs = [
     async () => ({}),
     () => calls.push("applyAgent"),
-    async () => calls.push("loadTail"),
+    async () => {
+      calls.push("loadTail")
+      return true
+    },
     async () => calls.push("refreshJobs"),
     async () => calls.push("refreshDevMode"),
     async () => calls.push("refreshProposals"),
@@ -364,27 +367,9 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
   )
 
   const stubbed = [
-    "bind",
-    "mountBootSkeleton",
-    "autosize",
-    "renderFocus",
-    "renderWorkers",
-    "renderProposals",
-    "renderDream",
-    "renderAutonomy",
-    "renderAuth",
-    "refreshAuth",
-    "updateHead",
-    "updateEmpty",
-    "scheduleEarlierCheck",
-    "updateComposer",
-    "tryLoadAgent",
-    "toast",
-    "showTimelineProblem",
-    "bootPause",
-    "schedulePoll",
-    "revealTimeline",
-    "revealSealBoot",
+    "bind", "mountBootSkeleton", "autosize", "renderFocus", "renderWorkers", "renderProposals", "renderDream", "renderAutonomy",
+    "renderAuth", "refreshAuth", "updateHead", "updateEmpty", "scheduleEarlierCheck", "updateComposer", "tryLoadAgent", "toast",
+    "showTimelineProblem", "bootPause", "schedulePoll", "revealTimeline", "revealSealBoot", "noteSlowBoot", "beginLoadRecovery",
     "loadSettings", "loadUpdateStatus", "clearTimelineProblem", "refreshInbox", "refreshFocus", "refreshDevMode", "wireAddress", "applyAddress",
   ]
   const factory = new Function("els", "state", "window", "ResizeObserver", ...stubbed, body) as (
@@ -396,37 +381,21 @@ function bootFlowHarness(options: { timeline?: Partial<Timeline>; state?: Partia
   ) => { boot: () => Promise<void>; scheduleStickToBottom: () => void; isBooting: () => boolean }
 
   const stubs = [
-    () => calls.push("bind"),
-    () => calls.push("mountBootSkeleton"),
-    () => calls.push("autosize"),
-    () => calls.push("renderFocus"),
-    () => calls.push("renderWorkers"),
-    () => calls.push("renderProposals"),
-    () => calls.push("renderDream"),
-    () => calls.push("renderAutonomy"),
-    () => calls.push("renderAuth"),
-    async () => calls.push("refreshAuth"),
-    () => calls.push("updateHead"),
-    () => calls.push("updateEmpty"),
-    () => calls.push("scheduleEarlierCheck"),
-    () => calls.push("updateComposer"),
+    () => calls.push("bind"), () => calls.push("mountBootSkeleton"), () => calls.push("autosize"), () => calls.push("renderFocus"),
+    () => calls.push("renderWorkers"), () => calls.push("renderProposals"), () => calls.push("renderDream"), () => calls.push("renderAutonomy"),
+    () => calls.push("renderAuth"), async () => calls.push("refreshAuth"), () => calls.push("updateHead"), () => calls.push("updateEmpty"),
+    () => calls.push("scheduleEarlierCheck"), () => calls.push("updateComposer"),
     async () => {
       const ok = attempts.length > 0 ? attempts.shift() : true
       calls.push(`tryLoadAgent:${ok ? "ok" : "fail"}:booting=${bootingProbe()}`)
-      if (ok) {
-        observed.state.loaded = true
-        observed.els.timeline.scrollHeight = 9000
-      }
+      if (ok) { observed.state.loaded = true; observed.els.timeline.scrollHeight = 9000 }
       return ok
     },
-    () => calls.push("toast"),
-    (text: string) => calls.push("showTimelineProblem:" + text),
-    async () => calls.push("bootPause"),
-    (ms: number) => calls.push(`schedulePoll:${ms}`),
-    () => calls.push("revealTimeline"),
-    () => calls.push("revealSealBoot"),
-    async () => calls.push("loadSettings"),
-    () => calls.push("loadUpdateStatus"), () => calls.push("clearTimelineProblem"), () => calls.push("refreshInbox"), () => calls.push("refreshFocus"), async () => calls.push("refreshDevMode"), () => calls.push("wireAddress"), async () => calls.push("applyAddress"),
+    () => calls.push("toast"), (text: string) => calls.push("showTimelineProblem:" + text), async () => calls.push("bootPause"),
+    (ms: number) => calls.push(`schedulePoll:${ms}`), () => calls.push("revealTimeline"), () => calls.push("revealSealBoot"),
+    () => calls.push("noteSlowBoot"), () => calls.push("beginLoadRecovery"), async () => calls.push("loadSettings"), () => calls.push("loadUpdateStatus"),
+    () => calls.push("clearTimelineProblem"), () => calls.push("refreshInbox"), () => calls.push("refreshFocus"), async () => calls.push("refreshDevMode"),
+    () => calls.push("wireAddress"), async () => calls.push("applyAddress"),
   ]
 
   const api = factory(observed.els, observed.state, fakeWindow, Observer, ...stubs)
@@ -731,27 +700,25 @@ test("without ResizeObserver the fallback poll runs until the reader scrolls up,
   assert.equal(scroller.intervals.size, 1, "returning to the bottom must restart the fallback poll")
 })
 
-test("the first screen pins the timeline once, after the tail and the job cards have both landed", () => {
-  const parallel = bootSource.indexOf("await Promise.all([")
-  assert.ok(parallel >= 0, "boot must fetch the tail and the job cards in parallel")
+test("the first screen pins the timeline once, after the tail has landed", () => {
+  const tailAt = bootSource.indexOf("await loadTail({ scroll: false })")
+  assert.ok(tailAt >= 0, "boot fetches the tail before it pins")
 
   const pins = [...bootSource.matchAll(/scrollToBottom\(/g)]
   assert.equal(pins.length, 1, "boot must pin the timeline exactly once")
   const pin = pins[0].index ?? -1
-  assert.ok(pin > parallel, "the only pin must sit after the parallel load, never inside it")
+  assert.ok(pin > tailAt, "the only pin must sit after the tail load, never inside it")
   assert.equal(/await loadTail\(\)/.test(bootSource), false, "boot must not let loadTail pin on its own")
   assert.equal(/await refreshJobs\(\)/.test(bootSource), false, "the job cards must not be awaited after the pin")
-
-  const tail = bootSource.slice(parallel)
-  assert.ok(tail.indexOf("scrollToBottom(") > tail.indexOf("Promise.all(["), "the pin must follow the parallel load")
+  assert.ok(bootSource.indexOf("state.loaded = true") > tailAt, "the panel counts as loaded only after the tail lands")
 })
 
 test("loadTail can be asked to skip its own pin so the first screen only pins once", async () => {
   const callsIn = (source: string): string[] =>
     [...source.matchAll(/(?<!function )\bloadTail\(([^)]*)\)/g)].map((match) => match[1].trim())
-  assert.deepEqual(callsIn(appJs), ["{ scroll: false }", "{ scroll: false }"], "no module other than the boot and the standing line's retry may call loadTail, and both must skip the inner pin")
+  assert.deepEqual(callsIn(appJs), ["{ scroll: false }"], "only the boot may call loadTail, and it must disable the inner pin")
   assert.deepEqual(callsIn(moduleText("app.js")), ["{ scroll: false }"], "the only caller in app.js is the boot, and it must disable the inner pin")
-  assert.deepEqual(callsIn(moduleText("boot-skeleton.js")), ["{ scroll: false }"], "the only caller in boot-skeleton.js is the standing line's retry, and it too must disable the inner pin")
+  assert.deepEqual(callsIn(moduleText("boot-skeleton.js")), [], "recovery retries go through the load state machine, not a second tail reader")
 
   const off = tailHarness({ timeline: { scrollTop: 0, scrollHeight: 641, clientHeight: 641 } })
   await off.loadTail({ scroll: false })
@@ -820,7 +787,8 @@ test("boot keeps the guard on across a failed attempt and the tryLoadAgent pin i
   )
   assert.equal(retried.isBooting(), false, "the guard must be released once the retry loop ends")
   assert.equal(retried.els.timeline.scrollTop, 9000, "the first screen still lands on the bottom after a retry")
-  assert.equal(retried.calls.filter((call) => call === "toast").length, 1, "the retry warning is unchanged")
+  assert.equal(retried.calls.filter((call) => call === "toast").length, 0, "the retry state stays on one channel")
+  assert.ok(retried.calls.includes("bootPause"), "a failed attempt waits for the recovery timer or retry")
 
   assert.equal(bootSource.includes("booting"), false, "the one first-screen pin must not consult the boot guard")
   const pins = [...bootSource.matchAll(/scrollToBottom\(/g)]
@@ -838,12 +806,13 @@ test("boot keeps the guard on across a failed attempt and the tryLoadAgent pin i
   assert.equal(boot.els.timeline.scrollTop, 9000, "the first-screen pin must work while the guard is still on")
 })
 
-test("boot clears its own retry line when an empty agent loads without a tail", async () => {
+test("boot starts the recovery state and never paints its own retry line", async () => {
   const empty = bootFlowHarness({ state: { eventCount: 0 }, attempts: [false, true] })
   await empty.boot()
-  assert.ok(empty.calls.some((call) => call.startsWith("showTimelineProblem:暂时无法连接 ctrl，正在重试（第 1 次")), "the failed attempt leaves a counted retry line while booting")
-  assert.ok(empty.calls.includes("clearTimelineProblem"), "a boot that lands without a tail read must not strand the retry line on screen")
+  assert.ok(empty.calls.includes("beginLoadRecovery"), "the state machine begins loading before the first attempt")
+  assert.equal(empty.calls.some((call) => call.startsWith("showTimelineProblem:")), false, "boot does not paint a raw retry line into the timeline")
+  assert.ok(empty.calls.includes("clearTimelineProblem"), "a boot that lands without a tail read still clears the recovery state")
   const tailed = bootFlowHarness({ state: { eventCount: 5 }, attempts: [false, true] })
   await tailed.boot()
-  assert.equal(tailed.calls.includes("clearTimelineProblem"), false, "when the tail read owns the line, boot must not clear a tail failure standing there")
+  assert.equal(tailed.calls.includes("clearTimelineProblem"), false, "when the tail read owns the clear, boot must not clear a tail failure standing there")
 })

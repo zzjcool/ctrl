@@ -254,6 +254,7 @@ const PUBLIC_PATHS = new Set([
   "/sheet.css",
   "/memory.css",
   "/skeleton.css",
+  "/load-state.css",
   "/build-notice.css",
   "/rail.css",
   "/revamp.css",

@@ -1,37 +1,52 @@
-import { el, retryButton } from "./web-utils.js"
 import { state, els } from "./store.js"
 import { BOOT_ROW_MIN, bootRow, fillBootRows } from "./skeleton.js"
-import { renderAuth } from "./api.js"
-import { loadTail } from "./timeline.js"
-
-const UNREACHABLE_NOTE = "会话还没读出来：ctrl 没有回应。"
+import { renderAuth, setConnected, setRecoveryMode } from "./api.js"
+import { createRecoveryController } from "./load-state.js"
 
 let stopStream = () => {}
 
 let clearPoll = () => {}
 
-let problem = ""
+let onLoadedRetry = () => {}
 
-let wake = () => {}
+let wakeWaiters = []
 
-let noteText = null
+let wakePending = false
+
+let slow = false
+
+let lastPhase = ""
+
+let retryBound = false
+
+let lastDetailKey = ""
+
+function hasContent() {
+  return state.loaded === true || (Array.isArray(state.rows) && state.rows.length > 0)
+}
 
 function bootSkeletonRows(host) {
   const box = host.querySelector(".boot-skeleton")
   if (box) {
     let rows = box.querySelector(".boot-skeleton-rows")
     if (rows === null) {
-      rows = el("div", "boot-skeleton-rows")
+      rows = document.createElement("div")
+      rows.className = "boot-skeleton-rows"
       box.insertBefore(rows, box.firstElementChild)
     }
     while (rows.childElementCount < BOOT_ROW_MIN) rows.appendChild(bootRow(rows.childElementCount))
     return rows
   }
-  const created = el("div", "boot-skeleton")
-  const rows = el("div", "boot-skeleton-rows")
+  const created = document.createElement("div")
+  created.className = "boot-skeleton"
+  const rows = document.createElement("div")
+  rows.className = "boot-skeleton-rows"
   for (let index = 0; index < BOOT_ROW_MIN; index += 1) rows.appendChild(bootRow(index))
   created.appendChild(rows)
-  created.appendChild(el("span", "skeleton-label", "正在读取会话"))
+  const label = document.createElement("span")
+  label.className = "skeleton-label"
+  label.textContent = "正在连接会话"
+  created.appendChild(label)
   host.insertBefore(created, els.timeline.nextSibling)
   return rows
 }
@@ -49,71 +64,133 @@ function clearBootSkeleton() {
   if (box) box.remove()
 }
 
-function bootNote() {
-  return els.timeline ? els.timeline.querySelector(".boot-note") : null
+function failureText(snapshot) {
+  if (snapshot.kind === "missing") return "页面接口与当前服务版本不匹配，请刷新页面或确认服务已更新。"
+  if (snapshot.kind === "forbidden") return "没有权限读取会话，请检查访问权限后重试。"
+  if (snapshot.kind === "rejected") return "会话读取没有成功，请稍后重试。"
+  return "暂时无法连接到 ctrl，请稍后重试。"
 }
 
-function clearBootNote() {
-  noteText = null
-  const note = bootNote()
-  if (note) note.remove()
+function failureDetail(snapshot) {
+  const parts = []
+  if (snapshot.status) parts.push(`HTTP ${snapshot.status}`)
+  if (snapshot.attempts > 1) parts.push(`已自动重试 ${snapshot.attempts - 1} 次`)
+  if (snapshot.code) parts.push(`错误码 ${snapshot.code}`)
+  if (snapshot.detail) parts.push(`错误信息 ${snapshot.detail}`)
+  return parts.length > 0 ? parts.join(" · ") : "没有更多信息"
 }
 
-function showBootNote() {
-  if (!els.timeline) return
-  const text = problem || UNREACHABLE_NOTE
-  const found = bootNote()
-  if (found) {
-    if (noteText) noteText.textContent = text
+function loadViewOf(snapshot, phase, content) {
+  if (phase === "loading") return slow && !content ? { visible: true, layout: "banner", text: "正在连接会话，请稍候…", action: "", detail: false } : { visible: false }
+  if (phase === "retrying") return { visible: true, layout: "banner", text: "正在重新连接…", action: "立即重试", detail: false }
+  if (phase === "offline") return { visible: true, layout: content ? "banner" : "card", text: "网络已断开，恢复网络后会自动重连", action: "重试", detail: false }
+  if (phase === "failed") return { visible: true, layout: content ? "banner" : "card", text: failureText(snapshot), action: "重试", detail: true }
+  return { visible: false }
+}
+
+function paintLoadBox(box, snapshot, view) {
+  if (!view.visible) {
+    box.hidden = true
+    delete box.dataset.phase
+    delete box.dataset.layout
+    delete box.dataset.kind
+    lastDetailKey = ""
     return
   }
-  const line = el("p", "panel-note is-fail boot-note")
-  line.setAttribute("role", "alert")
-  noteText = document.createTextNode(text)
-  line.appendChild(noteText)
-  line.appendChild(retryButton(retryTimeline))
-  els.timeline.insertBefore(line, els.timeline.firstElementChild)
-}
-
-function retryTimeline() {
-  if (!state.loaded) {
-    wake()
+  box.hidden = false
+  box.dataset.phase = snapshot.phase
+  box.dataset.layout = view.layout
+  box.dataset.kind = snapshot.kind || snapshot.phase
+  const isAlert = snapshot.phase === "failed"
+  const role = isAlert ? "alert" : "status"
+  const live = isAlert ? "assertive" : "polite"
+  if (box.getAttribute("role") !== role) box.setAttribute("role", role)
+  if (box.getAttribute("aria-live") !== live) box.setAttribute("aria-live", live)
+  if (els.loadStateText && els.loadStateText.textContent !== view.text) els.loadStateText.textContent = view.text
+  if (els.loadStateRetry) {
+    const hidden = view.action === ""
+    if (els.loadStateRetry.hidden !== hidden) els.loadStateRetry.hidden = hidden
+    if (!hidden && els.loadStateRetry.textContent !== view.action) els.loadStateRetry.textContent = view.action
+  }
+  if (!els.loadStateDetail) return
+  if (els.loadStateDetail.hidden === view.detail) els.loadStateDetail.hidden = !view.detail
+  if (!view.detail) {
+    lastDetailKey = ""
     return
   }
-  void loadTail({ scroll: false })
+  const key = `${snapshot.kind}|${snapshot.status}|${snapshot.attempts}|${snapshot.detail}`
+  if (key === lastDetailKey) return
+  lastDetailKey = key
+  if (els.loadStateDetailText) els.loadStateDetailText.textContent = failureDetail(snapshot)
+  els.loadStateDetail.open = false
 }
 
-function showTimelineProblem(text) {
-  problem = String(text || UNREACHABLE_NOTE)
-  showBootNote()
-}
-
-function clearTimelineProblem() {
-  if (!problem) return
-  problem = ""
-  clearBootNote()
-}
-
-function revealTimelineStatus() {
-  clearBootSkeleton()
-  if (!els.timeline) return
-  els.timeline.classList.remove("is-booting")
-  if (problem || !state.loaded) {
-    showBootNote()
-    return
+function paintLoadState(snapshot) {
+  const box = els.loadState
+  if (!box) return
+  if (snapshot.phase === "loading" && lastPhase !== "loading") slow = false
+  if (snapshot.phase !== "loading") slow = false
+  lastPhase = snapshot.phase
+  const locked = state.auth.locked === true
+  const phase = locked ? "unauthorized" : snapshot.phase
+  const view = loadViewOf(snapshot, phase, hasContent())
+  paintLoadBox(box, snapshot, view)
+  if (document.body) {
+    if (phase === "loading") document.body.setAttribute("data-load", "loading")
+    else if (phase === "idle") document.body.removeAttribute("data-load")
+    else document.body.setAttribute("data-load", phase)
   }
-  clearBootNote()
+  setRecoveryMode(phase === "retrying" || phase === "offline" || phase === "unauthorized" ? phase : "")
 }
 
-function bootPause(ms) {
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(resolve, ms)
-    wake = () => {
-      wake = () => {}
-      window.clearTimeout(timer)
-      resolve()
+const controller = createRecoveryController({
+  timers: {
+    setTimeout: (run, ms) => window.setTimeout(run, ms),
+    clearTimeout: (id) => window.clearTimeout(id),
+  },
+  onChange: (snapshot) => paintLoadState(snapshot),
+  onRetry: () => {
+    if (!state.loaded) {
+      wake()
+      return
     }
+    if (typeof onLoadedRetry === "function") {
+      try {
+        onLoadedRetry()
+      } catch {}
+    }
+  },
+  hasContent: () => hasContent(),
+})
+
+function wake() {
+  if (wakeWaiters.length > 0) {
+    const list = wakeWaiters
+    wakeWaiters = []
+    for (const resolve of list) resolve()
+    return
+  }
+  wakePending = true
+}
+
+function bootPause() {
+  return new Promise((resolve) => {
+    if (wakePending) {
+      wakePending = false
+      resolve()
+      return
+    }
+    wakeWaiters.push(resolve)
   })
+}
+
+function noteSlowBoot() {
+  if (state.loaded || state.auth.locked) return
+  const snapshot = controller.snapshot()
+  if (snapshot.phase !== "loading") return
+  if (hasContent()) return
+  slow = true
+  paintLoadState(snapshot)
 }
 
 function lockForAuth() {
@@ -121,22 +198,90 @@ function lockForAuth() {
   state.auth.authenticated = false
   if (state.auth.locked) {
     renderAuth()
+    controller.requireAuth()
     return
   }
   state.auth.locked = true
   clearPoll()
   stopStream()
+  controller.requireAuth()
+  wake()
   renderAuth()
 }
 
 function unlockForAuth() {
+  const wasLocked = state.auth.locked === true || controller.snapshot().phase === "unauthorized"
   state.auth.locked = false
   state.auth.authenticated = true
   renderAuth()
+  if (wasLocked) controller.succeed()
 }
 
-export { mountBootSkeleton, clearBootSkeleton, lockForAuth, unlockForAuth, bootPause, revealTimelineStatus, showTimelineProblem, clearTimelineProblem }
+function showTimelineProblem(error) {
+  const cause = error === undefined || error === null || error === "" ? new Error("会话加载失败") : error
+  setConnected(false, undefined, cause)
+}
 
-export function wireBootSkeleton(deps) {
-  ({ stopStream, clearPoll } = deps)
+function clearTimelineProblem() {
+  controller.succeed()
+}
+
+function revealTimelineStatus() {
+  clearBootSkeleton()
+  if (!els.timeline) return
+  els.timeline.classList.remove("is-booting")
+  paintLoadState(controller.snapshot())
+}
+
+function handleConnectionState(ok, live, error) {
+  if (ok === true) {
+    controller.succeed()
+    return
+  }
+  if (error === undefined) return
+  controller.fail(error, { hasContent: hasContent() })
+}
+
+function setLoadOnline(online) {
+  controller.setOnline(online !== false)
+}
+
+function configureRetryDelays(delays) {
+  return controller.setDelays(delays)
+}
+
+function loadRecoverySnapshot() {
+  return controller.snapshot()
+}
+
+function beginLoadRecovery() {
+  return controller.begin()
+}
+
+function wireBootSkeleton(deps) {
+  ({ stopStream, clearPoll, onLoadedRetry = () => {} } = deps || {})
+  if (!retryBound && els.loadStateRetry) {
+    retryBound = true
+    els.loadStateRetry.addEventListener("click", () => {
+      controller.retryNow()
+    })
+  }
+}
+
+export {
+  mountBootSkeleton,
+  clearBootSkeleton,
+  lockForAuth,
+  unlockForAuth,
+  bootPause,
+  revealTimelineStatus,
+  showTimelineProblem,
+  clearTimelineProblem,
+  noteSlowBoot,
+  handleConnectionState,
+  setLoadOnline,
+  configureRetryDelays,
+  loadRecoverySnapshot,
+  beginLoadRecovery,
+  wireBootSkeleton,
 }
