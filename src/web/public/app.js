@@ -11,7 +11,7 @@ import { openPreview, previewBind } from "./preview.js"
 import { escapeTaken, overlayDepth } from "./overlay.js"
 import { closeJobDetail, openJobDetail } from "./lazy-views.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
-import { applyInitialReadingPosition, noteReadingSnapshot, noteReadingStream, prepareReadingPosition, wireReadingPosition } from "./reading-position.js"
+import { applyInitialReadingPosition, noteReadingSnapshot, noteReadingStream, noteReadingStreamLive, prepareReadingPosition, wireReadingPosition } from "./reading-position.js"
 import { wireTimelineSearch } from "./timeline-search.js"
 import { appendEvents, buildRow, jumpToTimelineSeq, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, wireTimeline } from "./timeline.js"
 import { scheduleEarlierCheck } from "./timeline-earlier.js"
@@ -876,7 +876,7 @@ async function boot() {
 void boot()
 mountRailMarks(document, window)
 
-wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }), applyToolStream: applyToolStreamFrame, applyToolExecution: applyToolExecutionFrame, completePartial: completePartialReveal, sealToolStreams: sealToolStreamStep, freezePartial: freezePartialRow, applyReadingPosition: noteReadingStream, applyReadingSnapshot: noteReadingSnapshot })
+wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }), applyToolStream: applyToolStreamFrame, applyToolExecution: applyToolExecutionFrame, completePartial: completePartialReveal, sealToolStreams: sealToolStreamStep, freezePartial: freezePartialRow, applyReadingPosition: noteReadingStream, applyReadingSnapshot: noteReadingSnapshot, onStreamLive: noteReadingStreamLive })
 
 function backToFocus() {
   const pill = document.getElementById("job-detail-focus")

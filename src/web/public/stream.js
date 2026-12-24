@@ -59,6 +59,7 @@ export class StreamClient {
     this.cancelOpen = () => {}
     this.closed = false
     this.running = false
+    this.lastEventId = ""
   }
 
   live() {
@@ -83,7 +84,7 @@ export class StreamClient {
   connect() {
     let source = null
     try {
-      source = this.create(this.url)
+      source = this.create(this.connectUrl())
     } catch {
       this.scheduleRetry()
       return
@@ -106,6 +107,12 @@ export class StreamClient {
       if (typeof source.addEventListener !== "function") continue
       source.addEventListener(topic, (event) => this.deliver(topic, event))
     }
+  }
+
+  connectUrl() {
+    if (this.lastEventId === "") return this.url
+    const separator = this.url.includes("?") ? "&" : "?"
+    return `${this.url}${separator}lastEventId=${encodeURIComponent(this.lastEventId)}`
   }
 
   cancelPendingOpen() {
@@ -136,7 +143,9 @@ export class StreamClient {
   }
 
   deliver(topic, event) {
-    const frame = { topic, data: parseFrameData(event && event.data), at: Date.now() }
+    const lastEventId = event && typeof event.lastEventId === "string" ? event.lastEventId : ""
+    if (lastEventId !== "") this.lastEventId = lastEventId
+    const frame = { topic, data: parseFrameData(event && event.data), at: Date.now(), ...(lastEventId === "" ? {} : { lastEventId }) }
     try {
       this.onFrame(frame)
     } catch {}
@@ -231,6 +240,8 @@ let completePartial = () => false
 let applyReadingPosition = () => {}
 
 let applyReadingSnapshot = () => {}
+
+let onStreamLive = () => {}
 
 
 function resetSpeed() {
@@ -428,8 +439,12 @@ function setStreamLive(live) {
   if (!changed) return
   resetSpeed()
   setConnected(next || state.errors === 0, next)
-  if (next) schedulePoll(POLL_CATCHUP_MS, true)
-  else schedulePoll(POLL_RUNNING_MS)
+  if (next) {
+    try {
+      onStreamLive()
+    } catch {}
+    schedulePoll(POLL_CATCHUP_MS, true)
+  } else schedulePoll(POLL_RUNNING_MS)
 }
 
 let streamTried = false
@@ -475,5 +490,5 @@ export { STREAM_SAFETY_MS, streamLive, startStream, stopStream }
 
 export function wireStream(deps) {
   cancelFocusRefresh()
-  ;({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed, applyToolStream = () => {}, applyToolExecution = () => {}, completePartial = () => false, sealToolStreams = () => {}, freezePartial = () => false, applyReadingPosition = () => {}, applyReadingSnapshot = () => {} } = deps)
+  ;({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed, applyToolStream = () => {}, applyToolExecution = () => {}, completePartial = () => false, sealToolStreams = () => {}, freezePartial = () => false, applyReadingPosition = () => {}, applyReadingSnapshot = () => {}, onStreamLive = () => {} } = deps)
 }

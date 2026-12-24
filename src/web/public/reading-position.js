@@ -5,6 +5,7 @@ import { holdEarlierForRestore, releaseEarlierHold } from "./timeline-earlier.js
 import { setInitialTimelineAround } from "./timeline.js"
 import { setWorkVisibilityHook } from "./work.js"
 import { captureReadingPosition, chooseReadingPosition, emptyReadingPosition, normalizeReadingPosition, pickRowForAnchor, positionKey, resolveReadingTarget } from "./reading-anchor.js"
+import { FOLLOW_RETRY_MS, classifyRemotePosition, createBroadcastBridge, extendLeaderUntil, followBlockedReason, overlaySurfaceOpen, previewSurfaceOpen } from "./reading-follow.js"
 
 const READING_POSITION_PATH = "/reading-position"
 const POSITION_CACHE_KEY = "ctrl.readingPosition.v1"
@@ -43,6 +44,14 @@ let restoreKeeper = null
 let restoreObserver = null
 let restoreRaf = 0
 let restoreLoadHandler = null
+let pendingRemote = null
+let leaderUntil = 0
+let pointerDown = false
+let pointerMoved = false
+let lastBroadcastAt = 0
+let broadcastBridge = null
+let followTimer = 0
+let resyncPromise = null
 
 function nowMs() {
   return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()
@@ -220,10 +229,11 @@ function startRestoreKeeper(target) {
   if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") restoreRaf = window.requestAnimationFrame(restoreTick)
 }
 
-function applyPositionToTimeline(position) {
+function applyPositionToTimeline(position, options) {
   const timeline = els.timeline
   const rows = els.rows
   if (!timeline || !rows) return false
+  const keep = !options || options.keeper !== false
   finishRestore()
   restoring = true
   markProgrammatic()
@@ -254,7 +264,7 @@ function applyPositionToTimeline(position) {
   setTimelineTop(timeline, target.scrollTop)
   state.lastTimelineScrollTop = timeline.scrollTop
   appliedKey = positionKey(position)
-  if (target.kind === "anchor") startRestoreKeeper(target)
+  if (target.kind === "anchor" && keep) startRestoreKeeper(target)
   else restoring = false
   return true
 }
@@ -285,6 +295,10 @@ export function prepareReadingPosition() {
     lastRevision = chosen.position.revision
     initialPosition = chosen.position
     prepared = true
+    if (pendingRemote && pendingRemote.revision <= Math.max(knownRevision, chosen.position.revision)) {
+      pendingRemote = null
+      clearFollowTimer()
+    }
     const pendingLocal = Boolean(localRaw && localRaw.pending === true)
     if (chosen.source === "server" && server) writeCache(server, false)
     if (chosen.source === "local" && (pendingLocal || !server || server.revision === 0 || chosen.position.revision > server.revision)) {
@@ -305,8 +319,9 @@ export function applyInitialReadingPosition() {
   const position = initialPosition
   initialPosition = null
   readPositionForApply(position)
-  if (position.atBottom) return false
-  return applyPositionToTimeline(position)
+  const applied = position.atBottom ? false : applyPositionToTimeline(position)
+  if (pendingRemote) flushRemote()
+  return applied
 }
 
 function editingTarget(target) {
@@ -323,6 +338,123 @@ function selectionActive() {
   }
 }
 
+function clearFollowTimer() {
+  if (!followTimer) return
+  if (typeof window !== "undefined" && typeof window.clearTimeout === "function") window.clearTimeout(followTimer)
+  followTimer = 0
+}
+
+function scheduleFollowRetry(delay) {
+  if (!pendingRemote || followTimer) return
+  if (typeof window === "undefined" || typeof window.setTimeout !== "function") return
+  followTimer = window.setTimeout(() => {
+    followTimer = 0
+    flushRemote()
+  }, Math.max(0, delay))
+}
+
+function previewOpenNow() {
+  return typeof document === "undefined" ? false : previewSurfaceOpen(document)
+}
+
+function overlayOpenNow() {
+  return typeof document === "undefined" ? false : overlaySurfaceOpen(document)
+}
+
+function followStateNow() {
+  const active = typeof document !== "undefined" ? document.activeElement : null
+  const hidden = typeof document !== "undefined" && document.hidden === true
+  return {
+    prepared,
+    loaded: state.loaded === true,
+    locked: Boolean(state.auth && state.auth.locked === true),
+    hidden,
+    hasTimeline: Boolean(els.timeline && els.rows),
+    restoring,
+    desired: Boolean(desired),
+    sendInFlight,
+    editing: editingTarget(active),
+    selecting: selectionActive(),
+    pointerDown,
+    previewOpen: previewOpenNow(),
+    overlayOpen: overlayOpenNow(),
+    now: nowMs(),
+    leaderUntil,
+  }
+}
+
+function applyRemotePosition(position, options) {
+  if (!position) return false
+  const key = positionKey(position)
+  if (key === appliedKey && key === baselineKey) {
+    current = position
+    knownRevision = Math.max(knownRevision, position.revision)
+    lastRevision = Math.max(lastRevision, position.revision)
+    if (!desired && !sendInFlight) writeCache(position, false)
+    return false
+  }
+  const applied = applyPositionToTimeline(position, options || { keeper: false })
+  if (!applied) return false
+  current = position
+  knownRevision = Math.max(knownRevision, position.revision)
+  lastRevision = Math.max(lastRevision, position.revision)
+  baselineKey = positionKey(position)
+  appliedKey = baselineKey
+  writeCache(position, false)
+  return true
+}
+
+function flushRemote() {
+  if (!pendingRemote) return false
+  const blocked = followBlockedReason(followStateNow())
+  if (blocked !== "") {
+    if (blocked === "leader") scheduleFollowRetry(Math.max(40, Math.ceil(leaderUntil - nowMs()) + 30))
+    else if (blocked === "restoring") scheduleFollowRetry(FOLLOW_RETRY_MS)
+    return false
+  }
+  clearFollowTimer()
+  const position = pendingRemote
+  pendingRemote = null
+  if (positionKey(position) === appliedKey && positionKey(position) === baselineKey) {
+    applyRemotePosition(position, { keeper: false })
+    return false
+  }
+  const applied = applyRemotePosition(position, { keeper: false })
+  if (!applied) pendingRemote = position
+  return applied
+}
+
+function handleRemotePosition(raw, meta = {}) {
+  const source = typeof meta.source === "string" ? meta.source : "sse"
+  const sessionId = current && typeof current.sessionId === "string" ? current.sessionId : "main"
+  const decision = classifyRemotePosition(raw, {
+    selfOrigin,
+    sessionId,
+    knownRevision,
+    appliedKey,
+    baselineKey,
+    source,
+    broadcastAt: meta.broadcastAt,
+    lastBroadcastAt,
+  })
+  if (decision.kind !== "accept" && decision.kind !== "provisional") return false
+  const accepted = decision.position
+  if (decision.broadcast) lastBroadcastAt = Math.max(0, Number.isFinite(meta.broadcastAt) ? meta.broadcastAt : 0)
+  else lastBroadcastAt = 0
+  if (accepted.revision > knownRevision) {
+    knownRevision = accepted.revision
+    lastRevision = Math.max(lastRevision, accepted.revision)
+  }
+  if (!desired && !sendInFlight) writeCache(accepted, false)
+  pendingRemote = accepted
+  return flushRemote()
+}
+
+function broadcastPosition(position) {
+  if (!broadcastBridge) return
+  broadcastBridge.post(position, { broadcastAt: Date.now() })
+}
+
 function scheduleReport() {
   if (reportTimer && typeof window !== "undefined" && typeof window.clearTimeout === "function") window.clearTimeout(reportTimer)
   reportTimer = window.setTimeout(commitCapture, REPORT_DEBOUNCE_MS)
@@ -333,6 +465,8 @@ function markInput(event, schedule) {
   if (restoring) finishRestore()
   releaseEarlierHold()
   userIntent = true
+  programmaticUntil = 0
+  leaderUntil = extendLeaderUntil(nowMs(), leaderUntil)
   if (schedule) scheduleReport()
 }
 
@@ -340,6 +474,8 @@ function onTimelineScroll() {
   if (restoring) return
   if (!userIntent) return
   if (nowMs() < programmaticUntil) return
+  if (pointerDown) pointerMoved = true
+  leaderUntil = extendLeaderUntil(nowMs(), leaderUntil)
   scheduleReport()
 }
 
@@ -348,6 +484,9 @@ function onTimelineInput(event) {
 }
 
 function onTimelinePointer(event) {
+  if (!event || event.isTrusted !== true) return
+  pointerDown = true
+  pointerMoved = false
   markInput(event, false)
 }
 
@@ -390,8 +529,12 @@ function commitCapture() {
   }
   appliedKey = positionKey(position)
   if (positionKey(position) === baselineKey && !desired) return
+  pendingRemote = null
+  clearFollowTimer()
+  leaderUntil = extendLeaderUntil(nowMs(), leaderUntil)
   desired = { ...position, origin: ensureOrigin() }
   writeCache(position, true)
+  broadcastPosition(position)
   scheduleSend(0)
 }
 
@@ -414,12 +557,17 @@ function scheduleSend(delay) {
 }
 
 function applySendSuccess(position, sentKey) {
+  const previousKnown = knownRevision
   knownRevision = Math.max(knownRevision, position.revision)
   lastRevision = knownRevision
   current = position
   writeCache(position, false)
   retryStep = 0
   conflictRetries = 0
+  if (pendingRemote && position.revision >= pendingRemote.revision) {
+    pendingRemote = null
+    clearFollowTimer()
+  }
   if (desired && positionKey(desired) !== positionKey(position) && positionKey(desired) !== sentKey) {
     writeCache(desired, true)
     return
@@ -427,6 +575,8 @@ function applySendSuccess(position, sentKey) {
   baselineKey = positionKey(position)
   appliedKey = positionKey(position)
   if (desired && positionKey(desired) === positionKey(position)) desired = null
+  if (position.revision > previousKnown) broadcastPosition(position)
+  if (pendingRemote) flushRemote()
 }
 
 function handleSendError(error, sentKey) {
@@ -491,75 +641,95 @@ async function flushSend(keepalive) {
       sendAgain = false
       scheduleSend(0)
     }
+    if (pendingRemote) flushRemote()
   }
 }
 
-function noteRemotePosition(raw) {
-  const position = normalizeReadingPosition(raw)
-  if (!position || position.revision <= 0 || position.revision <= knownRevision) return
-  const origin = position.origin
-  if (origin.deviceId === selfOrigin.deviceId && origin.tabId === selfOrigin.tabId) return
-  knownRevision = position.revision
-  lastRevision = Math.max(lastRevision, position.revision)
-  if (desired || restoring) return
-  current = position
-  baselineKey = positionKey(position)
-  writeCache(position, false)
-}
-
 export function noteReadingStream(position) {
-  noteRemotePosition(position)
+  handleRemotePosition(position, { source: "sse" })
 }
 
 export function noteReadingSnapshot(position) {
   if (!position) return
-  noteRemotePosition(position)
+  handleRemotePosition(position, { source: "snapshot" })
 }
 
-export async function restoreReadingPositionOnReturn() {
+export function noteReadingStreamLive() {
+  if (!prepared) return false
+  if (typeof document !== "undefined" && document.hidden === true) return false
+  void resyncReadingPosition({ force: false })
+  return true
+}
+
+export async function resyncReadingPosition(options = {}) {
+  const force = options && options.force === true
   if (!prepared || !state.loaded || (state.auth && state.auth.locked === true)) return false
   if (typeof document !== "undefined" && document.hidden === true) return false
   if (restoring || sendInFlight || desired) {
     if (desired) scheduleSend(0)
     return false
   }
-  let serverRaw = null
+  if (resyncPromise) return resyncPromise
+  resyncPromise = (async () => {
+    let serverRaw = null
+    try {
+      serverRaw = await api(READING_POSITION_PATH, { timeoutMs: RESTORE_TIMEOUT_MS })
+    } catch {
+      return false
+    }
+    const server = normalizeReadingPosition(serverRaw)
+    if (!server || server.revision <= 0) return false
+    const chosen = chooseReadingPosition(server, readCache())
+    if (chosen.source !== "server") return false
+    const position = chosen.position
+    if (current && position.sessionId !== current.sessionId) return false
+    if (position.revision < knownRevision) return false
+    if (positionKey(position) === appliedKey) {
+      knownRevision = Math.max(knownRevision, position.revision)
+      current = position
+      baselineKey = positionKey(position)
+      if (!desired && !sendInFlight) writeCache(position, false)
+      if (pendingRemote && pendingRemote.revision <= position.revision) {
+        pendingRemote = null
+        clearFollowTimer()
+      }
+      return false
+    }
+    if (position.revision > knownRevision) {
+      knownRevision = position.revision
+      lastRevision = Math.max(lastRevision, position.revision)
+    }
+    if (force && !restoring && !sendInFlight && !desired && typeof document !== "undefined" && document.hidden !== true) {
+      pendingRemote = null
+      clearFollowTimer()
+      return applyRemotePosition(position, { keeper: true })
+    }
+    pendingRemote = position
+    if (!desired && !sendInFlight) writeCache(position, false)
+    return flushRemote()
+  })()
   try {
-    serverRaw = await api(READING_POSITION_PATH, { timeoutMs: RESTORE_TIMEOUT_MS })
-  } catch {
-    return false
+    return await resyncPromise
+  } finally {
+    resyncPromise = null
   }
-  const server = normalizeReadingPosition(serverRaw)
-  if (!server) return false
-  const localRaw = readCache()
-  const chosen = chooseReadingPosition(server, localRaw)
-  if (chosen.source !== "server") return false
-  const position = chosen.position
-  if (position.revision <= 0) return false
-  knownRevision = Math.max(knownRevision, position.revision)
-  if (positionKey(position) === appliedKey) {
-    current = position
-    baselineKey = positionKey(position)
-    return false
-  }
-  const applied = applyPositionToTimeline(position)
-  if (applied) {
-    current = position
-    lastRevision = position.revision
-    baselineKey = positionKey(position)
-    writeCache(position, false)
-  }
-  return applied
+}
+
+export async function restoreReadingPositionOnReturn() {
+  return await resyncReadingPosition({ force: true })
 }
 
 export function wireReadingPosition() {
   if (wired) return
   wired = true
   ensureOrigin()
+  broadcastBridge = createBroadcastBridge({ onPosition: (position, meta) => { handleRemotePosition(position, meta) } })
+  broadcastBridge.open()
   if (typeof window !== "undefined") {
     window.__ctrlReadingProgrammatic = noteProgrammaticScroll
     window.addEventListener("online", () => {
       if (desired) scheduleSend(0)
+      void resyncReadingPosition({ force: false })
     })
     window.addEventListener("pagehide", () => {
       if (desired) void flushSend(true)
@@ -577,8 +747,41 @@ export function wireReadingPosition() {
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
     document.addEventListener("keydown", onDocumentKey)
     document.addEventListener("click", onJumpClick)
+    document.addEventListener("selectionchange", () => {
+      if (!selectionActive()) flushRemote()
+    })
+    document.addEventListener("focusout", () => {
+      if (pendingRemote) scheduleFollowRetry(0)
+    })
+    document.addEventListener("pointerup", () => {
+      if (pointerDown && !pointerMoved) userIntent = false
+      pointerDown = false
+      if (pendingRemote) scheduleFollowRetry(0)
+    })
+    document.addEventListener("pointercancel", () => {
+      if (pointerDown && !pointerMoved) userIntent = false
+      pointerDown = false
+      if (pendingRemote) scheduleFollowRetry(0)
+    })
+    document.addEventListener("click", () => {
+      if (pendingRemote) scheduleFollowRetry(0)
+    })
+    document.addEventListener("keydown", () => {
+      if (pendingRemote) scheduleFollowRetry(0)
+    })
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden" && desired) void flushSend(true)
+      if (document.visibilityState === "hidden") {
+        if (desired) void flushSend(true)
+        return
+      }
+      void resyncReadingPosition({ force: false })
+    })
+  }
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("storage", (event) => {
+      if (!event || event.key !== POSITION_CACHE_KEY) return
+      const cached = readCache()
+      if (cached) handleRemotePosition(cached, { source: "storage", broadcastAt: Date.now() })
     })
   }
   setWorkVisibilityHook((page) => {
