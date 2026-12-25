@@ -126,6 +126,7 @@ function pendingDetailOf(turn, now, stale, lost) {
 function renderPendingDetail(turn, now, stale, lost) {
   const text = turn && turn.running ? pendingDetailOf(turn, now, stale, lost) : ""
   if (els.statusDetail.textContent !== text) els.statusDetail.textContent = text
+  if (els.statusDetail.title !== text) els.statusDetail.title = text
   els.statusDetail.hidden = text === ""
 }
 
@@ -224,6 +225,7 @@ function paintRunPanel(turn, now) {
   state.turnStalled = lost || stale > 0
   const label = lost ? PENDING_LOST_TITLE : stale > 0 ? PENDING_STALE_TITLE : pendingLabelOf(phase, tool)
   if (els.statusTitle.textContent !== label) els.statusTitle.textContent = label
+  if (els.statusTitle.title !== label) els.statusTitle.title = label
   renderPendingClock(turn, now, lost)
   renderPendingDetail(turn, now, stale, lost)
   const reading = lost || idle > PENDING_RATE_STALE_MS ? "" : pendingRateOf(turn)
@@ -248,10 +250,12 @@ function syncRunPanel() {
     els.turnClock.hidden = true
     if (els.turnTimer.textContent !== "") els.turnTimer.textContent = ""
     if (els.statusTitle.textContent !== "") els.statusTitle.textContent = ""
+    if (els.statusTitle.title !== "") els.statusTitle.title = ""
     if (els.timer.textContent !== "") els.timer.textContent = ""
     if (els.statusRate.textContent !== "") els.statusRate.textContent = ""
     els.statusRate.hidden = true
     if (els.statusDetail.textContent !== "") els.statusDetail.textContent = ""
+    if (els.statusDetail.title !== "") els.statusDetail.title = ""
     els.statusDetail.hidden = true
     syncPartial()
     syncThinking()

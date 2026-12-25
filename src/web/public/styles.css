@@ -2257,12 +2257,15 @@ body[data-conn="down"] .face-mouth-glow { fill: var(--conn-down); }
   grid-row: 1;
   grid-column: 1;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-2);
   min-height: 38px;
   padding: 0 var(--space-3);
   font-family: var(--font-sans);
   font-size: var(--text-micro);
+  line-height: calc(var(--text-micro) * 1.5);
+  white-space: nowrap;
   color: var(--fg-muted);
 }
 
@@ -2277,6 +2280,8 @@ body[data-conn="down"] .face-mouth-glow { fill: var(--conn-down); }
 }
 
 .status-title {
+  flex: 0 1 auto;
+  flex-shrink: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2297,8 +2302,17 @@ body[data-conn="down"] .face-mouth-glow { fill: var(--conn-down); }
 }
 
 .timer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 40px;
+  white-space: nowrap;
   color: var(--fg-dim);
   font-variant-numeric: tabular-nums;
+}
+
+.timer[data-labeled="true"] {
+  min-width: 60px;
 }
 
 .turn-clock {
@@ -2308,14 +2322,33 @@ body[data-conn="down"] .face-mouth-glow { fill: var(--conn-down); }
 }
 
 .turn-timer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 40px;
+  white-space: nowrap;
   color: var(--fg-muted);
   font-variant-numeric: tabular-nums;
 }
 
+.turn-timer[data-labeled="true"] {
+  min-width: 60px;
+}
+
 .status-rate {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
   color: var(--fg-dim);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+}
+
+.status-detail[hidden] + .status-clock:not([hidden]) {
+  margin-left: auto;
+}
+
+.status-detail[hidden] + .status-clock:not([hidden]) ~ .stop-button {
+  margin-left: var(--space-2);
 }
 
 .stop-button {
@@ -3547,12 +3580,12 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   }
 
   .run-panel {
-    height: 42px;
+    height: 44px;
   }
 
   .stop-button {
     min-width: 44px;
-    min-height: 42px;
+    min-height: 44px;
     padding-left: var(--space-2);
   }
 

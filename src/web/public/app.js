@@ -42,6 +42,7 @@ import { badgeText, scheduleJobRefresh, refreshJobs, wireJobs } from "./jobs.js"
 import { TURN_PHASES, syncRunPanel, wirePending } from "./pending.js"
 import { applyTokenSpeed } from "./speed.js"
 import { wireStatusDigits } from "./status-digits.js"
+import { attachRollingText } from "./rolling-text.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
 import { __resetMemoryDrawerForTests, applyPinnedMemory, memoryItemEl, memoryStateText, refreshMemoryWrites, renderMemories, renderMemoryWrites, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin } from "./lazy-views.js"
 import "./iui-send.js"
@@ -50,6 +51,10 @@ import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, on
 import "./splitter.js"
 import { applyToolStreamFrame, resumeToolStreams, sealToolStreamStep, settleToolStreams } from "./tool-stream.js"
 wireStatusDigits([els.events, els.workers, els.focusStatus, els.speed, els.proposalsValue, els.memoryValue, els.windowValue])
+attachRollingText(els.timer, { mode: "time" })
+attachRollingText(els.turnTimer, { mode: "time" })
+attachRollingText(els.statusDetail)
+attachRollingText(els.statusRate, { absorbSpeedUnit: true })
 wireComposerQueue({
   state,
   els,

@@ -5,6 +5,7 @@ export const STATUS_SAMPLE_MS: number
 export interface NumericController {
   element: unknown
   update: (text: string) => boolean
+  stop: () => void
   disconnect: () => void
 }
 

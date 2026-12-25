@@ -212,17 +212,25 @@ test("the phone focus ring paints above the bar so its bottom edge stays whole",
   assert.ok(z > 1, `the ring must paint above the phone bar's z-index 1, got ${String(z)}`)
 })
 
-test("the phone run panel gives the wait detail its own full line without dropping the clock", () => {
+test("the phone run panel keeps title, detail, clock and stop on one line", () => {
   const phone = mediaBlocks(stripComments(compact)).find((entry) => entry.query.replace(/\s+/g, "") === "(max-width:620px)")
   assert.ok(phone, "composer.css needs a phone block for the run panel")
   const panel = rules(phone.body).find((rule) => rule.selectors.includes(".run-panel"))
   assert.ok(panel, "the phone block restates the run panel")
-  assert.match(
-    panel.declarations,
-    /grid-template-areas:\s*"spin title clock rate stop"\s*"spin detail detail detail stop"/,
-    "the title row carries the clock and rate while the wait detail spans its own row",
-  )
-  assert.match(panel.declarations, /display:\s*grid;/)
+  assert.doesNotMatch(panel.declarations, /grid-template/, "the phone panel is one flex row, not a second detail line")
+  assert.match(panel.declarations, /gap:\s*var\(--space-1\)/)
+  assert.match(panel.declarations, /padding:\s*0 var\(--space-2\)/)
+  const base = rules(withoutMediaBlocks(stripComments(styles))).find((rule) => rule.selectors.includes(".run-panel"))
+  assert.ok(base, "styles.css carries the base run panel")
+  assert.match(base.declarations, /flex-wrap:\s*nowrap/)
+  assert.match(base.declarations, /display:\s*flex/)
+  const detail = rules(withoutMediaBlocks(stripComments(compact))).find((rule) => rule.selectors.includes(".status-detail"))
+  assert.ok(detail, "composer.css carries the detail rule")
+  assert.match(detail.declarations, /flex:\s*1 1 auto/)
+  assert.match(detail.declarations, /text-overflow:\s*ellipsis/)
+  const stop = rules(withoutMediaBlocks(stripComments(styles))).find((rule) => rule.selectors.includes(".stop-button"))
+  assert.ok(stop, "styles.css carries the base stop rule")
+  assert.match(stop.declarations, /margin-left:\s*auto/)
 })
 
 test("DESIGN.md states the phone composer's corner rule this change implements", () => {

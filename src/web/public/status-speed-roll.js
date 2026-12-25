@@ -119,6 +119,7 @@ export function assignTimelineDurations(units, total) {
 function makeRollLayer(doc, numberText, compact, kit) {
   const layer = doc.createElement("span")
   layer.className = "num-roll-layer"
+  if (kit.accessible) layer.setAttribute("aria-hidden", "true")
   if (compact && typeof layer.setAttribute === "function") layer.setAttribute("data-compact", "true")
   for (const char of numberText) {
     const cell = kit.makeCell(doc, char, "")
@@ -131,10 +132,12 @@ function makeRollLayer(doc, numberText, compact, kit) {
 export function buildRollPlan(kit, element, record, unit, doc) {
   const part = doc.createElement("span")
   part.className = "num-part is-format-rolling"
+  if (record.accessible === true && typeof part.setAttribute === "function") part.setAttribute("aria-hidden", "true")
   const oldCompact = kit.numberKind(unit.fromText) !== "plain"
   const newCompact = kit.numberKind(unit.toText) !== "plain"
-  const oldLayer = makeRollLayer(doc, unit.fromText, oldCompact, kit)
-  const newLayer = makeRollLayer(doc, unit.toText, newCompact, kit)
+  const kitWithA11y = { ...kit, accessible: record.accessible === true }
+  const oldLayer = makeRollLayer(doc, unit.fromText, oldCompact, kitWithA11y)
+  const newLayer = makeRollLayer(doc, unit.toText, newCompact, kitWithA11y)
   oldLayer.className = "num-roll-layer is-roll-old"
   newLayer.className = "num-roll-layer is-roll-new"
   part.appendChild(oldLayer)

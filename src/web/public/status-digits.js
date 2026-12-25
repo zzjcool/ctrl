@@ -27,17 +27,22 @@ function isDigit(char) {
   return typeof char === "string" && char.length === 1 && char >= "0" && char <= "9"
 }
 
+const positiveIntOf = (value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 1)
+
+const markVisual = (node, accessible) => { if (accessible && node && typeof node.setAttribute === "function") node.setAttribute("aria-hidden", "true") }
+
+function syncAccessible(element, record, text) {
+  if (!record.accessible || !element || typeof element.setAttribute !== "function") return
+  element.setAttribute("role", "img"); element.setAttribute("aria-label", text)
+}
+
 function reduceMotion(win) {
   if (!win || typeof win.matchMedia !== "function") return false
   const query = win.matchMedia("(prefers-reduced-motion: reduce)")
   return Boolean(query && query.matches === true)
 }
 
-function resolveWindow(options) {
-  if (options && options.window) return options.window
-  if (typeof window !== "undefined") return window
-  return globalThis
-}
+const resolveWindow = (options) => (options && options.window ? options.window : typeof window !== "undefined" ? window : globalThis)
 
 function resolveDocument(options, element) {
   if (options && options.document) return options.document
@@ -279,6 +284,7 @@ function buildPlan(element, record, doc) {
   const fragment = doc.createDocumentFragment()
   const part = doc.createElement("span")
   part.className = "num-part"
+  markVisual(part, record.accessible)
   const compacts = mode === "decK" || mode === "intK"
   if (compacts && typeof part.setAttribute === "function") part.setAttribute("data-compact", "true")
   for (let index = 0; index < maxDigits; index += 1) {
@@ -347,6 +353,7 @@ function updatePlanFrame(element, record, elapsed, doc) {
   }
   let first = digitDescs.findIndex((desc) => desc.rendered !== "0")
   if (first < 0) first = Math.max(0, digitDescs.length - 1)
+  if (record.padZeros) first = 0
   if (plan.mode === "decK") {
     const integerDigits = Math.max(1, digitDescs.length - 1)
     if (first > integerDigits - 1) first = integerDigits - 1
@@ -387,6 +394,7 @@ function renderStatic(element, text, record, doc) {
   const fragment = doc.createDocumentFragment()
   const part = doc.createElement("span")
   part.className = "num-part"
+  markVisual(part, record.accessible)
   if (compact && typeof part.setAttribute === "function") part.setAttribute("data-compact", "true")
   if (typeof part.setAttribute === "function") part.setAttribute("data-len", key)
   for (const char of parts.number) part.appendChild(makeCell(doc, char, ""))
@@ -401,6 +409,7 @@ function renderStatic(element, text, record, doc) {
   mountChildren(element, fragment)
   record.displayText = text
   record.plan = null
+  syncAccessible(element, record, text)
 }
 
 function finishTween(element, record, doc, win) {
@@ -524,7 +533,7 @@ function startTween(element, record, target, oldText, oldValue, newValue, direct
     const rounded = Math.round(newValue / 100)
     toU = rounded === fromU ? Math.floor(newValue / 100) : rounded
   }
-  const maxDigits = planDigitCount(planMode, fromU, toU)
+  const maxDigits = Math.max(planDigitCount(planMode, fromU, toU), record.minDigits)
   const duration = tweenDuration(newValue - oldValue)
   const token = record.tweenToken
   record.tweenActive = true
@@ -565,6 +574,7 @@ function applyTarget(element, nextText, record, animate, doc, win) {
   if (oldValue !== null && liveValue !== null) oldValue = liveValue
   const newValue = parseNumberValue(splitText(target).number)
   record.targetText = target
+  syncAccessible(element, record, target)
   if (oldValue !== null && newValue !== null) {
     if (newValue === oldValue) {
       if (typeof element.removeAttribute === "function") element.removeAttribute("data-dir")
@@ -719,6 +729,7 @@ export function attachNumeric(element, options = {}) {
     tweenToken: 0,
     tweenFrom: 0,
     tweenTo: 0,
+    minDigits: positiveIntOf(options.minDigits), padZeros: options.padZeros === true, accessible: options.accessible === true,
     tweenStart: null,
     tweenDirection: null,
     tweenContext: { number: "", space: "", unit: "" },
@@ -743,6 +754,7 @@ export function attachNumeric(element, options = {}) {
   }
   records.set(element, record)
   if (element.classList && typeof element.classList.add === "function") element.classList.add("status-num")
+  if (record.accessible && typeof element.setAttribute === "function") element.setAttribute("role", "img")
   renderStatic(element, initial, record, doc)
   bindText(element, record, doc, win)
   const observer = new Observer(() => {
@@ -759,6 +771,7 @@ export function attachNumeric(element, options = {}) {
     update(text) {
       return submitTarget(element, record, String(text), doc, win)
     },
+    stop() { stopMotion(win, record) },
     disconnect() {
       stopMotion(win, record)
       if (typeof record.enqueue === "function" && typeof record.enqueue.remove === "function") record.enqueue.remove(element)
@@ -774,11 +787,12 @@ export function attachNumeric(element, options = {}) {
 export function wireStatusDigits(elements, options = {}) {
   const list = Array.isArray(elements) ? elements : [elements]
   const interval = statusInterval(options)
-  const attachOptions = interval <= 0 ? options : { ...options, enqueue: createStatusSampler(interval, options) }
+  const defaults = options.accessible === undefined ? { ...options, accessible: true } : options
+  const attachOptions = interval <= 0 ? defaults : { ...defaults, enqueue: createStatusSampler(interval, defaults) }
   return list
     .filter(Boolean)
     .map((element) => attachNumeric(element, attachOptions))
     .filter(Boolean)
 }
 
-export { DIGIT_ROLL_MS, STATUS_SAMPLE_MS, easeOutCubic, tweenDuration }
+export { DIGIT_ROLL_MS, STATUS_SAMPLE_MS, easeOutCubic, tweenDuration, FALLBACK_STEP_PX, parseNumberValue, resolveWindow, resolveDocument, reduceMotion, makeCell, setCellRolling, mountChildren, cellHeightPx, requestFrame, cancelFrame }

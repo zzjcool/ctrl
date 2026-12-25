@@ -240,6 +240,218 @@
   }
 }
 
+.run-panel .status-roll {
+  font-variant-numeric: tabular-nums;
+}
+
+.run-panel .status-roll .num-lit,
+.run-panel .status-roll .num-roll-lit {
+  white-space: pre;
+}
+
+.run-panel .status-num {
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: top;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.run-panel .status-num[data-slot="2"] {
+  width: calc(2ch);
+}
+
+.run-panel .status-num[data-slot="4"] {
+  width: calc(1ch * 4);
+}
+
+.run-panel .status-num[data-slot="speed"] {
+  align-self: center;
+  width: calc(8ch + 4px);
+}
+
+.run-panel .status-num .num-part {
+  display: inline-block;
+  width: 100%;
+  flex: 0 0 auto;
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.run-panel .status-num[data-slot="speed"] .num-part {
+  width: calc(3ch);
+}
+
+.status-detail .status-num[data-slot="2"] .num-part {
+  text-align: center;
+}
+
+.run-panel .status-num .num-unit {
+  display: inline-block;
+  flex: 0 0 calc(5ch);
+  width: calc(5ch);
+  text-align: left;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.run-panel .status-num .num-cell {
+  position: relative;
+  display: inline-block;
+  width: calc(1ch);
+  height: calc(var(--text-micro) * 1.5);
+  line-height: calc(var(--text-micro) * 1.5);
+  overflow: hidden;
+  text-align: center;
+  vertical-align: top;
+}
+
+.run-panel .status-num .num-cell.is-empty {
+  width: 0;
+}
+
+.run-panel .status-num .num-cell.is-space {
+  width: 4px;
+}
+
+.run-panel .status-num[data-slot="2"] .num-part[data-len="3"] .num-cell {
+  font-size: var(--text-num-3);
+}
+
+.run-panel .status-num[data-slot="2"] .num-part[data-len="4"] .num-cell {
+  font-size: var(--text-num-6);
+}
+
+.run-panel .status-num[data-slot="speed"] .num-part[data-len="4"] .num-cell {
+  font-size: var(--text-num-4);
+}
+
+.run-panel .status-num[data-slot="speed"] .num-part[data-len="5"] .num-cell,
+.run-panel .status-num[data-slot="speed"] .num-part[data-len="6"] .num-cell,
+.run-panel .status-num[data-slot="speed"] .num-part[data-len="7"] .num-cell,
+.run-panel .status-num[data-slot="speed"] .num-part[data-len="8"] .num-cell {
+  font-size: var(--text-num-5);
+}
+
+.run-panel .status-num[data-slot="speed"] .num-part[data-compact="true"] .num-cell {
+  font-size: var(--text-num-5);
+}
+
+.run-panel .status-num .num-glyph {
+  display: block;
+  width: 100%;
+  line-height: calc(var(--text-micro) * 1.5);
+  text-align: center;
+}
+
+.run-panel .status-num .num-wheel {
+  display: block;
+  width: 100%;
+  will-change: transform;
+}
+
+.run-panel .status-num .num-wheel .num-digit {
+  display: block;
+  width: 100%;
+  height: calc(var(--text-micro) * 1.5);
+  line-height: calc(var(--text-micro) * 1.5);
+  text-align: center;
+}
+
+.run-panel .status-num .num-part.is-format-rolling {
+  position: relative;
+  overflow: hidden;
+  height: calc(var(--text-micro) * 1.5);
+}
+
+.run-panel .status-num .num-roll-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: calc(var(--text-micro) * 1.5);
+  line-height: calc(var(--text-micro) * 1.5);
+  text-align: right;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.run-panel .status-num .num-roll-layer .num-glyph {
+  will-change: transform;
+}
+
+.run-panel .status-num .num-roll-layer .num-cell {
+  height: calc(var(--text-micro) * 1.5);
+  line-height: calc(var(--text-micro) * 1.5);
+  vertical-align: top;
+}
+
+.run-panel .status-num .num-roll-layer[data-compact="true"] .num-cell {
+  font-size: var(--text-num-5);
+}
+
+.run-panel .status-num .num-part .num-cell.is-rolling {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, currentColor 30%, currentColor 70%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, currentColor 30%, currentColor 70%, transparent 100%);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+
+.run-panel .num-roll-stage {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  height: calc(var(--text-micro) * 1.5);
+  vertical-align: top;
+}
+
+.run-panel .num-roll-stage > .num-roll-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  height: 100%;
+  pointer-events: none;
+}
+
+.run-panel .num-roll-stage > .num-roll-layer.is-roll-new {
+  position: relative;
+}
+
+.run-panel .num-roll-stage .num-cell {
+  position: relative;
+  display: inline-block;
+  width: calc(1ch);
+  height: calc(var(--text-micro) * 1.5);
+  line-height: calc(var(--text-micro) * 1.5);
+  overflow: hidden;
+  text-align: center;
+  vertical-align: top;
+}
+
+.run-panel .num-roll-stage .num-glyph {
+  display: block;
+  width: 100%;
+  line-height: calc(var(--text-micro) * 1.5);
+  text-align: center;
+}
+
+.run-panel .num-roll-stage .num-cell.is-rolling {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, currentColor 30%, currentColor 70%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, currentColor 30%, currentColor 70%, transparent 100%);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .bar-items .status-num .num-wheel {
     transform: none;
@@ -254,5 +466,18 @@
 
   .bar-items .status-speed[data-active="true"] .status-key-icon .icon {
     animation: none;
+  }
+
+  .run-panel .status-num .num-wheel,
+  .run-panel .num-roll-stage > .num-roll-layer {
+    transform: none;
+    transition: none;
+    animation: none;
+  }
+
+  .run-panel .status-num .num-part .num-cell.is-rolling,
+  .run-panel .num-roll-stage .num-cell.is-rolling {
+    -webkit-mask-image: none;
+    mask-image: none;
   }
 }

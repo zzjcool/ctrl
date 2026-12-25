@@ -77,13 +77,12 @@ export function sizeKeyOf(violation: Violation): string {
 export const GRANDFATHERED_SIZES = new Map<string, number>([
   ["src/web/public/styles.css height 18px", 2],
   ["src/web/public/styles.css height 1px", 2],
-  ["src/web/public/styles.css height 42px", 1],
   ["src/web/public/styles.css height 5px", 1],
   ["src/web/public/styles.css height 6px", 5],
   ["src/web/public/styles.css max-width 18ch", 1],
   ["src/web/public/styles.css min-height 30px", 3],
   ["src/web/public/styles.css min-height 38px", 1],
-  ["src/web/public/styles.css min-height 42px", 2],
+  ["src/web/public/styles.css min-height 42px", 1],
   ["src/web/public/styles.css min-width 2.5em", 1],
   ["src/web/public/styles.css width 18px", 1],
   ["src/web/public/styles.css width 1px", 1],
@@ -95,8 +94,8 @@ export const GRANDFATHERED_SIZES = new Map<string, number>([
   ["src/web/public/work.css width 10px", 1],
 ])
 
-export const GRANDFATHERED_SIZE_ENTRIES = 18
-export const GRANDFATHERED_SIZE_TOTAL = 32
+export const GRANDFATHERED_SIZE_ENTRIES = 17
+export const GRANDFATHERED_SIZE_TOTAL = 30
 
 function measuredSizes(): Map<string, number> {
   const measured = new Map<string, number>()

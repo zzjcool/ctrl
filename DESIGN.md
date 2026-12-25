@@ -94,7 +94,7 @@ inside the box's `:focus-within`. The unfold is not a transition but the box's o
 
 Base unit 4px. Every padding, margin, gap, offset and spacing size is a multiple of 4 (`0 4 8 12 16 20 24 32 40 48 64 80 96`); 1px hairlines, 1.5px icon strokes and optical offsets inside icons are the only exceptions. Sizes stated off the grid:
 
-- The composer's run panel is 38px: a 30px 停止 control held in two 4px bands. The toolbar band is 42px — two 40px controls with 1px of air — and below 620px it takes the 44 its own controls do while the panel grows to 42, so field, toolbar and controls agree.
+- The composer's run panel is 38px: a 30px 停止 control held in two 4px bands. The toolbar band is 42px — two 40px controls with 1px of air — and below 620px it takes the 44 its own controls do while the panel grows to 44, so field, toolbar and controls agree.
 - The field band carries the inset — `--space-3` on all four sides, `--space-2` on a phone — and the box itself writes `padding: 0`.
 - The send control has `min-width: 76px` and its label carries `2.5em`, so the word stays centred while the control keeps its place; below 620px the label is clipped and the control is the same 44×44 square as the image control. `margin-left: auto` closes the band's right end.
 - A rail navigation row is 44px tall (a 20px title line in 8px padding), rows stack with a 4px gap, and the scroll area fills the rail's height down to its 16px bottom pad. No footer, no hairline under the last row.
