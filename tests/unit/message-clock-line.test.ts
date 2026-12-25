@@ -203,8 +203,13 @@ test("the quote control is a small token icon with swipe actions on touch and re
   assert.equal(/var\(--bg\)/.test(mobileGround.body), false, "the mobile quote row never paints the desktop --bg on the phone")
   assert.match(quoteCss, /\.row\[data-quote-row="true"\]\.is-swipe-open \.row-quote-action \{[^}]*opacity: 1;[^}]*visibility: visible;[^}]*pointer-events: auto;/u)
   assert.match(quoteCss, /@media \(max-width: 900px\) \{[\s\S]*?\.row-quote-action \{[\s\S]*?width: var\(--space-8\);/u)
+  assert.match(quoteCss, /\.row-quote-action \{\s*grid-row: 1;\s*grid-column: 1;\s*justify-self: end;\s*align-self: stretch;/u)
+  assert.match(quoteCss, /\.row-quote-action \{[^}]*contain: size;/u)
+  assert.match(quoteCss, /\.row-quote-action-inner \{[^}]*transform: none;/u)
+  assert.match(quoteCss, /\.row\[data-quote-row="true"\]\.row-notice \.row-quote-action \{\s*border-radius: var\(--radius-lg\);\s*\}/u)
   assert.match(quoteCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.row-quote-btn \{\s*transition: none;/u)
   assert.match(quoteCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.row-quote-action \{\s*transition: none;/u)
+  assert.match(quoteCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.row-quote-action-inner \{\s*transition: none;/u)
 })
 
 test("the boot skeleton draws its bars first and the clock's bar under them", async () => {

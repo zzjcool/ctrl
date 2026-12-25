@@ -289,12 +289,26 @@ function swipeAllowed(event) {
   return row
 }
 
+const SWIPE_COMPACT_HEIGHT = 44
+
+function syncActionLayout(row, action) {
+  if (!action || !row) return
+  const body = directChild(row, "row-body")
+  const height = body && typeof body.getBoundingClientRect === "function" ? body.getBoundingClientRect().height : 0
+  const compact = height > 0 && height < SWIPE_COMPACT_HEIGHT
+  if (action.dataset) action.dataset.compact = compact ? "true" : "false"
+  const inner = action.querySelector ? action.querySelector(".row-quote-action-inner") : null
+  const width = inner ? Number(inner.offsetWidth) || (typeof inner.getBoundingClientRect === "function" ? inner.getBoundingClientRect().width : 0) : 0
+  if (action.dataset && width > 0) action.dataset.contentWidth = String(Math.round(width))
+}
+
 function createSwipeAction(row) {
   const action = el("button", "row-quote-action")
   action.type = "button"
-  action.tabIndex = -1
+  action.tabIndex = 0
   action.setAttribute("aria-label", "引用这条消息")
-  action.innerHTML = `${iconMarkup("quote", "row-quote-action-icon")}<span class="row-quote-action-label">引用</span>`
+  action.title = "引用"
+  action.innerHTML = `<span class="row-quote-action-inner">${iconMarkup("quote", "row-quote-action-icon")}<span class="row-quote-action-label">引用</span></span>`
   action.addEventListener("click", (event) => {
     if (event) {
       if (typeof event.preventDefault === "function") event.preventDefault()
@@ -305,11 +319,17 @@ function createSwipeAction(row) {
     if (ref) activateQuoteRef(ref)
   })
   row.appendChild(action)
+  syncActionLayout(row, action)
   return action
 }
 
 function ensureSwipeAction(row) {
-  return directChild(row, "row-quote-action") || createSwipeAction(row)
+  const existing = directChild(row, "row-quote-action")
+  if (existing) {
+    syncActionLayout(row, existing)
+    return existing
+  }
+  return createSwipeAction(row)
 }
 
 function clearHoldTimer(swipe) {
@@ -324,7 +344,7 @@ function cancelActiveSwipe() {
   const swipe = activeSwipe
   clearHoldTimer(swipe)
   if (swipe.row) {
-    swipe.row.classList.remove("is-swiping")
+    swipe.row.classList.remove("is-swiping", "is-swipe-armed")
     if (swipe.axis === "x" && !swipe.row.classList.contains("is-swipe-open")) clearOffset(swipe.row, directChild(swipe.row, "row-quote-action"))
   }
   activeSwipe = null
@@ -343,30 +363,58 @@ function swipeChildren(row) {
   return out
 }
 
+function actionInner(action) {
+  if (!action || typeof action.querySelector !== "function") return null
+  return action.querySelector(".row-quote-action-inner")
+}
+
 function clearOffset(row, action) {
   for (const child of swipeChildren(row)) clearStyleValue(child, "transform")
+  if (row && row.classList) row.classList.remove("is-swipe-armed")
+  const inner = actionInner(action)
+  if (inner && inner.style) {
+    clearStyleValue(inner, "transform")
+    clearStyleValue(inner, "opacity")
+  }
   if (action && action.style) action.style.opacity = ""
 }
 
 function applyOffset(row, offset, action) {
-  const transform = `translateX(${Math.round(offset)}px)`
-  for (const child of swipeChildren(row)) setStyleValue(child, "transform", transform)
-  if (action && action.style) action.style.opacity = String(Math.min(1, Math.max(0, -offset / SWIPE_WIDTH)))
+  const clamped = Math.max(-SWIPE_WIDTH, Math.min(0, offset))
+  const transform = `translateX(${Math.round(clamped)}px)`
+  const body = directChild(row, "row-body")
+  if (body) setStyleValue(body, "transform", transform)
+  const armed = clamped <= -SWIPE_WIDTH * 0.5
+  if (row && row.classList) {
+    if (armed) row.classList.add("is-swipe-armed")
+    else row.classList.remove("is-swipe-armed")
+  }
+  const inner = actionInner(action)
+  if (inner && inner.style) {
+    const reveal = Math.min(SWIPE_WIDTH, Math.max(0, -clamped))
+    const shift = Math.max(0, (SWIPE_WIDTH - reveal) / 2)
+    const contentWidth = Number(action.dataset && action.dataset.contentWidth) || 24
+    const opacity = Math.min(1, Math.max(0, (reveal - contentWidth) / 6))
+    setStyleValue(inner, "transform", `translateX(${shift.toFixed(2)}px)${armed ? " scale(1.04)" : ""}`)
+    setStyleValue(inner, "opacity", opacity.toFixed(3))
+  }
 }
 
 function openSwipeRow(row, action) {
   if (!row) return
   if (openSwipe && openSwipe !== row) closeSwipeRow(openSwipe)
   ensureSwipeAction(row)
-  clearOffset(row, action || directChild(row, "row-quote-action"))
-  row.classList.remove("is-swiping")
+  const target = action || directChild(row, "row-quote-action")
+  syncActionLayout(row, target)
+  clearOffset(row, target)
+  row.classList.remove("is-swiping", "is-swipe-armed")
   row.classList.add("is-swipe-open")
   openSwipe = row
 }
 
 function closeSwipeRow(row) {
   if (!row) return
-  row.classList.remove("is-swipe-open", "is-swiping")
+  row.classList.remove("is-swipe-open", "is-swiping", "is-swipe-armed")
   clearOffset(row, directChild(row, "row-quote-action"))
   if (openSwipe === row) openSwipe = null
 }
