@@ -30,6 +30,9 @@ interface FakeNode {
   className: string
   title: string
   src: string
+  muted?: boolean
+  playsInline?: boolean
+  preload?: string
   textContent: string
   hidden: boolean
   dataset: Record<string, string>
@@ -219,6 +222,39 @@ test("the strip paints one removable card per attachment and hides itself when i
   ])
   assert.equal(doc.box.children.length, 2, "one remove takes that one attachment, not the strip")
   assert.equal(composeMessage("发"), `[file:${md}] [file:${zip}] 发`)
+  __resetAttachments()
+})
+
+
+test("a video chip renders its player, preview trigger and keeps the file marker", () => {
+  __resetAttachments()
+  const doc = mount()
+  const video = "/root/.ctrl/agents/main/media/20261221T060247Z-076b71.mp4"
+  assert.equal(addAttachment({ path: video, kind: "file", bytes: 2 * 1024 * 1024 }), true)
+  const chip = doc.box.children[0]
+  assert.equal(chip.dataset.kind, "video", "a video path is normalized even when restored as a file marker")
+  assert.equal(chip.dataset.preview, "true")
+  assert.equal(chip.dataset.previewKind, "video")
+  const main = chip.children[0]
+  assert.equal(main.getAttribute("data-preview-kind"), "video")
+  assert.equal(main.getAttribute("data-preview-url"), "/media/20261221T060247Z-076b71.mp4")
+  assert.equal(main.getAttribute("aria-label"), "预览 20261221T060247Z-076b71.mp4")
+  const media = main.children[0]
+  const thumb = media.children[0]
+  assert.equal(thumb.tagName, "VIDEO")
+  assert.match(thumb.className, /\bcomposer-chip-thumb\b/)
+  assert.match(thumb.className, /\bcomposer-chip-video\b/)
+  assert.equal(thumb.muted, true)
+  assert.equal(thumb.playsInline, true)
+  assert.equal(thumb.preload, "metadata")
+  assert.equal(thumb.src, "/media/20261221T060247Z-076b71.mp4")
+  assert.equal(thumb.getAttribute("muted"), "")
+  assert.equal(thumb.getAttribute("playsinline"), "")
+  assert.equal(composeMessage("看看"), `[file:${video}] 看看`, "video markers keep the existing file protocol")
+  assert.equal(markerOf({ kind: "video", path: video }), `[file:${video}]`)
+  takeAttachments()
+  assert.equal(absorbMarkers(`[file:${video}]`), "")
+  assert.equal(attachmentList()[0]?.kind, "video", "a restored queue marker paints a video chip again")
   __resetAttachments()
 })
 

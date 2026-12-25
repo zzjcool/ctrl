@@ -3,6 +3,7 @@ import type { ServerResponse } from "node:http"
 import path from "node:path"
 import { attachmentPreviewKind, bareExtension } from "../media/extensions.ts"
 import type { AttachmentPreviewKind } from "../media/extensions.ts"
+import { VIDEO_MAX_BYTES, mediaContentType } from "../media/files.ts"
 import { imageMimeType, mediaPath } from "../media/images.ts"
 import { containedStrict } from "../util/path.ts"
 import { PREVIEW_TOOL_MAX_BYTES_HARD } from "../tools/preview.ts"
@@ -237,6 +238,7 @@ export async function resolveAttachmentPreview(agentHome: string, requested: str
 export function attachmentPreviewLimit(preview: AttachmentPreviewKind): number {
   if (preview === "pdf") return ATTACHMENT_PDF_MAX_BYTES
   if (preview === "image") return ATTACHMENT_IMAGE_MAX_BYTES
+  if (preview === "video") return VIDEO_MAX_BYTES
   return PREVIEW_MAX_BYTES
 }
 
@@ -291,6 +293,10 @@ export async function serveAttachmentPreview(
     headers["content-type"] = "application/pdf"
     headers["content-disposition"] = `inline; filename="${attachmentHeaderName(resolved.name)}"`
     headers["content-security-policy"] = ATTACHMENT_PDF_POLICY
+  } else if (resolved.preview === "video") {
+    headers["content-type"] = mediaContentType(resolved.fileReal)
+    headers["content-disposition"] = `inline; filename="${attachmentHeaderName(resolved.name)}"`
+    headers["content-security-policy"] = ATTACHMENT_TEXT_POLICY
   } else {
     headers["content-type"] = imageMimeType(resolved.fileReal) ?? "application/octet-stream"
     headers["content-security-policy"] = ATTACHMENT_TEXT_POLICY

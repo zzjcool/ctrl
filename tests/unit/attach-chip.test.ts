@@ -8,11 +8,21 @@ import {
   attachmentBytes,
   attachmentKind,
   attachmentMeta,
+  attachmentMaxBytes,
+  attachmentPreviewUrl,
+  attachmentRejectReason,
   bareExtension,
   fileKind,
+  isVideoType,
+  previewKind,
+  previewTarget,
   rememberAttachment,
   rememberAttachmentMeta,
   splitImageMarkers,
+  videoName,
+  VIDEO_EXTENSIONS,
+  VIDEO_MAX_BYTES,
+  VIDEO_TYPES,
 } from "../../src/web/public/images.js"
 import { byteText, percentText, progressText, uploadAttachment } from "../../src/web/public/upload.js"
 import { appSources, moduleText } from "./app-source.ts"
@@ -70,14 +80,25 @@ function chips(): Chips {
   const start = source.indexOf("function fileLabel(file)")
   const end = source.indexOf("export {", start)
   assert.ok(start >= 0 && end > start, "cards.js keeps its chip builders above the export list")
-  const build = new Function("el", "mediaName", "mediaUrl", "imageName", "document", `${source.slice(start, end)}\nreturn { fileLabel, fileChip, invalidAttachmentChip, imageThumb }`) as (
+  const build = new Function(
+    "el",
+    "mediaName",
+    "mediaUrl",
+    "imageName",
+    "videoName",
+    "videoThumb",
+    "document",
+    `${source.slice(start, end)}\nreturn { fileLabel, fileChip, invalidAttachmentChip, imageThumb }`,
+  ) as (
     el: unknown,
     mediaName: unknown,
     mediaUrl: unknown,
     imageName: unknown,
+    videoName: unknown,
+    videoThumb: unknown,
     document: unknown,
   ) => Chips
-  return build(el, mediaNameOf, mediaUrlOf, mediaNameOf, { createElement: (tag: string) => fake(tag) })
+  return build(el, mediaNameOf, mediaUrlOf, mediaNameOf, () => "", () => null, { createElement: (tag: string) => fake(tag) })
 }
 
 function mediaNameOf(file: unknown): string {
@@ -107,6 +128,58 @@ test("a file name is classified as image, text or binary from its extension", ()
   assert.equal(ATTACHMENT_ACCEPT.includes(".html"), true, "the picker offers html attachments")
   assert.equal(ATTACHMENT_ACCEPT.includes(".svg"), false)
   assert.match(moduleText("index.html"), /id="file"[\s\S]*?accept="[^"]*\.html/)
+})
+
+
+test("videos are accepted next to pictures in the picker and classified across extensions and MIME types", () => {
+  assert.equal(ATTACHMENT_ACCEPT.startsWith("image/png,image/jpeg,image/webp"), true)
+  assert.equal(ATTACHMENT_ACCEPT.includes("image/*"), true)
+  assert.equal(ATTACHMENT_ACCEPT.includes("video/*"), true)
+  for (const mime of VIDEO_TYPES) assert.equal(ATTACHMENT_ACCEPT.includes(mime), true, mime)
+  for (const extension of VIDEO_EXTENSIONS) assert.equal(ATTACHMENT_ACCEPT.includes(`.${extension}`), true, extension)
+  assert.equal(ATTACHMENT_ACCEPT.includes(".md"), true)
+  assert.equal(ATTACHMENT_ACCEPT.includes(".html"), true)
+  assert.equal(ATTACHMENT_ACCEPT.includes(".bin"), true)
+  assert.equal(VIDEO_EXTENSIONS.join(","), "mp4,m4v,mov,webm,3gp,ogv")
+  assert.equal(VIDEO_TYPES.length, VIDEO_EXTENSIONS.length)
+  assert.equal(VIDEO_MAX_BYTES, 100 * 1024 * 1024)
+  assert.equal(attachmentMaxBytes("video"), 100 * 1024 * 1024)
+  assert.equal(attachmentMaxBytes("image"), 5 * 1024 * 1024)
+  assert.equal(attachmentMaxBytes("file"), 25 * 1024 * 1024)
+  assert.equal(isVideoType("video/mp4"), true)
+  assert.equal(isVideoType("video/quicktime"), true)
+  assert.equal(isVideoType("image/png"), false)
+  assert.equal(isVideoType(undefined), false)
+  assert.equal(attachmentKind("mp4"), "video")
+  assert.equal(attachmentKind(bareExtension("clip.MOV")), "video")
+  assert.equal(fileKind({ name: "clip.mp4" }), "video")
+  assert.equal(fileKind({ name: "clip.webm", type: "" }), "video")
+  assert.equal(fileKind({ name: "clip", type: "video/quicktime" }), "video")
+  assert.equal(fileKind({ name: "clip.avi", type: "video/x-msvideo" }), "binary")
+  assert.equal(fileKind({ name: "shot.png", type: "" }), "image")
+  assert.equal(attachmentRejectReason({ name: "clip.mp4", type: "video/mp4" }), "")
+  assert.equal(attachmentRejectReason({ name: "clip.mov", type: "" }), "")
+  assert.equal(
+    attachmentRejectReason({ name: "clip.avi", type: "video/x-msvideo" }),
+    "不支持的视频格式：.avi（支持 mp4、mov、m4v、webm、3gp、ogv）",
+  )
+  assert.equal(
+    attachmentRejectReason({ name: "clip.mkv", type: "video/x-matroska" }),
+    "不支持的视频格式：.mkv（支持 mp4、mov、m4v、webm、3gp、ogv）",
+  )
+  assert.match(attachmentRejectReason({ name: "clip", type: "video/x-msvideo" }), /不支持的视频格式/)
+  assert.equal(attachmentRejectReason({ name: "notes.md", type: "text/markdown" }), "")
+  assert.equal(videoName("/root/.ctrl/agents/main/media/20240304T050607Z-abcdef.mp4"), "20240304T050607Z-abcdef.mp4")
+  assert.equal(videoName("/root/.ctrl/agents/main/media/20240304T050607Z-abcdef.png"), "")
+  assert.equal(attachmentPreviewUrl("/root/.ctrl/agents/main/media/20240304T050607Z-abcdef.mp4"), "")
+  assert.equal(previewKind("/root/.ctrl/agents/main/media/20240304T050607Z-abcdef.mp4"), "video")
+  assert.deepEqual(previewTarget("/root/.ctrl/agents/main/media/20240304T050607Z-abcdef.mp4"), {
+    kind: "video",
+    url: "/media/20240304T050607Z-abcdef.mp4",
+    image: false,
+  })
+  assert.match(moduleText("index.html"), /accept="[^"]*video\/\*[^"]*\.mp4/)
+  assert.match(moduleText("index.html"), /accept="[^"]*video\/\*[^"]*\.mov/)
 })
 
 test("a file marker leaves the prose and renders the chip with its basename and size", () => {

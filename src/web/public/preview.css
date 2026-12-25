@@ -250,6 +250,20 @@ body.is-splitting .stage {
   object-fit: contain;
 }
 
+.preview-panel-body .preview-video-host {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-3);
+}
+
+.preview-panel-body .preview-video {
+  display: block;
+  width: 100%;
+  max-height: var(--clamp-shot);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+}
+
 .preview-panel-body .preview-text {
   margin: 0;
   padding: var(--space-3);

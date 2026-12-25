@@ -2,9 +2,10 @@ import { el, oneLine } from "./web-utils.js"
 import { state } from "./store.js"
 import { iconMarkup } from "./icons.js"
 import { toDate, numberOf } from "./time-format.js"
-import { attachmentMeta, imageName, mediaUrl } from "./images.js"
+import { attachmentMeta, imageName, mediaUrl, videoName } from "./images.js"
 import { previewParse } from "./markdown.js"
 import { openPreview } from "./preview.js"
+import { videoThumb } from "./video-media.js"
 import { createToolDuration, formatToolDuration } from "./tool-duration.js"
 import { openToolDetail } from "./tool-card-detail.js"
 import { ARG_PRIORITY, argsLine, fullArgText, valueText, byteLength, formatBytes } from "./tool-card-text.js"
@@ -716,6 +717,7 @@ function invalidAttachmentChip(raw) {
 function imageThumb(file, bytes, options) {
   const raw = String(file ?? "")
   if (raw.startsWith("[image:") || raw.startsWith("[file:")) return invalidAttachmentChip(raw)
+  if (typeof videoName === "function" && videoName(file)) return videoThumb(file)
   if (!imageName(file)) return fileChip(file, bytes)
   const link = el("a", "user-image")
   link.href = mediaUrl(file)

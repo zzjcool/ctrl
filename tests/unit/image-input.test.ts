@@ -103,6 +103,9 @@ test("the composer wires paste, drop and a file button to the upload endpoint", 
   assert.match(read("icons.js"), /^\s{2}"file":/m, "the attach button names the file glyph, so icons.js must vendor it")
   assert.match(html, /id="file"/)
   assert.match(html, /accept="image\/png,image\/jpeg,image\/webp,[^"]*\.html[,"]/)
+  assert.match(html, /accept="[^"]*image\/\*[^"]*video\/\*[^"]*\.mp4[^"]*\.mov/)
+  assert.match(html, /accept="[^"]*\.webm[^"]*\.3gp[^"]*\.ogv/)
+  assert.match(html, /可粘贴或拖入图片\/视频\/文件/)
   assert.match(html, /id="file"[^>]*multiple/s)
 
   const app = appSources()

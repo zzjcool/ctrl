@@ -1,6 +1,7 @@
 import { HTML_REFLOW_MESSAGE, htmlFit, htmlMount } from "./html.js"
 import { iconMarkup } from "./icons.js"
 import { mediaUrl } from "./images.js"
+import { previewVideoLoad, videoAttachment, videoPause } from "./video-media.js"
 import { previewParse } from "./markdown.js"
 import { PASTE_PREVIEW_MODE, pastePreviewAttachment, pastePreviewChrome, pastePreviewMount, pastePreviewTitle } from "./preview-paste.js"
 import { escapeTaken, overlayDepth } from "./overlay.js"
@@ -79,20 +80,16 @@ let previewReturn = null
 let previewHideTimer = 0
 let previewHideWindow = null
 let previewSheetCovered = false
-
 function previewWindow() {
   return typeof window === "undefined" ? null : window
 }
-
 function previewDocument() {
   const win = previewWindow()
   return win && win.document ? win.document : typeof document === "undefined" ? null : document
 }
-
 function previewElement(doc, id) {
   return doc && typeof doc.getElementById === "function" ? (doc.getElementById(id) ?? null) : null
 }
-
 function previewWide(doc) {
   const views = [doc && doc.defaultView, previewWindow()]
   for (const win of views) {
@@ -372,6 +369,7 @@ function previewAttachment(trigger) {
   if (!trigger || typeof trigger.getAttribute !== "function") return null
   const kind = String(trigger.getAttribute(PREVIEW_KIND) ?? "")
   if (kind === PASTE_PREVIEW_MODE) return pastePreviewAttachment(trigger)
+  if (kind === "video") return videoAttachment(trigger)
   if (kind !== "text" && kind !== "html" && kind !== "pdf") return null
   const raw = String(trigger.getAttribute(PREVIEW_URL) ?? "")
   if (!raw.startsWith(PREVIEW_ATTACHMENT_PREFIX)) return null
@@ -427,6 +425,7 @@ export function previewSourceTooLarge(source) {
 
 function previewStatus(doc, body, text, retry) {
   previewFailed = text !== PREVIEW_LOADING
+  videoPause(doc)
   body.replaceChildren()
   const line = doc.createElement("p")
   line.className = "preview-status"
@@ -486,6 +485,7 @@ async function previewLoad(doc, file, seq) {
     if (seq !== previewSeq) return null
     return previewPdfMount(doc, body, previewUrl, seq)
   }
+  if (previewMode === "video") return previewVideoLoad(doc, body, previewUrl, previewName(file), leave, seq, () => previewSeq)
   const requestUrl = previewMode === PREVIEW_HTML_MODE ? previewRequest(file) : previewUrl
   const view = doc.defaultView || previewWindow()
   const controller = typeof AbortController === "function" ? new AbortController() : null
@@ -695,6 +695,7 @@ function previewFinish(doc) {
     previewSheetCovered = false
   }
   previewStopWatch()
+  videoPause(doc)
   const trigger = previewTrigger
   previewTrigger = null
   if (trigger && typeof trigger.setAttribute === "function") trigger.setAttribute("aria-expanded", "false")
@@ -744,9 +745,10 @@ function previewSplitOff(doc) {
 export function previewClick(event) {
   const target = event ? event.target : null
   if (!target || typeof target.closest !== "function") return false
-  const card = target.closest(`.${PREVIEW_CARD}`)
+  const video = target.closest('[data-preview-trigger="video"]')
+  const card = video || target.closest(`.${PREVIEW_CARD}`)
   if (!card || typeof card.getAttribute !== "function") return false
-  const file = String(card.getAttribute(PREVIEW_PATH) ?? "")
+  const file = String(card.getAttribute(video ? "data-preview-file" : PREVIEW_PATH) ?? "")
   if (file === "") return false
   openPreview(file, card)
   return true
@@ -756,6 +758,7 @@ export function closePreviewNow() {
   const doc = previewDocument()
   const panel = previewElement(doc, PREVIEW_PANEL)
   previewHideStop(doc)
+  videoPause(doc)
   previewHideDone(panel, doc)
   previewMode = PREVIEW_HTML_MODE
   previewUrl = ""

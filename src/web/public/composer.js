@@ -1,9 +1,9 @@
 import { api, apiRoot, messageOf, toast } from "./api.js"
 import { MAX_INPUT_HEIGHT, POLL_RUNNING_MS } from "./constants.js"
 import { addAttachment, attachmentList, composeMessage, composeMessageExact, putAttachments, setAttachChange, setAttachNotify, setPasteFormatter, takeAttachments } from "./composer-attach.js"
-import { attachmentMaxBytes, fileKind, rememberAttachment } from "./images.js"
+import { attachmentMaxBytes, attachmentRejectReason, fileKind, rememberAttachment } from "./images.js"
 import { state, els } from "./store.js"
-import { createProgress, uploadAttachment } from "./upload.js"
+import { createProgress, uploadAttachment, uploadErrorMessage } from "./upload.js"
 import { setBusy, isComposingEnter } from "./web-utils.js"
 import { captureQuoteComposer, clearQuoteComposer, mountQuoteComposer, restoreQuoteComposer, syncQuoteComposerFromValue } from "./quote-composer.js"
 import { createComposerPaste } from "./composer-paste.js"
@@ -67,8 +67,8 @@ function sendTitle(open) {
 
 function hintText(open) {
   return open
-    ? "Enter 换行 · Cmd/Ctrl+Enter 发送 · 可粘贴或拖入图片/文件"
-    : "Enter 发送 · Shift+Enter 换行 · 可粘贴或拖入图片/文件"
+    ? "Enter 换行 · Cmd/Ctrl+Enter 发送 · 可粘贴或拖入图片/视频/文件"
+    : "Enter 发送 · Shift+Enter 换行 · 可粘贴或拖入图片/视频/文件"
 }
 
 function restickWhileBoxMoves(follow) {
@@ -195,6 +195,11 @@ async function attachFiles(list) {
   els.composer.classList.add("is-attaching")
   const progress = attachProgress()
   for (const file of files) {
+    const rejected = attachmentRejectReason(file)
+    if (rejected !== "") {
+      toast(rejected)
+      continue
+    }
     const limit = attachmentMaxBytes(fileKind(file))
     if (Number(file.size) > limit) {
       toast(`${file.name || "文件"} 超过 ${Math.round(limit / (1024 * 1024))} MB，未上传`)
@@ -204,9 +209,10 @@ async function attachFiles(list) {
     try {
       const saved = await uploadAttachment(file, progress.feed)
       rememberAttachment(saved.path, saved.bytes)
-      addAttachment({ path: saved.path, kind: saved.kind === "image" ? "image" : "file", bytes: saved.bytes })
+      const kind = saved.kind === "image" ? "image" : saved.kind === "video" ? "video" : "file"
+      addAttachment({ path: saved.path, kind, bytes: saved.bytes })
     } catch (error) {
-      toast(`上传失败：${messageOf(error)}`)
+      toast(`上传失败：${uploadErrorMessage(error)}`)
     } finally {
       progress.end()
     }

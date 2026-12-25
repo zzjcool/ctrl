@@ -1,6 +1,8 @@
-export type AttachmentKind = "image" | "text" | "binary"
+export type AttachmentKind = "image" | "video" | "text" | "binary"
 
 export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp"]
+
+export const VIDEO_EXTENSIONS = ["mp4", "m4v", "mov", "webm", "3gp", "ogv"]
 
 export const TEXT_EXTENSIONS = [
   "md",
@@ -53,6 +55,7 @@ export const FALLBACK_MEDIA_EXTENSION = "bin"
 
 export const SERVABLE_EXTENSIONS: readonly string[] = [
   ...IMAGE_EXTENSIONS,
+  ...VIDEO_EXTENSIONS,
   ...TEXT_EXTENSIONS,
   ...BINARY_EXTENSIONS,
   FALLBACK_MEDIA_EXTENSION,
@@ -76,14 +79,16 @@ export function bareExtension(name: string): string | undefined {
 
 export function attachmentKind(extension: string): AttachmentKind {
   if (IMAGE_EXTENSIONS.includes(extension)) return "image"
+  if (VIDEO_EXTENSIONS.includes(extension)) return "video"
   if (TEXT_EXTENSIONS.includes(extension)) return "text"
   return "binary"
 }
 
-export type AttachmentPreviewKind = "image" | "text" | "html" | "pdf"
+export type AttachmentPreviewKind = "image" | "video" | "text" | "html" | "pdf"
 
 export function attachmentPreviewKind(extension: string): AttachmentPreviewKind | null {
   if (IMAGE_EXTENSIONS.includes(extension)) return "image"
+  if (VIDEO_EXTENSIONS.includes(extension)) return "video"
   if (extension === "html") return "html"
   if (extension === "pdf") return "pdf"
   if (TEXT_EXTENSIONS.includes(extension)) return "text"

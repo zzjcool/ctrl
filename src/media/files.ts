@@ -1,8 +1,15 @@
 import { readFileSync, statSync } from "node:fs"
 import path from "node:path"
 import type { LlmClient, LlmCompleteRequest, LlmContentPart, LlmDelta, LlmMessage } from "../engine/durable.ts"
-import { attachmentKind, bareExtension } from "./extensions.ts"
+import { VIDEO_EXTENSIONS, attachmentKind, bareExtension } from "./extensions.ts"
 import type { AttachmentKind } from "./extensions.ts"
+import {
+  UNSUPPORTED_VIDEO_EXTENSIONS,
+  VIDEO_MAX_BYTES,
+  looksLikeVideo,
+  videoExtensionForMime,
+  videoMimeType,
+} from "./video.ts"
 import {
   MAX_IMAGE_BYTES,
   expandImageTextWithPolicy,
@@ -15,6 +22,8 @@ import {
   writeMedia,
 } from "./images.ts"
 import type { ImageRetentionOptions } from "./images.ts"
+
+export { VIDEO_MAX_BYTES } from "./video.ts"
 
 export const FILE_MAX_BYTES = 25 * 1024 * 1024
 
@@ -40,21 +49,68 @@ interface MediaRepresentation {
   disposition: "inline" | "attachment"
 }
 
+export class AttachmentError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = "AttachmentError"
+    this.status = status
+  }
+}
+
+export interface ResolvedUpload {
+  extension: string
+  kind: AttachmentKind
+}
+
+export function resolveFileUpload(name: string, contentType?: string): ResolvedUpload {
+  const rawExtension = bareExtension(name)
+  const header = typeof contentType === "string" ? contentType.split(";")[0]?.trim().toLowerCase() ?? "" : ""
+  const declaredVideo = header.startsWith("video/")
+  const mimeExtension = videoExtensionForMime(contentType)
+  if (rawExtension !== undefined && UNSUPPORTED_VIDEO_EXTENSIONS.includes(rawExtension)) {
+    throw new AttachmentError(415, `unsupported video format: ${rawExtension}`)
+  }
+  if (declaredVideo && mimeExtension === undefined) {
+    throw new AttachmentError(415, `unsupported video format: ${header}`)
+  }
+  let extension: string
+  if (rawExtension !== undefined && VIDEO_EXTENSIONS.includes(rawExtension)) {
+    extension = rawExtension
+  } else if (mimeExtension !== undefined) {
+    extension = mimeExtension
+  } else {
+    extension = safeMediaExtension(path.extname(name))
+  }
+  return { extension, kind: attachmentKind(extension) }
+}
+
 export function fileKindFor(name: string): AttachmentKind | undefined {
   const extension = bareExtension(name)
   return extension === undefined ? undefined : attachmentKind(extension)
 }
 
 export function fileMaxBytes(kind: AttachmentKind): number {
-  return kind === "image" ? MAX_IMAGE_BYTES : FILE_MAX_BYTES
+  if (kind === "image") return MAX_IMAGE_BYTES
+  if (kind === "video") return VIDEO_MAX_BYTES
+  return FILE_MAX_BYTES
 }
 
-export function saveFile(input: { agentHome: string; name: string; bytes: Buffer; now?: Date }): SavedFile {
-  const extension = safeMediaExtension(path.extname(input.name))
-  const kind = attachmentKind(extension)
-  if (input.bytes.byteLength === 0) throw new Error("file body is empty")
+export function saveFile(input: {
+  agentHome: string
+  name: string
+  bytes: Buffer
+  now?: Date
+  contentType?: string
+}): SavedFile {
+  const target = resolveFileUpload(input.name, input.contentType)
+  const { extension, kind } = target
+  if (input.bytes.byteLength === 0) throw new AttachmentError(400, "file body is empty")
   const limit = fileMaxBytes(kind)
-  if (input.bytes.byteLength > limit) throw new Error(`file is over the ${limit}-byte limit`)
+  if (input.bytes.byteLength > limit) throw new AttachmentError(413, `file is over the ${limit}-byte limit`)
+  if (kind === "video" && !looksLikeVideo(extension, input.bytes.subarray(0, 12))) {
+    throw new AttachmentError(415, "invalid video content")
+  }
   const saved = writeMedia(input.agentHome, extension, input.bytes, input.now)
   return { ...saved, kind }
 }
@@ -65,6 +121,10 @@ export function mediaRepresentation(file: string): MediaRepresentation {
   if (kind === "image") {
     const image = imageMimeType(file)
     if (image !== undefined) return { contentType: image, disposition: "inline" }
+  }
+  if (kind === "video" && extension !== undefined) {
+    const mime = videoMimeType(extension)
+    if (mime !== undefined) return { contentType: mime, disposition: "inline" }
   }
   return {
     contentType: kind === "text" ? TEXT_CONTENT_TYPE : FALLBACK_CONTENT_TYPE,
@@ -82,14 +142,19 @@ export function mediaDisposition(file: string): "inline" | "attachment" {
 
 export function readTextPart(file: string): LlmContentPart | string {
   const extension = bareExtension(path.basename(file))
-  if (extension === undefined || attachmentKind(extension) !== "text") return `[file missing: ${file}]`
+  const isVideo = extension !== undefined && VIDEO_EXTENSIONS.includes(extension)
+  if (!isVideo && (extension === undefined || attachmentKind(extension) !== "text")) {
+    return `[file missing: ${file}]`
+  }
   let info: ReturnType<typeof statSync>
   try {
     info = statSync(file)
   } catch {
     return `[file missing: ${file}]`
   }
-  if (!info.isFile() || info.size <= 0) return `[file missing: ${file}]`
+  if (!info.isFile()) return `[file missing: ${file}]`
+  if (isVideo) return `[video attachment: ${file} (${info.size} bytes)]`
+  if (info.size <= 0) return `[file missing: ${file}]`
   if (info.size > FILE_TEXT_MAX_BYTES) return `[file too large: ${file}]`
   let text: string
   try {

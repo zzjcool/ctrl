@@ -4,7 +4,15 @@ export const IMAGE_MAX_BYTES = 5 * 1024 * 1024
 
 export const FILE_MAX_BYTES = 25 * 1024 * 1024
 
+export const VIDEO_MAX_BYTES = 100 * 1024 * 1024
+
 export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp"]
+
+export const VIDEO_EXTENSIONS = ["mp4", "m4v", "mov", "webm", "3gp", "ogv"]
+
+export const VIDEO_TYPES = ["video/mp4", "video/x-m4v", "video/quicktime", "video/webm", "video/3gpp", "video/ogg"]
+
+export const UNSUPPORTED_VIDEO_EXTENSIONS = ["avi", "mkv", "flv", "wmv", "mpg", "mpeg", "rmvb"]
 
 export const TEXT_EXTENSIONS = [
   "md",
@@ -53,7 +61,7 @@ export const BLOCKED_EXTENSIONS = [
 
 export const EXECUTABLE_EXTENSIONS = ["htm", "svg", "svgz", "xml", "xhtml", "js", "mjs", "cjs"]
 
-export const SERVABLE_EXTENSIONS = [...IMAGE_EXTENSIONS, ...TEXT_EXTENSIONS, ...BINARY_EXTENSIONS, "bin"].filter(
+export const SERVABLE_EXTENSIONS = [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS, ...TEXT_EXTENSIONS, ...BINARY_EXTENSIONS, "bin"].filter(
   (extension) => !BLOCKED_EXTENSIONS.includes(extension) && !EXECUTABLE_EXTENSIONS.includes(extension),
 )
 
@@ -61,6 +69,10 @@ export const ATTACHMENT_MARKER = /\[(image|file):([^\[\]\r\n]*)\]/g
 
 export const ATTACHMENT_ACCEPT = [
   ...IMAGE_TYPES,
+  "image/*",
+  "video/*",
+  ...VIDEO_TYPES,
+  ...VIDEO_EXTENSIONS.map((extension) => `.${extension}`),
   ...TEXT_EXTENSIONS.map((extension) => `.${extension}`),
   ...BINARY_EXTENSIONS.map((extension) => `.${extension}`),
   ".bin",
@@ -124,20 +136,26 @@ export function bareExtension(name) {
 }
 
 export function attachmentKind(extension) {
-  if (IMAGE_EXTENSIONS.includes(String(extension))) return "image"
-  if (TEXT_EXTENSIONS.includes(String(extension))) return "text"
+  const ext = String(extension)
+  if (IMAGE_EXTENSIONS.includes(ext)) return "image"
+  if (VIDEO_EXTENSIONS.includes(ext)) return "video"
+  if (TEXT_EXTENSIONS.includes(ext)) return "text"
   return "binary"
 }
 
 export function fileKind(file) {
   if (!file) return "binary"
   const extension = bareExtension(file.name)
+  if (extension !== "" && VIDEO_EXTENSIONS.includes(extension)) return "video"
+  if (isVideoType(file.type)) return "video"
   if (extension !== "") return attachmentKind(extension)
-  return String(file.type || "").startsWith("image/") ? "image" : "binary"
+  return isImageType(file.type) ? "image" : "binary"
 }
 
 export function attachmentMaxBytes(kind) {
-  return kind === "image" ? IMAGE_MAX_BYTES : FILE_MAX_BYTES
+  if (kind === "image") return IMAGE_MAX_BYTES
+  if (kind === "video") return VIDEO_MAX_BYTES
+  return FILE_MAX_BYTES
 }
 
 export function mediaName(file) {
@@ -156,11 +174,18 @@ export function imageName(file) {
   return attachmentKind(bareExtension(name)) === "image" ? name : ""
 }
 
+export function videoName(file) {
+  const name = mediaName(file)
+  if (name === "") return ""
+  return attachmentKind(bareExtension(name)) === "video" ? name : ""
+}
+
 export function previewKind(file) {
   const name = String(file ?? "").split(/[\\/]/).pop() || ""
   const extension = bareExtension(name)
   if (extension === "") return ""
   if (IMAGE_EXTENSIONS.includes(extension)) return "image"
+  if (VIDEO_EXTENSIONS.includes(extension)) return "video"
   if (extension === "html") return "html"
   if (extension === "pdf") return "pdf"
   if (TEXT_EXTENSIONS.includes(extension)) return "text"
@@ -171,7 +196,7 @@ export function attachmentPreviewUrl(file) {
   const name = mediaName(file)
   if (name === "") return ""
   const kind = previewKind(name)
-  if (kind === "" || kind === "image") return ""
+  if (kind === "" || kind === "image" || kind === "video") return ""
   return `/api/v1/preview?attachment=${encodeURIComponent(name)}`
 }
 
@@ -183,6 +208,10 @@ export function previewTarget(file) {
   if (kind === "image") {
     const url = mediaUrl(file)
     return url === "" ? null : { kind, url, image: true }
+  }
+  if (kind === "video") {
+    const url = mediaUrl(file)
+    return url === "" ? null : { kind, url, image: false }
   }
   const url = attachmentPreviewUrl(file)
   return url === "" ? null : { kind, url, image: false }
@@ -317,4 +346,24 @@ export function splitImageMarkers(text) {
 
 export function isImageType(type) {
   return IMAGE_TYPES.includes(String(type || ""))
+}
+
+export function isVideoType(type) {
+  const base = String(type || "").toLowerCase().split(";")[0].trim()
+  return VIDEO_TYPES.includes(base)
+}
+
+function videoSupportError(label) {
+  return `不支持的视频格式：${label}（支持 mp4、mov、m4v、webm、3gp、ogv）`
+}
+
+export function attachmentRejectReason(file) {
+  if (!file || typeof file !== "object") return ""
+  const ext = bareExtension(file.name)
+  if (UNSUPPORTED_VIDEO_EXTENSIONS.includes(ext)) return videoSupportError(`.${ext}`)
+  const type = String(file.type || "").toLowerCase().split(";")[0].trim()
+  if (type.startsWith("video/") && !isVideoType(type)) {
+    return videoSupportError(ext !== "" ? `.${ext}` : type)
+  }
+  return ""
 }

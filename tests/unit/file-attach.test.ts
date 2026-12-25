@@ -2,16 +2,18 @@ import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Readable } from "node:stream"
+import { Readable, Writable } from "node:stream"
 import { test } from "node:test"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import {
   FILE_MAX_BYTES,
   FILE_TEXT_MAX_BYTES,
+  VIDEO_MAX_BYTES,
   expandAttachmentText,
   fileKindFor,
   fileMaxBytes,
   mediaContentType,
+  mediaDisposition,
   readTextPart,
   saveFile,
   withAttachmentParts,
@@ -34,44 +36,62 @@ function workspace(): string {
   return mkdtempSync(path.join(tmpdir(), "ctrl-files-"))
 }
 
-interface FakeResponse {
-  status: number
-  headers: Record<string, string>
-  body: Buffer
-  writeHead: (status: number, headers: Record<string, string>) => void
-  end: (body?: Buffer) => void
-  setHeader: (name: string, value: string) => void
-  writableEnded: boolean
+class FakeResponse extends Writable {
+  status = 0
+  headers: Record<string, string> = {}
+  headersSent = false
+  chunks: Buffer[] = []
+
+  get body(): Buffer {
+    return Buffer.concat(this.chunks)
+  }
+
+  _write(chunk: Buffer | string, _encoding: BufferEncoding, callback: (error?: Error | null) => void): void {
+    this.chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+    callback()
+  }
+
+  writeHead(status: number, headers?: Record<string, string | number>): this {
+    this.status = status
+    this.headersSent = true
+    for (const [name, value] of Object.entries(headers ?? {})) this.headers[name.toLowerCase()] = String(value)
+    return this
+  }
+
+  setHeader(name: string, value: string | number): void {
+    this.headers[name.toLowerCase()] = String(value)
+  }
+
+  end(chunk?: string | Buffer | (() => void), encoding?: BufferEncoding | (() => void), callback?: () => void): this {
+    let data: string | Buffer | undefined
+    let done: (() => void) | undefined
+    if (typeof chunk === "function") done = chunk
+    else if (chunk !== undefined) {
+      data = chunk
+      done = typeof encoding === "function" ? encoding : callback
+    } else if (typeof encoding === "function") done = encoding
+    else done = callback
+    if (data !== undefined) this.chunks.push(Buffer.isBuffer(data) ? data : Buffer.from(data))
+    super.end(done)
+    return this
+  }
 }
 
 function fakeResponse(): FakeResponse {
-  const response: FakeResponse = {
-    status: 0,
-    headers: {},
-    body: Buffer.alloc(0),
-    writableEnded: false,
-    writeHead(status, headers) {
-      response.status = status
-      response.headers = { ...response.headers, ...headers }
-    },
-    end(body) {
-      response.body = body ?? Buffer.alloc(0)
-      response.writableEnded = true
-    },
-    setHeader(name, value) {
-      response.headers[name] = String(value)
-    },
-  }
-  return response
+  return new FakeResponse()
 }
 
-function request(method: string): IncomingMessage {
-  return Object.assign(Readable.from([]), { method, headers: {}, socket: {} }) as unknown as IncomingMessage
+function request(method: string, headers: Record<string, string> = {}): IncomingMessage {
+  return Object.assign(Readable.from([]), { method, headers, socket: {} }) as unknown as IncomingMessage
 }
 
-async function fetchMedia(home: string, pathname: string): Promise<FakeResponse> {
+async function fetchMedia(
+  home: string,
+  pathname: string,
+  options: { method?: string; headers?: Record<string, string> } = {},
+): Promise<FakeResponse> {
   const response = fakeResponse()
-  await serveMedia(request("GET"), response as unknown as ServerResponse, pathname, home)
+  await serveMedia(request(options.method ?? "GET", options.headers ?? {}), response as unknown as ServerResponse, pathname, home)
   return response
 }
 
@@ -284,6 +304,186 @@ test("a message with a file and a picture carries both, as parts the llm client 
 
     const untouched = withAttachmentParts({ role: "assistant", content: `[file:${notes}]` })
     assert.equal(untouched.content, `[file:${notes}]`, "an assistant message keeps its own text")
+  } finally {
+    rmTreeSync(home)
+  }
+})
+
+const MP4_BYTES = Buffer.concat([
+  Buffer.from([0, 0, 0, 0x18]),
+  Buffer.from("ftypisom"),
+  Buffer.from([0, 0, 2, 0]),
+  Buffer.from("isomiso2mp41"),
+  Buffer.from("video-body"),
+])
+
+const WEBM_BYTES = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.from("webm-body")])
+
+test("a video upload is stored as video with its mime type and inline disposition", () => {
+  const home = workspace()
+  try {
+    const saved = saveFile({ agentHome: home, name: "clip.mp4", bytes: MP4_BYTES })
+    assert.equal(saved.kind, "video")
+    assert.equal(fileKindFor("clip.mp4"), "video")
+    assert.equal(path.extname(saved.path), ".mp4")
+    assert.deepEqual(readFileSync(saved.path), MP4_BYTES)
+    assert.equal(mediaContentType(saved.path), "video/mp4")
+    assert.equal(mediaDisposition(saved.path), "inline")
+    assert.equal(fileMaxBytes("video"), VIDEO_MAX_BYTES)
+    assert.equal(VIDEO_MAX_BYTES, 100 * 1024 * 1024)
+    assert.equal(fileMaxBytes("image"), MAX_IMAGE_BYTES)
+    assert.equal(fileMaxBytes("text"), FILE_MAX_BYTES)
+
+    const webm = saveFile({ agentHome: home, name: "clip.webm", bytes: WEBM_BYTES })
+    assert.equal(webm.kind, "video")
+    assert.equal(mediaContentType(webm.path), "video/webm")
+
+    const fallback = saveFile({ agentHome: home, name: "clip", bytes: MP4_BYTES, contentType: "video/mp4" })
+    assert.equal(fallback.kind, "video")
+    assert.equal(path.extname(fallback.path), ".mp4")
+  } finally {
+    rmTreeSync(home)
+  }
+})
+
+test("a video with bad magic or an unsupported video format is refused with 415", () => {
+  const home = workspace()
+  try {
+    assert.throws(
+      () => saveFile({ agentHome: home, name: "fake.mp4", bytes: Buffer.from("not a video") }),
+      (error: unknown) =>
+        error instanceof Error &&
+        "status" in error &&
+        (error as { status: number }).status === 415 &&
+        /invalid video content/.test(error.message),
+    )
+    assert.throws(
+      () => saveFile({ agentHome: home, name: "fake.webm", bytes: MP4_BYTES }),
+      /invalid video content/,
+    )
+    assert.throws(
+      () => saveFile({ agentHome: home, name: "clip.avi", bytes: MP4_BYTES, contentType: "video/x-msvideo" }),
+      (error: unknown) =>
+        error instanceof Error &&
+        "status" in error &&
+        (error as { status: number }).status === 415 &&
+        /unsupported video format/.test(error.message),
+    )
+    assert.throws(
+      () => saveFile({ agentHome: home, name: "clip.mp4", bytes: MP4_BYTES, contentType: "video/x-msvideo" }),
+      /unsupported video format/,
+    )
+  } finally {
+    rmTreeSync(home)
+  }
+})
+
+test("a video over 100 MB is refused with its own limit", () => {
+  const home = workspace()
+  try {
+    assert.throws(
+      () => saveFile({ agentHome: home, name: "huge.mp4", bytes: Buffer.alloc(VIDEO_MAX_BYTES + 1) }),
+      (error: unknown) =>
+        error instanceof Error &&
+        "status" in error &&
+        (error as { status: number }).status === 413 &&
+        /over the 104857600-byte limit/.test(error.message),
+    )
+  } finally {
+    rmTreeSync(home)
+  }
+})
+
+test("a video file marker expands to a video hint, while a missing or relative one stays missing", () => {
+  const home = workspace()
+  try {
+    const video = path.join(home, "clip.mp4")
+    writeFileSync(video, MP4_BYTES)
+    const hint = `[video attachment: ${video} (${MP4_BYTES.byteLength} bytes)]`
+    assert.deepEqual(readTextPart(video), hint)
+    assert.deepEqual(expandAttachmentText(`see it [file:${video}]`), [{ type: "text", text: `see it\n${hint}` }])
+    assert.deepEqual(expandAttachmentText(`[file:${video}]`), [{ type: "text", text: hint }])
+    const gone = path.join(home, "gone.mp4")
+    assert.deepEqual(readTextPart(gone), `[file missing: ${gone}]`)
+    assert.deepEqual(expandAttachmentText(`[file:${gone}]`), [{ type: "text", text: `[file missing: ${gone}]` }])
+    assert.deepEqual(expandAttachmentText("[file:clip.mp4]"), [{ type: "text", text: "[file missing: clip.mp4]" }])
+  } finally {
+    rmTreeSync(home)
+  }
+})
+
+test("the media route serves video with mime, inline disposition and byte ranges", async () => {
+  const home = workspace()
+  try {
+    const saved = saveFile({ agentHome: home, name: "clip.mp4", bytes: MP4_BYTES })
+    const pathname = `/media/${encodeURIComponent(path.basename(saved.path))}`
+    const full = await fetchMedia(home, pathname)
+    assert.equal(full.status, 200)
+    assert.equal(full.headers["content-type"], "video/mp4")
+    assert.match(full.headers["content-disposition"], /^inline; filename=/)
+    assert.equal(full.headers["accept-ranges"], "bytes")
+    assert.equal(full.headers["content-length"], String(MP4_BYTES.byteLength))
+    assert.equal(full.headers["cache-control"], "public, max-age=31536000, immutable")
+    assert.equal(full.headers["x-content-type-options"], "nosniff")
+    assert.match(full.headers["content-security-policy"], /sandbox/)
+    assert.match(full.headers.etag, /^W\/"[0-9a-f]+-[0-9a-f]+"$/)
+    assert.ok(full.headers["last-modified"])
+    assert.deepEqual(full.body, MP4_BYTES)
+
+    const head = await fetchMedia(home, pathname, { method: "HEAD" })
+    assert.equal(head.status, 200)
+    assert.equal(head.body.byteLength, 0)
+    assert.equal(head.headers["content-length"], String(MP4_BYTES.byteLength))
+    assert.equal(head.headers["content-type"], "video/mp4")
+
+    const first = await fetchMedia(home, pathname, { headers: { range: "bytes=0-7" } })
+    assert.equal(first.status, 206)
+    assert.equal(first.headers["content-range"], `bytes 0-7/${MP4_BYTES.byteLength}`)
+    assert.equal(first.headers["content-length"], "8")
+    assert.deepEqual(first.body, MP4_BYTES.subarray(0, 8))
+
+    const suffix = await fetchMedia(home, pathname, { headers: { range: "bytes=-5" } })
+    assert.equal(suffix.status, 206)
+    assert.equal(suffix.headers["content-range"], `bytes ${MP4_BYTES.byteLength - 5}-${MP4_BYTES.byteLength - 1}/${MP4_BYTES.byteLength}`)
+    assert.deepEqual(suffix.body, MP4_BYTES.subarray(-5))
+
+    const open = await fetchMedia(home, pathname, { headers: { range: "bytes=4-" } })
+    assert.equal(open.status, 206)
+    assert.equal(open.headers["content-range"], `bytes 4-${MP4_BYTES.byteLength - 1}/${MP4_BYTES.byteLength}`)
+    assert.deepEqual(open.body, MP4_BYTES.subarray(4))
+
+    for (const range of [`bytes=${MP4_BYTES.byteLength}-`, "bytes=0-1,4-5", "bytes=5-2", "bytes=abc"]) {
+      const bad = await fetchMedia(home, pathname, { headers: { range } })
+      assert.equal(bad.status, 416, range)
+      assert.equal(bad.headers["content-range"], `bytes */${MP4_BYTES.byteLength}`, range)
+      assert.equal(bad.body.byteLength, 0, range)
+    }
+  } finally {
+    rmTreeSync(home)
+  }
+})
+
+test("the media route answers ETag and Last-Modified with 304 and no body", async () => {
+  const home = workspace()
+  try {
+    const saved = saveFile({ agentHome: home, name: "clip.mp4", bytes: MP4_BYTES })
+    const pathname = `/media/${encodeURIComponent(path.basename(saved.path))}`
+    const first = await fetchMedia(home, pathname)
+    const etag = first.headers.etag
+    const lastModified = first.headers["last-modified"]
+    const byEtag = await fetchMedia(home, pathname, { headers: { "if-none-match": etag } })
+    assert.equal(byEtag.status, 304)
+    assert.equal(byEtag.body.byteLength, 0)
+    assert.equal(byEtag.headers.etag, etag)
+    assert.equal(byEtag.headers["last-modified"], lastModified)
+    assert.equal(byEtag.headers["cache-control"], "public, max-age=31536000, immutable")
+    const byDate = await fetchMedia(home, pathname, { headers: { "if-modified-since": lastModified } })
+    assert.equal(byDate.status, 304)
+    assert.equal(byDate.body.byteLength, 0)
+    assert.equal(byDate.headers.etag, etag)
+    const mismatch = await fetchMedia(home, pathname, { headers: { "if-none-match": '"other"' } })
+    assert.equal(mismatch.status, 200)
+    assert.deepEqual(mismatch.body, MP4_BYTES)
   } finally {
     rmTreeSync(home)
   }

@@ -8,6 +8,20 @@ const PERCENT = 100
 
 const UPLOAD_TIMEOUT_MS = 120_000
 
+export function uploadErrorMessage(error) {
+  const raw =
+    typeof error === "string"
+      ? error
+      : error && typeof error.message === "string" && error.message
+        ? error.message
+        : String(error)
+  const lower = raw.toLowerCase()
+  if (lower.includes("unsupported video")) return "不支持的视频格式（支持 mp4、mov、m4v、webm、3gp、ogv）"
+  if (lower.includes("invalid video")) return "视频文件无效或已损坏"
+  if (lower.includes("too large")) return "文件超过大小限制"
+  return raw
+}
+
 export function byteText(value) {
   const bytes = Number(value)
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"

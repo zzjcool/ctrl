@@ -108,6 +108,73 @@
   object-fit: cover;
 }
 
+.composer-chip-video {
+  object-fit: cover;
+  background: var(--surface-soft);
+  pointer-events: none;
+}
+
+.user-video {
+  position: relative;
+  display: block;
+  width: min(320px, 100%);
+  max-width: 100%;
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  line-height: 0;
+  overflow: hidden;
+}
+
+.user-video-player {
+  display: block;
+  width: 100%;
+  max-height: var(--clamp-media-msg);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  object-fit: contain;
+}
+
+.user-video-preview {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--card-bg);
+  color: var(--fg);
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) ease,
+    border-color var(--motion-fast) ease;
+}
+
+.user-video-preview svg {
+  width: 16px;
+  height: 16px;
+}
+
+.user-video-preview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.user-video-preview:active {
+  background: var(--surface-soft);
+}
+
+@media (hover: hover) {
+  .user-video-preview:hover {
+    border-color: var(--line-strong);
+    background: var(--card-bg-hover);
+  }
+}
+
 .composer-chip-icon {
   display: inline-flex;
   align-items: center;
@@ -211,6 +278,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .composer-chip {
+    transition: none;
+  }
+
+  .user-video-preview {
     transition: none;
   }
 }

@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFile
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import { Readable } from "node:stream"
+import { Readable, Writable } from "node:stream"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { serveMedia } from "../../src/server/media-routes.ts"
@@ -12,18 +12,24 @@ import { rmTreeSync } from "../support/scratch.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 
-class FakeResponse {
+class FakeResponse extends Writable {
   status = 0
   headers: Record<string, string> = {}
-  body = ""
-  ended = false
+  headersSent = false
+  chunks: Buffer[] = []
 
-  get writableEnded(): boolean {
-    return this.ended
+  get body(): string {
+    return Buffer.concat(this.chunks).toString("utf8")
+  }
+
+  _write(chunk: Buffer | string, _encoding: BufferEncoding, callback: (error?: Error | null) => void): void {
+    this.chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+    callback()
   }
 
   writeHead(status: number, headers?: Record<string, string | number>): this {
     this.status = status
+    this.headersSent = true
     for (const [name, value] of Object.entries(headers ?? {})) this.headers[name.toLowerCase()] = String(value)
     return this
   }
@@ -32,9 +38,18 @@ class FakeResponse {
     this.headers[name.toLowerCase()] = String(value)
   }
 
-  end(body?: string | Buffer): void {
-    this.ended = true
-    this.body = body === undefined ? "" : String(body)
+  end(chunk?: string | Buffer | (() => void), encoding?: BufferEncoding | (() => void), callback?: () => void): this {
+    let data: string | Buffer | undefined
+    let done: (() => void) | undefined
+    if (typeof chunk === "function") done = chunk
+    else if (chunk !== undefined) {
+      data = chunk
+      done = typeof encoding === "function" ? encoding : callback
+    } else if (typeof encoding === "function") done = encoding
+    else done = callback
+    if (data !== undefined) this.chunks.push(Buffer.isBuffer(data) ? data : Buffer.from(data))
+    super.end(done)
+    return this
   }
 }
 

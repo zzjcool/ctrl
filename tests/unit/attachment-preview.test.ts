@@ -16,6 +16,13 @@ test("the page and the server classify the same attachment types as previewable"
     ["shot.jpg", "image"],
     ["shot.jpeg", "image"],
     ["shot.webp", "image"],
+    ["clip.mp4", "video"],
+    ["clip.m4v", "video"],
+    ["clip.mov", "video"],
+    ["clip.webm", "video"],
+    ["clip.3gp", "video"],
+    ["clip.ogv", "video"],
+    ["clip.avi", ""],
     ["shot.gif", ""],
     ["icon.svg", ""],
     ["notes.md", "text"],
@@ -45,7 +52,10 @@ test("only stored media names become preview targets, with image and attachment 
   const html = `${MEDIA}/20261221T060246Z-076b70.html`
   const pdf = `${MEDIA}/20261221T060247Z-076b71.pdf`
   const zip = `${MEDIA}/20261221T060248Z-076b72.zip`
+  const video = `${MEDIA}/20261221T060249Z-076b73.mp4`
+  assert.equal(previewKind("clip.mp4"), "video")
   assert.deepEqual(previewTarget(png), { kind: "image", url: mediaUrl(png), image: true })
+  assert.deepEqual(previewTarget(video), { kind: "video", url: mediaUrl(video), image: false })
   assert.deepEqual(previewTarget(md), {
     kind: "text",
     url: "/api/v1/preview?attachment=20261221T060245Z-076b6f.md",
@@ -78,7 +88,9 @@ test("attachment preview resolution stays inside the media directory and refuses
     const image = "20261221T060247Z-0a0004.png"
     const zip = "20261221T060248Z-0a0005.zip"
     const binary = "20261221T060249Z-0a0006.bin"
+    const video = "20261221T060251Z-0a0008.mp4"
     await writeFile(path.join(media, text), "hello preview")
+    await writeFile(path.join(media, video), Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypisom"), Buffer.alloc(8)]))
     await writeFile(path.join(media, html), "<h1>report</h1><script>window.x = 1</script>")
     await writeFile(path.join(media, pdf), "%PDF-1.4\n")
     await writeFile(path.join(media, image), "png")
@@ -91,11 +103,14 @@ test("attachment preview resolution stays inside the media directory and refuses
     const htmlResolved = await resolveAttachmentPreview(home, html)
     const pdfResolved = await resolveAttachmentPreview(home, pdf)
     const imageResolved = await resolveAttachmentPreview(home, image)
+    const videoResolved = await resolveAttachmentPreview(home, video)
     assert.equal(textResolved.kind, "ok")
     assert.equal(textResolved.kind === "ok" ? textResolved.preview : "", "text")
     assert.equal(htmlResolved.kind === "ok" ? htmlResolved.preview : "", "html")
     assert.equal(pdfResolved.kind === "ok" ? pdfResolved.preview : "", "pdf")
     assert.equal(imageResolved.kind === "ok" ? imageResolved.preview : "", "image")
+    assert.equal(videoResolved.kind, "ok")
+    assert.equal(videoResolved.kind === "ok" ? videoResolved.preview : "", "video")
     assert.equal((await resolveAttachmentPreview(home, zip)).kind, "missing")
     assert.equal((await resolveAttachmentPreview(home, binary)).kind, "missing")
 

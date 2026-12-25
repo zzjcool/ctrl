@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
 import { openSession, makeUserMessage } from "../engine/durable.ts"
@@ -9,7 +10,7 @@ import { attachmentSink } from "../media/attachments.ts"
 import { probeImageDimensions } from "../media/image-probe.ts"
 import type { ImageDimensions } from "../media/image-probe.ts"
 import { MAX_IMAGE_BYTES, imageType, saveImage } from "../media/images.ts"
-import { fileKindFor, fileMaxBytes, saveFile } from "../media/files.ts"
+import { saveUploadedFile } from "./file-upload.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { focusPromptBlockWithIds, openFocusCount } from "../memory/focus.ts"
 import { liveMemoryCount } from "../memory/memories.ts"
@@ -305,12 +306,17 @@ async function acceptFile(
   } catch {
     throw new HttpError(400, "x-file-name must be percent-encoded")
   }
-  const kind = fileKindFor(name) ?? "binary"
-  const bytes = await readBody(request, { maxBytes: fileMaxBytes(kind) })
-  if (bytes.byteLength === 0) throw new HttpError(400, "file body is empty")
-  const saved = saveFile({ agentHome: ctx.agentHome, name, bytes })
-  const dimensions = kind === "image" ? probeImageDimensions(bytes) : undefined
-  sendJson(response, 200, dimensions === undefined ? saved : { ...saved, ...dimensions })
+  const saved = await saveUploadedFile(request, {
+    agentHome: ctx.agentHome,
+    name,
+    contentType: headerValue(request, "content-type"),
+  })
+  if (saved.kind === "image") {
+    const dimensions = probeImageDimensions(await readFile(saved.path))
+    sendJson(response, 200, dimensions === undefined ? saved : { ...saved, ...dimensions })
+    return
+  }
+  sendJson(response, 200, saved)
 }
 
 function sendAbort(response: ServerResponse, ctx: AppContext, method: string): void {

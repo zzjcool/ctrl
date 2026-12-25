@@ -1,6 +1,7 @@
 import { iconMarkup } from "./icons.js"
-import { previewTarget } from "./images.js"
+import { attachmentKind, bareExtension, previewTarget } from "./images.js"
 import { closePreviewFor, openPreview } from "./preview.js"
+import { videoChipNode } from "./video-media.js"
 import { byteText } from "./upload.js"
 
 const MARKER = /\[(image|file):([^\]\n]*)\]/gu
@@ -193,6 +194,24 @@ function mediaNode(target) {
     mark.className = "composer-chip-icon"
     mark.innerHTML = iconMarkup(target && target.kind === "image" ? "image" : target && target.kind === "paste" ? "pencil" : "file")
     return mark
+  }
+  if (target && target.kind === "video" && target.url !== "") {
+    const video = videoChipNode(target.url)
+    if (video) {
+      if (typeof video.addEventListener === "function") {
+        video.addEventListener(
+          "error",
+          () => {
+            const fallback = icon()
+            if (typeof video.replaceWith === "function") video.replaceWith(fallback)
+            else if (typeof box.replaceChildren === "function") box.replaceChildren(fallback)
+          },
+          { once: true },
+        )
+      }
+      box.appendChild(video)
+      return box
+    }
   }
   if (target && target.image && target.url !== "") {
     const img = document.createElement("img")
@@ -421,9 +440,16 @@ export function attachmentList() {
   return held.map(cloneItem)
 }
 
+function attachmentKindOf(attachment) {
+  if (!attachment) return "file"
+  if (attachment.kind === "paste") return "paste"
+  if (attachmentKind(bareExtension(attachment.path)) === "video" || attachment.kind === "video") return "video"
+  return attachment.kind === "image" ? "image" : "file"
+}
+
 export function addAttachment(attachment) {
   if (!attachment || typeof attachment.path !== "string" || attachment.path === "") return false
-  const kind = attachment.kind === "image" ? "image" : "file"
+  const kind = attachmentKindOf(attachment)
   if (held.some((item) => item.path === attachment.path && item.kind === kind)) return false
   const bytes = Number(attachment.bytes)
   held = [...held, { path: attachment.path, kind, bytes: Number.isFinite(bytes) && bytes > 0 ? bytes : 0 }]
@@ -503,7 +529,7 @@ export function putAttachments(list) {
       held = [...held, item]
       continue
     }
-    const kind = attachment && attachment.kind === "image" ? "image" : "file"
+    const kind = attachmentKindOf(attachment)
     if (!attachment || typeof attachment.path !== "string" || attachment.path === "") continue
     if (held.some((item) => item.kind !== "paste" && item.path === attachment.path && item.kind === kind)) continue
     const bytes = Number(attachment.bytes)

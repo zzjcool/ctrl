@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
+import { VIDEO_MAX_BYTES } from "../../src/media/files.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { rmTree } from "../support/scratch.ts"
 
@@ -15,6 +16,16 @@ const PNG_1X1 = Buffer.from(
 )
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+const MP4_VIDEO = Buffer.concat([
+  Buffer.from([0, 0, 0, 0x18]),
+  Buffer.from("ftypisom"),
+  Buffer.from([0, 0, 2, 0]),
+  Buffer.from("isomiso2mp41"),
+  Buffer.from("contract-video-body"),
+])
+
+const WEBM_VIDEO = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.from("contract-webm")])
 
 interface Reply {
   status: number
@@ -68,8 +79,8 @@ function send(
         method,
         path: requestPath,
         headers: {
-          ...headers,
           ...(body === undefined ? {} : { "content-length": Buffer.byteLength(body) as unknown as string }),
+          ...headers,
         },
       },
       (response) => {
@@ -96,6 +107,13 @@ function send(
 
 function upload(bytes: Buffer, contentType: string): Promise<Reply> {
   return send("POST", "/api/agent/images", bytes, { "content-type": contentType })
+}
+
+function uploadFile(bytes: Buffer, name: string, contentType: string): Promise<Reply> {
+  return send("POST", "/api/v1/agent/files", bytes, {
+    "content-type": contentType,
+    "x-file-name": encodeURIComponent(name),
+  })
 }
 
 test("an uploaded screenshot is stored under the agent home and served back byte for byte", async () => {
@@ -232,4 +250,107 @@ test("a view_image path under /tmp is served to the timeline, and nothing outsid
   } finally {
     await rmTree(dir)
   }
+})
+
+test("an uploaded video is stored and served inline with ranges and conditional headers", async () => {
+  const reply = await uploadFile(MP4_VIDEO, "clip.mp4", "video/mp4")
+  assert.equal(reply.status, 200, reply.text)
+  const saved = reply.json as { id: string; path: string; bytes: number; kind: string }
+  assert.equal(saved.kind, "video")
+  assert.equal(saved.bytes, MP4_VIDEO.byteLength)
+  assert.match(path.basename(saved.path), /^\d{8}T\d{6}Z-[0-9a-f]{6}\.mp4$/)
+  assert.equal(path.basename(saved.path, ".mp4"), saved.id)
+  assert.deepEqual(await readFile(saved.path), MP4_VIDEO)
+
+  const name = path.basename(saved.path)
+  const mediaPath = `/media/${encodeURIComponent(name)}`
+  const served = await send("GET", mediaPath)
+  assert.equal(served.status, 200, served.text)
+  assert.equal(served.headers["content-type"], "video/mp4")
+  assert.match(String(served.headers["content-disposition"]), /^inline; filename=/)
+  assert.equal(served.headers["accept-ranges"], "bytes")
+  assert.equal(served.headers["content-length"], String(MP4_VIDEO.byteLength))
+  assert.equal(served.headers["cache-control"], "public, max-age=31536000, immutable")
+  assert.equal(served.headers["x-content-type-options"], "nosniff")
+  assert.match(String(served.headers["content-security-policy"]), /sandbox/)
+  const etag = String(served.headers.etag)
+  const lastModified = String(served.headers["last-modified"])
+  assert.match(etag, /^W\/"[0-9a-f]+-[0-9a-f]+"$/)
+  assert.ok(lastModified !== "undefined")
+  assert.deepEqual(served.body, MP4_VIDEO)
+
+  const head = await send("HEAD", mediaPath)
+  assert.equal(head.status, 200)
+  assert.equal(head.body.byteLength, 0)
+  assert.equal(head.headers["content-length"], String(MP4_VIDEO.byteLength))
+  assert.equal(head.headers["content-type"], "video/mp4")
+
+  const range = await send("GET", mediaPath, undefined, { range: "bytes=0-9" })
+  assert.equal(range.status, 206)
+  assert.equal(range.headers["content-range"], `bytes 0-9/${MP4_VIDEO.byteLength}`)
+  assert.equal(range.headers["content-length"], "10")
+  assert.deepEqual(range.body, MP4_VIDEO.subarray(0, 10))
+
+  const suffix = await send("GET", mediaPath, undefined, { range: "bytes=-4" })
+  assert.equal(suffix.status, 206)
+  assert.equal(suffix.headers["content-range"], `bytes ${MP4_VIDEO.byteLength - 4}-${MP4_VIDEO.byteLength - 1}/${MP4_VIDEO.byteLength}`)
+  assert.deepEqual(suffix.body, MP4_VIDEO.subarray(-4))
+
+  for (const rangeHeader of [`bytes=${MP4_VIDEO.byteLength}-`, "bytes=0-1,3-4"]) {
+    const bad = await send("GET", mediaPath, undefined, { range: rangeHeader })
+    assert.equal(bad.status, 416, rangeHeader)
+    assert.equal(bad.headers["content-range"], `bytes */${MP4_VIDEO.byteLength}`)
+  }
+
+  const byEtag = await send("GET", mediaPath, undefined, { "if-none-match": etag })
+  assert.equal(byEtag.status, 304)
+  assert.equal(byEtag.body.byteLength, 0)
+  assert.equal(byEtag.headers.etag, etag)
+  assert.equal(byEtag.headers["last-modified"], lastModified)
+  assert.equal(byEtag.headers["cache-control"], "public, max-age=31536000, immutable")
+  const byDate = await send("GET", mediaPath, undefined, { "if-modified-since": lastModified })
+  assert.equal(byDate.status, 304)
+  assert.equal(byDate.body.byteLength, 0)
+
+  const webm = await uploadFile(WEBM_VIDEO, "clip.webm", "video/webm")
+  assert.equal(webm.status, 200, webm.text)
+  const savedWebm = webm.json as { path: string; kind: string }
+  assert.equal(savedWebm.kind, "video")
+  const servedWebm = await send("GET", `/media/${encodeURIComponent(path.basename(savedWebm.path))}`)
+  assert.equal(servedWebm.status, 200)
+  assert.equal(servedWebm.headers["content-type"], "video/webm")
+  assert.match(String(servedWebm.headers["content-disposition"]), /^inline; filename=/)
+  assert.deepEqual(servedWebm.body, WEBM_VIDEO)
+})
+
+test("forged, unsupported and oversized video uploads are refused without landing", async () => {
+  const mediaDir = path.join(fixture.agentHome, "media")
+  const before = await readdir(mediaDir)
+
+  const forged = await uploadFile(Buffer.from("not a video"), "fake.mp4", "video/mp4")
+  assert.equal(forged.status, 415, forged.text)
+  assert.match(forged.text, /invalid video content/)
+
+  const avi = await uploadFile(MP4_VIDEO, "clip.avi", "video/x-msvideo")
+  assert.equal(avi.status, 415, avi.text)
+  assert.match(avi.text, /unsupported video format/)
+
+  const aviWithGoodMime = await uploadFile(MP4_VIDEO, "clip.avi", "video/mp4")
+  assert.equal(aviWithGoodMime.status, 415, aviWithGoodMime.text)
+
+  const unknownMime = await uploadFile(MP4_VIDEO, "clip", "video/x-msvideo")
+  assert.equal(unknownMime.status, 415, unknownMime.text)
+  assert.match(unknownMime.text, /unsupported video format/)
+
+  const tooBig = await send("POST", "/api/v1/agent/files", undefined, {
+    "content-type": "video/mp4",
+    "x-file-name": encodeURIComponent("big.mp4"),
+    "content-length": String(VIDEO_MAX_BYTES + 1),
+  })
+  assert.equal(tooBig.status, 413, tooBig.text)
+  assert.match(tooBig.text, /over the 104857600-byte limit|too large/)
+
+  const after = await readdir(mediaDir)
+  assert.deepEqual(after.sort(), before.sort())
+  assert.equal(after.some((name) => name.startsWith(".upload-")), false)
 })

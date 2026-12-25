@@ -1,6 +1,6 @@
 export interface Attachment {
   path: string
-  kind: "image" | "file"
+  kind: "image" | "video" | "file"
   bytes: number
 }
 
@@ -13,7 +13,7 @@ export interface PasteItem {
 }
 
 export interface ComposerItem {
-  kind: "image" | "file" | "paste"
+  kind: "image" | "video" | "file" | "paste"
   path?: string
   bytes?: number
   id?: string

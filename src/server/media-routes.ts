@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { createReadStream } from "node:fs"
-import type { Stats } from "node:fs"
+import type { ReadStream, Stats } from "node:fs"
 import { mkdir, readFile, rename, rm, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import path from "node:path"
@@ -23,6 +23,36 @@ const UNSAFE_NAME_CHARS = /[^A-Za-z0-9._-]/g
 const FFMPEG_CANDIDATES = ["/usr/sbin/ffmpeg", "/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "ffmpeg"]
 
 const THUMBNAIL_TIMEOUT_MS = 15_000
+
+interface ByteRange {
+  start: number
+  end: number
+}
+
+function headerString(value: string | string[] | undefined): string | undefined {
+  if (Array.isArray(value)) return value[0]
+  return value
+}
+
+function parseRange(header: string, size: number): ByteRange | "invalid" {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim())
+  if (match === null) return "invalid"
+  const rawStart = match[1] ?? ""
+  const rawEnd = match[2] ?? ""
+  if ((rawStart === "" && rawEnd === "") || size <= 0) return "invalid"
+  if (rawStart === "") {
+    const suffix = Number.parseInt(rawEnd, 10)
+    if (!Number.isFinite(suffix) || suffix <= 0) return "invalid"
+    const start = suffix >= size ? 0 : size - suffix
+    return { start, end: size - 1 }
+  }
+  const start = Number.parseInt(rawStart, 10)
+  if (!Number.isFinite(start) || start < 0 || start >= size) return "invalid"
+  if (rawEnd === "") return { start, end: size - 1 }
+  const end = Number.parseInt(rawEnd, 10)
+  if (!Number.isFinite(end) || end < start) return "invalid"
+  return { start, end: Math.min(end, size - 1) }
+}
 
 function headerFileName(file: string): string {
   const cleaned = path.basename(file).replace(UNSAFE_NAME_CHARS, "_").replace(/^\.+/, "")
@@ -181,9 +211,9 @@ function notModified(request: IncomingMessage, etag: string, mtimeMs: number): b
   return modifiedSince(request, mtimeMs)
 }
 
-function openMediaStream(file: string): Promise<ReturnType<typeof createReadStream>> {
+function openMediaStream(file: string, range?: ByteRange): Promise<ReadStream> {
   return new Promise((resolve, reject) => {
-    const stream = createReadStream(file)
+    const stream = createReadStream(file, range === undefined ? undefined : { start: range.start, end: range.end })
     const onError = (error: Error): void => reject(error)
     stream.once("error", onError)
     stream.once("open", () => {
@@ -223,6 +253,27 @@ async function streamOpened(response: ServerResponse, stream: ReturnType<typeof 
   })
 }
 
+async function resolveServedMedia(
+  target: string,
+  info: Stats,
+  agentHome: string,
+  decoded: string,
+  request: IncomingMessage,
+): Promise<{ served: string; servedInfo: Stats }> {
+  let served = target
+  const width = requestedThumbWidth(request)
+  if (width !== undefined) {
+    const thumbnail = await resolveThumbnail(target, info, agentHome, decoded, width)
+    if (thumbnail !== undefined) served = thumbnail
+  }
+  if (served === target) return { served, servedInfo: info }
+  try {
+    return { served, servedInfo: await stat(served) }
+  } catch {
+    return { served: target, servedInfo: info }
+  }
+}
+
 export async function serveMedia(
   request: IncomingMessage,
   response: ServerResponse,
@@ -252,51 +303,51 @@ export async function serveMedia(
     return
   }
   if (!info.isFile()) { sendText(response, 404, "not found"); return }
-  let served = target
-  const width = requestedThumbWidth(request)
-  if (width !== undefined) {
-    const thumbnail = await resolveThumbnail(target, info, agentHome, decoded, width)
-    if (thumbnail !== undefined) served = thumbnail
-  }
-  let servedInfo = info
-  if (served !== target) {
-    try {
-      servedInfo = await stat(served)
-    } catch {
-      served = target
-      servedInfo = info
-    }
-  }
+  const { served, servedInfo } = await resolveServedMedia(target, info, agentHome, decoded, request)
   const etag = weakEtag(servedInfo.size, servedInfo.mtimeMs)
   const lastModified = servedInfo.mtime.toUTCString()
+  const baseHeaders: Record<string, string | number> = {
+    "accept-ranges": "bytes",
+    "cache-control": IMAGE_CACHE_CONTROL,
+    etag,
+    "last-modified": lastModified,
+  }
   if (notModified(request, etag, servedInfo.mtimeMs)) {
-    response.writeHead(304, {
-      etag,
-      "last-modified": lastModified,
-      "cache-control": IMAGE_CACHE_CONTROL,
+    response.writeHead(304, baseHeaders)
+    response.end()
+    return
+  }
+  const rangeHeader = headerString(request.headers.range)
+  const range = rangeHeader === undefined ? undefined : parseRange(rangeHeader, servedInfo.size)
+  if (range === "invalid") {
+    response.writeHead(416, {
+      ...baseHeaders,
+      "content-range": `bytes */${servedInfo.size}`,
     })
     response.end()
     return
   }
-  let stream: ReturnType<typeof createReadStream>
+  const start = range?.start ?? 0
+  const end = range === undefined ? servedInfo.size - 1 : range.end
+  const headers: Record<string, string | number> = {
+    ...baseHeaders,
+    "content-type": served === target ? mediaContentType(target) : "image/webp",
+    "content-disposition": contentDisposition(target),
+    "content-length": range === undefined ? servedInfo.size : end - start + 1,
+  }
+  if (range !== undefined) headers["content-range"] = `bytes ${start}-${end}/${servedInfo.size}`
+  if (method === "HEAD") {
+    response.writeHead(range === undefined ? 200 : 206, headers)
+    response.end()
+    return
+  }
+  let stream: ReadStream
   try {
-    stream = await openMediaStream(served)
+    stream = await openMediaStream(served, range)
   } catch (error) {
     sendErrno(response, error)
     return
   }
-  response.writeHead(200, {
-    "content-type": served === target ? mediaContentType(target) : "image/webp",
-    "content-disposition": contentDisposition(target),
-    "content-length": servedInfo.size,
-    "cache-control": IMAGE_CACHE_CONTROL,
-    etag,
-    "last-modified": lastModified,
-  })
-  if (method === "HEAD") {
-    stream.destroy()
-    response.end()
-    return
-  }
+  response.writeHead(range === undefined ? 200 : 206, headers)
   await streamOpened(response, stream)
 }

@@ -8,9 +8,10 @@ interface SavedAttachment {
   id: string
   path: string
   bytes: number
-  kind: "image" | "text" | "binary"
+  kind: "image" | "video" | "text" | "binary"
 }
 
+export function uploadErrorMessage(error: unknown): string
 export function byteText(value: unknown): string
 export function percentText(loaded: unknown, total: unknown): string
 export function progressText(loaded: unknown, total: unknown): string
