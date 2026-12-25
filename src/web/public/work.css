@@ -124,6 +124,7 @@
   flex-direction: column;
   gap: 12px;
   padding: var(--space-2) var(--space-4) var(--space-6);
+  contain: layout paint;
 }
 
 .work-detail.is-scroll {

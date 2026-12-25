@@ -30,7 +30,7 @@ let updateComposer = () => {}
 let schedulePoll = () => {}
 
 export function refreshPanel(force) {
-  void refreshFocus()
+  void refreshFocus({ answered: false })
   void refreshCounts()
   void refreshInbox()
   if (!force && agentSnapshotAge() < AGENT_SNAPSHOT_MS) return

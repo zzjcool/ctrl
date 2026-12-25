@@ -225,6 +225,7 @@ const PUBLIC_PATHS = new Set([
   "/",
   "/index.html",
   "/icon.svg",
+  "/favicon.ico",
   "/favicon-32.png",
   "/apple-touch-icon.png",
   "/logo.svg",
@@ -266,6 +267,9 @@ const PUBLIC_PATHS = new Set([
   "/tool-duration.css",
   "/tool-stream.css",
   "/triggers.css",
+  "/view-focus.css",
+  "/view-work.css",
+  "/view-observe.css",
 ])
 
 export function isPublicPath(pathname: string): boolean {

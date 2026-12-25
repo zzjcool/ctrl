@@ -4,7 +4,7 @@ import { numberOf } from "./time-format.js"
 import { request } from "./api.js"
 import { DASH, countText, tokenText, ratioText, stampText, formatMetric, metricKindOf, metricUnitOf, metricPairText } from "./format.js"
 import { levelOf, dotOf, meterBar, dataRow, statCard, fold } from "./ui.js"
-import { chartBlock, flushCharts, daySpec, kindsSpec, preloadCharts } from "./charts.js"
+import { chartBlock, flushCharts, daySpec, kindsSpec } from "./charts.js"
 import { readObserve } from "./observe-read.js"
 import { renderMemory } from "./observe-memory.js"
 import { fillObserveModuleSkeleton, fillObserveSkeleton } from "./observe-skeleton.js"
@@ -31,15 +31,7 @@ const TREND_VERSUS = "今天 vs 7 日均值"
 const TREND_VERSUS_NOTE = "输入与输出的今天、昨天与近 7 天均值，最后一列是今天占近 7 天均值的比例"
 const MARGIN_NEAR = 0.2
 
-const OBSERVE_SECTION_QUERIES = {
-  verdict: "verdict",
-  cost: "cost",
-  latency: "latency",
-  memory: "memory",
-  queue: "queue",
-  anomalies: "anomalies",
-}
-const OBSERVE_MODULE_KEYS = Object.keys(OBSERVE_SECTION_QUERIES)
+const OBSERVE_MODULE_KEYS = ["verdict", "cost", "latency", "memory", "queue", "anomalies"]
 const observeModules = {
   verdict: { status: "idle", hasValue: false, value: null, error: false },
   cost: { status: "idle", hasValue: false, value: null, error: false },
@@ -565,48 +557,57 @@ let observeDelayTimer = 0
 let observeLive = false
 let observeWatch = false
 
-async function loadObserveModule(key, fresh) {
-  const mod = observeModules[key]
-  const generation = observeGeneration
-  if (!mod.hasValue) {
+function beginObserveRefresh() {
+  let pending = false
+  for (const key of OBSERVE_MODULE_KEYS) {
+    const mod = observeModules[key]
+    if (mod.hasValue) continue
     fillModule(key)
-    renderObserveChrome()
+    pending = true
   }
-  const query = `?sections=${OBSERVE_SECTION_QUERIES[key]}${fresh ? "&fresh=1" : ""}`
-  try {
-    const payload = await request(`${OBSERVE_API}${query}`)
-    if (generation !== observeGeneration) return false
-    const data = readObserve(payload)
-    if (data === null) throw new Error("observe payload is not an object")
-    if (data.generatedAt !== null) observeMeta.generatedAt = data.generatedAt
-    if (data.days !== null) observeMeta.days = data.days
-    applyModuleData(key, data)
+  if (pending) renderObserveChrome()
+}
+
+function applyObserveReport(data) {
+  if (data.generatedAt !== null) observeMeta.generatedAt = data.generatedAt
+  if (data.days !== null) observeMeta.days = data.days
+  const base = observeView.data !== null && typeof observeView.data === "object" ? observeView.data : {}
+  const next = { ...base, generatedAt: observeMeta.generatedAt, days: observeMeta.days }
+  for (const key of OBSERVE_MODULE_KEYS) {
+    next[key] = data[key]
+    const mod = observeModules[key]
+    mod.value = data[key]
     mod.hasValue = true
     mod.status = "ready"
     mod.error = false
-    setModuleState(key, "ready")
-    renderObserveChrome()
-    flushCharts()
-    return true
-  } catch {
-    if (generation !== observeGeneration) return false
-    mod.status = "error"
-    mod.error = true
-    if (mod.hasValue) renderModuleValue(key)
-    else renderModuleFailure(key)
-    setModuleState(key, "error")
-    renderObserveChrome()
-    return false
   }
+  observeView.data = next
 }
 
 async function refreshObserve(options) {
   if (observeBusy) return false
   observeBusy = true
+  const generation = observeGeneration
   const fresh = options === true || (options !== null && typeof options === "object" && options.fresh === true)
+  beginObserveRefresh()
   try {
-    const results = await Promise.all(OBSERVE_MODULE_KEYS.map((key) => loadObserveModule(key, fresh)))
-    return results.every((ok) => ok)
+    const payload = await request(`${OBSERVE_API}${fresh ? "?fresh=1" : ""}`)
+    if (generation !== observeGeneration) return false
+    const data = readObserve(payload)
+    if (data === null) throw new Error("observe payload is not an object")
+    applyObserveReport(data)
+    renderObserve()
+    return true
+  } catch {
+    if (generation !== observeGeneration) return false
+    for (const key of OBSERVE_MODULE_KEYS) {
+      const mod = observeModules[key]
+      mod.status = "error"
+      mod.error = true
+      setModuleState(key, "error")
+    }
+    renderObserve()
+    return false
   } finally {
     observeBusy = false
   }
@@ -627,6 +628,7 @@ setCostSeriesHandler(applyCostSeries)
 
 function observeTimerStart() {
   if (!observeLive || typeof window === "undefined" || typeof window.setInterval !== "function" || observeTimer !== 0) return
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return
   observeTimer = window.setInterval(() => {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return
     void refreshObserve(false)
@@ -649,6 +651,10 @@ function watchObserveVisibility() {
     if (!observeLive) return
     if (document.visibilityState === "hidden") {
       observeTimerStop()
+      if (observeDelayTimer !== 0 && typeof window !== "undefined" && typeof window.clearTimeout === "function") {
+        window.clearTimeout(observeDelayTimer)
+        observeDelayTimer = 0
+      }
       return
     }
     observeTimerStart()
@@ -661,10 +667,10 @@ export function startObserve() {
   stopObserve()
   observeLive = true
   watchObserveVisibility()
-  preloadCharts()
   observeTimerStart()
   startHostLive()
   renderObserve()
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return true
   if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
     observeDelayTimer = window.setTimeout(() => {
       observeDelayTimer = 0

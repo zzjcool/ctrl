@@ -56,10 +56,14 @@ function seriesFromPayload(payload: Record<string, unknown>): Record<string, unk
   return { ...series, counts: payload.today ?? null }
 }
 
+function hostReads(): number {
+  return requests.filter((call) => call.path.startsWith("/api/v1/metrics/series") && call.path.includes("host=1")).length
+}
+
 async function paintHost(payload: Record<string, unknown>): Promise<void> {
   respondWith((call) => {
+    if (call.path.startsWith("/api/v1/metrics/series")) return reply({ ...seriesFromPayload(payload), host: payload })
     if (call.path === "/api/v1/host") return reply(payload)
-    if (call.path.startsWith("/api/v1/metrics/series")) return reply(seriesFromPayload(payload))
     return reply({}, 500)
   })
   resetRequests()
@@ -67,9 +71,9 @@ async function paintHost(payload: Record<string, unknown>): Promise<void> {
   await settle()
 }
 
-test("the host card refreshes every second and turns missing readings into dashes", async () => {
+test("the host card refreshes every three seconds and turns missing readings into dashes", async () => {
   await paintHost(hostPayload())
-  assert.match(String(node("observe-host-stamp").textContent), /^每 1 秒 · /, "the stamp names the one second cadence")
+  assert.match(String(node("observe-host-stamp").textContent), /^每 3 秒 · /, "the stamp names the three second cadence")
   assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "cpu is its number, its unit and the core count")
   assert.match(textOf("observe-host-machine"), /内存 25\.0% 2\.0 GB \/ 8\.0 GB/, "memory leads with its percent and keeps used over total beside it")
   assert.match(textOf("observe-host-machine"), /网络 2\.0 KB\/s 发 1\.0 KB\/s/, "the network is a rate with its unit, and the send rate beside it")
@@ -90,20 +94,24 @@ test("the host card refreshes every second and turns missing readings into dashe
   })
   const firstSample = (hostPayload() as any).sample
   respondWith((call) => {
-    if (call.path === "/api/v1/host") return reply(secondPayload)
     if (call.path.startsWith("/api/v1/metrics/series")) {
       const series = hostSeries([firstSample, (secondPayload as any).sample], "today")
-      return reply({ ...series, counts: secondPayload.today })
+      return reply({ ...series, counts: secondPayload.today, host: secondPayload })
     }
+    if (call.path === "/api/v1/host") return reply(secondPayload)
     return reply({}, 500)
   })
   tick(app.HOST_POLL_MS)
   await settle()
-  assert.equal(requests.filter((call) => call.path === "/api/v1/host").length, 2, "the timer asked again")
+  assert.equal(hostReads(), 2, "the timer asked again with one combined request")
   assert.match(textOf("observe-host-machine"), /CPU 33\.3%/, "one tick later the number moved")
   assert.notEqual(textOf("observe-host-machine"), first, "the card is live, not a snapshot")
 
-  respondWith((call) => (call.path === "/api/v1/host" ? reply({ generatedAt: "x", sample: null, today: null }) : reply({}, 500)))
+  respondWith((call) =>
+    call.path.startsWith("/api/v1/metrics/series")
+      ? reply({ ...hostSeries([], "today"), host: { generatedAt: "x", sample: null, today: null } })
+      : reply({}, 500),
+  )
   tick(app.HOST_POLL_MS)
   await settle()
   assert.match(textOf("observe-host-machine"), /CPU —/, "an unread cpu is a dash")
@@ -111,7 +119,7 @@ test("the host card refreshes every second and turns missing readings into dashe
   app.stopHostLive()
   tick(300_000)
   await settle()
-  assert.equal(requests.filter((call) => call.path === "/api/v1/host").length, 3, "closing the page stops the host poll")
+  assert.equal(hostReads(), 3, "closing the page stops the host poll")
 })
 
 test("opening the observe page keeps the live host card mounted instead of covering it with a skeleton", async () => {
@@ -119,7 +127,11 @@ test("opening the observe page keeps the live host card mounted instead of cover
   app.observeView.loaded = false
   app.observeView.error = false
   app.observeView.data = null
-  respondWith((call) => (call.path === "/api/v1/host" ? reply(hostPayload()) : reply({}, 500)))
+  respondWith((call) =>
+    call.path.startsWith("/api/v1/metrics/series")
+      ? reply({ series: [], buckets: [], host: hostPayload() })
+      : reply({}, 500),
+  )
   resetRequests()
   app.startObserve()
   const machine = node("observe-host-machine")
@@ -169,11 +181,11 @@ test("cpu, memory and the network are three stacked cards, each with its own rea
   })
   const firstSample = (hostPayload() as any).sample
   respondWith((call) => {
-    if (call.path === "/api/v1/host") return reply(secondPayload)
     if (call.path.startsWith("/api/v1/metrics/series")) {
       const series = hostSeries([firstSample, (secondPayload as any).sample], "today")
-      return reply({ ...series, counts: secondPayload.today })
+      return reply({ ...series, counts: secondPayload.today, host: secondPayload })
     }
+    if (call.path === "/api/v1/host") return reply(secondPayload)
     return reply({}, 500)
   })
   tick(app.HOST_POLL_MS)
@@ -185,8 +197,9 @@ test("cpu, memory and the network are three stacked cards, each with its own rea
   assert.equal(node("observe-host-machine").querySelectorAll(".observe-chart-note").length, 0, "and its sentence is gone with it")
 
   respondWith((call) => {
-    if (call.path === "/api/v1/host") return reply({ generatedAt: "x", sample: null, today: null })
-    if (call.path.startsWith("/api/v1/metrics/series")) return reply(hostSeries([], "today"))
+    if (call.path.startsWith("/api/v1/metrics/series")) {
+      return reply({ ...hostSeries([], "today"), host: { generatedAt: "x", sample: null, today: null } })
+    }
     return reply({}, 500)
   })
   tick(app.HOST_POLL_MS)
@@ -217,8 +230,7 @@ test("the server series fills the ring, caps at the full hour and never duplicat
   }))
   const payload = { ...hostSeries(points, "today"), bucketMs: 1_000 }
   respondWith((call) => {
-    if (call.path === "/api/v1/host") return reply(livePayload())
-    if (call.path.startsWith("/api/v1/metrics/series")) return reply(payload)
+    if (call.path.startsWith("/api/v1/metrics/series")) return reply({ ...payload, host: livePayload() })
     return reply({}, 500)
   })
   resetRequests()
@@ -382,8 +394,9 @@ test("reloading today's server series moves only the open five minute bucket and
   host.hostTrend.points = [stock(base, 10), stock(base + 300_000, 20)]
   let current = [stock(base, 10), stock(base + 300_000, 30)]
   respondWith((call) => {
-    if (call.path === "/api/v1/host") return reply(livePayload())
-    if (call.path.startsWith("/api/v1/metrics/series")) return reply(payload(current, 300_000, { from: base, to: base + 86_400_000 }))
+    if (call.path.startsWith("/api/v1/metrics/series")) {
+      return reply({ ...payload(current, 300_000, { from: base, to: base + 86_400_000 }), host: livePayload() })
+    }
     return reply({}, 500)
   })
   await host.loadHostSeries()
@@ -590,17 +603,15 @@ function serveRanges(pointsByRange: Record<string, Array<Record<string, unknown>
   respondWith((call) => {
     if (call.path.startsWith("/api/v1/metrics/series")) {
       const range = rangeOf(call.path)
-      return reply(hostSeries(pointsByRange[range] ?? [], range))
+      return reply({ ...hostSeries(pointsByRange[range] ?? [], range), host: livePayload() })
     }
-    if (call.path === "/api/v1/host") return reply(livePayload())
     return reply({}, 500)
   })
 }
 
 function serveHistory(points: Array<Record<string, unknown>>): void {
   respondWith((call) => {
-    if (call.path.startsWith("/api/v1/metrics/series")) return reply(hostSeries(points, rangeOf(call.path)))
-    if (call.path === "/api/v1/host") return reply(livePayload())
+    if (call.path.startsWith("/api/v1/metrics/series")) return reply({ ...hostSeries(points, rangeOf(call.path)), host: livePayload() })
     return reply({}, 500)
   })
 }
@@ -664,7 +675,6 @@ test("a tab that comes back reloads the unified series and keeps the line it had
 
 test("a hidden tab pauses host polling and coming back refreshes at once", async () => {
   await paintHost(hostPayload())
-  const hostReads = (): number => requests.filter((call) => call.path === "/api/v1/host").length
   const before = hostReads()
   const doc = (globalThis as unknown as { document: { visibilityState: string } }).document
   doc.visibilityState = "hidden"
@@ -678,7 +688,7 @@ test("a hidden tab pauses host polling and coming back refreshes at once", async
   assert.equal(hostReads(), before + 1, "becoming visible refreshes the host at once")
   tick(app.HOST_POLL_MS)
   await settle()
-  assert.equal(hostReads(), before + 2, "and the one second cadence resumes")
+  assert.equal(hostReads(), before + 2, "and the three second cadence resumes")
   app.stopHostLive()
 })
 
@@ -696,7 +706,11 @@ test("the memory card names ctrl's own resident memory without moving the host r
   assert.match(textOf("observe-host-machine"), /ctrl 自身 280\.0\s?MB/, "and the sentence sits on the card with it")
   const canvases = node("observe-host-machine").querySelectorAll(".observe-chart-canvas") as FakeElement[]
   assert.match(String(canvases[1].getAttribute("aria-label")), /折线图：内存 · 近 15 分钟，最近 25%/, "the line is still the host memory, not the ctrl reading")
-  respondWith((call) => (call.path === "/api/v1/host" ? reply({ generatedAt: "x", sample: null, today: null }) : reply({}, 500)))
+  respondWith((call) =>
+    call.path.startsWith("/api/v1/metrics/series")
+      ? reply({ ...hostSeries([], "today"), host: { generatedAt: "x", sample: null, today: null } })
+      : reply({}, 500),
+  )
   tick(app.HOST_POLL_MS)
   await settle()
   assert.equal(notes[0].textContent, "ctrl 自身 —", "an unread process memory is a dash, never a zero")
@@ -709,8 +723,8 @@ test("the host card waits with metric and chart skeletons before the first sampl
   app.hostView.error = false
   let settleHost: (value: unknown) => void = () => undefined
   respondWith((call) => {
-    if (call.path === "/api/v1/host") return new Promise((resolve) => { settleHost = resolve })
-    return reply({ points: [] })
+    if (call.path.startsWith("/api/v1/metrics/series")) return new Promise((resolve) => { settleHost = resolve })
+    return reply({}, 500)
   })
   resetRequests()
   app.startHostLive()
@@ -743,7 +757,7 @@ test("the host card waits with metric and chart skeletons before the first sampl
   assert.equal(textOf("observe-host-machine").includes("—"), false, "loading is not a dash or a missing reading")
   const notes = machine.querySelectorAll(".observe-chart-note") as FakeElement[]
   assert.equal(notes.some((note) => String(note.textContent).includes("没有采样")), false, "loading never shows the no sample sentence")
-  settleHost(reply(hostPayload()))
+  settleHost(reply({ series: [], buckets: [], host: hostPayload() }))
   await settle()
   assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "the first sample replaces the skeleton")
   assert.equal(node("observe-host-stamp").classList.contains("is-loading"), false)
@@ -758,21 +772,25 @@ test("the host card waits with metric and chart skeletons before the first sampl
 test("a page that starts hidden does not schedule host polling until it becomes visible", async () => {
   const doc = (globalThis as unknown as { document: { visibilityState: string } }).document
   doc.visibilityState = "hidden"
-  respondWith((call) => (call.path === "/api/v1/host" ? reply(hostPayload()) : reply(hostSeriesFrom())))
+  respondWith((call) =>
+    call.path.startsWith("/api/v1/metrics/series")
+      ? reply({ ...hostSeriesFrom(), host: hostPayload() })
+      : reply({}, 500),
+  )
   resetRequests()
   try {
     app.startHostLive()
     await settle()
     tick(app.HOST_POLL_MS * 3)
     await settle()
-    assert.equal(requests.filter((call) => call.path === "/api/v1/host").length, 0, "a hidden first paint asks for nothing")
+    assert.equal(hostReads(), 0, "a hidden first paint asks for nothing")
     doc.visibilityState = "visible"
     for (const handler of documentHandlersOf("visibilitychange")) handler()
     await settle()
-    assert.equal(requests.filter((call) => call.path === "/api/v1/host").length, 1, "becoming visible starts the first read at once")
+    assert.equal(hostReads(), 1, "becoming visible starts the first read at once")
     tick(app.HOST_POLL_MS)
     await settle()
-    assert.equal(requests.filter((call) => call.path === "/api/v1/host").length, 2, "and the one second cadence runs")
+    assert.equal(hostReads(), 2, "and the three second cadence runs")
   } finally {
     doc.visibilityState = "visible"
     app.stopHostLive()
@@ -788,19 +806,17 @@ function hostSeriesFrom(): Record<string, unknown> {
 test("a slow host request skips the next tick instead of overlapping", async () => {
   let finishHost: (value: unknown) => void = () => undefined
   respondWith((call) => {
-    if (call.path === "/api/v1/host") return new Promise((resolve) => { finishHost = resolve })
-    if (call.path.startsWith("/api/v1/metrics/series")) return reply(hostSeriesFrom())
+    if (call.path.startsWith("/api/v1/metrics/series")) return new Promise((resolve) => { finishHost = resolve })
     return reply({}, 500)
   })
   resetRequests()
   app.startHostLive()
   await settle()
-  const hostReads = (): number => requests.filter((call) => call.path === "/api/v1/host").length
   assert.equal(hostReads(), 1)
   tick(app.HOST_POLL_MS)
   await settle()
   assert.equal(hostReads(), 1, "the busy guard refuses a second host fetch while the first is pending")
-  finishHost(reply(hostPayload()))
+  finishHost(reply({ ...hostSeriesFrom(), host: hostPayload() }))
   await settle()
   assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/)
   tick(app.HOST_POLL_MS)
@@ -812,28 +828,26 @@ test("a slow host request skips the next tick instead of overlapping", async () 
 test("stopping or hiding aborts in-flight reads and ignores their late answers", async () => {
   let finishHost: (value: unknown) => void = () => undefined
   respondWith((call) => {
-    if (call.path === "/api/v1/host") return new Promise((resolve) => { finishHost = resolve })
-    if (call.path.startsWith("/api/v1/metrics/series")) return reply(hostSeriesFrom())
+    if (call.path.startsWith("/api/v1/metrics/series")) return new Promise((resolve) => { finishHost = resolve })
     return reply({}, 500)
   })
   resetRequests()
   app.startHostLive()
   await settle()
   app.stopHostLive()
-  finishHost(reply(hostPayload()))
+  finishHost(reply({ ...hostSeriesFrom(), host: hostPayload() }))
   await settle()
   assert.equal(app.hostView.sample, null, "a late answer from a stopped page never lands in the live view")
   await paintHost(hostPayload())
   let late: (value: unknown) => void = () => undefined
   respondWith((call) => {
-    if (call.path === "/api/v1/host") return new Promise((resolve) => { late = resolve })
-    if (call.path.startsWith("/api/v1/metrics/series")) return reply(hostSeriesFrom())
+    if (call.path.startsWith("/api/v1/metrics/series")) return new Promise((resolve) => { late = resolve })
     return reply({}, 500)
   })
   app.refreshHost()
   await settle()
   docVisibility("hidden")
-  late(reply({ generatedAt: "late", sample: null, today: null }))
+  late(reply({ ...hostSeriesFrom(), host: { generatedAt: "late", sample: null, today: null } }))
   await settle()
   assert.match(textOf("observe-host-machine"), /CPU 12\.5% 8 核/, "a hidden page keeps its last good readings")
   assert.equal(app.hostView.error, false, "an aborted read is not an error state")

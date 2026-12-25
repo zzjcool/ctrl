@@ -550,6 +550,35 @@ test("the observe route answers the frozen shape and never 500s when a source fa
   }
 })
 
+test("the observe route treats all=1 as the full report and the metrics route opts into host only on request", async () => {
+  __resetObserveQueueCacheForTests()
+  const home = tempHome()
+  const db = openMemoryDb(":memory:")
+  try {
+    mkdirSync(join(home, "jobs"), { recursive: true })
+    const full = await callObserve(db, home, "/api/v1/observe")
+    const all = await callObserve(db, home, "/api/v1/observe?all=1")
+    assert.equal(full.status, 200)
+    assert.equal(all.status, 200)
+    assert.deepEqual(Object.keys(all.json).sort(), Object.keys(full.json).sort(), "all=1 is equivalent to the default full report")
+    const base = await callObserve(db, home, "/api/v1/metrics/series?range=15m&breakdown=none&series=host")
+    assert.equal(base.status, 200)
+    assert.equal(Object.prototype.hasOwnProperty.call(base.json, "host"), false, "the default metrics series keys stay unchanged")
+    const optIn = await callObserve(db, home, "/api/v1/metrics/series?range=15m&breakdown=none&series=host&host=1")
+    assert.equal(optIn.status, 200)
+    assert.equal(Object.prototype.hasOwnProperty.call(optIn.json, "host"), true, "host=1 adds the live host payload opt-in")
+    const optKeys = Object.keys(optIn.json).filter((key) => key !== "host").sort()
+    assert.deepEqual(optKeys, Object.keys(base.json).sort(), "the opt-in only adds the host key beside the series keys")
+    const host = optIn.json.host as Record<string, unknown>
+    assert.deepEqual(Object.keys(host).sort(), ["generatedAt", "sample", "today"])
+    assert.equal(Object.prototype.hasOwnProperty.call(host, "series"), false, "the host payload keeps the original live fields")
+  } finally {
+    db.close()
+    __resetObserveQueueCacheForTests()
+    rmTreeSync(home)
+  }
+})
+
 test("a verdict detail states the facts without machine precision or a pass claim", () => {
   const verdict = verdictOf({
     promptCache: {

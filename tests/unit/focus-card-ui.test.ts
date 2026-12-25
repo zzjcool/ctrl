@@ -84,6 +84,7 @@ async function openDone(): Promise<void> {
 
 async function paint(items: Array<Record<string, unknown>>, answered: Array<Record<string, unknown>> = []): Promise<void> {
   resetDoneState()
+  delete store.state.answeredLoaded
   for (const id of ["focus-run", "focus-review", "focus-list", "focus-wait", "focus-unread", "focus-done-list", "focus-answered-list"]) {
     nodes(id).children.length = 0
   }
@@ -456,7 +457,7 @@ test("the answered detail animates open and close, reverses mid-flight, and cuts
     assert.equal(detail.hidden, false, "an interrupted close is cancelled once reopened")
     fire(toggle, "click", { stopPropagation: () => undefined })
     assert.equal(detail.hidden, false)
-    fire(detail, "transitionend", { target: detail, propertyName: "grid-template-rows" })
+    fire(detail, "transitionend", { target: detail, propertyName: "opacity" })
     assert.equal(detail.hidden, true, "transitionend settles the close without waiting for the fallback")
     fire(toggle, "click", { stopPropagation: () => undefined })
     fire(toggle, "click", { stopPropagation: () => undefined })
@@ -476,13 +477,17 @@ test("the answered detail animates open and close, reverses mid-flight, and cuts
   }
 })
 
-test("the answered detail height, opacity, and chevron transitions use the motion tokens", () => {
+test("the answered detail fold, opacity, and chevron transitions use the motion tokens", () => {
   const detail = ruleBody(sheet, ".focus-card-answered-detail")
   assert.match(detail, /grid-template-rows: 0fr/)
-  assert.match(detail, /transition: grid-template-rows var\(--motion-fast\) var\(--ease-out\)/)
+  assert.match(detail, /opacity: 0/)
+  assert.match(detail, /transition: opacity var\(--motion-fast\) var\(--ease-out\)/)
+  assert.equal(detail.includes("grid-template-rows var"), false, "the fold never animates its grid rows")
   const open = ruleBody(sheet, ".focus-card-answered-detail.is-open")
   assert.match(open, /grid-template-rows: 1fr/)
-  assert.match(open, /transition: grid-template-rows var\(--motion-base\) var\(--ease-out\)/)
+  assert.match(open, /opacity: 1/)
+  assert.match(open, /transition: opacity var\(--motion-base\) var\(--ease-out\)/)
+  assert.equal(open.includes("grid-template-rows var"), false, "opening never animates its grid rows")
   assert.match(ruleBody(sheet, ".focus-card-answered-detail[hidden]"), /display: none/)
   const clip = ruleBody(sheet, ".focus-card-answered-detail-clip")
   assert.match(clip, /overflow: hidden/)
@@ -490,14 +495,14 @@ test("the answered detail height, opacity, and chevron transitions use the motio
   const inner = ruleBody(sheet, ".focus-card-answered-detail-inner")
   assert.match(inner, /padding: var\(--space-2\) 0 var\(--space-1\) var\(--space-3\)/)
   assert.match(inner, /opacity: 0/)
-  assert.match(inner, /filter: blur\(2px\)/)
+  assert.equal(inner.includes("filter"), false, "the inner layer fades without a blur filter")
   assert.match(inner, /transform: translateY\(-4px\)/)
-  assert.match(inner, /transition: opacity var\(--motion-fast\) var\(--ease-out\)/)
+  assert.match(inner, /transition: opacity var\(--motion-fast\) var\(--ease-out\), transform var\(--motion-fast\) var\(--ease-out\)/)
   const innerOpen = ruleBody(sheet, ".focus-card-answered-detail.is-open .focus-card-answered-detail-inner")
   assert.match(innerOpen, /opacity: 1/)
-  assert.match(innerOpen, /filter: blur\(0\)/)
+  assert.equal(innerOpen.includes("filter"), false, "the open inner layer carries no blur filter")
   assert.match(innerOpen, /transform: none/)
-  assert.match(innerOpen, /transition: opacity var\(--motion-base\) var\(--ease-out\)/)
+  assert.match(innerOpen, /transition: opacity var\(--motion-base\) var\(--ease-out\), transform var\(--motion-base\) var\(--ease-out\)/)
   const chevron = ruleBody(sheet, ".focus-card-answered-chev")
   assert.match(chevron, /transition: transform var\(--motion-fast\) var\(--ease-out\), color var\(--motion-fast\) var\(--ease-out\)/)
   const chevronOpen = ruleBody(sheet, '.focus-card-answered-toggle[aria-expanded="true"] .focus-card-answered-chev')
@@ -683,6 +688,7 @@ test("the card geometry follows the worker card language", () => {
   assert.match(ruleBody(sheet, ".focus-seg-tip"), /color: var\(--surface\)/)
   assert.match(sheet, /@media \(prefers-reduced-motion: reduce\)/)
   assert.match(ruleBody(sheet, ".focus-workers-panel"), /grid-template-rows: 0fr/)
+  assert.match(ruleBody(sheet, ".focus-workers-panel"), /transition: opacity var\(--motion-base\) var\(--ease-out\), transform var\(--motion-base\) var\(--ease-out\)/)
   assert.match(sheet, /\.focus-workers\[data-open="1"\] \.focus-workers-panel[\s\S]*?grid-template-rows: 1fr/)
   assert.match(ruleBody(sheet, ".focus-workers-strip"), /height: 32px/)
   assert.match(ruleBody(sheet, ".focus-worker-row"), /min-height: 32px/)

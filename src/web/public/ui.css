@@ -501,7 +501,7 @@ button.is-busy:disabled {
 }
 
 .tool-out > .disclosure-track {
-  transition: grid-template-rows var(--motion-slow) ease;
+  transition: none;
 }
 
 .tool-out > .disclosure-track > .disclosure-clip {
@@ -516,7 +516,7 @@ button.is-busy:disabled {
 .tool-args-wrap > .tool-args-collapse {
   display: grid;
   grid-template-rows: 1fr;
-  transition: grid-template-rows var(--motion-slow) ease;
+  transition: none;
 }
 
 .tool-args-wrap[data-disclosure-open="true"] > .tool-args-collapse {
@@ -534,7 +534,7 @@ button.is-busy:disabled {
 }
 
 .tool-args-wrap .disclosure-track {
-  transition: grid-template-rows var(--motion-slow) ease;
+  transition: none;
 }
 
 .tool-args-wrap .disclosure-track > .disclosure-clip {

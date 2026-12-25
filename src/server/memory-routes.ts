@@ -40,6 +40,7 @@ import { errorMessage } from "../shared/strings.ts"
 import { cachedHotSync, cachedJobsByFocus, invalidateHotCache } from "./hot-cache.ts"
 import { focusQuestionMemo, panelFocusCacheKey, type FocusQuestionMemo } from "./focus-cache.ts"
 import { getIntSetting } from "../settings/settings.ts"
+import { trimPanelItem } from "./panel-trim.ts"
 const MEMORY_ROOT_PATHS = new Set(["/api/search", "/api/usage", "/api/sops", COMPACTION_PATH])
 export function isMemoryPath(pathname: string, segments: string[]): boolean {
   return MEMORY_ROOT_PATHS.has(pathname) || segments[1] === "focus" || segments[1] === "questions" || segments[1] === "memories" || isMemoryAdminPath(segments)
@@ -440,7 +441,7 @@ function sendPanelFocus(response: ServerResponse, ctx: AppContext, db: DatabaseS
       includeUnread: url.searchParams.get("all") !== "1",
     })
     return {
-      items: focusViews(items, ctx, db),
+      items: focusViews(items, ctx, db).map(trimPanelItem),
       unreadCount: unreadFocusCount(db),
       finishedTotal: finishedFocusCount(db),
       workQueueLimit: getIntSetting("workQueueLimit"),

@@ -207,7 +207,10 @@ function installResponder(): void {
   respondWith((call) => {
     if (call.path === "/api/v1/observe" || call.path.startsWith("/api/v1/observe?")) return reply(snapshotPayload())
     if (call.path === "/api/v1/host") return reply(hostLivePayload())
-    if (call.path.startsWith("/api/v1/metrics/series")) return reply(metricsFixture(rangeOf(call.path)))
+    if (call.path.startsWith("/api/v1/metrics/series")) {
+      const series = metricsFixture(rangeOf(call.path))
+      return reply(call.path.includes("host=1") ? { ...series, host: hostLivePayload() } : series)
+    }
     if (call.path.startsWith("/api/v1/observe/cost")) return reply(costFixture(rangeOf(call.path)))
     return reply({}, 500)
   })
@@ -317,12 +320,14 @@ test("the observe page opens on the last 15 minutes of host metrics, counts, cos
   installResponder()
   resetRequests()
   app.startObserve()
-  assert.equal(rangeRequests().filter((item) => item.startsWith("/api/v1/observe?")).length, 0, "the module sections wait for the host first screen")
+  assert.equal(rangeRequests().filter((item) => item === "/api/v1/observe" || item.startsWith("/api/v1/observe?")).length, 0, "the observe snapshot waits for the host first screen")
   tick(300)
   await settle()
   assertFifteenMinuteContent()
   const paths = rangeRequests()
-  assert.ok(paths.some((item) => item.startsWith("/api/v1/metrics/series") && item.includes("range=15m") && item.includes("series=host")), "opening the page asks only for the 15m host series")
+  const hostSeries = paths.filter((item) => item.startsWith("/api/v1/metrics/series") && item.includes("range=15m") && item.includes("series=host"))
+  assert.equal(hostSeries.length, 1, "opening the page asks one combined host request")
+  assert.ok(hostSeries[0].includes("host=1"), "the host request opts into the live sample and today counts")
   assert.ok(paths.some((item) => item.startsWith("/api/v1/observe/cost") && item.includes("range=15m") && item.includes("breakdown=none")), "opening the page asks the cost series for 15m")
   app.stopObserve()
 })
@@ -335,18 +340,18 @@ test("hiding the page pauses observe polling and coming back refreshes once", as
   app.startObserve()
   tick(300)
   await settle()
-  const reads = (): number => requests.filter((call) => call.path.startsWith("/api/v1/observe?")).length
+  const reads = (): number => requests.filter((call) => call.path === "/api/v1/observe" || call.path.startsWith("/api/v1/observe?")).length
   const opened = reads()
-  assert.equal(opened, 6, "the open page reads all six sections")
+  assert.equal(opened, 1, "the open page reads the full observe snapshot once")
   doc.visibilityState = "hidden"
   for (const handler of documentHandlersOf("visibilitychange")) handler()
   tick(90_000)
   await settle()
-  assert.equal(reads(), opened, "a hidden tab asks no section again")
+  assert.equal(reads(), opened, "a hidden tab asks no snapshot again")
   doc.visibilityState = "visible"
   for (const handler of documentHandlersOf("visibilitychange")) handler()
   await settle()
-  assert.equal(reads(), opened + 6, "coming back refreshes every section once")
+  assert.equal(reads(), opened + 1, "coming back refreshes the snapshot once")
   app.stopObserve()
 })
 
@@ -380,7 +385,10 @@ test("a failed cost series keeps the observe snapshot cost trend as the fallback
   respondWith((call) => {
     if (call.path === "/api/v1/observe" || call.path.startsWith("/api/v1/observe?")) return reply(snapshotPayload())
     if (call.path === "/api/v1/host") return reply(hostLivePayload())
-    if (call.path.startsWith("/api/v1/metrics/series")) return reply(metricsFixture(rangeOf(call.path)))
+    if (call.path.startsWith("/api/v1/metrics/series")) {
+      const series = metricsFixture(rangeOf(call.path))
+      return reply(call.path.includes("host=1") ? { ...series, host: hostLivePayload() } : series)
+    }
     return reply({ error: "cost is down" }, 500)
   })
   const buttons = node("observe-range").querySelectorAll(".observe-range-btn") as FakeElement[]

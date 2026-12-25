@@ -212,7 +212,7 @@ async function answerQuestion(id, text, button) {
     await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/answer`, { method: "POST", body: { text } })
     focusDrafts.delete(id)
     if (state.focusRenderNodes instanceof Map) state.focusRenderNodes.clear()
-    void refreshFocus()
+    await refreshFocus({ answered: true })
   } catch (error) {
     toast(`回答提交失败：${messageOf(error)}`)
   } finally {
@@ -229,7 +229,7 @@ async function withdrawQuestion(id, button) {
     await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/withdraw`, { method: "POST", body: { reason: "在面板上关掉" } })
     focusDrafts.delete(id)
     if (state.focusRenderNodes instanceof Map) state.focusRenderNodes.clear()
-    void refreshFocus()
+    await refreshFocus({ answered: true })
   } catch (error) {
     toast(`关闭问句失败：${messageOf(error)}`)
   } finally {
@@ -273,7 +273,13 @@ function answeredDisclosure() {
   const toggle = els.focusAnsweredToggle
   const list = els.focusAnsweredList
   if (!box || !toggle || !list) return null
-  answeredFold = createDisclosure({ mode: "hidden", nodes: { root: box, head: toggle, content: list } })
+  answeredFold = createDisclosure({
+    mode: "hidden",
+    nodes: { root: box, head: toggle, content: list },
+    onToggle: (open) => {
+      if (open) void refreshAnswered()
+    },
+  })
   return answeredFold
 }
 
@@ -304,6 +310,7 @@ async function refreshAnswered() {
   if (!els.focusAnswered) return
   try {
     const items = readAnswered(await request(QUESTIONS_API))
+    state.answeredLoaded = true
     state.answered = items
     renderAnswered(items)
   } catch {
@@ -564,17 +571,33 @@ function renderFocus() {
   if (flipBefore !== null && typeof playFocusFlip === "function") playFocusFlip(flipBefore, els)
 }
 
-let focusBusy = false, focusPending = false
+let focusBusy = false, focusPending = ""
 
 async function refreshFocus(options) {
+  const answeredMode = options !== null && typeof options === "object" ? options.answered : undefined
+  const skipAnswered = answeredMode === false
+  const forceAnswered = answeredMode === true
   if (focusBusy) {
-    focusPending = true
+    if (forceAnswered) {
+      void refreshAnswered()
+      focusPending = "skip"
+    } else if (skipAnswered) {
+      focusPending = "skip"
+    } else if (focusPending === "") {
+      focusPending = "refresh"
+    }
     return false
   }
   focusBusy = true
   try {
-    const skipAnswered = options !== null && typeof options === "object" && options.answered === false
-    if (!skipAnswered) void refreshAnswered()
+    const beforeSig = typeof state.focusPayloadSig === "string" ? state.focusPayloadSig : ""
+    const defaultNeed = state.answeredLoaded !== true || (Array.isArray(state.answered) && state.answered.length > 0)
+    let answeredStarted = false
+    let answeredTask = null
+    if (!skipAnswered && (forceAnswered || defaultNeed)) {
+      answeredStarted = true
+      answeredTask = refreshAnswered()
+    }
     const requestedAt = Date.now()
     const data = await request(`${FOCUS_API}?view=panel&finished=0`)
     const parsed = readFocus(data)
@@ -587,6 +610,10 @@ async function refreshFocus(options) {
       return false
     }
     const payloadSig = `${JSON.stringify(items)}\u0001${String(data && data.unreadCount)}\u0001${String(data && data.finishedTotal)}\u0001${String(data && data.workQueueLimit)}`
+    if (!skipAnswered && !answeredStarted && payloadSig !== beforeSig) {
+      answeredStarted = true
+      answeredTask = refreshAnswered()
+    }
     const lists = [els.focusWait, els.focusRun, els.focusQueued, els.focusReview, els.focusList, els.focusUnreadList, els.focusDoneList, els.focusSearchDoneList, els.focusSearchArchiveList]
     const emptyDom = items.length > 0 && lists.every((list) => !list || !list.children || list.children.length === 0)
     const staleRoll = lists.some((list) => list && list.children && Array.from(list.children).some((node) => node && node.dataset && node.dataset.roll !== undefined))
@@ -601,6 +628,7 @@ async function refreshFocus(options) {
     state.focusError = false
     state.focusErrorText = ""
     state.focusPayloadSig = payloadSig
+    if (answeredTask !== null) await answeredTask
     if (!unchanged) renderFocus()
     try {
       focusListRefreshHook()
@@ -617,8 +645,10 @@ async function refreshFocus(options) {
   } finally {
     focusBusy = false
     if (focusPending) {
-      focusPending = false
-      void refreshFocus()
+      const pendingMode = focusPending
+      focusPending = ""
+      if (pendingMode === "skip") void refreshFocus({ answered: false })
+      else void refreshFocus()
     }
   }
 }

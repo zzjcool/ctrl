@@ -1,6 +1,7 @@
 import { refreshMemories, refreshPanel } from "./polling.js"
 import { applySettingsTheme } from "./theme-mode.js"
 import { closeDetail, detailOpen, detailPage, hideWorkLoading, isWorkLoading, setWorkViews, showWorkLoading, workPage } from "./work.js"
+import { ensureViewCss } from "./view-css.js"
 
 let pendingFocusId = ""
 
@@ -45,59 +46,67 @@ function loadedView(key) {
   return loadedViews.get(key) ?? null
 }
 
+function withViewCss(names, load) {
+  return Promise.all(names.map((name) => ensureViewCss(name))).then(load)
+}
+
 export function loadObserve() {
   return view("observe", () =>
-    import("./observe.js").then((mod) => {
-      OBSERVE_API = mod.OBSERVE_API
-      OBSERVE_POLL_MS = mod.OBSERVE_POLL_MS
-      HOST_API = mod.HOST_API
-      HOST_POLL_MS = mod.HOST_POLL_MS
-      observeView = mod.observeView
-      observeModules = mod.observeModules
-      hostView = mod.hostView
-      return mod
-    }),
+    withViewCss(["work", "observe"], () =>
+      import("./observe.js").then((mod) => {
+        OBSERVE_API = mod.OBSERVE_API
+        OBSERVE_POLL_MS = mod.OBSERVE_POLL_MS
+        HOST_API = mod.HOST_API
+        HOST_POLL_MS = mod.HOST_POLL_MS
+        observeView = mod.observeView
+        observeModules = mod.observeModules
+        hostView = mod.hostView
+        return mod
+      }),
+    ),
   )
 }
 
 export function loadFocusDetail() {
-  return view("focus-detail", () => import("./focus-detail.js"))
+  return view("focus-detail", () => withViewCss(["work", "focus"], () => import("./focus-detail.js")))
 }
 
 export function loadFocusAgent() {
-  return view("focus-agent", () => import("./focus-agent.js"))
+  return view("focus-agent", () => withViewCss(["work", "focus"], () => import("./focus-agent.js")))
 }
 
 export function loadJobDetail() {
-  return view("job-detail", () => import("./job-detail.js"))
+  return view("job-detail", () => withViewCss(["work"], () => import("./job-detail.js")))
 }
 
 export function loadRolesDetail() {
-  return view("roles-detail", () => import("./roles-detail.js"))
+  return view("roles-detail", () => withViewCss(["work", "focus"], () => import("./roles-detail.js")))
 }
 
 function loadRolesList() {
-  return view("roles", () => import("./roles.js"))
+  return view("roles", () => withViewCss(["work", "focus"], () => import("./roles.js")))
 }
 
 export function loadCapabilitiesDetail() {
-  return view("capabilities-detail", () => import("./capabilities-detail.js"))
+  return view("capabilities-detail", () => withViewCss(["work"], () => import("./capabilities-detail.js")))
 }
 
 export function loadCapabilitiesList() {
-  return view("capabilities", () => import("./capabilities.js"))
+  return view("capabilities", () => withViewCss(["work"], () => import("./capabilities.js")))
 }
 
 export function loadTriggers() {
-  return view("triggers", () => import("./triggers.js"))
+  return view("triggers", () => withViewCss(["work"], () => import("./triggers.js")))
 }
 
 function loadMemory() {
   return view("memory", () =>
-    import("./memory-drawer.js").then((mod) => {
-      mod.wireMemoryDrawer({ refreshMemories, refreshPanel })
-      return mod
-    }),
+    withViewCss(["work"], () =>
+      import("./memory-drawer.js").then((mod) => {
+        mod.wireMemoryDrawer({ refreshMemories, refreshPanel })
+        return mod
+      }),
+    ),
   )
 }
 
@@ -105,14 +114,16 @@ let settingsHooked = false
 
 function settingsView() {
   return view("settings", () =>
-    Promise.all([import("./settings.js"), import("./model-providers.js")]).then(([mod, providers]) => {
-      if (!settingsHooked) {
-        settingsHooked = true
-        mod.onSettingsApplied(applySettingsTheme)
-      }
-      providers.wireModelProviders()
-      return mod
-    }),
+    withViewCss(["work"], () =>
+      Promise.all([import("./settings.js"), import("./model-providers.js")]).then(([mod, providers]) => {
+        if (!settingsHooked) {
+          settingsHooked = true
+          mod.onSettingsApplied(applySettingsTheme)
+        }
+        providers.wireModelProviders()
+        return mod
+      }),
+    ),
   )
 }
 

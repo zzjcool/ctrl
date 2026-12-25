@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { resolveJobSession } from "./store.ts"
 
-export const TRANSCRIPT_PAGE_ENTRIES = 400
+export const TRANSCRIPT_PAGE_ENTRIES = 80
 
-export const TRANSCRIPT_PAGE_BYTES = 2_000_000
+export const TRANSCRIPT_PAGE_BYTES = 400_000
 
 type TranscriptEntryKind = "user" | "thinking" | "assistant" | "tool"
 
@@ -35,6 +36,13 @@ interface JobTranscriptPage {
   before: number | null
   totalEntries: number
   totalTurns: number
+  latestSeq: number
+  revision: string
+}
+
+interface JobTranscriptDeltaPage extends JobTranscriptPage {
+  delta: true
+  since: number
 }
 
 interface ParsedEntry extends JobTranscriptEntry {
@@ -277,7 +285,19 @@ export function clampTranscriptBefore(raw: string | null): number | undefined {
   return Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }
 
-export function jobTranscriptPage(agentHome: string, id: string, before?: number): JobTranscriptPage | undefined {
+export function clampTranscriptSince(raw: string | null): number | undefined {
+  return clampTranscriptBefore(raw)
+}
+
+function revisionOf(entries: ParsedEntry[]): string {
+  const hash = createHash("sha256")
+  for (const entry of entries) {
+    hash.update(`${entry.seq}\u0000${entry.kind}\u0000${entry.ts ?? ""}\u0000${entry.text?.length ?? 0}\u0000${entry.output?.length ?? 0}\u0000${entry.resultTs ?? ""}\n`)
+  }
+  return hash.digest("hex").slice(0, 16)
+}
+
+function loadTranscriptEntries(agentHome: string, id: string): ParsedEntry[] | undefined {
   const file = resolveJobSession(agentHome, id)
   if (file === undefined) return undefined
   let raw: string
@@ -287,7 +307,17 @@ export function jobTranscriptPage(agentHome: string, id: string, before?: number
     return undefined
   }
   const entries = scanSession(raw)
-  if (entries.length === 0) return undefined
+  return entries.length === 0 ? undefined : entries
+}
+
+function latestSeqOf(entries: ParsedEntry[]): number {
+  const last = entries[entries.length - 1]
+  return last === undefined ? -1 : last.seq
+}
+
+export function jobTranscriptPage(agentHome: string, id: string, before?: number): JobTranscriptPage | undefined {
+  const entries = loadTranscriptEntries(agentHome, id)
+  if (entries === undefined) return undefined
   const end = before === undefined ? entries.length : Math.min(entries.length, Math.max(0, before))
   const selected = selectTail(entries, end)
   const first = selected[0]
@@ -298,5 +328,26 @@ export function jobTranscriptPage(agentHome: string, id: string, before?: number
     before: hasMore ? first.seq : null,
     totalEntries: entries.length,
     totalTurns: totalTurns(entries),
+    latestSeq: latestSeqOf(entries),
+    revision: revisionOf(entries),
+  }
+}
+
+export function jobTranscriptDelta(agentHome: string, id: string, since: number): JobTranscriptDeltaPage | undefined {
+  const entries = loadTranscriptEntries(agentHome, id)
+  if (entries === undefined) return undefined
+  const total = entries.length
+  const from = Number.isFinite(since) ? Math.min(total, Math.max(0, Math.floor(since))) : 0
+  const selected = entries.slice(from)
+  return {
+    turns: groupTurns(selected),
+    hasMore: false,
+    before: null,
+    totalEntries: total,
+    totalTurns: totalTurns(entries),
+    latestSeq: latestSeqOf(entries),
+    revision: revisionOf(entries),
+    delta: true,
+    since: from,
   }
 }

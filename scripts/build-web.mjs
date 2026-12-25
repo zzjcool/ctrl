@@ -21,27 +21,24 @@ const distPublicDir = join(outDir, "web", "public")
 
 const SAFE_TAG = /^[0-9a-zA-Z._-]{1,80}$/
 
-const DEFERRED_CSS = new Set([
-  "work.css",
+const SHELL_DEFERRED_CSS = new Set([
   "focus-question.css",
   "focus-search.css",
   "focus-stats.css",
   "revamp.css",
   "sheet.css",
-  "role-focuses.css",
-  "memory.css",
   "preview.css",
-  "agent-tree.css",
-  "focus-agent.css",
-  "observe-cost.css",
-  "observe-refresh.css",
   "build-notice.css",
-  "settings.css",
-  "model-providers.css",
-  "triggers.css",
-  "focus-deck.css",
   "focus-skeleton.css",
 ])
+
+const VIEW_CSS = new Map([
+  ["focus", ["focus-deck.css", "focus-agent.css", "role-focuses.css", "agent-tree.css"]],
+  ["work", ["work.css", "memory.css", "settings.css", "model-providers.css", "triggers.css"]],
+  ["observe", ["observe-cost.css", "observe-refresh.css"]],
+])
+
+const VIEW_CSS_FILES = new Set([...VIEW_CSS.values()].flat())
 
 const INLINE_SCRIPTS = ["theme.js", "rail.js", "splitter-track.js", "widths.js"]
 
@@ -217,6 +214,17 @@ function readCssFile(href) {
   return readFileSync(cssFileForHref(href), "utf8")
 }
 
+function writeViewCss(tag) {
+  const written = []
+  for (const [name, files] of VIEW_CSS) {
+    const parts = files.map((file) => rewriteCssSource(readFileSync(join(distPublicDir, file), "utf8"), tag))
+    const filename = `view-${name}.css`
+    writeFileSync(join(distPublicDir, filename), rewriteCssSource(parts.join("\n"), tag), "utf8")
+    written.push(filename)
+  }
+  return written
+}
+
 function buildHeadCss(html, tag) {
   const hrefs = []
   for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
@@ -229,8 +237,10 @@ function buildHeadCss(html, tag) {
   const criticalParts = []
   const deferredParts = []
   for (const href of hrefs) {
+    const file = basename(href)
+    if (VIEW_CSS_FILES.has(file)) continue
     const css = rewriteCssSource(readCssFile(href), tag)
-    if (DEFERRED_CSS.has(basename(href))) deferredParts.push(css)
+    if (SHELL_DEFERRED_CSS.has(file)) deferredParts.push(css)
     else criticalParts.push(css)
   }
   const deferredCss = rewriteCssSource(deferredParts.join("\n"), tag)
@@ -327,6 +337,8 @@ function main() {
     cssCount += 1
   }
 
+  const viewCss = writeViewCss(tag)
+  cssCount += viewCss.length
   const indexPath = join(distPublicDir, "index.html")
   let html = readFileSync(indexPath, "utf8")
   html = buildHeadCss(html, tag)

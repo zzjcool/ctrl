@@ -109,7 +109,7 @@ function insertEntry(entry) {
 function createEntry(tool, callId, index) {
   const card = createCard(String(tool.name || "tool"))
   setCardStreaming(card, true, tool && tool.resumed === true ? tool : null)
-  const fade = createStreamFade(card.argsStreamEl, { trackClass: "tool-stream-track", limit: 520, keep: 500 })
+  const fade = createStreamFade(card.argsStreamEl, { trackClass: "tool-stream-track", limit: 260, keep: 240 })
   const row = el("div", "row row-tool row-tool-stream")
   row.dataset.type = "tool_stream"
   const body = el("div", "row-body")

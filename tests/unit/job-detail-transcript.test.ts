@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import path from "node:path"
 import { test } from "node:test"
-import { ensureElement, flatText, loadApp, reply, requests, resetRequests, resetTimers, respondWith, type FakeElement } from "./app-module.ts"
+import { fileURLToPath } from "node:url"
+import { documentHandlersOf, ensureElement, fakeElement, flatText, loadApp, reply, requests, resetRequests, resetTimers, respondWith, tick, type FakeElement } from "./app-module.ts"
 
 await loadApp()
 
@@ -29,6 +32,19 @@ function prepare(): void {
   drawer.closeJobDetail()
   resetTimers()
   resetRequests()
+  const doc = (globalThis as unknown as { document: { visibilityState: string } }).document
+  doc.visibilityState = "visible"
+  for (const handler of documentHandlersOf("visibilitychange")) handler()
+}
+
+function setVisibility(state: string): void {
+  const doc = (globalThis as unknown as { document: { visibilityState: string } }).document
+  doc.visibilityState = state
+  for (const handler of documentHandlersOf("visibilitychange")) handler()
+}
+
+function runningReply(transcript: Record<string, unknown>, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { ...jobReply(transcript, extra), job: { id: JOB_ID, state: "running", ...((extra.job as Record<string, unknown> | undefined) ?? {}) } }
 }
 
 function transcriptPage(entries: Array<Record<string, unknown>>, extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -208,4 +224,316 @@ test("loading older transcript pages prepends whole turns and updates the hint",
   assert.ok(String(turns[1]?.querySelector(".prose")?.innerHTML ?? "").includes("后半段回答"), "the tail page stays in place")
   assert.equal(String(hint().textContent).includes("加载更早"), false, "the hint clears once the start of the conversation is loaded")
   assert.equal(String(hint().textContent).includes("只显示"), false, "no stale truncation note remains")
+})
+
+test("a hidden job detail pauses polling and becoming visible fetches the incremental tail once", async () => {
+  prepare()
+  const initial = transcriptPage(
+    [
+      { seq: 18, role: "user", kind: "user", ts: "2026-12-16T16:55:51.000Z", text: "问题" },
+      { seq: 19, role: "assistant", kind: "assistant", ts: "2026-12-16T16:55:52.000Z", text: "回答" },
+      { seq: 20, role: "assistant", kind: "assistant", ts: "2026-12-16T16:55:53.000Z", text: "已有" },
+    ],
+    { latestSeq: 20, revision: "rev-a" },
+  )
+  let deltaReply: Record<string, unknown> = {
+    turns: [
+      {
+        index: 1,
+        entries: [
+          { seq: 20, role: "assistant", kind: "assistant", ts: "2026-12-16T16:55:53.000Z", text: "已有" },
+          { seq: 21, role: "assistant", kind: "assistant", ts: "2026-12-16T16:55:54.000Z", text: "新增" },
+        ],
+      },
+    ],
+    hasMore: false,
+    before: null,
+    totalEntries: 4,
+    totalTurns: 1,
+    latestSeq: 21,
+    revision: "rev-b",
+    delta: true,
+    since: 4,
+  }
+  respondWith((call: { path: string }) => {
+    if (call.path.includes("?transcriptSince=4")) return reply(runningReply(deltaReply))
+    return reply(runningReply(initial))
+  })
+  drawer.openJobDetail(JOB_ID)
+  await settled()
+  assert.equal(requests.length, 1)
+  const beforeRows = box().querySelectorAll(".job-transcript-row") as FakeElement[]
+  assert.equal(beforeRows.length, 3)
+  const firstRow = beforeRows[0]
+  setVisibility("hidden")
+  tick(10000)
+  await settled()
+  assert.equal(requests.length, 1, "a hidden job detail issues no poll for ten seconds")
+  setVisibility("visible")
+  await settled()
+  assert.equal(requests.length, 2, "becoming visible refreshes at once")
+  assert.match(String(requests[1]?.path), /\?transcriptSince=4$/, "the tail request carries the overlap cursor")
+  const afterRows = box().querySelectorAll(".job-transcript-row") as FakeElement[]
+  assert.equal(afterRows.length, 4, "the delta appends the new entry")
+  assert.equal(afterRows[0], firstRow, "unchanged rows keep their DOM node")
+  assert.ok(String(afterRows[3]?.querySelector(".prose")?.innerHTML ?? "").includes("新增"), "the new entry is painted")
+  tick(2000)
+  await settled()
+  assert.equal(requests.length, 3, "a running job continues polling after it is visible")
+  assert.match(String(requests[2]?.path), /\?transcriptSince=5$/, "the next poll advances the overlap cursor")
+  drawJobClose()
+})
+
+function drawJobClose(): void {
+  drawer.closeJobDetail()
+  resetTimers()
+}
+
+test("an empty delta or a 304 skips DOM writes and keeps the running poll", async () => {
+  prepare()
+  const initial = transcriptPage(
+    [{ seq: 20, role: "assistant", kind: "assistant", ts: "2026-12-16T16:55:53.000Z", text: "已有" }],
+    { latestSeq: 20, revision: "rev-a" },
+  )
+  let next: (() => unknown) | null = null
+  respondWith((call: { path: string }) => {
+    if (next !== null) return next()
+    return reply(runningReply(initial))
+  })
+  drawer.openJobDetail(JOB_ID)
+  await settled()
+  const logNode = box()
+  const rows = logNode.querySelectorAll(".job-transcript-row") as FakeElement[]
+  const turnNode = logNode.querySelector(".job-turn") as FakeElement
+  let replaceCalls = 0
+  const originalReplace = logNode.replaceChildren
+  logNode.replaceChildren = (...nodes: unknown[]) => {
+    replaceCalls += 1
+    return originalReplace(...nodes)
+  }
+  const emptyDelta = transcriptPage([], {
+    turns: [],
+    totalEntries: 1,
+    totalTurns: 1,
+    latestSeq: 20,
+    revision: "rev-a",
+    delta: true,
+    since: 4,
+  })
+  next = () => reply(runningReply(emptyDelta))
+  tick(2000)
+  await settled()
+  assert.match(String(requests[1]?.path), /\?transcriptSince=4$/)
+  assert.equal(replaceCalls, 0, "an empty delta never replaces the log")
+  assert.equal(logNode.querySelector(".job-turn"), turnNode, "the turn node stays mounted")
+  assert.equal((logNode.querySelectorAll(".job-transcript-row") as FakeElement[])[0], rows[0], "the row stays mounted")
+  const before304 = requests.length
+  next = () => reply({}, 304)
+  tick(2000)
+  await settled()
+  assert.ok(requests.length > before304, "the running job still polled after both no-change replies")
+  for (const call of requests.slice(before304)) assert.match(String(call.path), /\?transcriptSince=4$/, "the 304 poll keeps the incremental cursor")
+  assert.equal(replaceCalls, 0, "a 304 never touches the log DOM")
+  assert.equal(logNode.querySelector(".job-turn"), turnNode)
+  assert.equal(logNode.querySelectorAll(".ui-retry").length, 0, "a 304 is not painted as a failure")
+  const after304 = requests.length
+  tick(2000)
+  await settled()
+  assert.ok(requests.length > after304, "the running poll stays armed after a 304")
+  drawJobClose()
+})
+
+test("a tail delta patches changed entries without replacing every turn node", async () => {
+  prepare()
+  const initial = {
+    turns: [
+      {
+        index: 1,
+        entries: [
+          { seq: 1, role: "user", kind: "user", ts: "2026-12-16T16:55:51.000Z", text: "第一问" },
+          { seq: 2, role: "assistant", kind: "assistant", ts: "2026-12-16T16:55:52.000Z", text: "第一答" },
+        ],
+      },
+      {
+        index: 2,
+        entries: [
+          { seq: 3, role: "tool", kind: "tool", ts: "2026-12-16T16:55:53.000Z", name: "bash", args: { command: "echo hi" }, output: "旧输出", resultTs: "2026-12-16T16:55:53.100Z", isError: false, durationMs: 5 },
+        ],
+      },
+    ],
+    hasMore: false,
+    before: null,
+    totalEntries: 3,
+    totalTurns: 2,
+    latestSeq: 3,
+    revision: "rev-a",
+  }
+  let replyDetail: Record<string, unknown> = runningReply(initial)
+  respondWith(() => reply(replyDetail))
+  drawer.openJobDetail(JOB_ID)
+  await settled()
+  const logNode = box()
+  const turnsBefore = logNode.querySelectorAll(".job-turn") as FakeElement[]
+  const firstRow = turnsBefore[0]?.querySelector(".job-transcript-row") as FakeElement
+  const oldToolRow = turnsBefore[1]?.querySelector(".job-transcript-row") as FakeElement
+  let replaceCalls = 0
+  const originalReplace = logNode.replaceChildren
+  logNode.replaceChildren = (...nodes: unknown[]) => {
+    replaceCalls += 1
+    return originalReplace(...nodes)
+  }
+  const delta = {
+    turns: [
+      {
+        index: 2,
+        entries: [
+          { seq: 3, role: "tool", kind: "tool", ts: "2026-12-16T16:55:53.000Z", name: "bash", args: { command: "echo hi" }, output: "新输出", resultTs: "2026-12-16T16:55:53.100Z", isError: false, durationMs: 5 },
+          { seq: 4, role: "assistant", kind: "assistant", ts: "2026-12-16T16:55:54.000Z", text: "继续完成" },
+        ],
+      },
+    ],
+    hasMore: false,
+    before: null,
+    totalEntries: 4,
+    totalTurns: 2,
+    latestSeq: 4,
+    revision: "rev-b",
+    delta: true,
+    since: 1,
+  }
+  replyDetail = runningReply(delta)
+  tick(2000)
+  await settled()
+  assert.equal(replaceCalls, 0, "a tail delta never replaces all turns")
+  const turnsAfter = logNode.querySelectorAll(".job-turn") as FakeElement[]
+  assert.equal(turnsAfter.length, 2)
+  assert.equal(turnsAfter[0], turnsBefore[0], "the untouched turn node stays")
+  assert.equal(turnsAfter[1], turnsBefore[1], "the changed turn container stays")
+  assert.equal((turnsAfter[0]?.querySelector(".job-transcript-row") as FakeElement), firstRow, "the untouched row node stays")
+  const rowsAfter = turnsAfter[1]?.querySelectorAll(".job-transcript-row") as FakeElement[]
+  assert.equal(rowsAfter.length, 2, "the new entry is appended inside the existing turn")
+  assert.notEqual(rowsAfter[0], oldToolRow, "only the changed entry row is replaced")
+  assert.ok(flatText(rowsAfter[0]).includes("新输出"), "the tool output update is painted in place")
+  assert.match(String(rowsAfter[0]?.querySelector(".tool-out-text")?.textContent ?? ""), /新输出/)
+  assert.ok(String(rowsAfter[1]?.querySelector(".prose")?.innerHTML ?? "").includes("继续完成"), "the new assistant entry is appended")
+  drawJobClose()
+})
+
+test("loading earlier prepends older turn nodes and merges a same-index partial turn in place", async () => {
+  prepare()
+  const tail = transcriptPage(
+    [{ seq: 10, role: "assistant", kind: "assistant", ts: "2026-12-16T16:55:52.000Z", text: "后半段回答" }],
+    {
+      before: 10,
+      hasMore: true,
+      totalEntries: 3,
+      totalTurns: 2,
+      latestSeq: 10,
+      revision: "rev-a",
+      turns: [{ index: 2, partial: true, entries: [{ seq: 10, role: "assistant", kind: "assistant", ts: "2026-12-16T16:55:52.000Z", text: "后半段回答" }] }],
+    },
+  )
+  const older = transcriptPage(
+    [{ seq: 8, role: "user", kind: "user", ts: "2026-12-16T16:55:50.000Z", text: "第一问" }],
+    {
+      before: null,
+      hasMore: false,
+      totalEntries: 3,
+      totalTurns: 2,
+      latestSeq: 10,
+      revision: "rev-a",
+      turns: [
+        { index: 1, entries: [{ seq: 8, role: "user", kind: "user", ts: "2026-12-16T16:55:50.000Z", text: "第一问" }] },
+        { index: 2, entries: [{ seq: 9, role: "user", kind: "user", ts: "2026-12-16T16:55:51.000Z", text: "第二问" }] },
+      ],
+    },
+  )
+  respondWith((call: { path: string }) => {
+    if (call.path.includes("?transcriptBefore=10")) return reply(jobReply(older, { log: "older", lines: 1 }))
+    return reply(jobReply(tail))
+  })
+  drawer.openJobDetail(JOB_ID)
+  await settled()
+  const logNode = box()
+  const turnNodes = logNode.querySelectorAll(".job-turn") as FakeElement[]
+  assert.equal(turnNodes.length, 1)
+  const existingTurn = turnNodes[0]
+  const existingRow = existingTurn?.querySelector(".job-transcript-row") as FakeElement
+  let replaceCalls = 0
+  const originalReplace = logNode.replaceChildren
+  logNode.replaceChildren = (...nodes: unknown[]) => {
+    replaceCalls += 1
+    return originalReplace(...nodes)
+  }
+  let top = 40
+  Object.defineProperty(logNode, "scrollHeight", {
+    configurable: true,
+    get: () => 100 + logNode.querySelectorAll(".job-transcript-row").length * 100,
+  })
+  Object.defineProperty(logNode, "scrollTop", {
+    configurable: true,
+    get: () => top,
+    set: (value: unknown) => {
+      top = Number(value)
+    },
+  })
+  assert.equal(logNode.scrollHeight, 200)
+  const buttons = hint().querySelectorAll(".ui-retry") as FakeElement[]
+  ;(buttons[0]?.handlers.get("click") ?? [])[0]?.()
+  await settled()
+  assert.equal(replaceCalls, 0, "load-earlier prepends nodes instead of replacing the log")
+  const turnsAfter = logNode.querySelectorAll(".job-turn") as FakeElement[]
+  assert.equal(turnsAfter.length, 2)
+  assert.equal(turnsAfter[1], existingTurn, "the existing tail turn node stays in place")
+  assert.ok(flatText(turnsAfter[0]).includes("第一问"), "the older turn is prepended as its own node")
+  const tailRows = turnsAfter[1]?.querySelectorAll(".job-transcript-row") as FakeElement[]
+  assert.equal(tailRows.length, 2, "the same-index partial turn receives older entries")
+  assert.equal(tailRows[1], existingRow, "the existing partial turn row keeps its DOM node")
+  assert.ok(flatText(tailRows[0]).includes("第二问"), "the older entry sits before the existing entry")
+  assert.equal(top, 40 + (400 - 200), "the scroll anchor keeps the reader on the same line")
+  assert.equal(String(hint().textContent).trim(), "", "the hint clears when no older page remains")
+  drawJobClose()
+})
+
+test("the transcript signature never stringifies the full turns", async () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
+  const source = readFileSync(path.join(repoRoot, "src/web/public/job-transcript.js"), "utf8")
+  assert.equal(source.includes("JSON.stringify"), false, "job-transcript.js never stringifies whole turns")
+  const moduleUrl = new URL("../../src/web/public/job-transcript.js", import.meta.url).href
+  const transcriptModule = (await import(moduleUrl)) as Record<string, any>
+  const previous = JSON.stringify
+  let calls = 0
+  JSON.stringify = (...args: unknown[]) => {
+    calls += 1
+    return (previous as (...values: unknown[]) => string)(...args)
+  }
+  try {
+    const logNode = fakeElement("sig-log")
+    const transcript = transcriptModule.jobTranscriptOf({
+      transcript: {
+        turns: [
+          {
+            index: 1,
+            entries: [
+              { seq: 1, role: "user", kind: "user", ts: "2026-12-16T16:55:51.000Z", text: "你好" },
+              { seq: 2, role: "assistant", kind: "assistant", ts: "2026-12-16T16:55:52.000Z", text: "你好呀" },
+            ],
+          },
+        ],
+        hasMore: false,
+        before: null,
+        totalEntries: 2,
+        totalTurns: 1,
+        latestSeq: 2,
+        revision: "sig-a",
+      },
+    })
+    transcriptModule.clearJobTranscript()
+    transcriptModule.paintJobTranscript({ log: logNode }, "sig-job", transcript, false)
+    const outcome = transcriptModule.paintJobTranscript({ log: logNode }, "sig-job", transcript, false)
+    assert.equal(outcome, "skip")
+  } finally {
+    JSON.stringify = previous
+  }
+  assert.equal(calls, 0, "signing and comparing transcripts never calls JSON.stringify")
 })

@@ -10,7 +10,7 @@ const webRoot = path.join(repoRoot, "src/web/public")
 const html = readFileSync(path.join(webRoot, "index.html"), "utf8")
 const styles = readFileSync(path.join(webRoot, "styles.css"), "utf8")
 
-const BRAND_ASSETS = ["/icon.svg", "/favicon-32.png", "/apple-touch-icon.png", "/logo.svg", "/logo-dark.svg"]
+const BRAND_ASSETS = ["/icon.svg", "/favicon.ico", "/favicon-32.png", "/apple-touch-icon.png", "/logo.svg", "/logo-dark.svg"]
 
 function brandStyles(): string {
   const start = styles.indexOf(".side-brand {")
@@ -29,6 +29,23 @@ test("the favicon and the rail's lockup answer before a session exists", () => {
     )
     assert.ok(existsSync(path.join(webRoot, href)), `${href} is listed in PUBLIC_PATHS but no file answers it`)
   }
+})
+
+test("the .ico favicon wraps the shipped 32px png for browsers that ask for /favicon.ico", () => {
+  const ico = readFileSync(path.join(webRoot, "favicon.ico"))
+  const png = readFileSync(path.join(webRoot, "favicon-32.png"))
+  assert.equal(ico.readUInt16LE(0), 0, "the icon directory starts with its reserved field")
+  assert.equal(ico.readUInt16LE(2), 1, "the file carries one icon")
+  assert.equal(ico.readUInt16LE(4), 1)
+  assert.equal(ico[6], 32, "the icon declares its 32px width")
+  assert.equal(ico[7], 32, "and its 32px height")
+  assert.equal(ico[8], 0)
+  assert.equal(ico[9], 0)
+  assert.equal(ico.readUInt16LE(10), 1)
+  assert.equal(ico.readUInt16LE(12), 32, "the entry carries a 32-bit raster")
+  assert.equal(ico.readUInt32LE(14), png.length, "the directory records the PNG payload size")
+  assert.equal(ico.readUInt32LE(18), 22, "the payload follows the 6-byte header and 16-byte entry")
+  assert.equal(ico.subarray(22).equals(png), true, "the ICO payload is the shipped favicon-32.png")
 })
 
 test("index.html links the icon set and carries both lockups inline for status colouring", () => {

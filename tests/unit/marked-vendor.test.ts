@@ -11,19 +11,20 @@ const markedFile = path.join(markedDir, "marked.esm.js")
 const licenseFile = path.join(markedDir, "marked.LICENSE.txt")
 
 const MARKED_VERSION = "18.4.0"
-const MARKED_BYTES = 56581
-const MARKED_SHA256 = "bf0068ef0cdeb934b4326fb2aa4fa76ef590537d967b24b9a9dd3bac38420371"
+const MARKED_BYTES = 56542
+const MARKED_SHA256 = "6f442739ddfb15f95ff4fa06f5f8f0c771c2955090b9512cd3895415fcb3215e"
 
 function digest(file: string): string {
   return createHash("sha256").update(readFileSync(file)).digest("hex")
 }
 
-test("the vendored marked is the published esm build byte for byte, so an upgrade is npm pack and re-hash", () => {
+test("the vendored marked is the published esm build byte for byte with only the trailing source-map line removed", () => {
   assert.ok(existsSync(markedFile), "src/web/public/vendor/marked/marked.esm.js is missing")
   const source = readFileSync(markedFile, "utf8")
   assert.equal(Buffer.byteLength(source), MARKED_BYTES)
   assert.equal(digest(markedFile), MARKED_SHA256)
   assert.match(source.slice(0, 200), new RegExp(`marked v${MARKED_VERSION.replace(/\./g, "\\.")}`))
+  assert.equal(source.includes("sourceMappingURL"), false, "the dangling source-map comment is gone")
 })
 
 test("the vendored build imports nothing, so the browser loads it straight from the static server", () => {

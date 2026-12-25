@@ -12,10 +12,12 @@ import {
   trendLegendOf,
   trendSpecOf,
 } from "./trend-chart.js"
+import { createChartVisibility } from "./chart-visibility.js"
 
 const CHART_SRC = "/vendor/chartjs/chart.umd.min.js"
 const CHART_ADAPTER_SRC = "/vendor/chartjs-adapter-date-fns/chartjs-adapter-date-fns.bundle.min.js"
 const CHART_TIMEOUT_MS = 8000
+const CHART_FALLBACK_MS = 0
 const CHART_BAR = "--chart-bar"
 const CHART_BAR_STRONG = "--chart-bar-strong"
 const CHART_SERIES = ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5", "--series-6"]
@@ -52,6 +54,7 @@ let chartWatched = false
 
 const chartHosts = new Map()
 const chartQueue = []
+const chartVisibility = createChartVisibility(chartHosts, () => flushCharts())
 
 function cssVar(name) {
   if (typeof document === "undefined" || typeof getComputedStyle !== "function") return ""
@@ -489,6 +492,8 @@ function trendBlock(options) {
     pending: false,
     persistent: true,
     signature: null,
+    visible: false,
+    observed: false,
     sync: (spec) => {
       const label = String(spec.label ?? "")
       if (canvas.getAttribute("aria-label") !== label) canvas.setAttribute("aria-label", label)
@@ -502,6 +507,7 @@ function trendBlock(options) {
 }
 
 function queueChart(host, entry) {
+  if (entry.observed !== true) chartVisibility.watch(host, entry)
   if (entry.pending === true) return
   entry.pending = true
   chartQueue.push(host)
@@ -599,7 +605,7 @@ function chartBlock(make) {
   host.append(plot)
   if (Array.isArray(spec.legend) && spec.legend.length > 0) host.append(legendOf(spec.legend, { emphasis: (index) => emphasize(host, index) }))
   if (typeof spec.note === "string" && spec.note !== "") host.append(el("p", "observe-chart-note", spec.note))
-  const entry = { make, canvas, marker, chart: null, pending: false, signature: null }
+  const entry = { make, canvas, marker, chart: null, pending: false, signature: null, visible: false, observed: false }
   chartHosts.set(host, entry)
   queueChart(host, entry)
   watchTheme()
@@ -628,6 +634,7 @@ function markMissing(host) {
 function dropChart(host, entry) {
   if (entry.chart !== null) entry.chart.destroy()
   entry.chart = null
+  chartVisibility.unwatch(host, entry)
   if (entry.persistent === true) return false
   chartHosts.delete(host)
   return true
@@ -666,15 +673,44 @@ function flushCharts() {
   }
   const hosts = chartQueue.splice(0)
   if (hosts.length === 0) return
+  const ready = []
+  const waiting = []
+  const hidden = chartVisibility.hidden()
+  for (const host of hosts) {
+    const entry = chartHosts.get(host)
+    if (!entry) continue
+    entry.pending = false
+    if (!connected(host)) {
+      dropChart(host, entry)
+      continue
+    }
+    if (hidden || entry.visible !== true) {
+      entry.pending = true
+      waiting.push(host)
+      continue
+    }
+    ready.push(host)
+  }
+  if (waiting.length > 0) {
+    chartQueue.push(...waiting)
+    if (!hidden && chartVisibility.mode() === false) chartVisibility.fallback()
+  }
+  if (ready.length === 0) return
   void chartLibrary().then((Chart) => {
-    for (const host of hosts) {
+    for (const host of ready) {
       const entry = chartHosts.get(host)
       if (!entry) continue
-      entry.pending = false
       if (!connected(host)) {
+        entry.pending = false
         dropChart(host, entry)
         continue
       }
+      if (chartVisibility.hidden()) {
+        entry.pending = true
+        chartQueue.push(host)
+        continue
+      }
+      entry.pending = false
       if (Chart === null) markMissing(host)
       else draw(Chart, host)
     }
@@ -696,11 +732,12 @@ function retint() {
 }
 
 function preloadCharts() {
-  if (typeof document === "undefined") return
+  if (typeof document === "undefined" || chartVisibility.hidden()) return
   void chartLibrary()
 }
 
 function watchTheme() {
+  chartVisibility.wire()
   if (chartWatched || typeof window === "undefined") return
   chartWatched = true
   const media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null

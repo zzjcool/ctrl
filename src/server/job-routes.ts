@@ -3,7 +3,7 @@ import { actorFocusViewState } from "../kernel/focus/actor-state.ts"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { isDirectory } from "../jobs/git-inspect.ts"
 import { liveJobUsage } from "../jobs/live-usage.ts"
-import { clampTranscriptBefore, jobTranscriptPage } from "../jobs/session-transcript.ts"
+import { clampTranscriptBefore, clampTranscriptSince, jobTranscriptDelta, jobTranscriptPage } from "../jobs/session-transcript.ts"
 import { jobPaths, readJob, readJobLogRaw, resolveJobSession } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import type { JobState, JobUsage, JobView } from "../jobs/store.ts"
@@ -377,6 +377,19 @@ function handleJobDetail(response: ServerResponse, ctx: AppContext, id: string, 
   const start = Math.max(0, end - DETAIL_MAX_CHARS)
   const clipped = end === 0 ? "" : page.slice(start, end)
   const hasMore = start > 0
+  const sinceRaw = url?.searchParams.get("transcriptSince") ?? null
+  const since = clampTranscriptSince(sinceRaw)
+  if (since !== undefined) {
+    const delta = jobTranscriptDelta(ctx.agentHome, id, since)
+    if (delta !== undefined) {
+      sendJson(response, 200, {
+        job: jobSummary(job, ctx.agentHome, undefined, true),
+        lines: lines.length,
+        transcript: delta,
+      })
+      return
+    }
+  }
   const beforeRaw = url?.searchParams.get("transcriptBefore") ?? url?.searchParams.get("before") ?? null
   const transcript = jobTranscriptPage(ctx.agentHome, id, clampTranscriptBefore(beforeRaw))
   sendJson(response, 200, {

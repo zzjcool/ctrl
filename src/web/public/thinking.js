@@ -7,6 +7,7 @@ import { proseArrive } from "./arrival.js"
 import { createDisclosure } from "./disclosure.js"
 import { completeThinkingNode, flushThinkingNode, pendingThinkingReveal, revealThinkingNode, stepThinkingNode } from "./thinking-reveal.js"
 import { orderDropNode, orderLiveNext, orderPlaceRow } from "./timeline-order.js"
+import * as streamMetrics from "./stream-metrics.js"
 let invalidatePillAnchor = () => {}
 let scheduleStickToBottom = () => {}
 let onRowToggle = () => {}
@@ -22,6 +23,7 @@ const THINKING_COAST_PX = 8
 const THINKING_TAU = 0.016
 const THINKING_DOM_LIMIT = 220
 const THINKING_DOM_KEEP = 140
+const THINKING_STYLE_TAIL = 200
 const THINKING_BURST_DURATION = 0.36
 const THINKING_BURST_CONFIG = [
   { ang: -150, dist: 14, delay: 0 }, { ang: -105, dist: 16, delay: 0.03 },
@@ -45,7 +47,7 @@ function thinkingStyle(node) {
   if (!node.style || typeof node.style !== "object") { try { node.style = {} } catch { return null } }
   return node.style
 }
-function setThinkingStyle(node, name, value) { const style = thinkingStyle(node); if (style) style[name] = value }
+function setThinkingStyle(node, name, value) { const style = thinkingStyle(node); if (!style || style[name] === value) return false; style[name] = value; return true }
 function dropThinkingStyle(node, names) { for (const name of names) setThinkingStyle(node, name, "") }
 function thinkingReducedMotion() {
   if (typeof window === "undefined" || !window || typeof window.matchMedia !== "function") return false
@@ -69,20 +71,16 @@ function streamFadeGradient(distance, width, edge) {
 }
 function thinkingViewportWidth(node) {
   const viewport = node ? node.viewport : null
-  const width = viewport && typeof viewport.clientWidth === "number" ? viewport.clientWidth : 0
-  return width > 0 ? width : 320
+  const width = viewport && typeof viewport.clientWidth === "number" ? viewport.clientWidth : 0; return width > 0 ? width : 320
 }
 function thinkingClock(node, stamp) {
   if (typeof stamp === "number" && Number.isFinite(stamp)) return stamp
   const win = typeof window === "undefined" ? null : window
   return win && win.performance && typeof win.performance.now === "function" ? win.performance.now() : Date.now()
 }
-function thinkingCharWidth(span, ch) {
-  if (span && typeof span.getBoundingClientRect === "function") {
-    const rect = span.getBoundingClientRect()
-    if (rect && typeof rect.width === "number" && rect.width > 0) return rect.width
-  }
-  if (span && typeof span.offsetWidth === "number" && span.offsetWidth > 0) return span.offsetWidth
+function thinkingCharWidth(ch, font) {
+  const metrics = typeof streamMetrics !== "undefined" ? streamMetrics : null
+  if (metrics && typeof metrics.measureCharWidth === "function") return metrics.measureCharWidth(ch, font)
   const code = (typeof ch === "string" && ch.codePointAt(0)) || 0
   if (code === 32) return 4
   return code > 0x2e7f ? 14 : 8
@@ -93,26 +91,31 @@ function setThinkingPhase(node, phase) {
   setThinkingAttr(node.block, "data-thinking-phase", phase)
 }
 function thinkingGradientStyle(item, value) {
-  setThinkingStyle(item.el, "filter", value.blur < 0.04 ? "none" : `blur(${value.blur.toFixed(2)}px)`)
-  setThinkingStyle(item.el, "opacity", value.opacity.toFixed(3))
+  const filter = value.blur < 0.04 ? "none" : `blur(${value.blur.toFixed(2)}px)`
+  const opacity = value.opacity.toFixed(3)
+  if (item.filter !== filter) { setThinkingStyle(item.el, "filter", filter); item.filter = filter }
+  if (item.opacityStyle !== opacity) { setThinkingStyle(item.el, "opacity", opacity); item.opacityStyle = opacity }
   item.blur = value.blur; item.opacity = value.opacity
+}
+function thinkingEdgeStyleVisible(node, item) {
+  const screenLeft = item ? item.left + node.trackX : 0
+  return Boolean(item) && screenLeft < THINKING_EDGE_FADE_PX && screenLeft + item.width >= 0
 }
 function updateThinkingGradient(node) {
   if (!node || !Array.isArray(node.chars)) return
-  const width = thinkingViewportWidth(node)
-  node.lastWidth = width
-  for (const item of node.chars) {
-    const distance = Math.max(0, node.textWidth - item.right)
-    thinkingGradientStyle(item, streamFadeGradient(distance, width, thinkingEdgeFactor(node, item)))
+  const width = thinkingViewportWidth(node); node.lastWidth = width
+  const start = Math.max(0, node.chars.length - THINKING_STYLE_TAIL)
+  for (let index = 0; index < node.chars.length; index += 1) {
+    const item = node.chars[index]
+    if (!item || (index < start && !item.dirty && !thinkingEdgeStyleVisible(node, item))) continue
+    thinkingGradientStyle(item, streamFadeGradient(Math.max(0, node.textWidth - item.right), width, thinkingEdgeFactor(node, item))); item.dirty = false
   }
 }
 function updateThinkingEdgeFade(node) {
   if (!node || !Array.isArray(node.chars)) return
   const width = node.lastWidth || thinkingViewportWidth(node)
   for (const item of node.chars) {
-    const screenLeft = item.left + node.trackX
-    if (screenLeft >= THINKING_EDGE_FADE_PX) break
-    if (screenLeft + item.width < 0) continue
+    const screenLeft = item.left + node.trackX; if (screenLeft >= THINKING_EDGE_FADE_PX) break; if (screenLeft + item.width < 0) continue
     thinkingGradientStyle(item, streamFadeGradient(Math.max(0, node.textWidth - item.right), width, thinkingEdgeFactor(node, item)))
   }
 }
@@ -133,19 +136,37 @@ function pruneThinkingChars(node) {
   node.trackX += cutoff
   node.targetX += cutoff
 }
+function appendThinkingBatch(parent, nodes) {
+  if (!parent || nodes.length === 0) return
+  const own = parent.ownerDocument
+  const doc = own && typeof own.createDocumentFragment === "function" ? own : (typeof document !== "undefined" ? document : null)
+  let fragment = null
+  try { fragment = doc && typeof doc.createDocumentFragment === "function" ? doc.createDocumentFragment() : null } catch {}
+  if (fragment && typeof fragment.appendChild === "function") {
+    for (const node of nodes) fragment.appendChild(node)
+    if (typeof parent.appendChild === "function") parent.appendChild(fragment); else if (typeof parent.append === "function") parent.append(fragment)
+    if (fragment.nodeType === 11 || fragment.fragment === true) return
+    if (Array.isArray(fragment.children) && fragment.children.length > 0 && Array.isArray(parent.children)) {
+      const moved = fragment.children.splice(0, fragment.children.length), at = parent.children.indexOf(fragment)
+      if (at >= 0) parent.children.splice(at, 1, ...moved)
+      for (const node of moved) if (node && typeof node === "object") { if ("parentElement" in node) node.parentElement = parent; if ("parentNode" in node) node.parentNode = parent }
+      return
+    }
+    if (fragment.children && fragment.children.length === 0) return
+  }
+  if (typeof parent.append === "function") { parent.append(...nodes); return }
+  if (typeof parent.appendChild === "function") for (const node of nodes) parent.appendChild(node)
+}
 function appendThinkingChars(node, piece) {
   if (piece === "") return
   const spans = []
-  for (const ch of Array.from(piece)) {
-    const span = el("span", "tchar", ch)
-    node.track.appendChild(span)
-    spans.push({ el: span, ch })
-  }
+  for (const ch of Array.from(piece)) spans.push({ el: el("span", "tchar", ch), ch })
+  appendThinkingBatch(node.track, spans.map((entry) => entry.el))
   let cursor = node.textWidth
   for (const entry of spans) {
-    const width = thinkingCharWidth(entry.el, entry.ch)
+    const width = thinkingCharWidth(entry.ch, node.font)
     const left = cursor
-    const item = { el: entry.el, ch: entry.ch, left, width, right: left + width, blur: 0, opacity: 1 }
+    const item = { el: entry.el, ch: entry.ch, left, width, right: left + width, blur: 0, opacity: 1, filter: "", opacityStyle: "", dirty: true }
     node.chars.push(item)
     cursor = item.right
   }
@@ -180,7 +201,7 @@ function streamFadeNeedsFrame(fade) { return Boolean(fade) && fade.destroyed !==
 function createStreamFade(viewport, options = {}) {
   const track = el("div", options.trackClass ? `thinking-track ${options.trackClass}` : "thinking-track")
   if (viewport && typeof viewport.appendChild === "function") viewport.appendChild(track)
-  const fade = { viewport, track, chars: [], display: "", textWidth: 0, trackX: 0, targetX: 0, lastWidth: 0, reduced: thinkingReducedMotion(), raf: 0, lastNow: null, destroyed: false, domLimit: options.limit === undefined ? 520 : options.limit, domKeep: options.keep === undefined ? 500 : options.keep, tailPx: options.tail === undefined ? THINKING_TAIL_PX : options.tail }
+  const fade = { viewport, track, chars: [], display: "", textWidth: 0, trackX: 0, targetX: 0, lastWidth: 0, reduced: thinkingReducedMotion(), raf: 0, lastNow: null, destroyed: false, domLimit: options.limit === undefined ? 260 : options.limit, domKeep: options.keep === undefined ? 240 : options.keep, tailPx: options.tail === undefined ? THINKING_TAIL_PX : options.tail, font: options.font || undefined }
   const winOf = () => (typeof window === "undefined" ? null : window)
   const cancelFrame = () => { const win = winOf(); if (fade.raf && win && typeof win.cancelAnimationFrame === "function") win.cancelAnimationFrame(fade.raf); fade.raf = 0 }
   const streamFadeFrame = (stamp) => {
@@ -227,32 +248,21 @@ function createStreamFade(viewport, options = {}) {
 }
 function hideThinkingBurst(node) {
   if (!node || !Array.isArray(node.dots)) return
-  for (const dot of node.dots) {
-    setThinkingStyle(dot.el, "opacity", "0")
-    setThinkingStyle(dot.el, "transform", "translate3d(0,0,0) scale(0.6)")
-  }
+  for (const dot of node.dots) { setThinkingStyle(dot.el, "opacity", "0"); setThinkingStyle(dot.el, "transform", "translate3d(0,0,0) scale(0.6)") }
   if (node.entrance) node.entrance.burst = node.dots.map(() => 0)
 }
 function updateThinkingBurst(node, t) {
   const values = []
   for (let index = 0; index < node.dots.length; index += 1) {
-    const dot = node.dots[index]
-    const config = THINKING_BURST_CONFIG[index]
-    const angle = (config.ang * Math.PI) / 180
-    const local = t - config.delay
-    const p = clamp01(local / THINKING_BURST_DURATION)
+    const dot = node.dots[index], config = THINKING_BURST_CONFIG[index]
+    const local = t - config.delay, p = clamp01(local / THINKING_BURST_DURATION)
     if (local <= 0 || p >= 1) {
-      setThinkingStyle(dot.el, "opacity", "0")
-      setThinkingStyle(dot.el, "transform", "translate3d(0,0,0) scale(0.6)")
-      values.push(0)
-      continue
+      setThinkingStyle(dot.el, "opacity", "0"); setThinkingStyle(dot.el, "transform", "translate3d(0,0,0) scale(0.6)")
+      values.push(0); continue
     }
-    const ease = easeOutCubic(p)
-    const radius = 3 + config.dist * ease
-    const dx = Math.cos(angle) * radius
-    const dy = Math.sin(angle) * radius
-    const opacity = Math.min(1, p / 0.18) * (1 - p)
-    const scale = 0.55 + 0.65 * ease
+    const angle = (config.ang * Math.PI) / 180, ease = easeOutCubic(p), radius = 3 + config.dist * ease
+    const dx = Math.cos(angle) * radius, dy = Math.sin(angle) * radius
+    const opacity = Math.min(1, p / 0.18) * (1 - p), scale = 0.55 + 0.65 * ease
     setThinkingStyle(dot.el, "opacity", opacity.toFixed(3))
     setThinkingStyle(dot.el, "transform", `translate3d(${dx.toFixed(2)}px,${dy.toFixed(2)}px,0) scale(${scale.toFixed(3)})`)
     values.push(Math.round(opacity * 1000) / 1000)
@@ -286,14 +296,7 @@ function finishThinkingEntrance(node) {
   dropThinkingStyle(node.spark, ["transform", "opacity"])
   dropThinkingStyle(node.label, ["opacity"])
   hideThinkingBurst(node)
-  if (node.entrance) {
-    node.entrance.t = THINKING_ENTER_MS / 1000
-    node.entrance.scale = 1
-    node.entrance.y = 0
-    node.entrance.opacity = 1
-    node.entrance.sparkScale = 1
-    node.entrance.sparkRot = 0
-  }
+  if (node.entrance) { node.entrance.t = THINKING_ENTER_MS / 1000; node.entrance.scale = 1; node.entrance.y = 0; node.entrance.opacity = 1; node.entrance.sparkScale = 1; node.entrance.sparkRot = 0 }
 }
 function updateThinkingExit(node, elapsedMs) {
   const p = clamp01(elapsedMs / THINKING_EXIT_MS)
@@ -346,10 +349,7 @@ function beginThinkingExit(node) {
   if (!node || node.discarded) return
   if (node.phase !== "thinking") return
   node.live = false
-  if (node.reduced) {
-    finishThinkingExit(node)
-    return
-  }
+  if (node.reduced) { finishThinkingExit(node); return }
   flushThinkingNode(node)
   const win = typeof window === "undefined" ? null : window
   setThinkingPhase(node, "exiting")

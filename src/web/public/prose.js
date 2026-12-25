@@ -9,7 +9,7 @@ import { proseArrive } from "./arrival.js"
 function renderProse(container, rawText) {
   const html = renderMarkdown(String(rawText ?? ""))
   if (prosePatch(container, html)) return
-  container.innerHTML = renderMarkdown(String(rawText ?? ""))
+  container.innerHTML = html
   if ((container.classList && typeof container.classList.contains === "function" && container.classList.contains("focus-md")) || (typeof container.closest === "function" && container.closest("#focus-detail, .work-detail, .job-detail"))) for (const img of container.querySelectorAll('img[loading="lazy"]')) img.setAttribute("loading", "eager")
   proseCache.set(container, proseSplit(html))
   for (const host of container.querySelectorAll("[data-card-src]")) cardPaint(host)

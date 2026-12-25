@@ -495,13 +495,27 @@ export function documentHandlersOf(type: string): Handler[] {
   return [...(documentHandlers.get(type) ?? [])]
 }
 
+function fakeCreatedElement(tag: string): FakeElement {
+  const node = fakeElement(tag, tag)
+  if (String(tag).toLowerCase() !== "link") return node
+  const listen = node.addEventListener
+  node.addEventListener = (type: string, handler: Handler) => {
+    listen(type, handler)
+    if (type !== "load") return
+    const onload = node.onload as Handler | undefined
+    if (typeof onload === "function") onload({ target: node, type: "load" })
+    else handler({ target: node, type: "load" })
+  }
+  return node
+}
+
 function installFakeDom(): void {
   const documentElement = byId("html")
   const fakeDocument = {
     ...stubEventTarget(),
     documentElement,
     getElementById: (id: string) => byId(id),
-    createElement: (tag: string) => fakeElement(tag, tag),
+    createElement: (tag: string) => fakeCreatedElement(tag),
     createTextNode: (text: string) => ({ ...fakeElement("text", "text"), textContent: text }),
     createDocumentFragment: () => fakeElement("fragment"),
     querySelector: () => null,
@@ -522,11 +536,7 @@ function installFakeDom(): void {
       documentHandlers.set(type, list)
     },
     removeEventListener: (type: string, handler: Handler) => {
-      const list = documentHandlers.get(type) ?? []
-      documentHandlers.set(
-        type,
-        list.filter((entry) => entry !== handler),
-      )
+      documentHandlers.set(type, (documentHandlers.get(type) ?? []).filter((entry) => entry !== handler))
     },
   }
   const fakeWindow = {

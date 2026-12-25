@@ -10,6 +10,8 @@ const PLACEHOLDER = /^[\s.．。…·]*$/u
 
 const HOVER_DELAY_MS = 150
 
+const HOVER_FRESH_MS = 80
+
 const UNAVAILABLE_TEXT = "该文件类型暂不支持预览"
 
 let held = []
@@ -93,7 +95,7 @@ function watchPointer() {
 
 function hoverEnterAllowed() {
   if (!pointerTrack.seen) return false
-  return pointerNow() - pointerTrack.at <= 200
+  return pointerNow() - pointerTrack.at <= HOVER_FRESH_MS
 }
 
 export function basenameOf(file) {

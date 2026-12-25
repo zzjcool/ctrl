@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { TRANSCRIPT_PAGE_BYTES, TRANSCRIPT_PAGE_ENTRIES, jobTranscriptPage } from "../../src/jobs/session-transcript.ts"
+import { TRANSCRIPT_PAGE_BYTES, TRANSCRIPT_PAGE_ENTRIES, jobTranscriptDelta, jobTranscriptPage } from "../../src/jobs/session-transcript.ts"
 import { jobPaths, writeJobMeta } from "../../src/jobs/store.ts"
 import { handleJobsRoute } from "../../src/server/job-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
@@ -193,4 +193,89 @@ test("paging cuts between whole entries and never splits a single huge message",
   assert.equal(huge.before, 1)
   const hugeOlder = jobTranscriptPage(hugeHome, ID, 1)
   assert.deepEqual(hugeOlder?.turns.flatMap((turn) => turn.entries).map((entry) => entry.text), ["看大消息"])
+})
+
+test("transcript pages and deltas expose a lightweight revision and latest sequence", async () => {
+  const agentHome = await homeWithSession([
+    user("第一问", "2026-12-16T16:00:01.000Z"),
+    assistant([{ type: "text", text: "第一答" }], "2026-12-16T16:00:02.000Z"),
+    user("第二问", "2026-12-16T16:00:03.000Z"),
+    assistant([{ type: "text", text: "第二答" }], "2026-12-16T16:00:04.000Z"),
+  ])
+  const page = jobTranscriptPage(agentHome, ID)
+  assert.ok(page !== undefined)
+  assert.equal(page.latestSeq, 3)
+  assert.equal(typeof page.revision, "string")
+  assert.ok(page.revision.length > 0)
+  const again = jobTranscriptPage(agentHome, ID)
+  assert.equal(again?.revision, page.revision, "the same transcript keeps the same revision")
+  const delta = jobTranscriptDelta(agentHome, ID, 2)
+  assert.ok(delta !== undefined)
+  assert.equal(delta.delta, true)
+  assert.equal(delta.since, 2)
+  assert.equal(delta.hasMore, false)
+  assert.equal(delta.before, null)
+  assert.equal(delta.totalEntries, 4)
+  assert.equal(delta.totalTurns, 2)
+  assert.equal(delta.latestSeq, 3)
+  assert.equal(delta.revision, page.revision)
+  assert.deepEqual(delta.turns.flatMap((turn) => turn.entries).map((entry) => entry.seq), [2, 3])
+  const midTurn = jobTranscriptDelta(agentHome, ID, 1)
+  assert.ok(midTurn !== undefined)
+  assert.equal(midTurn.since, 1)
+  assert.equal(midTurn.turns[0]?.partial, true)
+  assert.deepEqual(midTurn.turns.flatMap((turn) => turn.entries).map((entry) => entry.seq), [1, 2, 3])
+  const clampedLow = jobTranscriptDelta(agentHome, ID, -5)
+  assert.equal(clampedLow?.since, 0)
+  assert.equal(clampedLow?.turns.flatMap((turn) => turn.entries).length, 4)
+  const clampedHigh = jobTranscriptDelta(agentHome, ID, 99)
+  assert.ok(clampedHigh !== undefined)
+  assert.equal(clampedHigh.since, 4)
+  assert.deepEqual(clampedHigh.turns, [])
+  assert.equal(clampedHigh.totalEntries, 4)
+  assert.equal(clampedHigh.totalTurns, 2)
+  assert.equal(clampedHigh.latestSeq, 3)
+  assert.equal(clampedHigh.revision, page.revision)
+  assert.equal(jobTranscriptDelta(agentHome, "20261216T160000Z-missing", 0), undefined)
+  const appended = await homeWithSession([
+    user("第一问", "2026-12-16T16:00:01.000Z"),
+    assistant([{ type: "text", text: "第一答" }], "2026-12-16T16:00:02.000Z"),
+    user("第二问", "2026-12-16T16:00:03.000Z"),
+    assistant([{ type: "text", text: "第二答更长" }], "2026-12-16T16:00:04.000Z"),
+  ])
+  const changed = jobTranscriptPage(appended, ID)
+  assert.ok(changed !== undefined)
+  assert.notEqual(changed.revision, page.revision, "a changed transcript gets a new revision")
+})
+
+test("the detail route returns only a delta transcript when transcriptSince is present", async () => {
+  const agentHome = await homeWithSession([
+    user("第一问", "2026-12-16T16:00:01.000Z"),
+    assistant([{ type: "text", text: "第一答" }], "2026-12-16T16:00:02.000Z"),
+    user("第二问", "2026-12-16T16:00:03.000Z"),
+    assistant([{ type: "text", text: "第二答" }], "2026-12-16T16:00:04.000Z"),
+  ])
+  const delta = await detail(agentHome, "?transcriptSince=2&transcriptBefore=1")
+  assert.equal(delta.status, 200)
+  assert.deepEqual(Object.keys(delta.body).sort(), ["job", "lines", "transcript"])
+  assert.equal(delta.body.log, undefined)
+  assert.equal(delta.body.tail, undefined)
+  assert.equal(delta.body.truncated, undefined)
+  assert.equal(delta.body.offset, undefined)
+  assert.equal(delta.body.hasMore, undefined)
+  assert.equal(delta.body.transcript.delta, true)
+  assert.equal(delta.body.transcript.since, 2)
+  assert.deepEqual(
+    delta.body.transcript.turns.flatMap((turn: { entries: Array<{ seq: number }> }) => turn.entries.map((entry) => entry.seq)),
+    [2, 3],
+  )
+  const full = await detail(agentHome, "")
+  assert.equal(full.body.log !== undefined, true)
+  assert.equal(full.body.tail !== undefined, true)
+  assert.equal(full.body.transcript.delta, undefined)
+  assert.equal(full.body.transcript.latestSeq, 3)
+  assert.equal(full.body.transcript.revision, delta.body.transcript.revision)
+  const invalid = await detail(agentHome, "?transcriptSince=abc")
+  assert.equal(invalid.body.log !== undefined, true)
+  assert.equal(invalid.body.transcript.delta, undefined)
 })

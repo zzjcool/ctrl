@@ -42,11 +42,7 @@ test("the fullscreen rule collapses the chat column in the sheet the split is wr
     /grid-template-columns: 0 minmax\(0, 1fr\);/,
     "fullscreen is a zero-width chat column and the panel in the rest, so the panel owns the stage",
   )
-  assert.match(
-    max,
-    /transition: grid-template-columns var\(--motion-base\) var\(--ease-out\);/,
-    "the collapse moves on the same transition the split uses, so the toggle does not jump",
-  )
+  assert.equal(max.includes("transition:"), false, "the fullscreen collapse snaps the stage columns instead of animating layout")
   assert.match(
     css,
     /\.stage\.has-preview\.has-preview-max > :not\(\.preview-panel\) \{\n {2}min-width: 0;\n {2}padding: 0;\n {2}overflow: hidden;\n\}/,

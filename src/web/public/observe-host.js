@@ -25,7 +25,7 @@ const HOST_CPU_SMOOTH_MIN = 5
 const HOST_GAP_BRIDGE_POINTS = 2
 const HOST_GAP_BRIDGE_MS = 3_000
 const HOST_BYTE_UNITS = [1024 ** 3, 1024 ** 2, 1024]
-const HOST_POLL_MS = 1_000
+const HOST_POLL_MS = 3_000
 const HOST_TREND_POINTS = 3_600
 const HOST_RANGES = OBSERVE_RANGES
 const HOST_DEFAULT_RANGE = OBSERVE_DEFAULT_RANGE
@@ -460,42 +460,52 @@ function readHostCounts(root) {
   }
 }
 
+function hostSeriesQuery(rangeKey, includeHost) {
+  const base = `${HOST_SERIES_API}?range=${encodeURIComponent(rangeKey)}&breakdown=none&series=host`
+  return includeHost === true ? `${base}&host=1` : base
+}
+
+function applyHostSeriesPayload(root, rangeKey) {
+  const points = readHostSeriesPoints(root)
+  const history = new Map()
+  if (points.length > 0) {
+    if (hostTrend.windowRange === rangeKey && hostTrend.window !== null) {
+      for (const old of hostTrend.points) {
+        if (old !== null && old !== undefined && old.at !== null) history.set(old.at, old)
+      }
+    }
+    for (const point of points) {
+      if (point.at !== null) history.set(point.at, point)
+    }
+  }
+  hostTrend.points = [...history.values()]
+    .sort((left, right) => String(left.at).localeCompare(String(right.at)))
+    .slice(-HOST_TREND_POINTS)
+  hostTrend.window = readHostWindow(root)
+  hostTrend.windowRange = hostTrend.window === null ? null : rangeKey
+  hostTrend.bucketMs = numberOf(root.bucketMs)
+  hostTrend.counts = readHostCounts(root)
+  hostTrend.countsLoaded = hostTrend.counts !== null
+  return points.length
+}
+
 async function loadHostSeries(options) {
   const opts = options === null || options === undefined ? {} : options
   const render = opts.render !== false
   const signal = opts.signal
   const rangeKey = hostTrend.range
   try {
-    const payload = await request(`${HOST_SERIES_API}?range=${encodeURIComponent(rangeKey)}&breakdown=none&series=host`, signal === undefined ? undefined : { signal })
+    const payload = await request(hostSeriesQuery(rangeKey, false), signal === undefined ? undefined : { signal })
     if (signal !== undefined && signal.aborted) return 0
     if (rangeKey !== hostTrend.range) return 0
     const root = objectOf(payload)
     if (root === null || (!Array.isArray(root.series) && !Array.isArray(root.buckets))) throw new Error("metrics payload is not a series")
-    const points = readHostSeriesPoints(root)
-    const history = new Map()
-    if (points.length > 0) {
-      if (hostTrend.windowRange === rangeKey && hostTrend.window !== null) {
-        for (const old of hostTrend.points) {
-          if (old !== null && old !== undefined && old.at !== null) history.set(old.at, old)
-        }
-      }
-      for (const point of points) {
-        if (point.at !== null) history.set(point.at, point)
-      }
-    }
-    hostTrend.points = [...history.values()]
-      .sort((left, right) => String(left.at).localeCompare(String(right.at)))
-      .slice(-HOST_TREND_POINTS)
-    hostTrend.window = readHostWindow(root)
-    hostTrend.windowRange = hostTrend.window === null ? null : rangeKey
-    hostTrend.bucketMs = numberOf(root.bucketMs)
-    hostTrend.counts = readHostCounts(root)
-    hostTrend.countsLoaded = hostTrend.counts !== null
+    const count = applyHostSeriesPayload(root, rangeKey)
     if (render) {
       renderHost(hostView.sample)
       renderHostCharts()
     }
-    return points.length
+    return count
   } catch {
     return 0
   }
@@ -723,23 +733,19 @@ async function refreshHost() {
   hostBusy = true
   const generation = hostGeneration
   const signal = hostAbort.signal
-  const seriesTask = loadHostSeries({ render: false, signal })
+  const rangeKey = hostTrend.range
   try {
-    const payload = await request(HOST_API, { signal })
+    const payload = await request(hostSeriesQuery(rangeKey, true), { signal })
     if (generation !== hostGeneration || signal.aborted) return false
-    const view = readHost(payload)
+    const root = objectOf(payload)
+    if (root === null) throw new Error("host payload is not an object")
+    const view = readHost(objectOf(root.host) ?? root)
     if (view === null) throw new Error("host payload is not an object")
+    if (Array.isArray(root.series) || Array.isArray(root.buckets)) applyHostSeriesPayload(root, rangeKey)
     hostView.sample = view
     hostView.loaded = true
     hostView.error = false
-    if (view.focusDone === null && view.workerTotal === null) {
-      hostTrend.counts = null
-      hostTrend.countsLoaded = false
-    }
     renderHost(view)
-    await seriesTask
-    if (generation !== hostGeneration || signal.aborted) return false
-    renderHost(hostView.sample)
     renderHostCharts()
     return true
   } catch {

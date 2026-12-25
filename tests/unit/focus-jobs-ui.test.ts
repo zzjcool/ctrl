@@ -318,6 +318,7 @@ function drawerSandbox(): {
     functionSource("el"),
     "function paintJobDetailSkeleton() { return true }",
     functionSource("detailEls"),
+    "function clearJobTranscript() {}",
     functionSource("clearDetailState"),
     functionSource("isJobDetailOpen"),
     functionSource("closeJobDetail"),

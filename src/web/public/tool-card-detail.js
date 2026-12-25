@@ -1,7 +1,13 @@
 import { iconMarkup } from "./icons.js"
 
 const RESTORE_MS = 1200
+const DETAIL_LARGE_CHARS = 24 * 1024
+const DETAIL_LARGE_LINES = 2000
+const DETAIL_FIRST_CHARS = 4096
+const DETAIL_CHUNK_CHARS = 8192
 let current = null
+let detailToken = 0
+const textNodeDocs = new WeakMap()
 
 function documentOf() {
   return typeof document === "undefined" ? null : document
@@ -66,31 +72,147 @@ function buildHead(doc, name) {
   return { head, close }
 }
 
-function appendBlock(doc, body, label, text) {
+function detailLineCount(text) {
+  let lines = 1
+  for (let index = 0; index < text.length; index += 1) if (text.charCodeAt(index) === 10) lines += 1
+  return lines
+}
+
+function detailIsLarge(text, pending) {
+  if (!pending) return false
+  return text.length > DETAIL_LARGE_CHARS || detailLineCount(text) > DETAIL_LARGE_LINES
+}
+
+function appendBlock(doc, body, label, text, pending) {
   const block = makeNode(doc, "div", "tool-detail-block")
   const labelEl = makeNode(doc, "span", "tool-detail-label", label)
-  const pre = makeNode(doc, "pre", "tool-detail-pre", text)
+  const deferred = detailIsLarge(text, pending)
+  const shown = deferred ? text.slice(0, Math.min(DETAIL_FIRST_CHARS, Math.max(1, text.length >> 1))) : text
+  const pre = makeNode(doc, "pre", "tool-detail-pre", shown)
+  if (deferred) {
+    if (typeof pre.setAttribute === "function") pre.setAttribute("data-pending", "true")
+    pending.push({ pre, text, offset: shown.length })
+  }
   appendInto(block, labelEl, pre)
   appendInto(body, block)
   return block
 }
 
-function buildBody(doc, info) {
+function buildBody(doc, info, pending) {
   const body = makeNode(doc, "div", "tool-detail-body")
   const meta = makeNode(doc, "div", "tool-detail-meta")
   for (const item of [info.name, info.stateWord, info.duration, info.meta]) {
     if (item !== "") appendInto(meta, makeNode(doc, "span", "", item))
   }
   appendInto(body, meta)
-  appendBlock(doc, body, "参数", info.args.trim() === "" ? "（无参数）" : info.args)
+  appendBlock(doc, body, "参数", info.args.trim() === "" ? "（无参数）" : info.args, pending)
   const outputLabel = info.failed ? "错误" : "输出"
-  appendBlock(doc, body, outputLabel, info.output.trim() === "" ? "（无输出）" : info.output)
-  if (info.previewName !== "") appendBlock(doc, body, "预览文件", info.previewPath)
+  appendBlock(doc, body, outputLabel, info.output.trim() === "" ? "（无输出）" : info.output, pending)
+  if (info.previewName !== "") appendBlock(doc, body, "预览文件", info.previewPath, pending)
   return body
+}
+
+function docSupportsTextNodes(doc) {
+  if (!doc || typeof doc.createElement !== "function" || typeof doc.createTextNode !== "function") return false
+  if (textNodeDocs.has(doc)) return textNodeDocs.get(doc)
+  let supported = false
+  try {
+    const host = doc.createElement("span")
+    const text = doc.createTextNode("x")
+    if (host && text) {
+      if (typeof host.appendChild === "function") host.appendChild(text)
+      else if (typeof host.append === "function") host.append(text)
+      supported = String(host.textContent ?? "").includes("x")
+    }
+  } catch {
+    supported = false
+  }
+  textNodeDocs.set(doc, supported)
+  return supported
+}
+
+function appendDetailText(doc, pre, chunk) {
+  if (!pre || chunk === "") return
+  if (docSupportsTextNodes(doc) && typeof pre.appendChild === "function") {
+    try {
+      pre.appendChild(doc.createTextNode(chunk))
+      return
+    } catch {}
+  }
+  pre.textContent = `${typeof pre.textContent === "string" ? pre.textContent : ""}${chunk}`
+}
+
+function clearPendingAttr(pre) {
+  if (pre && typeof pre.removeAttribute === "function") pre.removeAttribute("data-pending")
+}
+
+function detailWindow() {
+  return typeof window === "undefined" ? null : window
+}
+
+function detailActive(session, token) {
+  return Boolean(session) && session.open === true && current === session && session.token === token && detailToken === token
+}
+
+function cancelDetailTask(session) {
+  const task = session && session.task ? session.task : null
+  if (!task) return
+  session.task = null
+  try {
+    if (task.kind === "idle" && task.win && typeof task.win.cancelIdleCallback === "function") task.win.cancelIdleCallback(task.id)
+    else if (task.kind === "timeout" && task.win && typeof task.win.clearTimeout === "function") task.win.clearTimeout(task.id)
+  } catch {}
+}
+
+function drainDetailPending(session) {
+  while (session.pending.length > 0) {
+    const job = session.pending.shift()
+    appendDetailText(session.doc, job.pre, job.text.slice(job.offset))
+    job.offset = job.text.length
+    clearPendingAttr(job.pre)
+  }
+}
+
+function scheduleDetailChunk(session) {
+  if (!detailActive(session, session.token) || session.pending.length === 0 || session.task) return
+  const token = session.token
+  const win = detailWindow()
+  const run = () => {
+    if (!detailActive(session, token)) return
+    session.task = null
+    appendDetailChunk(session)
+  }
+  if (win && typeof win.requestIdleCallback === "function") {
+    try {
+      const id = win.requestIdleCallback(run, { timeout: 120 })
+      if (id !== undefined && id !== null) { session.task = { kind: "idle", id, win }; return }
+    } catch {}
+  }
+  if (win && typeof win.setTimeout === "function") {
+    const id = win.setTimeout(run, 0)
+    session.task = { kind: "timeout", id, win }
+    return
+  }
+  drainDetailPending(session)
+}
+
+function appendDetailChunk(session) {
+  if (!detailActive(session, session.token)) return
+  const job = session.pending[0]
+  if (!job) return
+  const chunk = job.text.slice(job.offset, job.offset + DETAIL_CHUNK_CHARS)
+  appendDetailText(session.doc, job.pre, chunk)
+  job.offset += chunk.length
+  if (job.offset >= job.text.length) {
+    session.pending.shift()
+    clearPendingAttr(job.pre)
+  }
+  if (session.pending.length > 0) scheduleDetailChunk(session)
 }
 
 function buildContent(doc, card) {
   const info = readCard(card)
+  const pending = []
   const overlay = makeNode(doc, "div", "tool-detail-overlay")
   const dialog = makeNode(doc, "div", "tool-detail-dialog")
   if (typeof dialog.setAttribute === "function") {
@@ -100,7 +222,7 @@ function buildContent(doc, card) {
     dialog.setAttribute("tabindex", "-1")
   }
   const head = buildHead(doc, info.name)
-  const body = buildBody(doc, info)
+  const body = buildBody(doc, info, pending)
   const actions = makeNode(doc, "div", "tool-detail-actions")
   const copyArgs = makeNode(doc, "button", "tool-detail-action", "复制参数")
   const copyOutput = makeNode(doc, "button", "tool-detail-action tool-detail-action-primary", "复制输出")
@@ -119,6 +241,7 @@ function buildContent(doc, card) {
     copyOutput,
     argsCopy: info.args,
     outputCopy: info.output,
+    pending,
   }
 }
 
@@ -260,6 +383,7 @@ export function openToolDetail(card, trigger) {
   if (!doc || !doc.body || typeof doc.createElement !== "function") return null
   if (current) closeToolDetail()
   const built = buildContent(doc, card)
+  const token = ++detailToken
   const session = {
     doc,
     overlay: built.overlay,
@@ -268,6 +392,9 @@ export function openToolDetail(card, trigger) {
     timers: new Map(),
     open: true,
     onKeydown: null,
+    token,
+    pending: built.pending,
+    task: null,
   }
   const onOverlayClick = (event) => {
     if (!event || event.target === built.overlay) closeToolDetail()
@@ -293,6 +420,7 @@ export function openToolDetail(card, trigger) {
   current = session
   if (typeof built.close.focus === "function") built.close.focus()
   else if (typeof built.dialog.focus === "function") built.dialog.focus()
+  scheduleDetailChunk(session)
   return built.dialog
 }
 
@@ -301,6 +429,9 @@ export function closeToolDetail() {
   if (!session) return
   current = null
   session.open = false
+  detailToken += 1
+  cancelDetailTask(session)
+  session.pending.length = 0
   for (const entry of session.timers.values()) clearTimerEntry(entry)
   session.timers.clear()
   if (session.doc && typeof session.doc.removeEventListener === "function") {

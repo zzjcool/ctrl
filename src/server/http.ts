@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import type { Stats } from "node:fs"
 import { readFile, realpath, stat } from "node:fs/promises"
 import type { IncomingMessage, ServerResponse } from "node:http"
@@ -58,6 +59,7 @@ function responseClosed(response: ServerResponse): boolean {
 interface WireRequest {
   readonly method: string
   readonly acceptEncoding: string | string[] | undefined
+  readonly ifNoneMatch: string | string[] | undefined
 }
 
 function wireFromResponse(response: ServerResponse): WireRequest {
@@ -65,6 +67,7 @@ function wireFromResponse(response: ServerResponse): WireRequest {
   return {
     method: (req?.method ?? "GET").toUpperCase(),
     acceptEncoding: req?.headers?.["accept-encoding"],
+    ifNoneMatch: req?.headers?.["if-none-match"],
   }
 }
 
@@ -130,19 +133,52 @@ function sendDynamicBody(
     })
 }
 
+function sendJsonNotModified(response: ServerResponse, etag: string): void {
+  if (responseClosed(response)) return
+  response.writeHead(304, {
+    etag,
+    "cache-control": "no-store",
+    vary: "Accept-Encoding",
+  })
+  response.end()
+}
+
 export function sendJson(response: ServerResponse, status: number, value: unknown): void {
   if (responseClosed(response)) return
+  const wire = wireFromResponse(response)
   const text = JSON.stringify(value)
   const body = Buffer.from(text)
+  const conditional = status === 200 && (wire.method === "GET" || wire.method === "HEAD")
+  if (!conditional) {
+    sendDynamicBody(
+      response,
+      status,
+      {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+      },
+      body,
+      wire,
+      text,
+    )
+    return
+  }
+  const etag = `W/"${createHash("sha1").update(body).digest("base64url")}"`
+  if (etagMatches(wire.ifNoneMatch, etag)) {
+    sendJsonNotModified(response, etag)
+    return
+  }
   sendDynamicBody(
     response,
     status,
     {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
+      etag,
+      vary: "Accept-Encoding",
     },
     body,
-    wireFromResponse(response),
+    wire,
     text,
   )
 }

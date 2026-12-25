@@ -4,7 +4,7 @@ import { moduleText } from "./app-source.ts"
 
 const PANEL_MARKER = "export function refreshPanel(force) {"
 const PANEL_THROTTLE = "if (!force && agentSnapshotAge() < AGENT_SNAPSHOT_MS)"
-const FOCUS_POLL = "void refreshFocus()"
+const FOCUS_POLL = "void refreshFocus({ answered: false })"
 const COUNTS_POLL = "void refreshCounts()"
 
 const pollingJs = moduleText("polling.js")

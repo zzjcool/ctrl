@@ -27,6 +27,66 @@ const REQUEST_TIMEOUT_MS = 20_000
 
 const LONG_REQUEST_MS = 30 * 60 * 1000
 
+const GET_CACHE_LIMIT = 80
+
+const getCache = new Map()
+
+function clearRequestCache() {
+  getCache.clear()
+}
+
+function cacheRead(key, touch) {
+  const entry = getCache.get(key)
+  if (entry === undefined) return null
+  if (touch === true) {
+    getCache.delete(key)
+    getCache.set(key, entry)
+  }
+  return entry
+}
+
+function cacheWrite(key, etag, data) {
+  if (getCache.has(key)) getCache.delete(key)
+  getCache.set(key, { etag, data })
+  while (getCache.size > GET_CACHE_LIMIT) {
+    const oldest = getCache.keys().next().value
+    if (oldest === undefined) break
+    getCache.delete(oldest)
+  }
+}
+
+function freezeData(value) {
+  if (value === null || typeof value !== "object" || Object.isFrozen(value)) return value
+  if (Array.isArray(value)) {
+    for (const item of value) freezeData(item)
+  } else {
+    for (const key of Object.keys(value)) freezeData(value[key])
+  }
+  return Object.freeze(value)
+}
+
+function headerValue(response, name) {
+  const headers = response && response.headers
+  if (!headers) return ""
+  if (typeof headers.get === "function") {
+    try {
+      const value = headers.get(name)
+      return typeof value === "string" ? value : ""
+    } catch {
+      return ""
+    }
+  }
+  if (typeof headers === "object") {
+    const wanted = name.toLowerCase()
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() !== wanted) continue
+      const value = headers[key]
+      return typeof value === "string" ? value : ""
+    }
+  }
+  return ""
+}
+
 function timeoutOf(options) {
   const asked = options && Number(options.timeoutMs)
   if (Number.isFinite(asked) && asked > 0) return asked
@@ -40,49 +100,75 @@ function timeoutError(ms) {
   return error
 }
 
-async function request(fullPath, options) {
-  const init = {
-    method: (options && options.method) || "GET",
-    headers: { accept: "application/json" },
-  }
-  if (options && options.body !== undefined) {
-    init.headers["content-type"] = "application/json"
-    init.body = JSON.stringify(options.body)
-  }
-  const timeoutMs = timeoutOf(options)
+function abortState(options) {
   const controller = new AbortController()
   const external = options && options.signal
-  let externalAbort = null
+  let detach = null
   if (external) {
     if (external.aborted) controller.abort()
     else if (typeof external.addEventListener === "function") {
-      externalAbort = () => controller.abort()
-      external.addEventListener("abort", externalAbort, { once: true })
+      detach = () => controller.abort()
+      external.addEventListener("abort", detach, { once: true })
     }
   }
-  init.signal = controller.signal
+  return {
+    controller,
+    detach: () => {
+      if (external && detach !== null && typeof external.removeEventListener === "function") external.removeEventListener("abort", detach)
+    },
+  }
+}
+
+async function exchange(fullPath, method, isGet, cacheKey, hasBody, bodyText, deadline, signal) {
+  let retried = false
+  while (true) {
+    const cached = isGet ? cacheRead(cacheKey, false) : null
+    const headers = { accept: "application/json" }
+    if (hasBody) headers["content-type"] = "application/json"
+    if (cached !== null && cached.etag !== "") headers["if-none-match"] = cached.etag
+    const init = { method, headers, ...(hasBody ? { body: bodyText } : {}), signal }
+    const response = await Promise.race([fetch(fullPath, init), deadline])
+    if (response.status === 304) {
+      const current = isGet ? cacheRead(cacheKey, true) : null
+      if (current !== null) return { cached: current }
+      if (!retried) {
+        retried = true
+        continue
+      }
+      return { response, raw: "" }
+    }
+    return { response, raw: await Promise.race([response.text(), deadline]) }
+  }
+}
+
+async function request(fullPath, options) {
+  const method = (options && options.method) || "GET"
+  const isGet = String(method).toUpperCase() === "GET"
+  const cacheKey = isGet ? String(fullPath) : ""
+  const hasBody = Boolean(options) && options.body !== undefined
+  const bodyText = hasBody ? JSON.stringify(options.body) : undefined
+  const timeoutMs = timeoutOf(options)
+  const abort = abortState(options)
   let timer = null
   let expired = false
   const deadline = new Promise((_, reject) => {
     timer = setTimeout(() => {
       expired = true
       reject(timeoutError(timeoutMs))
-      controller.abort()
+      abort.controller.abort()
     }, timeoutMs)
   })
-  let response
-  let raw
+  let result
   try {
-    response = await Promise.race([fetch(fullPath, init), deadline])
-    raw = await Promise.race([response.text(), deadline])
+    result = await exchange(fullPath, method, isGet, cacheKey, hasBody, bodyText, deadline, abort.controller.signal)
   } catch (error) {
     throw expired ? timeoutError(timeoutMs) : error
   } finally {
     clearTimeout(timer)
-    if (external && externalAbort !== null && typeof external.removeEventListener === "function") {
-      external.removeEventListener("abort", externalAbort)
-    }
+    abort.detach()
   }
+  if (result.cached) return result.cached.data
+  const { response, raw } = result
   let data = null
   if (raw) {
     try {
@@ -94,13 +180,26 @@ async function request(fullPath, options) {
   if (!response.ok) {
     const serverMessage =
       data && typeof data === "object" && typeof data.error === "string" ? data.error : ""
-    if (response.status === 401 && !String(fullPath).startsWith("/api/v1/auth/")) authSignals.lockForAuth()
+    if (response.status === 401) {
+      clearRequestCache()
+      if (!String(fullPath).startsWith("/api/v1/auth/")) authSignals.lockForAuth()
+    }
     const error = new Error(serverMessage || `HTTP ${response.status}`)
     error.status = response.status
     error.data = data
     throw error
   }
-  return data ?? {}
+  const value = data ?? {}
+  if (isGet) {
+    const etag = headerValue(response, "etag").trim()
+    if (etag !== "") {
+      const cached = freezeData(value)
+      cacheWrite(cacheKey, etag, cached)
+      return cached
+    }
+    getCache.delete(cacheKey)
+  }
+  return value
 }
 
 function api(path, options) {
@@ -117,8 +216,10 @@ function applyAuth(status) {
   const authenticated = !required || (Boolean(status) && status.authenticated === true)
   state.auth.required = required
   state.auth.authenticated = authenticated
-  if (required && !authenticated) authSignals.lockForAuth()
-  else authSignals.unlockForAuth()
+  if (required && !authenticated) {
+    clearRequestCache()
+    authSignals.lockForAuth()
+  } else authSignals.unlockForAuth()
 }
 
 let authOverlay = null
@@ -167,8 +268,10 @@ async function submitAuth(event) {
   if (els.authError) els.authError.hidden = true
   try {
     await request(AUTH_LOGIN_API, { method: "POST", body: { token } })
+    clearRequestCache()
     window.location.reload()
   } catch (error) {
+    clearRequestCache()
     state.auth.busy = false
     renderAuth()
     if (els.authError) {
@@ -330,4 +433,4 @@ function toast(message) {
   toastFill()
 }
 
-export { messageOf, request, api, apiRoot, REQUEST_TIMEOUT_MS, LONG_REQUEST_MS, TOAST_DWELL_MS, TOAST_FADE_MS, TOAST_VISIBLE, TOAST_CAP, renderAuth, refreshAuth, submitAuth, setConnected, setRecoveryMode, connectConnection, toast, connectAuthLock }
+export { messageOf, request, api, apiRoot, clearRequestCache, GET_CACHE_LIMIT, REQUEST_TIMEOUT_MS, LONG_REQUEST_MS, TOAST_DWELL_MS, TOAST_FADE_MS, TOAST_VISIBLE, TOAST_CAP, renderAuth, refreshAuth, submitAuth, setConnected, setRecoveryMode, connectConnection, toast, connectAuthLock }

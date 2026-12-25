@@ -98,12 +98,10 @@ body.is-splitting .stage {
 
 .stage.has-preview {
   grid-template-columns: minmax(0, 1fr) min(var(--pane, 400px), max(360px, 100vw - var(--rail) - 560px));
-  transition: grid-template-columns var(--motion-base) var(--ease-out);
 }
 
 .stage.has-preview.has-preview-max {
   grid-template-columns: 0 minmax(0, 1fr);
-  transition: grid-template-columns var(--motion-base) var(--ease-out);
 }
 
 .stage.has-preview.has-preview-max > :not(.preview-panel) {
@@ -119,7 +117,6 @@ body.is-splitting .stage {
 
   .stage {
     grid-template-columns: minmax(0, 1fr) 0;
-    transition: grid-template-columns var(--motion-base) var(--ease-out);
   }
 
   .stage > :not(.preview-panel) {
@@ -138,6 +135,7 @@ body.is-splitting .stage {
   grid-column: 2;
   grid-row: 1 / -1;
   min-width: 0;
+  contain: layout paint;
   border-left: 1px solid var(--line);
   background: var(--surface);
   opacity: 0;
@@ -178,14 +176,13 @@ body.is-splitting .stage {
 }
 
 .preview-panel-body > * {
-  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out), filter var(--motion-base) var(--ease-out);
+  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
 }
 
 .preview-panel-body > .is-leaving {
   opacity: 0.12;
   pointer-events: none;
   transform: translateX(-8px);
-  filter: blur(2px);
   transition-duration: var(--motion-fast);
 }
 
@@ -193,7 +190,6 @@ body.is-splitting .stage {
   opacity: 0.15;
   pointer-events: none;
   transform: translateX(8px);
-  filter: blur(2px);
   transition: none;
 }
 

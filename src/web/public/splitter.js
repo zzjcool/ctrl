@@ -1,5 +1,3 @@
-import "./splitter-track.js"
-
 const PHONE_QUERY = "(max-width: 919px)"
 const SHEET_QUERY = "(max-width: 900px)"
 const MID_QUERY = "(max-width: 1180px)"

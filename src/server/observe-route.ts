@@ -1,7 +1,9 @@
 import type { ServerResponse } from "node:http"
+import type { DatabaseSync } from "node:sqlite"
 import { HttpError, sendJson } from "./http.ts"
 import { buildCostSeries, parseCostBreakdown } from "./observe-cost-series.ts"
-import { hostSeriesSnapshot } from "./host-snapshot.ts"
+import { hostSeriesSnapshot, hostTodaySnapshot } from "./host-snapshot.ts"
+import { latestHostSample } from "./host-metrics.ts"
 import { buildMetricsSeries, METRICS_SERIES_PATH, parseMetricsSeriesScope } from "./metrics-series.ts"
 import { parseMetricsRange } from "./metrics-range.ts"
 import { collectObserve, collectObserveSections, observeDays, observeSections } from "./observe.ts"
@@ -27,7 +29,8 @@ export async function handleObserveRoute(
     return
   }
   const days = observeDays(url.searchParams.get("days"))
-  const sections = observeSections(url.searchParams.get("sections"))
+  const all = (url.searchParams.get("all") ?? "").trim() === "1"
+  const sections = all ? undefined : observeSections(url.searchParams.get("sections"))
   const input = { ctx, days, fresh: observeFresh(url), now: new Date() }
   const report = sections === undefined
     ? await collectObserve(input)
@@ -75,5 +78,26 @@ export async function handleMetricsSeriesRoute(
   const series = scope === "host"
     ? await hostSeriesSnapshot(db, { range, now })
     : buildMetricsSeries(db, { range, breakdown, now })
-  sendJson(response, 200, series)
+  const includeHost = (url.searchParams.get("host") ?? "").trim() === "1" || (url.searchParams.get("include") ?? "").trim() === "host"
+  if (!includeHost) {
+    sendJson(response, 200, series)
+    return
+  }
+  sendJson(response, 200, { ...series, host: await hostLivePayload(db, now) })
+}
+
+async function hostLivePayload(db: DatabaseSync, now: Date) {
+  let sample = null
+  try {
+    sample = latestHostSample(() => db)
+  } catch {
+    sample = null
+  }
+  let today = null
+  try {
+    today = await hostTodaySnapshot(db, now)
+  } catch {
+    today = null
+  }
+  return { generatedAt: now.toISOString(), sample, today }
 }

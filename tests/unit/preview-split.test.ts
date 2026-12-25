@@ -34,11 +34,8 @@ test("the open stage is two columns and the chat column keeps its 560px floor", 
     /grid-template-columns: minmax\(0, 1fr\) min\(var\(--pane, 400px\), max\(360px, 100vw - var\(--rail\) - 560px\)\);/,
     "the stage opens into the chat column and the panel column, and the panel never eats the chat's 560px",
   )
-  assert.match(
-    split,
-    /transition: grid-template-columns var\(--motion-base\) var\(--ease-out\);/,
-    "the column width moves on the same motion the slide uses, so opening does not jump",
-  )
+  assert.equal(split.includes("transition:"), false, "the open stage snaps its column track while the panel slides")
+  assert.equal(/transition:[^;]*grid-template-columns/.test(css), false, "preview never animates a layout grid track")
   assert.equal(
     split.includes("--space-gutter"),
     false,
@@ -61,6 +58,7 @@ test("the panel is a grid item in the second column, not a fixed overlay", () =>
   const css = read("src/web/public/preview.css")
   const panel = rule(css, ".preview-panel")
   assert.match(panel, /grid-column: 2;/, "the panel takes the stage's second column")
+  assert.match(panel, /contain: layout paint;/, "the panel isolates its paint and layout from the chat column")
   assert.match(panel, /grid-row: 1 \/ -1;/, "and every row of it, so it is as tall as the chat column")
   for (const gone of ["position:", "\n  top: ", "\n  right: ", "\n  bottom: ", "\n  width: "]) {
     assert.equal(panel.includes(gone), false, `the panel keeps no ${gone.trim()} while it owns a column`)

@@ -2,7 +2,7 @@ import { el } from "./web-utils.js"
 import { els } from "./store.js"
 
 const OBSERVE_REFRESH_STORAGE = "ctrl-observe-refresh"
-const OBSERVE_REFRESH_DEFAULT = 1
+const OBSERVE_REFRESH_DEFAULT = 3
 const OBSERVE_REFRESH_MIN = 1
 const OBSERVE_REFRESH_MAX = 60
 const OBSERVE_REFRESH_CUSTOM = "custom"

@@ -73,6 +73,8 @@ function panel(reply: { status: number; body: unknown } = { status: 200, body: {
     constSource("const LONG_REQUEST_MS"),
     functionSource("timeoutOf"),
     functionSource("timeoutError"),
+    functionSource("abortState"),
+    functionSource("exchange"),
     functionSource("request"),
     functionSource("parseFocusInput"),
     functionSource("focusTitleFor"),

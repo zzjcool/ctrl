@@ -763,7 +763,8 @@ test("app.js paints after render, ships the library from this machine and keeps 
   assert.ok(appJs.includes("startOnLoad: false"), "mermaid must not walk the document on its own")
   assert.ok(appJs.includes("MERMAID_TIMEOUT_MS"), "the load keeps a deadline of its own")
   assert.ok(appJs.includes('container.querySelectorAll("[data-mermaid-src]")'), "renderProse post processes its own blocks")
-  assert.equal((appJs.match(/container\.innerHTML = renderMarkdown/g) ?? []).length, 1, "renderProse keeps a single assignment")
+  assert.equal((appJs.match(/const html = renderMarkdown\(/g) ?? []).length, 1, "renderProse renders markdown once")
+  assert.equal((appJs.match(/container\.innerHTML = html/g) ?? []).length, 1, "renderProse keeps a single assignment")
 })
 
 function recordingLibrary(options: {

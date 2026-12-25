@@ -148,13 +148,12 @@
   font-size: var(--text-micro);
   line-height: 16px;
   white-space: nowrap;
-  transition: opacity var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out), filter var(--motion-fast) var(--ease-out);
+  transition: opacity var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
 }
 
 .focus-unread-flag.is-gone {
   opacity: 0;
   transform: scale(0.6);
-  filter: blur(2px);
 }
 
 .focus-item[data-card="large"] .focus-title {
@@ -657,6 +656,12 @@
   color: var(--fg-faint);
 }
 
+@media (min-width: 920px) {
+  #focus-panel {
+    contain: layout paint;
+  }
+}
+
 #focus-panel > .focus-wait-head,
 #focus-panel > .focus-run-head,
 #focus-panel > .focus-queued-head,
@@ -907,6 +912,36 @@
   flex: 0 0 auto;
 }
 
+.focus-workers-dots .worker-dot,
+.focus-worker-row .worker-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-xs);
+  background: var(--fg-faint);
+}
+
+.focus-workers-dots .worker-dot[data-state="doing"],
+.focus-workers-dots .worker-dot[data-state="open"],
+.focus-workers-dots .worker-dot[data-state="running"],
+.focus-workers-dots .worker-dot[data-state="queued"],
+.focus-worker-row .worker-dot[data-state="doing"],
+.focus-worker-row .worker-dot[data-state="open"],
+.focus-worker-row .worker-dot[data-state="running"],
+.focus-worker-row .worker-dot[data-state="queued"] {
+  background: var(--accent);
+}
+
+.focus-workers-dots .worker-dot[data-state="done"],
+.focus-worker-row .worker-dot[data-state="done"] {
+  background: var(--ok);
+}
+
+.focus-workers-dots .worker-dot[data-state="failed"],
+.focus-worker-row .worker-dot[data-state="failed"] {
+  background: var(--fail);
+}
+
 .focus-workers-dots .worker-dot[data-state="running"],
 .focus-worker-row .worker-dot[data-state="running"] {
   animation: job-pulse var(--motion-pulse) ease-in-out infinite;
@@ -960,11 +995,15 @@
 .focus-workers-panel {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows var(--motion-base) var(--ease-out);
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
 }
 
 .focus-workers[data-open="1"] .focus-workers-panel {
   grid-template-rows: 1fr;
+  opacity: 1;
+  transform: none;
 }
 
 .focus-workers-clip {
@@ -1272,17 +1311,19 @@
   transition-duration: var(--motion-base);
 }
 
-.focus-card-answered-detail { display: grid; grid-template-rows: 0fr; min-width: 0; margin-left: var(--space-1); pointer-events: none; transition: grid-template-rows var(--motion-fast) var(--ease-out); }
+.focus-card-answered-detail { display: grid; grid-template-rows: 0fr; min-width: 0; margin-left: var(--space-1); pointer-events: none; opacity: 0; transition: opacity var(--motion-fast) var(--ease-out); }
 
-.focus-card-answered-detail.is-open { grid-template-rows: 1fr; pointer-events: auto; transition: grid-template-rows var(--motion-base) var(--ease-out); }
+.focus-card-answered-detail:not([hidden]) { grid-template-rows: 1fr; }
+
+.focus-card-answered-detail.is-open { grid-template-rows: 1fr; pointer-events: auto; opacity: 1; transition: opacity var(--motion-base) var(--ease-out); }
 
 .focus-card-answered-detail[hidden] { display: none; }
 
 .focus-card-answered-detail-clip { min-height: 0; min-width: 0; overflow: hidden; }
 
-.focus-card-answered-detail-inner { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-2) 0 var(--space-1) var(--space-3); border-left: 2px solid var(--line); opacity: 0; filter: blur(2px); transform: translateY(-4px); transition: opacity var(--motion-fast) var(--ease-out), filter var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out); }
+.focus-card-answered-detail-inner { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-2) 0 var(--space-1) var(--space-3); border-left: 2px solid var(--line); opacity: 0; transform: translateY(-4px); transition: opacity var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out); }
 
-.focus-card-answered-detail.is-open .focus-card-answered-detail-inner { opacity: 1; filter: blur(0); transform: none; transition: opacity var(--motion-base) var(--ease-out), filter var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out); }
+.focus-card-answered-detail.is-open .focus-card-answered-detail-inner { opacity: 1; transform: none; transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out); }
 
 .focus-card-answered-full,
 .focus-card-answered-answer {
@@ -1395,6 +1436,7 @@
 .focus-detail-view {
   gap: var(--space-4);
   padding: var(--space-4) var(--space-4) var(--space-6);
+  contain: layout paint;
 }
 
 .focus-detail-head {
@@ -1668,11 +1710,15 @@
 .focus-detail-workers-panel {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows var(--motion-base) var(--ease-out);
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
 }
 
 .focus-detail-workers[data-disclosure-open="true"] .focus-detail-workers-panel {
   grid-template-rows: 1fr;
+  opacity: 1;
+  transform: none;
 }
 
 .focus-detail-workers-clip {

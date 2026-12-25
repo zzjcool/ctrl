@@ -9,25 +9,9 @@
 @font-face {
   font-family: "Geist";
   font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("/vendor/fonts/geist-sans-500.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Geist";
-  font-style: normal;
   font-weight: 600;
   font-display: swap;
   src: url("/vendor/fonts/geist-sans-600.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Geist";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("/vendor/fonts/geist-sans-700.woff2") format("woff2");
 }
 
 @font-face {
@@ -36,14 +20,6 @@
   font-weight: 400;
   font-display: swap;
   src: url("/vendor/fonts/geist-mono-400.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Geist Mono";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("/vendor/fonts/geist-mono-500.woff2") format("woff2");
 }
 
 :root {
@@ -3793,6 +3769,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   flex: 1;
   min-height: 0;
   min-width: 0;
+  contain: layout paint;
   overflow-y: auto;
   overflow-x: hidden;
   display: flex;

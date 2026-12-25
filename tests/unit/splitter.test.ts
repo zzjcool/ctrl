@@ -4,6 +4,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import vm from "node:vm"
+import "../../src/web/public/splitter-track.js"
 import {
   SPLITTER_BOUNDS,
   SPLITTER_KEYS,
@@ -761,7 +762,9 @@ test("the head loads the one track table before the boot script and the module r
   assert.match(boot, /globalThis\.CTRL_SPLIT_TRACKS/, "the boot script reads the table instead of its own copy")
   assert.equal(/240/.test(boot), false, "no rail floor survives in the boot script")
   assert.equal(/720/.test(boot), false, "no preview ceiling survives either")
-  assert.match(read("src/web/public/splitter.js"), /^import "\.\/splitter-track\.js"$/m, "the module imports the same table")
+  const moduleSource = read("src/web/public/splitter.js")
+  assert.equal(moduleSource.includes("splitter-track.js"), false, "the head already loaded the table, so the module does not import it a second time")
+  assert.match(moduleSource, /globalThis\.CTRL_SPLIT_TRACKS/, "the module reads the table the head registered")
 })
 
 test("a fourth track registers its own bounds without touching the primitive", () => {

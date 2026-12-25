@@ -1,7 +1,7 @@
 import { messageOf, request } from "./api.js"
 import { callInto, createCard, createCardFor, resultInto, setToolOutputOpen } from "./cards.js"
 import { chipToneOf } from "./chip.js"
-import { clearJobTranscript, hasJobTranscript, jobTranscriptOf, loadEarlierJobTranscript, paintJobTranscript } from "./job-transcript.js"
+import { clearJobTranscript, hasJobTranscript, jobTranscriptHasMore, jobTranscriptLatestSeq, jobTranscriptOf, loadEarlierJobTranscript, paintJobTranscript } from "./job-transcript.js"
 import { renderProse } from "./prose.js"
 import { clearLoading } from "./skeleton.js"
 import { paintJobDetailSkeleton } from "./detail-skeleton.js"
@@ -17,6 +17,7 @@ const JOB_CONTINUE_FAILED = "继续失败"
 const JOB_CONTINUE_BUSY_STATES = ["running", "queued"]
 const JOB_DETAIL_POLL_MS = 2000
 const JOB_DETAIL_RETRY_MS = 10000
+const JOB_DETAIL_TRANSCRIPT_OVERLAP = 16
 const JOB_DETAIL_LOG_ERROR = "job 日志加载失败"
 const TOOL_CALL_MARK = "→ "
 const TOOL_RESULT_MARK = "← "
@@ -40,6 +41,8 @@ let detailOlder = false
 let detailEarlierButton = null
 let detailTaskOpen = false
 let detailTaskOverflow = false
+let detailRunning = false
+let detailHeaderKey = ""
 
 function detailEls() {
   return {
@@ -61,8 +64,15 @@ function detailEls() {
 function clearDetailState() {
   detailJobId = ""
   detailReturn = null
+  detailRunning = false
+  detailHeaderKey = ""
+  clearJobTranscript()
   window.clearTimeout(detailTimer)
   detailTimer = 0
+}
+
+function detailHidden() {
+  return typeof document !== "undefined" && document.visibilityState === "hidden"
 }
 
 export function isJobDetailOpen() {
@@ -402,37 +412,60 @@ function clearJobDetailSkeletonShapes(els) {
   }
 }
 
+function jobHeaderKeyOf(job, detail, hasTranscript) {
+  const lines = detail.lines ? "日志 " + detail.lines + " 行" : "日志"
+  const elapsed = job.elapsedMs ? Math.round(job.elapsedMs / 1000) + "s" : "—"
+  return [
+    job.id ?? "",
+    job.state ?? "",
+    job.code === undefined || job.code === null ? "" : String(job.code),
+    job.task ?? "",
+    queueWaitLabel(job),
+    elapsed,
+    absoluteTime(job.startedAt) || "—",
+    lines,
+    hasTranscript
+      ? "t"
+      : ["l", detail.truncated === true ? "1" : "0", detail.hasMore === true ? "1" : "0"].join(":"),
+  ].join("\u001f")
+}
+
 function fillJobDetail(els, detail) {
-  clearLoading(jobDetailHost())
   const job = detail.job || {}
   const state = job.state || ""
-  if (els.badge.classList) els.badge.classList.remove("is-skeleton")
-  els.badge.textContent = job.code === undefined || job.code === null ? state : state + " " + job.code
-  els.badge.dataset.state = state
-  els.badge.dataset.chip = chipToneOf(state)
-  paintJobTask(els, job.task || "")
-  els.meta.replaceChildren()
-  const rows = [
-    ["状态", state],
-    ["排队", queueWaitLabel(job)],
-    ["耗时", job.elapsedMs ? Math.round(job.elapsedMs / 1000) + "s" : "—"],
-    ["开始", absoluteTime(job.startedAt) || "—"],
-    ["退出码", job.code === undefined || job.code === null ? "—" : String(job.code)],
-  ]
-  for (const [key, value] of rows) {
-    const dt = el("dt", "", key)
-    const dd = el("dd", "", value)
-    els.meta.append(dt, dd)
-  }
-  fillJobDetailContinue(els, state)
-  els.lines.textContent = detail.lines ? "日志 " + detail.lines + " 行" : "日志"
   const transcript = jobTranscriptOf(detail)
+  const headerKey = jobHeaderKeyOf(job, detail, transcript !== null)
+  if (headerKey !== detailHeaderKey) {
+    clearLoading(jobDetailHost())
+    if (els.badge.classList) els.badge.classList.remove("is-skeleton")
+    els.badge.textContent = job.code === undefined || job.code === null ? state : state + " " + job.code
+    els.badge.dataset.state = state
+    els.badge.dataset.chip = chipToneOf(state)
+    paintJobTask(els, job.task || "")
+    els.meta.replaceChildren()
+    const rows = [
+      ["状态", state],
+      ["排队", queueWaitLabel(job)],
+      ["耗时", job.elapsedMs ? Math.round(job.elapsedMs / 1000) + "s" : "—"],
+      ["开始", absoluteTime(job.startedAt) || "—"],
+      ["退出码", job.code === undefined || job.code === null ? "—" : String(job.code)],
+    ]
+    for (const [key, value] of rows) {
+      const dt = el("dt", "", key)
+      const dd = el("dd", "", value)
+      els.meta.append(dt, dd)
+    }
+    fillJobDetailContinue(els, state)
+    els.lines.textContent = detail.lines ? "日志 " + detail.lines + " 行" : "日志"
+    detailHeaderKey = headerKey
+  }
   if (transcript !== null) {
     const stick = els.log.scrollHeight - els.log.scrollTop - els.log.clientHeight < 24
     const outcome = paintJobTranscript(els, typeof job.id === "string" && job.id !== "" ? job.id : detailJobId, transcript, stick)
     if (outcome !== "skip") {
       const stale = outcome === "stale"
-      paintLogHint(els, transcript.hasMore === true, stale && !stick ? "对话有更新，已回到末尾" : transcript.hasMore === true ? "只显示最近的对话" : "")
+      const hasMore = jobTranscriptHasMore()
+      paintLogHint(els, hasMore, stale && !stick ? "对话有更新，已回到末尾" : hasMore ? "只显示最近的对话" : "")
       if (stick || stale) els.log.scrollTop = els.log.scrollHeight
     }
     return
@@ -496,13 +529,16 @@ async function loadEarlierJobLog() {
 
 function armJobDetailPoll(delay) {
   window.clearTimeout(detailTimer)
-  detailTimer = detailJobId !== "" && delay > 0 ? window.setTimeout(() => void refreshJobDetail(), delay) : 0
+  const armed = detailJobId !== "" && delay > 0 && isJobDetailOpen() && !detailHidden()
+  detailTimer = armed ? window.setTimeout(() => void refreshJobDetail(), delay) : 0
 }
 
 function showJobDetailLogError(els) {
   clearLoading(jobDetailHost())
   clearJobDetailSkeletonShapes(els)
   if (els.log.querySelector(".ui-retry") !== null) return
+  clearJobTranscript()
+  detailHeaderKey = ""
   detailTail = ""
   detailText = ""
   detailLoadedChars = 0
@@ -512,21 +548,34 @@ function showJobDetailLogError(els) {
 
 async function refreshJobDetail() {
   if (detailJobId === "") return false
+  if (detailHidden() || !isJobDetailOpen()) {
+    window.clearTimeout(detailTimer)
+    detailTimer = 0
+    return false
+  }
   const jobId = detailJobId
   const els = detailEls()
   let delay = 0
   let ok = false
   try {
-    const detail = await request(JOB_API + encodeURIComponent(jobId))
+    const query = hasJobTranscript() ? `?transcriptSince=${Math.max(0, (jobTranscriptLatestSeq() ?? 0) - JOB_DETAIL_TRANSCRIPT_OVERLAP)}` : ""
+    const detail = await request(JOB_API + encodeURIComponent(jobId) + query)
     if (detailJobId !== jobId) return false
     fillJobDetail(els, detail)
     const state = detail.job && detail.job.state
-    delay = state === "running" ? JOB_DETAIL_POLL_MS : 0
+    detailRunning = state === "running"
+    delay = detailRunning ? JOB_DETAIL_POLL_MS : 0
     ok = true
-  } catch {
+  } catch (error) {
     if (detailJobId !== jobId) return false
-    showJobDetailLogError(els)
-    delay = JOB_DETAIL_RETRY_MS
+    if (error && error.status === 304) {
+      delay = detailRunning ? JOB_DETAIL_POLL_MS : 0
+      ok = true
+    } else {
+      detailRunning = false
+      showJobDetailLogError(els)
+      delay = JOB_DETAIL_RETRY_MS
+    }
   } finally {
     if (detailJobId === jobId) armJobDetailPoll(delay)
   }
@@ -554,10 +603,26 @@ export function openJobDetail(id, returnTo) {
   detailText = ""
   detailLoadedChars = 0
   detailOlder = false
+  detailRunning = false
+  detailHeaderKey = ""
+  clearJobTranscript()
   window.clearTimeout(detailTimer)
   detailTimer = 0
   openDetail("job", jobId, clearDetailState)
   return refreshJobDetail()
+}
+
+function onJobDetailVisibilityChange() {
+  if (detailHidden()) {
+    window.clearTimeout(detailTimer)
+    detailTimer = 0
+    return
+  }
+  if (detailJobId !== "" && isJobDetailOpen()) void refreshJobDetail()
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", onJobDetailVisibilityChange)
 }
 
 const continueSend = document.getElementById("job-detail-continue-send")

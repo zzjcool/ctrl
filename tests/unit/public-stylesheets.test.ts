@@ -28,12 +28,13 @@ test("every stylesheet index.html links is served without a session", () => {
   )
 })
 
-test("a stylesheet nobody links is not left in the public set", () => {
+test("a stylesheet nobody links is not left in the public set except the generated view bundles", () => {
   const linked = new Set(linkedStylesheets())
+  const generatedViews = new Set(["/view-focus.css", "/view-work.css", "/view-observe.css"])
   const source = readFileSync(path.join(repoRoot, "src/server/auth.ts"), "utf8")
   const declared = [...source.matchAll(/^\s*"(\/[^"]+\.css)",$/gm)].map((match) => match[1])
   assert.deepEqual(
-    declared.filter((href) => !linked.has(href)),
+    declared.filter((href) => !linked.has(href) && !generatedViews.has(href)),
     [],
     "PUBLIC_PATHS still serves a stylesheet index.html no longer links",
   )

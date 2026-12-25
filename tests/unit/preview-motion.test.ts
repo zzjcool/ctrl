@@ -183,9 +183,11 @@ test("the panel handoff styles use the fast close register and preserve content 
   assert.equal(css.includes("@media (min-width: 1024px)"), false, "the wide three-pane rule lives in work.css and rail.css, not the preview sheet")
   assert.match(
     css,
-    /\.stage\.has-preview \{\n  grid-template-columns: minmax\(0, 1fr\) min\(var\(--pane, 400px\), max\(360px, 100vw - var\(--rail\) - 560px\)\);\n  transition: grid-template-columns var\(--motion-base\) var\(--ease-out\);\n\}/,
+    /\.stage\.has-preview \{\n  grid-template-columns: minmax\(0, 1fr\) min\(var\(--pane, 400px\), max\(360px, 100vw - var\(--rail\) - 560px\)\);\n\}/,
     "the stage keeps its chat plus preview two columns",
   )
+  assert.equal(/transition:[^;]*grid-template-columns/.test(css), false, "the stage columns snap without a layout transition")
+  assert.equal(css.includes("blur("), false, "preview content arrives on opacity and transform without a blur filter")
   assert.equal(/\.(?:page|stage)[^{]*\{[^}]*display:\s*none/.test(css), false, "preview.css never hides the page or stage with display:none")
   assert.equal(/\.stage\s*>\s*:not\(\.preview-panel\)[^{]*\{[^}]*display:\s*none/.test(css), false, "preview.css never hides the chat column while a preview is open")
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\n  \.preview-panel \{\n    transition: none;\n  \}\n\}/)

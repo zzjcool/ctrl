@@ -295,7 +295,7 @@ function focusAnsweredRowEl(entry, focusId) {
     detail.hidden = true
   }
   detail.addEventListener("transitionend", (event) => {
-    if (!event || event.target !== detail || event.propertyName !== "grid-template-rows") return
+    if (!event || event.target !== detail) return
     settleClose()
   })
   toggle.addEventListener("click", (event) => {

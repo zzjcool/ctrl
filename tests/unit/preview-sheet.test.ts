@@ -212,7 +212,7 @@ test("DESIGN §11 states the bottom sheet and drops the full-bleed overlay", () 
   assert.equal(section.includes("不整屏覆盖、不跳转页面"), true, "§11 says the sheet neither covers nor navigates")
 })
 
-test("the desktop split is byte-identical to the baseline", () => {
+test("the desktop split keeps the baseline columns without a grid transition", () => {
   const css = read("src/web/public/preview.css")
   const at = css.indexOf(".stage.has-preview {")
   assert.notEqual(at, -1, "the desktop split rule is still there")
@@ -220,7 +220,7 @@ test("the desktop split is byte-identical to the baseline", () => {
   const close = css.indexOf("}", open)
   assert.equal(
     css.slice(open + 1, close),
-    "\n  grid-template-columns: minmax(0, 1fr) min(var(--pane, 400px), max(360px, 100vw - var(--rail) - 560px));\n  transition: grid-template-columns var(--motion-base) var(--ease-out);\n",
+    "\n  grid-template-columns: minmax(0, 1fr) min(var(--pane, 400px), max(360px, 100vw - var(--rail) - 560px));\n",
     "the two-column template keeps the 560px chat floor and 400px default, and the gutter it spends comes from :root",
   )
   assert.ok(
