@@ -300,8 +300,8 @@
   position: relative;
   display: inline-block;
   width: calc(1ch);
-  height: calc(var(--text-micro) * 1.5);
-  line-height: calc(var(--text-micro) * 1.5);
+  height: var(--space-run-row-line);
+  line-height: var(--space-run-row-line);
   overflow: hidden;
   text-align: center;
   vertical-align: top;
@@ -341,7 +341,7 @@
 .run-panel .status-num .num-glyph {
   display: block;
   width: 100%;
-  line-height: calc(var(--text-micro) * 1.5);
+  line-height: var(--space-run-row-line);
   text-align: center;
 }
 
@@ -354,15 +354,15 @@
 .run-panel .status-num .num-wheel .num-digit {
   display: block;
   width: 100%;
-  height: calc(var(--text-micro) * 1.5);
-  line-height: calc(var(--text-micro) * 1.5);
+  height: var(--space-run-row-line);
+  line-height: var(--space-run-row-line);
   text-align: center;
 }
 
 .run-panel .status-num .num-part.is-format-rolling {
   position: relative;
   overflow: hidden;
-  height: calc(var(--text-micro) * 1.5);
+  height: var(--space-run-row-line);
 }
 
 .run-panel .status-num .num-roll-layer {
@@ -371,8 +371,8 @@
   left: 0;
   display: block;
   width: 100%;
-  height: calc(var(--text-micro) * 1.5);
-  line-height: calc(var(--text-micro) * 1.5);
+  height: var(--space-run-row-line);
+  line-height: var(--space-run-row-line);
   text-align: right;
   white-space: nowrap;
   pointer-events: none;
@@ -383,8 +383,8 @@
 }
 
 .run-panel .status-num .num-roll-layer .num-cell {
-  height: calc(var(--text-micro) * 1.5);
-  line-height: calc(var(--text-micro) * 1.5);
+  height: var(--space-run-row-line);
+  line-height: var(--space-run-row-line);
   vertical-align: top;
 }
 
@@ -406,7 +406,7 @@
   display: inline-flex;
   align-items: center;
   overflow: hidden;
-  height: calc(var(--text-micro) * 1.5);
+  height: var(--space-run-row-line);
   vertical-align: top;
 }
 
@@ -429,8 +429,8 @@
   position: relative;
   display: inline-block;
   width: calc(1ch);
-  height: calc(var(--text-micro) * 1.5);
-  line-height: calc(var(--text-micro) * 1.5);
+  height: var(--space-run-row-line);
+  line-height: var(--space-run-row-line);
   overflow: hidden;
   text-align: center;
   vertical-align: top;
@@ -439,7 +439,7 @@
 .run-panel .num-roll-stage .num-glyph {
   display: block;
   width: 100%;
-  line-height: calc(var(--text-micro) * 1.5);
+  line-height: var(--space-run-row-line);
   text-align: center;
 }
 

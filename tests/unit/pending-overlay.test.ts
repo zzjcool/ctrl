@@ -301,10 +301,18 @@ test("nothing draws a rule between the panel and the input; space and the phone 
     /\.composer \.composer-line \{\s*margin: var\(--space-1\);\s*border-radius: var\(--radius-md\);\s*background: color-mix\(in srgb, var\(--fg\) 5%, var\(--surface-soft\)\);/,
     "below 900px the field's own 4px margin and 5% fill keep it off the panel",
   )
-  assert.equal(declaredValue(".run-panel", "min-height"), "38px", "the row is 38px: a 30px stop control in two 4px bands")
+  assert.match(
+    styles,
+    /--space-run-row-height:\s*32px;\s*--space-run-row-line:\s*20px;\s*--space-run-row-pad-y:\s*var\(--space-1\);\s*--space-run-row-pad-x:\s*var\(--space-3\);\s*--space-run-row-gap:\s*var\(--space-2\);/,
+    "the row tokens are declared once: 32px high over a 20px line with 4px vertical padding",
+  )
+  assert.equal(declaredValue(".run-panel", "height"), "var(--space-run-row-height)", "the row consumes the shared height token")
+  assert.equal(declaredValue(".run-panel", "min-height"), "var(--space-run-row-height)", "the row keeps the same floor")
+  assert.equal(declaredValue(".run-panel", "line-height"), "var(--space-run-row-line)", "the row consumes the shared line box")
+  assert.equal(declaredValue(".run-panel", "padding"), "var(--space-run-row-pad-y) var(--space-run-row-pad-x)")
   assert.equal(declaredValue(".stop-button", "min-height"), "30px")
   assert.equal(declaredValue(".stop-button", "margin-left"), "auto", "the stop control ends the row")
-  assert.equal(declaredValue(".run-panel", "gap"), "var(--space-2)")
+  assert.equal(declaredValue(".run-panel", "gap"), "var(--space-run-row-gap)")
   assert.match(declaredValue(".composer-box", "border-radius") ?? "", /var\(--radius-lg\)/, "the fused box takes the panel radius")
   assert.match(declaredValue(".composer-box", "box-shadow") ?? "", /var\(--shadow-overlay\)/, "the box floats on the transcript's shadow token")
 })

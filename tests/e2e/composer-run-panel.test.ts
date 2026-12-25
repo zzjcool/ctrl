@@ -50,8 +50,25 @@ interface LayerSample {
   text: string
 }
 
+interface RowStyle {
+  height: string
+  minHeight: string
+  paddingTop: string
+  paddingBottom: string
+  paddingLeft: string
+  paddingRight: string
+  gap: string
+  lineHeight: string
+  fontSize: string
+  alignItems: string
+}
+
 interface PanelSnap {
   panel: Box | null
+  panelStyle: RowStyle | null
+  numCell: Box | null
+  composer: Box | null
+  input: Box | null
   spinner: Box | null
   title: Box | null
   detail: Box | null
@@ -164,8 +181,26 @@ const HARNESS_SCRIPT = `(async () => {
       const stop = window.__id('stop-button')
       const rollingCells = panel ? Array.from(panel.querySelectorAll('.num-cell.is-rolling')) : []
       const allCells = panel ? Array.from(panel.querySelectorAll('.num-cell')) : []
+      const panelStyle = panel ? getComputedStyle(panel) : null
+      const timerCell = timer ? Array.from(timer.querySelectorAll('.num-cell')).find((cell) => { const rect = cell.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 }) : null
+      const visibleCell = timerCell || allCells.find((cell) => { const rect = cell.getBoundingClientRect(); return rect.width > 0 && rect.height > 0 }) || null
       return {
         panel: window.__box(panel),
+        panelStyle: panelStyle ? {
+          height: panelStyle.height,
+          minHeight: panelStyle.minHeight,
+          paddingTop: panelStyle.paddingTop,
+          paddingBottom: panelStyle.paddingBottom,
+          paddingLeft: panelStyle.paddingLeft,
+          paddingRight: panelStyle.paddingRight,
+          gap: panelStyle.gap,
+          lineHeight: panelStyle.lineHeight,
+          fontSize: panelStyle.fontSize,
+          alignItems: panelStyle.alignItems,
+        } : null,
+        numCell: window.__box(visibleCell),
+        composer: window.__box(window.__id('composer-box')),
+        input: window.__box(window.__id('input')),
         spinner: window.__box(panel ? panel.querySelector('.spinner') : null),
         title: window.__box(title),
         detail: window.__box(detail),
@@ -363,28 +398,61 @@ function assertBoxStable(frames: PanelSnap[], keys: Array<keyof PanelSnap>, labe
 
 function assertPanelRow(frame: PanelSnap, label: string, mobile: boolean): void {
   assert.ok(frame.panel)
+  assert.ok(frame.panelStyle)
+  const style = frame.panelStyle
+  const expectedHeight = mobile ? "40px" : "32px"
+  assert.equal(style.height, expectedHeight, `${label}: run row height is ${expectedHeight}`)
+  assert.equal(style.minHeight, expectedHeight, `${label}: run row min-height is ${expectedHeight}`)
+  assert.equal(style.lineHeight, "20px", `${label}: run row uses the 20px line box`)
+  assert.equal(style.fontSize, "12px", `${label}: run row keeps the micro type token`)
+  assert.equal(style.alignItems, "center", `${label}: run row centers every cell`)
+  assert.equal(style.paddingTop, mobile ? "8px" : "4px", `${label}: run row vertical padding`)
+  assert.equal(style.paddingBottom, mobile ? "8px" : "4px", `${label}: run row vertical padding is symmetric`)
+  assert.equal(style.paddingLeft, mobile ? "8px" : "12px", `${label}: run row keeps its horizontal inset`)
+  assert.equal(style.paddingRight, mobile ? "8px" : "12px", `${label}: run row keeps its horizontal inset`)
+  assert.equal(style.gap, mobile ? "4px" : "8px", `${label}: run row gap follows the compact scale`)
   assert.equal(frame.docOverflow, false, `${label}: document never overflows horizontally`)
   assert.ok(frame.panelScroll <= frame.panelClient + 0.5, `${label}: run panel never overflows its row`)
-  if (mobile) assert.equal(frame.panel.h, 44, `${label}: phone run panel keeps its 44px row`)
-  else assert.ok(frame.panel.h >= 36 && frame.panel.h <= 44, `${label}: desktop run panel keeps one compact row`)
+  assert.equal(frame.panel.h, mobile ? 40 : 32, `${label}: panel renders one compact row`)
+  assert.ok(frame.numCell && Math.abs(frame.numCell.h - 20) <= 0.05, `${label}: rolling digit cells follow the 20px line box`)
   const centerY = frame.panel.y + frame.panel.h / 2
-  const visible = [frame.spinner, frame.title, frame.detail, frame.clock, frame.stop, frame.rateDisplay === "none" ? null : frame.rate].filter(
-    (box): box is Box => Boolean(box && box.w > 0 && box.h > 0),
-  )
-  assert.ok(visible.length >= 4, `${label}: row keeps its cells visible`)
-  for (const box of visible) {
+  const cells: Array<[string, Box | null]> = [
+    ["spinner", frame.spinner],
+    ["title", frame.title],
+    ["detail", frame.detail],
+    ["clock", frame.clock],
+    ["timer", frame.timer],
+    ["numCell", frame.numCell],
+    ["rate", frame.rateDisplay === "none" ? null : frame.rate],
+    ["stop", frame.stop],
+  ]
+  let visibleCount = 0
+  for (const [name, box] of cells) {
+    if (!box || box.w <= 0 || box.h <= 0) continue
+    visibleCount += 1
     const offset = Math.abs(box.y + box.h / 2 - centerY)
-    assert.ok(offset <= 2.5, `${label}: cell vertically centered within 2.5px, got ${offset.toFixed(2)}`)
-    assert.ok(box.h <= 44.01, `${label}: cell does not grow into a second line`)
-    assert.ok(box.x >= frame.panel.x - 0.5 && box.x + box.w <= frame.panel.x + frame.panel.w + 0.5, `${label}: cell stays inside the row`)
+    assert.ok(offset <= 0.6, `${label}: ${name} vertically centered within 0.6px, got ${offset.toFixed(2)}`)
+    if (name !== "stop") {
+      assert.ok(box.h <= 24.05, `${label}: ${name} stays within the one-line height`)
+      assert.ok(box.y >= frame.panel.y - 0.5 && box.y + box.h <= frame.panel.y + frame.panel.h + 0.5, `${label}: ${name} stays inside the row`)
+    }
+    assert.ok(box.x >= frame.panel.x - 0.5 && box.x + box.w <= frame.panel.x + frame.panel.w + 0.5, `${label}: ${name} stays inside the row`)
   }
+  assert.ok(visibleCount >= 4, `${label}: row keeps its cells visible`)
   if (mobile) {
     assert.ok(frame.stop && Math.abs(frame.stop.w - 44) <= 0.05 && Math.abs(frame.stop.h - 44) <= 0.05, `${label}: stop keeps a 44px touch target`)
+    assert.ok(frame.stop.y >= frame.panel.y - 2.05 && frame.stop.y + frame.stop.h <= frame.panel.y + frame.panel.h + 2.05, `${label}: the 44px touch target only overhangs the 40px row by 2px`)
+  } else {
+    assert.ok(frame.stop && Math.abs(frame.stop.h - 30) <= 0.05 && frame.stop.w >= 32, `${label}: desktop stop keeps its 30px control`)
   }
   assert.ok(frame.stop && frame.stop.x + frame.stop.w <= frame.panel.x + frame.panel.w, `${label}: stop stays inside the right padding`)
   assert.equal(frame.stopTag, "BUTTON", `${label}: stop remains a button`)
   assert.equal(frame.stopType, "button", `${label}: stop remains type button`)
   assert.ok(frame.stopTabIndex >= 0, `${label}: stop remains keyboard focusable`)
+  assert.ok(frame.composer && frame.input, `${label}: composer stays measurable`)
+  assert.ok(frame.panel.x >= frame.composer.x - 0.5 && frame.panel.x + frame.panel.w <= frame.composer.x + frame.composer.w + 0.5, `${label}: run panel aligns with the composer box`)
+  assert.ok(frame.input.y >= frame.panel.y + frame.panel.h - 0.5, `${label}: field stays below the run row`)
+  assert.ok(frame.input.y + frame.input.h <= frame.composer.y + frame.composer.h + 0.5, `${label}: field stays inside the composer box`)
 }
 
 function assertFinalSettled(frame: PanelSnap, label: string): void {
@@ -471,7 +539,7 @@ async function checkStepRolling(page: PageContext, entry: (typeof CASES)[number]
   for (const step of [2, 9, 10, 11]) {
     const capture = await capturePanel(page, `const turn = window.__panel.store.state.turn; turn.step = ${step}; window.__panel.store.state.turn = turn; window.__panel.pending.syncRunPanel()`)
     assertMotion(capture.frames, capture.sawMotion, `${label} step ${step}`)
-    assertBoxStable(capture.frames, ["panel", "title", "detail", "clock", "timer", "stop"], `${label} step ${step}`)
+    assertBoxStable(capture.frames, ["panel", "title", "detail", "clock", "timer", "stop", "composer", "input"], `${label} step ${step}`)
     const final = capture.frames[capture.frames.length - 1]
     assert.ok(final)
     assert.equal(final.detailText, `第 ${step} 步`)
@@ -507,7 +575,7 @@ async function checkTimerRolling(page: PageContext, entry: (typeof CASES)[number
       assert.ok(roll.layers.some((layer) => layer.text === "本轮 59s" && layer.className.includes("is-roll-old")))
       assert.ok(roll.layers.some((layer) => layer.text === "本轮 1:00" && layer.className.includes("is-roll-new")))
     }
-    assertBoxStable(capture.frames, ["panel", "title", "detail", "clock", "timer", "stop"], `${label} timer ${expected}`)
+    assertBoxStable(capture.frames, ["panel", "title", "detail", "clock", "timer", "stop", "composer", "input"], `${label} timer ${expected}`)
     const final = capture.frames[capture.frames.length - 1]
     assert.ok(final)
     assert.equal(final.timerText, expected)
@@ -563,7 +631,7 @@ async function checkWritingState(page: PageContext, entry: (typeof CASES)[number
     assert.equal(beforeRate.rateTokens[0]?.slot, "speed")
     const capture = await capturePanel(page, "const turn = window.__panel.store.state.turn; turn.usage = { outputTokens: 1000, generatingMs: 1000, steps: 1, live: true }; window.__panel.store.state.turn = turn; window.__panel.pending.syncRunPanel()")
     assertMotion(capture.frames, capture.sawMotion, `${label} rate 999 to 1000`)
-    assertBoxStable(capture.frames, ["panel", "title", "detail", "clock", "timer", "turnClock", "turnTimer", "rate", "stop"], `${label} rate 999 to 1000`)
+    assertBoxStable(capture.frames, ["panel", "title", "detail", "clock", "timer", "turnClock", "turnTimer", "rate", "stop", "composer", "input"], `${label} rate 999 to 1000`)
     const final = capture.frames[capture.frames.length - 1]
     assert.ok(final)
     assert.equal(final.rateText, "· ≈ 1000 tok/s")

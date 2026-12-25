@@ -94,7 +94,7 @@ inside the box's `:focus-within`. The unfold is not a transition but the box's o
 
 Base unit 4px. Every padding, margin, gap, offset and spacing size is a multiple of 4 (`0 4 8 12 16 20 24 32 40 48 64 80 96`); 1px hairlines, 1.5px icon strokes and optical offsets inside icons are the only exceptions. Sizes stated off the grid:
 
-- The composer's run panel is 38px: a 30px 停止 control held in two 4px bands. The toolbar band is 42px — two 40px controls with 1px of air — and below 620px it takes the 44 its own controls do while the panel grows to 44, so field, toolbar and controls agree.
+- The composer's run panel centers one 20px line box in a 32px row on desktop (4px vertical padding, a 30px 停止 control), and in a 40px row below 620px (8px vertical padding); its 停止 control keeps a 44×44 touch target that overhangs the row by 2px above and below. The toolbar band is 42px — two 40px controls with 1px of air — and below 620px it takes the 44 its own controls do so field, toolbar and controls agree.
 - The field band carries the inset — `--space-3` on all four sides, `--space-2` on a phone — and the box itself writes `padding: 0`.
 - The send control has `min-width: 76px` and its label carries `2.5em`, so the word stays centred while the control keeps its place; below 620px the label is clipped and the control is the same 44×44 square as the image control. `margin-left: auto` closes the band's right end.
 - A rail navigation row is 44px tall (a 20px title line in 8px padding), rows stack with a 4px gap, and the scroll area fills the rail's height down to its 16px bottom pad. No footer, no hairline under the last row.
@@ -149,6 +149,7 @@ Token index — names and jobs; every value lives in `styles.css`:
 | `--motion-fast` `--motion-base` `--motion-slow` `--motion-pulse` `--motion-spin` | 120 / 220 / 240 ms, the ambient period, one ring turn |
 | `--composer-morph-desk-box` `--composer-morph-desk-travel` `--composer-morph-desk-name` `--composer-morph-phone-box` `--composer-morph-phone-travel` `--composer-morph-field` `--composer-morph-none` | the segments of the composer's morph (§8.5) |
 | `--ease-out` `--ease-soft` `--font-sans` `--font-mono` | the arrival curve, the morph curve, Geist, Geist Mono |
+| `--space-run-row-height` `--space-run-row-line` `--space-run-row-pad-y` `--space-run-row-pad-x` `--space-run-row-gap` | the run panel's single row: 32/20/4/12/8 desktop and 40/20/8/8/4 below 620px |
 | `--card-bg` `--card-bg-hover` | the card fill stepping off the page ground and its hover step |
 | `--chart-bar` `--chart-bar-strong` `--series-1` … `--series-6` | one hue at two levels for a single series, six classified hues for several |
 

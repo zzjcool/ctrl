@@ -76,6 +76,11 @@
   --space-tool-foot-height: 20px;
   --space-tool-action-height: 20px;
   --space-tool-card-height: 120px;
+  --space-run-row-height: 32px;
+  --space-run-row-line: 20px;
+  --space-run-row-pad-y: var(--space-1);
+  --space-run-row-pad-x: var(--space-3);
+  --space-run-row-gap: var(--space-2);
 
   --dot-size: 6px;
   --radius-xs: 8px;
@@ -2252,12 +2257,13 @@ body[data-conn="down"] .face-mouth-glow { fill: var(--conn-down); }
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: var(--space-2);
-  min-height: 38px;
-  padding: 0 var(--space-3);
+  gap: var(--space-run-row-gap);
+  height: var(--space-run-row-height);
+  min-height: var(--space-run-row-height);
+  padding: var(--space-run-row-pad-y) var(--space-run-row-pad-x);
   font-family: var(--font-sans);
   font-size: var(--text-micro);
-  line-height: calc(var(--text-micro) * 1.5);
+  line-height: var(--space-run-row-line);
   white-space: nowrap;
   color: var(--fg-muted);
 }
@@ -3199,10 +3205,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     background: color-mix(in srgb, var(--fg) 5%, var(--surface-soft));
   }
 
-  .run-panel {
-    padding: 0 var(--space-3);
-  }
-
   .queue-bar {
     margin: var(--space-2) var(--space-3);
   }
@@ -3407,6 +3409,10 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 @media (max-width: 620px) {
   :root {
     --text-read: 15px;
+    --space-run-row-height: 40px;
+    --space-run-row-pad-y: var(--space-2);
+    --space-run-row-pad-x: var(--space-2);
+    --space-run-row-gap: var(--space-1);
   }
 
   .bar {
@@ -3570,10 +3576,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-
-  .run-panel {
-    height: 44px;
   }
 
   .stop-button {

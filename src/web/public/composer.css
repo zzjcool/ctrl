@@ -104,7 +104,6 @@
   color: var(--fg-faint);
   font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
-  line-height: calc(var(--text-micro) * 1.5);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -145,11 +144,6 @@
 }
 
 @media (max-width: 620px) {
-  .run-panel {
-    gap: var(--space-1);
-    padding: 0 var(--space-2);
-  }
-
   .stop-button {
     padding: 0 var(--space-2);
   }
