@@ -5,7 +5,6 @@ import { pickRowForAnchor, positionKey, resolveReadingTarget } from "./reading-a
 
 const RESTORE_KEEPER_MS = 2600
 const PROGRAMMATIC_GUARD_MS = 160
-const SMOOTH_SYNC_MS = 140
 
 let programmaticUntil = 0
 let programmaticTop = null
@@ -16,8 +15,6 @@ let restoreKeeper = null
 let restoreObserver = null
 let restoreRaf = 0
 let restoreLoadHandler = null
-let smoothRaf = 0
-let smoothToken = 0
 
 function nowMs() {
   return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()
@@ -92,16 +89,6 @@ function rectTop(node) {
   return rect
 }
 
-function cancelSmoothApply() {
-  if (smoothRaf && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(smoothRaf)
-  smoothRaf = 0
-  smoothToken += 1
-}
-
-export function cancelSmooth() {
-  cancelSmoothApply()
-}
-
 function stopRestoreLoop() {
   if (restoreRaf && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(restoreRaf)
   restoreRaf = 0
@@ -114,7 +101,6 @@ function stopRestoreLoop() {
 
 export function finishRestore() {
   restoring = false
-  cancelSmoothApply()
   stopRestoreLoop()
 }
 
@@ -169,33 +155,6 @@ function startRestoreKeeper(target) {
   if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") restoreRaf = window.requestAnimationFrame(restoreTick)
 }
 
-function prefersReducedMotion() {
-  if (typeof window === "undefined" || !window || typeof window.matchMedia !== "function") return false
-  const query = window.matchMedia("(prefers-reduced-motion: reduce)")
-  return Boolean(query && query.matches === true)
-}
-
-function startSmoothApply(timeline, target) {
-  if (prefersReducedMotion()) return false
-  if (typeof document !== "undefined" && typeof document.hasFocus === "function" && document.hasFocus() === false) return false
-  if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return false
-  const from = Number(timeline.scrollTop) || 0
-  if (Math.abs(target - from) < 1) return false
-  cancelSmoothApply()
-  const token = ++smoothToken
-  const started = nowMs()
-  const step = () => {
-    smoothRaf = 0
-    if (token !== smoothToken) return
-    const progress = Math.min(1, Math.max(0, (nowMs() - started) / SMOOTH_SYNC_MS))
-    const eased = 1 - (1 - progress) * (1 - progress)
-    setTimelineTop(timeline, from + (target - from) * eased)
-    if (progress < 1) smoothRaf = window.requestAnimationFrame(step)
-  }
-  smoothRaf = window.requestAnimationFrame(step)
-  return true
-}
-
 function applyBottom(position) {
   releaseEarlierHold()
   state.stickToBottom = true
@@ -211,7 +170,6 @@ export function applyPositionToTimeline(position, options) {
   const rows = els.rows
   if (!timeline || !rows) return false
   const keep = !options || options.keeper !== false
-  const smooth = Boolean(options && options.smooth === true)
   finishRestore()
   restoring = true
   markProgrammatic()
@@ -229,10 +187,6 @@ export function applyPositionToTimeline(position, options) {
     return true
   }
   appliedKey = positionKey(position)
-  if (smooth && startSmoothApply(timeline, target.scrollTop)) {
-    restoring = false
-    return true
-  }
   setTimelineTop(timeline, target.scrollTop)
   if (target.kind === "anchor" && keep) startRestoreKeeper(target)
   else restoring = false

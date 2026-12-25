@@ -180,7 +180,7 @@ function applyRemotePosition(position, options) {
     if (!desired && !sendInFlight) writeCache(position, false)
     return false
   }
-  const applied = applyPositionToTimeline(position, options || { keeper: false, smooth: true })
+  const applied = applyPositionToTimeline(position, options || { keeper: false })
   if (!applied) return false
   current = position
   knownRevision = Math.max(knownRevision, position.revision)
@@ -212,10 +212,10 @@ function flushRemote() {
   clearFollowTimer()
   pendingRemote = null
   if (positionKey(position) === appliedKeyValue() && positionKey(position) === baselineKeyValue()) {
-    applyRemotePosition(position, { keeper: false, smooth: false })
+    applyRemotePosition(position, { keeper: false })
     return false
   }
-  const applied = applyRemotePosition(position, { keeper: false, smooth: true })
+  const applied = applyRemotePosition(position, { keeper: false })
   if (!applied) pendingRemote = position
   return applied
 }
@@ -723,7 +723,7 @@ export async function resyncReadingPosition(options = {}) {
     if (force && !isRestoring() && !sendInFlight && !desired && !isHidden()) {
       pendingRemote = null
       clearFollowTimer()
-      return applyRemotePosition(position, { keeper: false, smooth: true })
+      return applyRemotePosition(position, { keeper: false })
     }
     pendingRemote = position
     if (!desired && !sendInFlight) writeCache(position, false)

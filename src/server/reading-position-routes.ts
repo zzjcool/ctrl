@@ -173,6 +173,10 @@ function handleOwnershipAction(
     }
   }
   const outcome = executeOwnershipAction(db, sessionId, action, ownerId, ownerEpoch, revision, position)
+  if (action === "acquire" && outcome.kind === "denied" && outcome.reason === "owner-active") {
+    sendJson(response, 200, { ...outcome.position, reason: "owner-active" })
+    return
+  }
   respondOutcome(response, ctx, outcome)
 }
 

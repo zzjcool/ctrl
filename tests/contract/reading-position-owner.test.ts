@@ -189,10 +189,9 @@ test("POST actions return saved, ownership and denied outcomes with precise shap
     assert.equal(typeof claimed.json.ownerSince, "string")
     assert.equal(typeof claimed.json.ownerLeaseExpiresAt, "string")
     const denied = await call(running, "POST", READING_POSITION_PATH, { action: "acquire", ownerId: "owner-b" })
-    assert.equal(denied.status, 409, denied.text)
-    assert.equal(denied.json.error, "owner active")
+    assert.equal(denied.status, 200, denied.text)
     assert.equal(denied.json.reason, "owner-active")
-    assert.equal(denied.json.position.ownerId, "owner-a")
+    assert.equal(denied.json.ownerId, "owner-a")
     const steal = await call(running, "POST", READING_POSITION_PATH, { action: "claim", ownerId: "owner-b", ...block(1, 0.2, origin) })
     assert.equal(steal.status, 200, steal.text)
     assert.equal(steal.json.revision, 1)
@@ -324,8 +323,9 @@ test("two concurrent HTTP claims stay ordered with a single final owner", async 
       action: "acquire",
       ownerId: fetched.json.ownerId === "owner-a" ? "owner-b" : "owner-a",
     })
-    assert.equal(late.status, 409)
+    assert.equal(late.status, 200)
     assert.equal(late.json.reason, "owner-active")
+    assert.equal(late.json.ownerId, fetched.json.ownerId)
   } finally {
     await running.close()
   }
