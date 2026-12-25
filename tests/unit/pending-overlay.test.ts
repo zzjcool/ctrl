@@ -99,6 +99,7 @@ interface PanelHarness {
     runPanel: PanelEl
     statusTitle: PanelEl
     statusDetail: PanelEl
+    statusContext: PanelEl
     statusClock: PanelEl
     statusRate: PanelEl
     timer: PanelEl
@@ -172,7 +173,7 @@ function panelHarness(): PanelHarness {
   const state: PanelHarness["state"] = { turn: { running: false }, sending: false }
   const els = {
     runPanel: { ...panelEl(), hidden: true },
-    statusTitle: panelEl(), statusDetail: { ...panelEl(), hidden: true },
+    statusTitle: panelEl(), statusDetail: { ...panelEl(), hidden: true }, statusContext: { ...panelEl(), hidden: true },
     statusClock: { ...panelEl(), hidden: true },
     statusRate: { ...panelEl(), hidden: true },
     timer: panelEl(),
@@ -267,29 +268,42 @@ test("the run panel is the composer box's first child, inside the box and in the
   assert.equal(declaredValue(".composer-box", "position"), "relative", "the box still anchors the floating toolbar")
 })
 
-test("the status detail sits between the title and the clock and stays hidden while idle", () => {
+test("the status detail and context sit between the title and the clock and stay hidden while idle", () => {
   const box = composerBox()
   const title = box.indexOf('id="status-title"')
   const detail = box.indexOf('id="status-detail"')
+  const context = box.indexOf('id="status-context"')
   const clock = box.indexOf('id="status-clock"')
-  assert.ok(title > 0 && detail > title && clock > detail, "the wait detail follows the title and precedes the clock")
-  assert.equal(box.includes('<span class="status-detail" id="status-detail" hidden></span>'), true, "it ships hidden between the two nodes")
-  assert.match(storeJs, /statusDetail: document\.getElementById\("status-detail"\)/, "store.js resolves the element the page draws")
+  assert.ok(title > 0 && detail > title && context > detail && clock > context, "the detail and context follow the title and precede the clock")
+  assert.equal(box.includes('<span class="status-detail" id="status-detail" hidden></span>'), true, "the detail ships hidden between the nodes")
+  assert.equal(box.includes('<span class="status-context" id="status-context" hidden></span>'), true, "the context ships hidden beside the detail")
+  assert.match(storeJs, /statusDetail: document\.getElementById\("status-detail"\)/, "store.js resolves the detail the page draws")
+  assert.match(storeJs, /statusContext: document\.getElementById\("status-context"\)/, "store.js resolves the context cell")
+  assert.match(appJs, /attachRollingText\(els\.statusContext\)/, "the context cell shares the rolling numbers")
 
   const ui = panelHarness()
   ui.sync()
   assert.equal(ui.els.statusDetail.hidden, true, "an idle turn shows no detail")
   assert.equal(ui.els.statusDetail.textContent, "")
+  assert.equal(ui.els.statusContext.hidden, true, "an idle turn shows no context")
+  assert.equal(ui.els.statusContext.textContent, "")
 
-  ui.state.turn = { running: true, startedAt: new Date().toISOString(), phase: "waiting", detail: "准备上下文" }
+  ui.state.turn = { running: true, startedAt: new Date().toISOString(), phase: "waiting", detail: "准备上下文", step: 2, contextTokens: 205_000 }
   ui.sync()
   assert.equal(ui.els.statusDetail.hidden, false)
-  assert.equal(ui.els.statusDetail.textContent, "准备上下文")
+  assert.equal(ui.els.statusDetail.textContent, "第2步 · 准备上下文")
+  assert.equal(ui.els.statusDetail.title, "第2步 · 准备上下文 · 上下文 205k", "the full detail survives in its title when the row clips")
+  assert.equal(ui.els.statusContext.hidden, false)
+  assert.equal(ui.els.statusContext.textContent, "上下文 205k")
 
   ui.state.turn = { running: false }
   ui.sync()
   assert.equal(ui.els.statusDetail.hidden, true, "the detail leaves with the turn")
   assert.equal(ui.els.statusDetail.textContent, "")
+  assert.equal(ui.els.statusDetail.title, "")
+  assert.equal(ui.els.statusContext.hidden, true, "the context leaves with the turn")
+  assert.equal(ui.els.statusContext.textContent, "")
+  assert.equal(ui.els.statusContext.title, "")
 })
 
 test("nothing draws a rule between the panel and the input; space and the phone field's fill set them apart", () => {
@@ -303,15 +317,17 @@ test("nothing draws a rule between the panel and the input; space and the phone 
   )
   assert.match(
     styles,
-    /--space-run-row-height:\s*32px;\s*--space-run-row-line:\s*20px;\s*--space-run-row-pad-y:\s*var\(--space-1\);\s*--space-run-row-pad-x:\s*var\(--space-3\);\s*--space-run-row-gap:\s*var\(--space-2\);/,
-    "the row tokens are declared once: 32px high over a 20px line with 4px vertical padding",
+    /--space-run-row-height:\s*28px;\s*--space-run-row-line:\s*20px;\s*--space-run-row-pad-y:\s*var\(--space-1\);\s*--space-run-row-pad-x:\s*var\(--space-3\);\s*--space-run-row-gap:\s*var\(--space-1\);\s*--space-run-time-width:\s*calc\(1ch \* 7\);/,
+    "the row tokens are declared once: 28px high over a 20px line with 4px vertical padding and one 7ch clock slot",
   )
   assert.equal(declaredValue(".run-panel", "height"), "var(--space-run-row-height)", "the row consumes the shared height token")
   assert.equal(declaredValue(".run-panel", "min-height"), "var(--space-run-row-height)", "the row keeps the same floor")
   assert.equal(declaredValue(".run-panel", "line-height"), "var(--space-run-row-line)", "the row consumes the shared line box")
   assert.equal(declaredValue(".run-panel", "padding"), "var(--space-run-row-pad-y) var(--space-run-row-pad-x)")
   assert.equal(declaredValue(".stop-button", "min-height"), "30px")
-  assert.equal(declaredValue(".stop-button", "margin-left"), "auto", "the stop control ends the row")
+  assert.equal(declaredValue(".status-clock", "margin-left"), undefined, "the compact row never stretches a gap before the clock")
+  assert.equal(declaredValue(".stop-button", "margin-left"), "0", "the stop control hugs the clock")
+  assert.equal(declaredValue(".timer", "width"), "var(--space-run-time-width)", "one fixed clock slot absorbs every duration length")
   assert.equal(declaredValue(".run-panel", "gap"), "var(--space-run-row-gap)")
   assert.match(declaredValue(".composer-box", "border-radius") ?? "", /var\(--radius-lg\)/, "the fused box takes the panel radius")
   assert.match(declaredValue(".composer-box", "box-shadow") ?? "", /var\(--shadow-overlay\)/, "the box floats on the transcript's shadow token")
@@ -341,7 +357,7 @@ test("idle hides the whole panel and running fills it from the real turn", () =>
   ui.state.turn = { running: true, startedAt: new Date().toISOString(), phase: "writing", tool: "" }
   ui.sync()
   assert.equal(ui.els.runPanel.hidden, false)
-  assert.equal(ui.els.statusTitle.textContent, "正在写正文", "the words are the server's phase, not a scripted clock")
+  assert.equal(ui.els.statusTitle.textContent, "生成中", "the words are the server's phase, not a scripted clock")
   assert.equal(ui.els.runPanel.dataset.phase, "writing")
   assert.equal(ui.els.statusClock.hidden, false)
   assert.equal(ui.els.timer.textContent, "0s")
@@ -349,7 +365,7 @@ test("idle hides the whole panel and running fills it from the real turn", () =>
 
   ui.state.turn = { running: true, startedAt: new Date().toISOString(), phase: "tool", tool: "recall" }
   ui.sync()
-  assert.equal(ui.els.statusTitle.textContent, "正在调用 recall")
+  assert.equal(ui.els.statusTitle.textContent, "调用 recall")
   assert.equal(ui.els.runPanel.dataset.tool, "recall")
 
   ui.state.turn = { running: false }
@@ -364,7 +380,7 @@ test("a turn that never reported a start draws no clock and no dangling separato
   const ui = panelHarness()
   ui.state.turn = { running: true, phase: "waiting" }
   ui.sync()
-  assert.equal(ui.els.statusTitle.textContent, "等模型返回")
+  assert.equal(ui.els.statusTitle.textContent, "等模型")
   assert.equal(ui.els.statusClock.hidden, true, "the dot and the timer leave together")
   assert.equal(ui.els.timer.textContent, "")
 })
@@ -378,7 +394,7 @@ test("the rate only appears once a generating window exists", () => {
     usage: { outputTokens: 380, generatingMs: 10_000, steps: 2 },
   }
   ui.sync()
-  assert.equal(ui.els.statusRate.textContent, "· 38 tok/s")
+  assert.equal(ui.els.statusRate.textContent, "38 tok/s")
   assert.equal(ui.els.statusRate.hidden, false)
 
   ui.state.turn = { running: true, startedAt: new Date().toISOString(), phase: "waiting" }
@@ -517,6 +533,6 @@ test("DESIGN.md states both rules this change implements", () => {
 
 test("DESIGN.md records the panel as the composer's own first row and the height it costs", () => {
   assert.match(design, /It is the composer's first row, inside the box and\s+above the input/)
-  assert.match(design, /The row is 38px/)
+  assert.match(design, /The row is 28px on desktop and 32px below 620px/)
   assert.match(design, /it shifts the input by one row/)
 })

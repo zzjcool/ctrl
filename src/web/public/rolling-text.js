@@ -60,8 +60,8 @@ function rollingSlotOf(record, tokens, index) {
     return index === lastNumber ? "2" : null
   }
   if (/[kKmM]$/.test(token.value)) return "4"
-  if (prev.endsWith("第 ")) return "2"
-  if (prev.endsWith("上下文 ")) return "4"
+  if (prev.endsWith("第") || prev.endsWith("第 ")) return "2"
+  if (prev.endsWith("上下文") || prev.endsWith("上下文 ")) return "4"
   if (next.startsWith(" 秒")) return "2"
   return null
 }

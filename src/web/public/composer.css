@@ -97,14 +97,23 @@
 }
 
 .status-detail {
-  flex: 1 1 auto;
-  flex-shrink: 4;
-  min-width: 44px;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   color: var(--fg-faint);
   font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status-context {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--fg-faint);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -152,7 +161,12 @@
     display: none;
   }
 
-  .status-clock > .status-separator:first-child {
-    display: none;
+  .status-context {
+    position: absolute;
+    width: var(--space-1);
+    height: var(--space-1);
+    overflow: hidden;
+    clip-path: inset(50%);
+    pointer-events: none;
   }
 }

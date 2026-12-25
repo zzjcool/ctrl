@@ -4,13 +4,13 @@ import { syncThinking } from "./thinking.js"
 let syncPartial = () => {}
 
 const TURN_PHASES = {
-  waiting: { label: "等模型返回" },
-  thinking: { label: "正在思考" },
-  writing: { label: "正在写正文" },
-  tool: { label: "正在调用工具" },
-  compacting: { label: "正在压缩上下文" },
-  retrying: { label: "正在重试模型" },
-  done: { label: "这一轮已经跑完" },
+  waiting: { label: "等模型" },
+  thinking: { label: "思考中" },
+  writing: { label: "生成中" },
+  tool: { label: "调用工具" },
+  compacting: { label: "压缩中" },
+  retrying: { label: "重试中" },
+  done: { label: "已完成" },
 }
 
 const PENDING_TICK_MS = 1000
@@ -34,10 +34,8 @@ function pendingLabelOf(phase, tool) {
   const entry = TURN_PHASES[phase]
   const name = typeof tool === "string" ? tool.trim() : ""
   if (phase !== "tool" || name === "") return entry.label
-  return `正在调用 ${name}`
+  return `调用 ${name}`
 }
-
-const PENDING_REQUEST_PHASES = ["waiting", "thinking", "writing", "retrying"]
 
 const PENDING_DETAIL_JOINER = " · "
 
@@ -51,11 +49,11 @@ const PENDING_LOST_ERRORS = 2
 
 const PENDING_STALE_PHASES = ["waiting", "thinking", "writing"]
 
-const PENDING_STALE_TITLE = "等待模型响应"
+const PENDING_STALE_TITLE = "响应慢"
 
 const PENDING_LOST_TITLE = "连接中断"
 
-const PENDING_LOST_DETAIL = "正在重连…"
+const PENDING_LOST_DETAIL = "重连中"
 
 let lastTurnSignal = ""
 
@@ -80,21 +78,10 @@ function pendingElapsedOf(turn, now) {
   return elapsedTextOf(elapsedSecondsOf(turn && turn.startedAt, now))
 }
 
-function pendingRequestElapsedOf(turn, now) {
-  const started = elapsedSecondsOf(turn && turn.requestStartedAt, now)
-  if (Number.isFinite(started)) return elapsedTextOf(started)
-  return pendingElapsedOf(turn, now)
-}
-
 function renderPendingClock(turn, now, mute) {
-  const turnElapsed = pendingElapsedOf(turn, now)
-  const requestElapsed = !mute && PENDING_REQUEST_PHASES.includes(turnPhaseOf(turn)) ? pendingRequestElapsedOf(turn, now) : ""
-  const clock = mute ? "" : requestElapsed === "" ? (turnElapsed === "" ? "" : `本轮 ${turnElapsed}`) : requestElapsed
-  const turnText = mute ? "" : requestElapsed === "" || turnElapsed === "" || turnElapsed === requestElapsed ? "" : `本轮 ${turnElapsed}`
+  const clock = mute ? "" : pendingElapsedOf(turn, now)
   els.statusClock.hidden = clock === ""
   if (els.timer.textContent !== clock) els.timer.textContent = clock
-  els.turnClock.hidden = turnText === ""
-  if (els.turnTimer.textContent !== turnText) els.turnTimer.textContent = turnText
 }
 
 function positiveIntegerOf(value) {
@@ -107,27 +94,42 @@ function formatTokens(tokens) {
   return `${(tokens / 1_000_000).toFixed(1)}m`
 }
 
+function pendingContextOf(turn, lost) {
+  if (lost) return ""
+  const contextTokens = positiveIntegerOf(turn && turn.contextTokens)
+  return contextTokens > 0 ? `上下文 ${formatTokens(contextTokens)}` : ""
+}
+
 function pendingDetailOf(turn, now, stale, lost) {
   if (lost) return PENDING_LOST_DETAIL
   const parts = []
+  const step = positiveIntegerOf(turn && turn.step)
+  if (step > 0) parts.push(`第${step}步`)
   const detail = turn && typeof turn.detail === "string" ? turn.detail.trim() : ""
-  if (stale > 0) parts.push(`已 ${stale} 秒无新输出`)
+  if (stale > 0) parts.push(`${stale}秒无输出`)
   else if (detail !== "") parts.push(detail)
   else if (turnPhaseOf(turn) === "waiting" && elapsedSecondsOf(turn && turn.requestStartedAt, now) >= PENDING_FIRST_TOKEN_WAIT_S) {
-    parts.push("等首 token")
+    parts.push("等首字")
   }
-  const step = positiveIntegerOf(turn && turn.step)
-  if (step > 0) parts.push(`第 ${step} 步`)
-  const contextTokens = positiveIntegerOf(turn && turn.contextTokens)
-  if (contextTokens > 0) parts.push(`上下文 ${formatTokens(contextTokens)}`)
   return parts.join(PENDING_DETAIL_JOINER)
 }
 
 function renderPendingDetail(turn, now, stale, lost) {
   const text = turn && turn.running ? pendingDetailOf(turn, now, stale, lost) : ""
+  const context = turn && turn.running ? pendingContextOf(turn, lost) : ""
+  const full = [text, context].filter((part) => part !== "").join(PENDING_DETAIL_JOINER)
   if (els.statusDetail.textContent !== text) els.statusDetail.textContent = text
-  if (els.statusDetail.title !== text) els.statusDetail.title = text
+  if (els.statusDetail.title !== full) els.statusDetail.title = full
   els.statusDetail.hidden = text === ""
+}
+
+function renderPendingContext(turn, lost) {
+  const element = els.statusContext
+  if (!element) return
+  const text = turn && turn.running ? pendingContextOf(turn, lost) : ""
+  if (element.textContent !== text) element.textContent = text
+  if (element.title !== text) element.title = text
+  element.hidden = text === ""
 }
 
 function turnSignalOf(turn) {
@@ -228,10 +230,10 @@ function paintRunPanel(turn, now) {
   if (els.statusTitle.title !== label) els.statusTitle.title = label
   renderPendingClock(turn, now, lost)
   renderPendingDetail(turn, now, stale, lost)
+  renderPendingContext(turn, lost)
   const reading = lost || idle > PENDING_RATE_STALE_MS ? "" : pendingRateOf(turn)
-  const rate = reading === "" ? "" : `· ${reading}`
-  if (els.statusRate.textContent !== rate) els.statusRate.textContent = rate
-  els.statusRate.hidden = rate === ""
+  if (els.statusRate.textContent !== reading) els.statusRate.textContent = reading
+  els.statusRate.hidden = reading === ""
   syncPartial()
   syncThinking()
 }
@@ -247,8 +249,6 @@ function syncRunPanel() {
     delete els.runPanel.dataset.phase
     delete els.runPanel.dataset.tool
     els.statusClock.hidden = true
-    els.turnClock.hidden = true
-    if (els.turnTimer.textContent !== "") els.turnTimer.textContent = ""
     if (els.statusTitle.textContent !== "") els.statusTitle.textContent = ""
     if (els.statusTitle.title !== "") els.statusTitle.title = ""
     if (els.timer.textContent !== "") els.timer.textContent = ""
@@ -257,6 +257,9 @@ function syncRunPanel() {
     if (els.statusDetail.textContent !== "") els.statusDetail.textContent = ""
     if (els.statusDetail.title !== "") els.statusDetail.title = ""
     els.statusDetail.hidden = true
+    if (els.statusContext && els.statusContext.textContent !== "") els.statusContext.textContent = ""
+    if (els.statusContext && els.statusContext.title !== "") els.statusContext.title = ""
+    if (els.statusContext) els.statusContext.hidden = true
     syncPartial()
     syncThinking()
     return

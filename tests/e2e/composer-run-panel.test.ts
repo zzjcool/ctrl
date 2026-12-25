@@ -21,6 +21,7 @@ import {
 import { rmTree } from "../support/scratch.ts"
 
 const CASES: Array<{ viewport: Viewport; dpr: number; theme: "light" | "dark"; label: string }> = [
+  { viewport: { width: 360, height: 800, mobile: true }, dpr: 3, theme: "light", label: "360 light" },
   { viewport: { width: 390, height: 844, mobile: true }, dpr: 3, theme: "light", label: "390 light" },
   { viewport: { width: 390, height: 844, mobile: true }, dpr: 3, theme: "dark", label: "390 dark" },
   { viewport: { width: 1280, height: 900, mobile: false }, dpr: 1, theme: "light", label: "1280 light" },
@@ -72,21 +73,27 @@ interface PanelSnap {
   spinner: Box | null
   title: Box | null
   detail: Box | null
+  context: Box | null
   clock: Box | null
   timer: Box | null
+  timerScroll: number
   turnClock: Box | null
   turnTimer: Box | null
   rate: Box | null
   stop: Box | null
   titleText: string
   detailText: string
+  contextText: string
   timerText: string
   turnTimerText: string
   rateText: string
   titleAttr: string
   detailAttr: string
+  contextAttr: string
   titleOverflow: boolean
   detailOverflow: boolean
+  contextDisplay: string
+  turnClockHidden: boolean
   rateDisplay: string
   rolling: number
   wheels: number
@@ -176,6 +183,7 @@ const HARNESS_SCRIPT = `(async () => {
       const panel = window.__id('run-panel')
       const title = window.__id('status-title')
       const detail = window.__id('status-detail')
+      const context = window.__id('status-context')
       const timer = window.__id('timer')
       const rate = window.__id('status-rate')
       const stop = window.__id('stop-button')
@@ -204,21 +212,27 @@ const HARNESS_SCRIPT = `(async () => {
         spinner: window.__box(panel ? panel.querySelector('.spinner') : null),
         title: window.__box(title),
         detail: window.__box(detail),
+        context: window.__box(context),
         clock: window.__box(window.__id('status-clock')),
         timer: window.__box(timer),
+        timerScroll: timer ? timer.scrollWidth : 0,
         turnClock: window.__box(window.__id('turn-clock')),
         turnTimer: window.__box(window.__id('turn-timer')),
         rate: window.__box(rate),
         stop: window.__box(stop),
         titleText: title ? title.textContent : '',
         detailText: detail ? detail.textContent : '',
+        contextText: context ? context.textContent : '',
         timerText: timer ? timer.textContent : '',
         turnTimerText: window.__id('turn-timer') ? window.__id('turn-timer').textContent : '',
         rateText: rate ? rate.textContent : '',
         titleAttr: title ? title.title : '',
         detailAttr: detail ? detail.title : '',
+        contextAttr: context ? context.title : '',
         titleOverflow: Boolean(title && title.scrollWidth > title.clientWidth),
         detailOverflow: Boolean(detail && detail.scrollWidth > detail.clientWidth),
+        contextDisplay: context ? getComputedStyle(context).display : 'none',
+        turnClockHidden: window.__id('turn-clock') ? window.__id('turn-clock').hidden : true,
         rateDisplay: rate ? getComputedStyle(rate).display : 'none',
         rolling: rollingCells.length,
         wheels: panel ? panel.querySelectorAll('.num-wheel').length : 0,
@@ -400,26 +414,30 @@ function assertPanelRow(frame: PanelSnap, label: string, mobile: boolean): void 
   assert.ok(frame.panel)
   assert.ok(frame.panelStyle)
   const style = frame.panelStyle
-  const expectedHeight = mobile ? "40px" : "32px"
+  const expectedHeight = mobile ? "32px" : "28px"
   assert.equal(style.height, expectedHeight, `${label}: run row height is ${expectedHeight}`)
   assert.equal(style.minHeight, expectedHeight, `${label}: run row min-height is ${expectedHeight}`)
   assert.equal(style.lineHeight, "20px", `${label}: run row uses the 20px line box`)
   assert.equal(style.fontSize, "12px", `${label}: run row keeps the micro type token`)
   assert.equal(style.alignItems, "center", `${label}: run row centers every cell`)
-  assert.equal(style.paddingTop, mobile ? "8px" : "4px", `${label}: run row vertical padding`)
-  assert.equal(style.paddingBottom, mobile ? "8px" : "4px", `${label}: run row vertical padding is symmetric`)
+  assert.equal(style.paddingTop, "4px", `${label}: run row vertical padding is 4px`)
+  assert.equal(style.paddingBottom, "4px", `${label}: run row vertical padding is 4px`)
   assert.equal(style.paddingLeft, mobile ? "8px" : "12px", `${label}: run row keeps its horizontal inset`)
   assert.equal(style.paddingRight, mobile ? "8px" : "12px", `${label}: run row keeps its horizontal inset`)
-  assert.equal(style.gap, mobile ? "4px" : "8px", `${label}: run row gap follows the compact scale`)
+  assert.equal(style.gap, "4px", `${label}: every cell sits on the 4px gap`)
   assert.equal(frame.docOverflow, false, `${label}: document never overflows horizontally`)
   assert.ok(frame.panelScroll <= frame.panelClient + 0.5, `${label}: run panel never overflows its row`)
-  assert.equal(frame.panel.h, mobile ? 40 : 32, `${label}: panel renders one compact row`)
+  assert.equal(frame.panel.h, mobile ? 32 : 28, `${label}: panel renders one compact row`)
   assert.ok(frame.numCell && Math.abs(frame.numCell.h - 20) <= 0.05, `${label}: rolling digit cells follow the 20px line box`)
+  assert.equal(frame.turnClockHidden, true, `${label}: the duplicate turn clock stays hidden`)
+  assert.equal(frame.turnTimerText, "", `${label}: the duplicate turn clock holds no text`)
+  assert.equal(frame.turnClock?.w ?? 0, 0, `${label}: the duplicate turn clock occupies no box`)
   const centerY = frame.panel.y + frame.panel.h / 2
   const cells: Array<[string, Box | null]> = [
     ["spinner", frame.spinner],
     ["title", frame.title],
     ["detail", frame.detail],
+    ["context", frame.contextDisplay === "none" || !frame.context || frame.context.w < 6 ? null : frame.context],
     ["clock", frame.clock],
     ["timer", frame.timer],
     ["numCell", frame.numCell],
@@ -441,11 +459,27 @@ function assertPanelRow(frame: PanelSnap, label: string, mobile: boolean): void 
   assert.ok(visibleCount >= 4, `${label}: row keeps its cells visible`)
   if (mobile) {
     assert.ok(frame.stop && Math.abs(frame.stop.w - 44) <= 0.05 && Math.abs(frame.stop.h - 44) <= 0.05, `${label}: stop keeps a 44px touch target`)
-    assert.ok(frame.stop.y >= frame.panel.y - 2.05 && frame.stop.y + frame.stop.h <= frame.panel.y + frame.panel.h + 2.05, `${label}: the 44px touch target only overhangs the 40px row by 2px`)
+    assert.ok(frame.stop.y >= frame.panel.y - 6.05 && frame.stop.y + frame.stop.h <= frame.panel.y + frame.panel.h + 6.05, `${label}: the 44px touch target only overhangs the 32px row by 6px`)
   } else {
     assert.ok(frame.stop && Math.abs(frame.stop.h - 30) <= 0.05 && frame.stop.w >= 32, `${label}: desktop stop keeps its 30px control`)
   }
-  assert.ok(frame.stop && frame.stop.x + frame.stop.w <= frame.panel.x + frame.panel.w, `${label}: stop stays inside the right padding`)
+  const ordered: Array<[string, Box | null]> = [
+    ["spinner", frame.spinner],
+    ["title", frame.title],
+    ["detail", frame.detail],
+    ["context", frame.contextDisplay === "none" || !frame.context || frame.context.w < 6 ? null : frame.context],
+    ["clock", frame.clock],
+    ["rate", frame.rateDisplay === "none" ? null : frame.rate],
+    ["stop", frame.stop],
+  ]
+  const visible = ordered.filter((item): item is [string, Box] => Boolean(item[1] && item[1].w > 0 && item[1].h > 0))
+  for (let i = 1; i < visible.length; i += 1) {
+    const [prevName, prev] = visible[i - 1]
+    const [name, box] = visible[i]
+    const gap = box.x - (prev.x + prev.w)
+    assert.ok(gap >= -0.5, `${label}: ${name} never overlaps ${prevName}`)
+    assert.ok(gap <= 4.6, `${label}: ${prevName} and ${name} sit on the 4px gap, got ${gap.toFixed(2)}`)
+  }
   assert.equal(frame.stopTag, "BUTTON", `${label}: stop remains a button`)
   assert.equal(frame.stopType, "button", `${label}: stop remains type button`)
   assert.ok(frame.stopTabIndex >= 0, `${label}: stop remains keyboard focusable`)
@@ -499,11 +533,12 @@ async function checkToolStates(page: PageContext, entry: (typeof CASES)[number])
   await settle(page)
   const normal = await snap(page)
   assertPanelRow(normal, `${label} normal`, mobile)
-  assert.equal(normal.titleText, "正在调用 focus_message")
-  assert.equal(normal.detailText, "第 1 步")
-  assert.equal(normal.timerText, "本轮 15s")
-  assert.equal(normal.detailAttr, "第 1 步")
-  assert.equal(normal.titleAttr, "正在调用 focus_message")
+  assert.equal(normal.titleText, "调用 focus_message")
+  assert.equal(normal.detailText, "第1步")
+  assert.equal(normal.contextText, "")
+  assert.equal(normal.timerText, "15s")
+  assert.equal(normal.detailAttr, "第1步")
+  assert.equal(normal.titleAttr, "调用 focus_message")
   assert.equal(normal.timerTokens.length, 1)
   assert.equal(normal.timerTokens[0].aria, "15")
   assert.equal(normal.timerTokens[0].role, "img")
@@ -516,19 +551,29 @@ async function checkToolStates(page: PageContext, entry: (typeof CASES)[number])
   assertFinalSettled(normal, `${label} normal`)
 
   const longTool = "focus_message_with_a_very_long_tool_name_abcdefghijklmnopqrstuvwxyz"
-  await setTurn(page, BASE + 15000, { running: true, startedAt: iso(BASE), phase: "tool", tool: longTool, step: 123, detail: "准备上下文一段很长的说明文字" })
+  await setTurn(page, BASE + 15000, { running: true, startedAt: iso(BASE), phase: "tool", tool: longTool, step: 123, detail: "准备上下文一段很长的说明文字", contextTokens: 205_000 })
   await settle(page)
   const long = await snap(page)
   assertPanelRow(long, `${label} long`, mobile)
   assert.equal(long.titleOverflow, true, `${label}: long tool label ellipsizes`)
   assert.equal(long.detailOverflow, true, `${label}: long detail ellipsizes`)
+  assert.equal(long.contextText, "上下文 205k", `${label}: context size stays in its own cell`)
+  assert.equal(long.contextAttr, "上下文 205k", `${label}: context cell carries its full title`)
+  assert.equal(long.detailText, "第123步 · 准备上下文一段很长的说明文字")
   assert.ok(long.titleAttr.includes(longTool), `${label}: title tooltip carries the full tool name`)
   assert.ok(long.detailAttr.includes("准备上下文一段很长的说明文字"), `${label}: detail tooltip carries the full text`)
+  assert.ok(long.detailAttr.includes("上下文 205k"), `${label}: detail tooltip includes the context beside it`)
   assert.ok(long.title && long.title.w > 40, `${label}: long tool keeps readable room`)
-  assert.ok(long.detail && long.detail.w >= 43.9, `${label}: long detail keeps its minimum step column`)
-  assert.ok(long.clock && normal.clock && Math.abs(long.clock.x - normal.clock.x) <= 0.05 && Math.abs(long.clock.w - normal.clock.w) <= 0.05, `${label}: long text never shifts the clock`)
-  assert.ok(long.stop && normal.stop && Math.abs(long.stop.x - normal.stop.x) <= 0.05 && Math.abs(long.stop.w - normal.stop.w) <= 0.05, `${label}: long text never shifts stop`)
+  assert.ok(long.detail && long.detail.w >= 16, `${label}: long detail keeps its step stub readable`)
+  assert.ok(long.clock && Math.abs(long.clock.w - 56.36) <= 0.05, `${label}: long text never shrinks the fixed clock slot`)
+  assert.ok(long.stop && Math.abs(long.stop.w - (mobile ? 44 : 40.02)) <= 0.3, `${label}: long text never shrinks the stop control`)
+  if (!mobile) {
+    assert.ok(long.context && long.context.w > 24, `${label}: desktop shows the context cell`)
+    assert.ok(long.context.x >= (long.detail ? long.detail.x + long.detail.w : 0) - 0.5, `${label}: context follows the detail cell`)
+  }
+  assertFinalSettled(long, `${label} long`)
 }
+
 
 async function checkStepRolling(page: PageContext, entry: (typeof CASES)[number]): Promise<void> {
   const mobile = entry.viewport.mobile
@@ -542,7 +587,7 @@ async function checkStepRolling(page: PageContext, entry: (typeof CASES)[number]
     assertBoxStable(capture.frames, ["panel", "title", "detail", "clock", "timer", "stop", "composer", "input"], `${label} step ${step}`)
     const final = capture.frames[capture.frames.length - 1]
     assert.ok(final)
-    assert.equal(final.detailText, `第 ${step} 步`)
+    assert.equal(final.detailText, `第${step}步`)
     assert.equal(final.detailTokens[0]?.aria, String(step))
     assert.equal(final.detailTokens[0]?.slot, "2")
     assert.equal(final.detailTokens[0]?.len, String(String(step).length))
@@ -563,32 +608,37 @@ async function checkTimerRolling(page: PageContext, entry: (typeof CASES)[number
   if (settledTimes.timer) timerWidths.push(settledTimes.timer.w)
   if (settledTimes.clock) clockWidths.push(settledTimes.clock.w)
   for (const [at, expected, arias, formatRoll] of [
-    [10000, "本轮 10s", ["10"], false],
-    [59000, "本轮 59s", ["59"], false],
-    [60000, "本轮 1:00", ["1", "00"], true],
+    [10000, "10s", ["10"], false],
+    [59000, "59s", ["59"], false],
+    [60000, "1:00", ["1", "00"], true],
+    [3_599_000, "59:59", ["59", "59"], false],
+    [5_025_000, "1:23:45", ["1", "23", "45"], true],
   ] as Array<[number, string, string[], boolean]>) {
+    const previous = expected === "1:00" ? "59s" : expected === "59:59" ? "1:00" : expected === "1:23:45" ? "59:59" : ""
     const capture = await capturePanel(page, `window.__panel.now = ${BASE + at}; window.__setTurn(window.__panel.store.state.turn)`)
     assertMotion(capture.frames, capture.sawMotion, `${label} timer ${expected}`)
     if (formatRoll) {
       const roll = capture.frames.find((frame) => frame.layers.length === 2)
-      assert.ok(roll, `${label}: 59s to 1:00 rolls through two format layers`)
-      assert.ok(roll.layers.some((layer) => layer.text === "本轮 59s" && layer.className.includes("is-roll-old")))
-      assert.ok(roll.layers.some((layer) => layer.text === "本轮 1:00" && layer.className.includes("is-roll-new")))
+      assert.ok(roll, `${label}: ${previous} to ${expected} rolls through two format layers`)
+      assert.ok(roll.layers.some((layer) => layer.text === previous && layer.className.includes("is-roll-old")))
+      assert.ok(roll.layers.some((layer) => layer.text === expected && layer.className.includes("is-roll-new")))
     }
     assertBoxStable(capture.frames, ["panel", "title", "detail", "clock", "timer", "stop", "composer", "input"], `${label} timer ${expected}`)
     const final = capture.frames[capture.frames.length - 1]
     assert.ok(final)
     assert.equal(final.timerText, expected)
     assert.deepEqual(final.timerTokens.map((token) => token.aria), arias)
-    if (expected === "本轮 1:00") assert.equal(final.timerTokens[1]?.slot, "2")
+    assert.equal(final.timerTokens[final.timerTokens.length - 1]?.slot, "2")
+    assert.ok(final.timer && final.timerScroll <= final.timer.w + 0.6, `${label}: ${expected} sits inside the fixed 7ch clock slot`)
     assertFinalSettled(final, `${label} timer ${expected}`)
     assertPanelRow(final, `${label} timer ${expected}`, mobile)
     if (final.timer) timerWidths.push(final.timer.w)
     if (final.clock) clockWidths.push(final.clock.w)
   }
-  assert.ok(spread(timerWidths) <= 0.05, `${label}: timer width stays fixed across 9s, 10s, 59s, 1:00`)
+  assert.ok(spread(timerWidths) <= 0.05, `${label}: timer width stays fixed across 9s, 10s, 59s, 1:00, 59:59 and 1:23:45`)
   assert.ok(spread(clockWidths) <= 0.05, `${label}: clock container stays fixed across timer formats`)
 }
+
 
 async function checkWritingState(page: PageContext, entry: (typeof CASES)[number]): Promise<void> {
   const mobile = entry.viewport.mobile
@@ -601,18 +651,22 @@ async function checkWritingState(page: PageContext, entry: (typeof CASES)[number
       requestStartedAt: iso(BASE + 30000),
       phase: "writing",
       step: 2,
+      contextTokens: 205_000,
       usage: { outputTokens: 141, generatingMs: 1000, steps: 1, live: true },
     })
     await settle(page)
     const writing = await snap(page)
     assertPanelRow(writing, `${label} writing`, mobile)
     assert.equal(writing.rateDisplay, "none", `${label}: phone row keeps status rate in the bottom bar, not this line`)
-    assert.equal(writing.titleText, "正在写正文")
-    assert.equal(writing.detailText, "第 2 步")
-    assert.equal(writing.timerText, "3s")
-    assert.equal(writing.turnTimerText, "本轮 33s")
-    assert.ok(writing.detail && writing.detail.w >= 43.9, `${label}: writing keeps step readable beside both clocks`)
-    assert.ok(writing.title && writing.title.w > 35, `${label}: writing keeps the phase readable beside both clocks`)
+    assert.equal(writing.titleText, "生成中")
+    assert.equal(writing.detailText, "第2步")
+    assert.equal(writing.contextText, "上下文 205k")
+    assert.equal(writing.timerText, "33s", `${label}: one clock counts the whole turn, not the last request`)
+    assert.equal(writing.turnTimerText, "")
+    assert.equal(writing.turnClockHidden, true)
+    assert.ok(writing.context && writing.context.w <= 4.1 && writing.context.h <= 4.1, `${label}: phone clips context visually while keeping its text`)
+    assert.ok(writing.detail && writing.detail.w >= 30, `${label}: writing keeps step readable beside the single clock`)
+    assert.ok(writing.title && writing.title.w > 30, `${label}: writing keeps the phase readable beside the single clock`)
     assertFinalSettled(writing, `${label} writing`)
   } else {
     await setTurn(page, BASE + 31000, {
@@ -621,26 +675,33 @@ async function checkWritingState(page: PageContext, entry: (typeof CASES)[number
       requestStartedAt: iso(BASE + 30000),
       phase: "writing",
       step: 2,
+      contextTokens: 205_000,
       usage: { outputTokens: 999, generatingMs: 1000, steps: 1, live: true },
     })
     await settle(page)
     const beforeRate = await snap(page)
     assertPanelRow(beforeRate, `${label} rate start`, mobile)
-    assert.equal(beforeRate.rateText, "· ≈ 999 tok/s")
+    assert.equal(beforeRate.titleText, "生成中")
+    assert.equal(beforeRate.detailText, "第2步")
+    assert.equal(beforeRate.timerText, "31s", `${label}: the single turn clock never resets for a new request`)
+    assert.equal(beforeRate.contextText, "上下文 205k")
+    assert.ok(beforeRate.context && beforeRate.context.w > 24, `${label}: desktop keeps the context cell in flow`)
+    assert.equal(beforeRate.rateText, "≈ 999 tok/s")
     assert.equal(beforeRate.rateTokens[0]?.aria, "999 tok/s")
     assert.equal(beforeRate.rateTokens[0]?.slot, "speed")
     const capture = await capturePanel(page, "const turn = window.__panel.store.state.turn; turn.usage = { outputTokens: 1000, generatingMs: 1000, steps: 1, live: true }; window.__panel.store.state.turn = turn; window.__panel.pending.syncRunPanel()")
     assertMotion(capture.frames, capture.sawMotion, `${label} rate 999 to 1000`)
-    assertBoxStable(capture.frames, ["panel", "title", "detail", "clock", "timer", "turnClock", "turnTimer", "rate", "stop", "composer", "input"], `${label} rate 999 to 1000`)
+    assertBoxStable(capture.frames, ["panel", "title", "detail", "context", "clock", "timer", "rate", "stop", "composer", "input"], `${label} rate 999 to 1000`)
     const final = capture.frames[capture.frames.length - 1]
     assert.ok(final)
-    assert.equal(final.rateText, "· ≈ 1000 tok/s")
+    assert.equal(final.rateText, "≈ 1000 tok/s")
     assert.equal(final.rateTokens[0]?.aria, "1000 tok/s")
     assert.equal(final.rateTokens[0]?.slot, "speed")
     assertFinalSettled(final, `${label} rate 999 to 1000`)
     assertPanelRow(final, `${label} rate 1000`, mobile)
   }
 }
+
 
 async function checkStopAction(page: PageContext, entry: (typeof CASES)[number]): Promise<void> {
   const mobile = entry.viewport.mobile
@@ -735,15 +796,15 @@ async function reducedMotionChecks(devtools: Devtools, page: PageContext): Promi
   const before = await snap(page)
   await setTurn(page, BASE + 10000, { running: true, startedAt: iso(BASE), phase: "tool", tool: "focus_message", step: 10 })
   const stepped = await snap(page)
-  assert.equal(stepped.timerText, "本轮 10s")
-  assert.equal(stepped.detailText, "第 10 步")
+  assert.equal(stepped.timerText, "10s")
+  assert.equal(stepped.detailText, "第10步")
   assert.equal(stepped.rolling, 0)
   assert.equal(stepped.wheels, 0)
   assert.equal(stepped.layers.length, 0)
   assertBoxStable([before, stepped], ["panel", "title", "detail", "clock", "timer", "stop"], "390 reduced step/timer")
   await setTurn(page, BASE + 60000, { running: true, startedAt: iso(BASE), phase: "tool", tool: "focus_message", step: 10 })
   const formatted = await snap(page)
-  assert.equal(formatted.timerText, "本轮 1:00")
+  assert.equal(formatted.timerText, "1:00")
   assert.deepEqual(formatted.timerTokens.map((token) => token.aria), ["1", "00"])
   assert.equal(formatted.rolling, 0)
   assert.equal(formatted.wheels, 0)

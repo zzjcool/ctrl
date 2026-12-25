@@ -76,11 +76,12 @@
   --space-tool-foot-height: 20px;
   --space-tool-action-height: 20px;
   --space-tool-card-height: 120px;
-  --space-run-row-height: 32px;
+  --space-run-row-height: 28px;
   --space-run-row-line: 20px;
   --space-run-row-pad-y: var(--space-1);
   --space-run-row-pad-x: var(--space-3);
-  --space-run-row-gap: var(--space-2);
+  --space-run-row-gap: var(--space-1);
+  --space-run-time-width: calc(1ch * 7);
 
   --dot-size: 6px;
   --radius-xs: 8px;
@@ -2293,66 +2294,33 @@ body[data-conn="down"] .face-mouth-glow { fill: var(--conn-down); }
 .status-clock {
   display: inline-flex;
   align-items: center;
+  flex: 0 0 auto;
   gap: var(--space-1);
-}
-
-.status-separator {
-  color: var(--fg-faint);
 }
 
 .timer {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  min-width: 40px;
+  flex: 0 0 auto;
+  width: var(--space-run-time-width);
   white-space: nowrap;
   color: var(--fg-dim);
   font-variant-numeric: tabular-nums;
-}
-
-.timer[data-labeled="true"] {
-  min-width: 60px;
-}
-
-.turn-clock {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.turn-timer {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  min-width: 40px;
-  white-space: nowrap;
-  color: var(--fg-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.turn-timer[data-labeled="true"] {
-  min-width: 60px;
 }
 
 .status-rate {
   display: inline-flex;
   align-items: center;
+  flex: 0 0 auto;
   white-space: nowrap;
   color: var(--fg-dim);
   font-variant-numeric: tabular-nums;
 }
 
-.status-detail[hidden] + .status-clock:not([hidden]) {
-  margin-left: auto;
-}
-
-.status-detail[hidden] + .status-clock:not([hidden]) ~ .stop-button {
-  margin-left: var(--space-2);
-}
-
 .stop-button {
   flex: 0 0 auto;
-  margin-left: auto;
+  margin-left: 0;
   min-height: 30px;
   padding: 0 var(--space-1) 0 var(--space-3);
   border: 0;
@@ -3409,10 +3377,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 @media (max-width: 620px) {
   :root {
     --text-read: 15px;
-    --space-run-row-height: 40px;
-    --space-run-row-pad-y: var(--space-2);
+    --space-run-row-height: 32px;
     --space-run-row-pad-x: var(--space-2);
-    --space-run-row-gap: var(--space-1);
   }
 
   .bar {

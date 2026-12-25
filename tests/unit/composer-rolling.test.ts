@@ -169,8 +169,8 @@ test("run panel stylesheet keeps one nowrap flex row with fixed numeric slots an
   const app = publicText("app.js")
   const pending = publicText("pending.js")
   const html = publicText("index.html")
-  assert.match(styles, /--space-run-row-height:\s*32px;[\s\S]*?--space-run-row-line:\s*20px;[\s\S]*?--space-run-row-pad-y:\s*var\(--space-1\);[\s\S]*?--space-run-row-pad-x:\s*var\(--space-3\);[\s\S]*?--space-run-row-gap:\s*var\(--space-2\);/)
-  assert.match(styles, /@media \(max-width:\s*620px\) \{\s*:root \{[^}]*--space-run-row-height:\s*40px;[^}]*--space-run-row-pad-y:\s*var\(--space-2\);[^}]*--space-run-row-pad-x:\s*var\(--space-2\);[^}]*--space-run-row-gap:\s*var\(--space-1\);/)
+  assert.match(styles, /--space-run-row-height:\s*28px;[\s\S]*?--space-run-row-line:\s*20px;[\s\S]*?--space-run-row-pad-y:\s*var\(--space-1\);[\s\S]*?--space-run-row-pad-x:\s*var\(--space-3\);[\s\S]*?--space-run-row-gap:\s*var\(--space-1\);[\s\S]*?--space-run-time-width:\s*calc\(1ch \* 7\);/)
+  assert.match(styles, /@media \(max-width:\s*620px\) \{\s*:root \{[^}]*--space-run-row-height:\s*32px;[^}]*--space-run-row-pad-x:\s*var\(--space-2\);/)
   const panelRule = /\.run-panel \{([^}]*)\}/.exec(styles)
   assert.ok(panelRule)
   assert.match(panelRule[1], /display:\s*flex/)
@@ -182,16 +182,19 @@ test("run panel stylesheet keeps one nowrap flex row with fixed numeric slots an
   assert.match(panelRule[1], /padding:\s*var\(--space-run-row-pad-y\) var\(--space-run-row-pad-x\)/)
   assert.match(panelRule[1], /line-height:\s*var\(--space-run-row-line\)/)
   assert.match(styles, /\.status-title \{[^}]*flex-shrink:\s*1;[^}]*text-overflow:\s*ellipsis;/)
-  assert.match(composer, /\.status-detail \{[^}]*flex:\s*1 1 auto;[^}]*flex-shrink:\s*4;[^}]*min-width:\s*44px;[^}]*text-overflow:\s*ellipsis;/)
+  assert.match(composer, /\.status-detail \{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/)
   assert.doesNotMatch(composer, /\.status-detail \{[^}]*line-height:/)
+  assert.match(composer, /\.status-context \{[^}]*flex:\s*0 0 auto;[^}]*white-space:\s*nowrap;/)
+  assert.match(composer, /@media \(max-width:\s*620px\) \{[\s\S]*?\.status-context \{[^}]*clip-path:\s*inset\(50%\);/)
   assert.doesNotMatch(composer, /grid-template-areas:\s*"spin title clock rate stop"/)
   assert.doesNotMatch(composer, /@media \(max-width:\s*620px\) \{[\s\S]*?\.run-panel \{/)
   assert.match(composer, /@media \(max-width:\s*620px\) \{[\s\S]*?\.status-rate \{[^}]*display:\s*none;/)
   assert.match(styles, /@media \(max-width:\s*620px\) \{[\s\S]*?\.stop-button \{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/)
-  assert.match(styles, /\.timer \{[^}]*min-width:\s*40px;/)
-  assert.match(styles, /\.timer\[data-labeled="true"\] \{[^}]*min-width:\s*60px;/)
-  assert.match(styles, /\.turn-timer\[data-labeled="true"\] \{[^}]*min-width:\s*60px;/)
-  assert.match(styles, /\.status-detail\[hidden\] \+ \.status-clock:not\(\[hidden\]\) \{[^}]*margin-left:\s*auto;/)
+  assert.match(styles, /\.timer \{[^}]*justify-content:\s*flex-end;[^}]*width:\s*var\(--space-run-time-width\);/)
+  assert.doesNotMatch(styles, /\.status-clock \{[^}]*margin-left:\s*auto;/)
+  assert.match(styles, /\.stop-button \{[^}]*margin-left:\s*0;/)
+  assert.doesNotMatch(styles, /\.turn-timer\[data-labeled="true"\]/)
+  assert.doesNotMatch(styles, /\.status-detail\[hidden\] \+ \.status-clock/)
   const runSpeed = speed.slice(speed.indexOf(".run-panel .status-roll"))
   assert.doesNotMatch(runSpeed, /calc\(var\(--text-micro\) \* 1\.5\)/)
   assert.match(runSpeed, /\.run-panel \.status-num \.num-cell \{[^}]*height:\s*var\(--space-run-row-line\);[^}]*line-height:\s*var\(--space-run-row-line\);/)
@@ -206,31 +209,35 @@ test("run panel stylesheet keeps one nowrap flex row with fixed numeric slots an
   assert.match(maskMatches[1], /mask-image:\s*linear-gradient\(to bottom, transparent 0%, currentColor 30%, currentColor 70%, transparent 100%\)/)
   assert.match(app, /wireStatusDigits\(\[els\.events, els\.workers, els\.focusStatus, els\.speed, els\.proposalsValue, els\.memoryValue, els\.windowValue\]\)/)
   assert.match(app, /attachRollingText\(els\.timer, \{ mode: "time" \}\)/)
-  assert.match(app, /attachRollingText\(els\.turnTimer, \{ mode: "time" \}\)/)
+  assert.doesNotMatch(app, /attachRollingText\(els\.turnTimer/)
+  assert.doesNotMatch(html, /turn-clock|turn-timer/)
   assert.match(app, /attachRollingText\(els\.statusDetail\)/)
   assert.match(app, /attachRollingText\(els\.statusRate, \{ absorbSpeedUnit: true \}\)/)
   assert.match(pending, /els\.statusTitle\.title = label/)
-  assert.match(pending, /els\.statusDetail\.title = text/)
-  assert.match(html, /id="run-panel"[\s\S]*?id="status-title" aria-live="polite"[\s\S]*?id="status-detail"[\s\S]*?id="stop-button"[^>]*>停止/)
+  assert.match(pending, /const full = \[text, context\]/)
+  assert.match(pending, /els\.statusDetail\.title = full/)
+  assert.match(pending, /element\.title = text/)
+  assert.match(app, /attachRollingText\(els\.statusContext\)/)
+  assert.match(html, /id="run-panel"[\s\S]*?id="status-title" aria-live="polite"[\s\S]*?id="status-detail"[\s\S]*?id="status-context"[\s\S]*?id="stop-button"[^>]*>停止/)
 })
 
 test("time rolling text animates digits, preserves padded seconds, and rolls format changes with the shared mask", () => {
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const element = doc.createElement("span")
-  element.textContent = "本轮 9s"
+  element.textContent = "9s"
   const controller = attachRollingText(element, { window: win, document: doc, mode: "time" })
   assert.ok(controller)
   assert.equal(element.classList.contains("status-roll"), true)
-  assert.equal(element.getAttribute("data-labeled"), "true")
+  assert.equal(element.getAttribute("data-labeled"), null, "the single turn clock carries no label")
   const token = element.querySelector(".num-token")
   assert.ok(token)
   assert.equal(token.getAttribute("data-slot"), "2")
   assert.equal(token.getAttribute("role"), "img")
   assert.equal(token.getAttribute("aria-label"), "9")
   assert.equal(token.querySelector(".num-part")?.getAttribute("aria-hidden"), "true")
-  element.textContent = "本轮 10s"
-  assert.equal(element.textContent, "本轮 10s")
+  element.textContent = "10s"
+  assert.equal(element.textContent, "10s")
   fireFrame(frames, 0)
   assert.ok(element.querySelectorAll(".num-wheel").length >= 1)
   assert.ok(element.querySelectorAll(".num-cell.is-rolling").length >= 1)
@@ -238,16 +245,16 @@ test("time rolling text animates digits, preserves padded seconds, and rolls for
   assert.equal(token.getAttribute("aria-label"), "10")
   assert.equal(token.querySelectorAll(".num-wheel").length, 0)
   assert.equal(element.querySelectorAll(".num-cell.is-rolling").length, 0)
-  element.textContent = "本轮 59s"
+  element.textContent = "59s"
   settle(frames)
-  element.textContent = "本轮 1:00"
-  assert.equal(element.textContent, "本轮 1:00")
+  element.textContent = "1:00"
+  assert.equal(element.textContent, "1:00")
   const stage = element.querySelector(".num-roll-stage")
   assert.ok(stage)
   assert.equal(stage.getAttribute("aria-hidden"), "true")
   assert.equal(stage.querySelectorAll(".num-roll-layer").length, 2)
-  assert.equal(stage.querySelector(".is-roll-old")?.textContent, "本轮 59s")
-  assert.equal(stage.querySelector(".is-roll-new")?.textContent, "本轮 1:00")
+  assert.equal(stage.querySelector(".is-roll-old")?.textContent, "59s")
+  assert.equal(stage.querySelector(".is-roll-new")?.textContent, "1:00")
   fireFrame(frames, 0)
   fireFrame(frames, 16)
   const oldLayer = stage.querySelector(".is-roll-old")
@@ -261,7 +268,7 @@ test("time rolling text animates digits, preserves padded seconds, and rolls for
   assert.equal(tokens[1].getAttribute("aria-label"), "00")
   assert.equal(tokens[1].getAttribute("data-slot"), "2")
   tokens[1].textContent = "01"
-  element.textContent = "本轮 1:01"
+  element.textContent = "1:01"
   fireFrame(frames, 0)
   fireFrame(frames, 16)
   const paddedCells = tokens[1].querySelectorAll(".num-cell")
@@ -277,17 +284,17 @@ test("detail and rate tokens use fixed slots, sticky unit cells, and the speed f
   const doc = fakeDocument()
   const { win, frames } = fakeWindow()
   const detail = doc.createElement("span")
-  detail.textContent = "第 9 步"
+  detail.textContent = "第9步"
   attachRollingText(detail, { window: win, document: doc })
   const step = detail.querySelector(".num-token")
   assert.ok(step)
   assert.equal(step.getAttribute("data-slot"), "2")
-  detail.textContent = "第 10 步"
+  detail.textContent = "第10步"
   settle(frames)
   assert.equal(step.getAttribute("aria-label"), "10")
-  assert.equal(detail.textContent, "第 10 步")
+  assert.equal(detail.textContent, "第10步")
   const rich = doc.createElement("span")
-  rich.textContent = "准备上下文 · 第 2 步 · 上下文 205k"
+  rich.textContent = "第2步 · 准备上下文 · 上下文 205k"
   attachRollingText(rich, { window: win, document: doc })
   const richTokens = rich.querySelectorAll(".num-token")
   assert.deepEqual(
@@ -297,18 +304,18 @@ test("detail and rate tokens use fixed slots, sticky unit cells, and the speed f
   assert.equal(richTokens[0].getAttribute("aria-label"), "2")
   assert.equal(richTokens[1].getAttribute("aria-label"), "205k")
   const rate = doc.createElement("span")
-  rate.textContent = "· 999 tok/s"
+  rate.textContent = "999 tok/s"
   attachRollingText(rate, { window: win, document: doc, absorbSpeedUnit: true })
   const speed = rate.querySelector(".num-token")
   assert.ok(speed)
   assert.equal(speed.getAttribute("data-slot"), "speed")
   assert.equal(speed.getAttribute("aria-label"), "999 tok/s")
   assert.equal(speed.querySelector(".num-unit")?.textContent, "tok/s")
-  rate.textContent = "· 1.0k tok/s"
+  rate.textContent = "1.0k tok/s"
   fireFrame(frames, 0)
   assert.ok(speed.querySelectorAll(".num-roll-layer").length >= 2)
   settle(frames)
-  assert.equal(rate.textContent, "· 1.0k tok/s")
+  assert.equal(rate.textContent, "1.0k tok/s")
   assert.equal(rate.querySelector(".num-token")?.getAttribute("aria-label"), "1.0k tok/s")
   assert.equal(rate.querySelector(".num-unit")?.textContent, "tok/s")
 })
@@ -320,8 +327,8 @@ test("reduced motion switches run panel targets immediately without wheels, laye
   element.textContent = "15s"
   const controller = attachRollingText(element, { window: win, document: doc, mode: "time" })
   assert.ok(controller)
-  element.textContent = "本轮 1:00"
-  assert.equal(element.textContent, "本轮 1:00")
+  element.textContent = "1:00"
+  assert.equal(element.textContent, "1:00")
   assert.equal(element.querySelectorAll(".num-wheel").length, 0)
   assert.equal(element.querySelectorAll(".num-roll-layer").length, 0)
   assert.equal(frames.size, 0)
@@ -341,8 +348,8 @@ test("rolling text can be stopped and retargeted while a format roll is in fligh
   assert.ok(controller)
   element.textContent = "1:00"
   fireFrame(frames, 0)
-  element.textContent = "本轮 2:05"
-  assert.equal(element.textContent, "本轮 2:05")
+  element.textContent = "2:05"
+  assert.equal(element.textContent, "2:05")
   settle(frames)
   assert.equal(element.querySelectorAll(".num-roll-layer").length, 0)
   const tokens = element.querySelectorAll(".num-token")

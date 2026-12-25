@@ -50,8 +50,8 @@ import "./splitter.js"
 import { applyToolStreamFrame, resumeToolStreams, sealToolStreamStep, settleToolStreams } from "./tool-stream.js"
 wireStatusDigits([els.events, els.workers, els.focusStatus, els.speed, els.proposalsValue, els.memoryValue, els.windowValue])
 attachRollingText(els.timer, { mode: "time" })
-attachRollingText(els.turnTimer, { mode: "time" })
 attachRollingText(els.statusDetail)
+attachRollingText(els.statusContext)
 attachRollingText(els.statusRate, { absorbSpeedUnit: true })
 wireComposerQueue({
   state,

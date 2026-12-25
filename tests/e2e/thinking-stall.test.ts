@@ -325,7 +325,7 @@ test("the stop button aborts a hanging model stream and clears the live panel", 
       await waitForStream(running, 1)
       llm.push({ steps: [{ kind: "thinking", text: "停止前一直在思考" }], stallAfter: 1 })
       await sendTurn(running, "验证停止能中止挂起流")
-      await page.waitFor(`document.getElementById('status-title').textContent === '正在思考'`, 10_000)
+      await page.waitFor(`document.getElementById('status-title').textContent === '思考中'`, 10_000)
       await page.waitFor(`document.querySelector('.row-thinking') !== null`, 8_000)
       await page.evaluate(`document.getElementById('stop-button').click()`)
       await page.waitFor(`document.getElementById('run-panel').hidden === true`, 8_000)
@@ -371,7 +371,7 @@ test("a silent stream shows stale output on 390/1280 light and dark and connecti
       await waitForStream(running, 1)
       llm.push({ steps: [{ kind: "thinking", text: "一直停在这里没有新输出" }], stallAfter: 1 })
       await sendTurn(running, "验证无输出停滞在四个视口下的显示")
-      await first.waitFor(`document.getElementById('status-title').textContent === '正在思考'`, 10_000)
+      await first.waitFor(`document.getElementById('status-title').textContent === '思考中'`, 10_000)
 
       const gate = await installNetworkGate(devtools, first)
       gate.block(true)
@@ -379,7 +379,7 @@ test("a silent stream shows stale output on 390/1280 light and dark and connecti
       await first.waitFor(`document.getElementById('status-title').textContent === '连接中断'`, 10_000)
       const lost = await readPanel(first)
       assert.equal(lost.title, "连接中断")
-      assert.equal(lost.detail, "正在重连…")
+      assert.equal(lost.detail, "重连中")
       assert.equal(lost.clockHidden, true)
       assert.equal(lost.turnClockHidden, true)
       assert.equal(lost.timer, "")
@@ -401,7 +401,7 @@ test("a silent stream shows stale output on 390/1280 light and dark and connecti
       await Promise.all(
         opened.map(async (entry) => {
           await entry.page.waitFor(
-            `document.getElementById('status-title').textContent === '等待模型响应' && /已 \\d+ 秒无新输出/.test(document.getElementById('status-detail').textContent || '')`,
+            `document.getElementById('status-title').textContent === '响应慢' && /^第1步 · \\d+秒无输出$/.test(document.getElementById('status-detail').textContent || '')`,
             24_000,
           )
           await entry.page.waitFor(
@@ -409,8 +409,8 @@ test("a silent stream shows stale output on 390/1280 light and dark and connecti
             6_000,
           )
           const facts = await readPanel(entry.page)
-          assert.equal(facts.title, "等待模型响应")
-          assert.match(facts.detail, /^已 \d+ 秒无新输出 · 第 1 步$/)
+          assert.equal(facts.title, "响应慢")
+          assert.match(facts.detail, /^第1步 · \d+秒无输出$/)
           assert.equal(facts.rateHidden, true, "the frozen tok/s reading is gone")
           assert.equal(facts.rate, "", "no stale rate text remains")
           assert.equal(facts.clockHidden, false, "the elapsed clock is still true wall time")
