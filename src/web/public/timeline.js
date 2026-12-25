@@ -298,13 +298,10 @@ export function recordOf(event, options) {
   if (seq === null || state.seen.has(seq)) return null
   state.seen.add(seq)
   try {
-    if (event.type === "focus_notice") {
-      const record = focusNoticeRow(event)
-      if (record === null) return null
-      noteFocusNotice({ ...noticeFields(event.data), seq })
-      return markRowSeq(record, seq)
-    }
-    const record = markRowSeq(buildRow(event, options), seq)
+    let record = event.type === "focus_notice" ? focusNoticeRow(event) : buildRow(event, options)
+    if (record === null) return null
+    if (event.type === "focus_notice") noteFocusNotice({ ...noticeFields(event.data), seq })
+    record = markRowSeq(record, seq)
     const node = record && record.el
     if (options && options.historical === true && node && node.classList) node.classList.add("is-history")
     if (options && options.history === true && node && node.style) node.style.animation = "none"

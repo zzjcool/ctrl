@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { test } from "node:test"
 
 function makeDoc(options: { links?: string[]; build?: string } = {}) {
@@ -144,4 +145,21 @@ test("an unknown view name rejects without touching the document", async () => {
   } finally {
     delete (globalThis as Record<string, unknown>).document
   }
+})
+
+test("work pages wait for their view styles before opening inside the phone sheet", () => {
+  const work = readFileSync(new URL("../../src/web/public/work.js", import.meta.url), "utf8")
+  const router = readFileSync(new URL("../../src/web/public/router.js", import.meta.url), "utf8")
+  const app = readFileSync(new URL("../../src/web/public/app.js", import.meta.url), "utf8")
+  const map = /const WORK_VIEW_CSS = \{([\s\S]*?)\n\}/.exec(work)?.[1] ?? ""
+  assert.match(map, /focus: \["work", "focus"\]/, "focus list and detail need both work layout and focus deck sheets")
+  assert.match(map, /job: \["work", "focus"\]/, "job back-to-focus needs the focus sheet too")
+  assert.match(map, /observe: \["work", "observe"\]/, "observe keeps its own sheet")
+  assert.match(map, /settings: \["work"\]/, "settings only needs the work sheet")
+  const apply = router.slice(router.indexOf("export async function applyAddress("))
+  assert.ok(apply.indexOf("await ensureWorkCss(route.page)") >= 0, "deep links await the work view css")
+  assert.ok(apply.indexOf("await ensureWorkCss(route.page)") < apply.indexOf("openWork(route.page)"), "the layout css lands before openWork mounts the page")
+  const entries = app.slice(app.indexOf("export function wireWorkEntries()"), app.indexOf("let escapedEvent"))
+  assert.ok(entries.indexOf("ensureWorkCss(name)") >= 0, "rail clicks wait for the named page sheet")
+  assert.ok(entries.indexOf("ensureWorkCss(name)") < entries.indexOf("openWork(name, { root: true })"), "the page opens only after its sheet is ready")
 })

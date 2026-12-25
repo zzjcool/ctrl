@@ -8,6 +8,7 @@ import { clearLoading } from "./skeleton.js"
 import { clearSkeletonLoading, renderDetailSkeleton, renderPageSkeleton } from "./page-skeleton.js"
 import { cancelFocusFlights } from "./focus-flip.js"
 import { cancelWorkFlight, hasWorkSkeleton, playWorkEnter } from "./work-motion.js"
+import { ensureViewCss } from "./view-css.js"
 
 let settingsPageOpen = () => {}
 let rolesPageOpen = () => {}
@@ -52,6 +53,23 @@ const ASIDE_VIEW = "work"
 const BACK_SETTLE_MS = 500
 
 export const WORK_NAMES = ["focus", "job", "memory", "observe", "roles", "capabilities", "triggers", "settings"]
+
+const WORK_VIEW_CSS = {
+  focus: ["work", "focus"],
+  job: ["work", "focus"],
+  memory: ["work"],
+  observe: ["work", "observe"],
+  roles: ["work", "focus"],
+  capabilities: ["work"],
+  triggers: ["work"],
+  settings: ["work"],
+}
+
+export function ensureWorkCss(name) {
+  const views = Object.prototype.hasOwnProperty.call(WORK_VIEW_CSS, name) ? WORK_VIEW_CSS[name] : null
+  if (views === null) return Promise.resolve()
+  return Promise.all(views.map((view) => ensureViewCss(view))).then(() => undefined)
+}
 
 const WORK_TITLES = { focus: "focus", "focus-agent": "focus", job: "worker agent", memory: "记忆", observe: "观测", roles: "角色", capabilities: "能力", triggers: "触发器", settings: "设置" }
 

@@ -367,3 +367,18 @@ export function attachmentRejectReason(file) {
   }
   return ""
 }
+
+export function fitImageBox(link, meta) {
+  if (!link || !meta || !(meta.width > 0) || !(meta.height > 0)) return
+  if (typeof document === "undefined" || !document.documentElement || typeof getComputedStyle !== "function") return
+  const raw = getComputedStyle(document.documentElement).getPropertyValue("--clamp-media-msg")
+  const limit = Number.parseFloat(raw)
+  const maxHeight = Number.isFinite(limit) && limit > 0 ? limit : 420
+  const scale = Math.min(1, 320 / meta.width, maxHeight / meta.height)
+  const width = Math.max(1, Math.round(meta.width * scale))
+  if (link.style) {
+    link.style.width = `${width}px`
+    link.style.aspectRatio = `${meta.width} / ${meta.height}`
+  }
+  if (typeof link.setAttribute === "function") link.setAttribute("data-ratio", "1")
+}

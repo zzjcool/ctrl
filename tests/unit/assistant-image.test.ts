@@ -4,7 +4,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
-import { attachmentBytes, attachmentMeta, imageName, mediaName, mediaUrl, rememberAttachmentMeta, splitImageMarkers } from "../../src/web/public/images.js"
+import { attachmentBytes, attachmentMeta, fitImageBox, imageName, mediaName, mediaUrl, rememberAttachmentMeta, splitImageMarkers } from "../../src/web/public/images.js"
 import { moduleText } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -147,6 +147,7 @@ function harness(): Harness {
     "attachmentBytes",
     "appendTextWithJobLinks",
     "attachmentMeta",
+    "fitImageBox",
     source,
   ) as (
     document: unknown,
@@ -157,8 +158,9 @@ function harness(): Harness {
     bytes: unknown,
     links: unknown,
     meta: unknown,
+    fit: unknown,
   ) => Harness
-  return build(document, splitImageMarkers, mediaName, mediaUrl, imageName, attachmentBytes, appendTextWithJobLinks, attachmentMeta)
+  return build(document, splitImageMarkers, mediaName, mediaUrl, imageName, attachmentBytes, appendTextWithJobLinks, attachmentMeta, fitImageBox)
 }
 
 const MEDIA = "/root/.ctrl/agents/main/media/20240304T050607Z-abcdef.png"

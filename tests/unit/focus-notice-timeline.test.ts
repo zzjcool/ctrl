@@ -93,6 +93,14 @@ test("appendEvents keeps every focus notice as its own unified large card", () =
   assert.equal(notices[1].parentElement, rowsNode())
 })
 
+test("a historical focus notice never replays the entrance animation", () => {
+  reset()
+  const record = timeline.recordOf(noticeEvent(7333, "foc-85", "done", "历史交付", "已经做完"), { history: true, historical: true })
+  assert.ok(record && record.el, "the history notice still builds a row")
+  assert.equal(record.el.style.animation, "none", "history rows freeze their entrance animation")
+  assert.equal(record.el.classList.contains("is-history"), true, "the row also carries the shared history class")
+})
+
 test("appendEvents keeps different focuses apart and leaves an A-B-A run as three cards", () => {
   reset()
   timeline.appendEvents([noticeEvent(1, "foc-a", "failed", "a1")])

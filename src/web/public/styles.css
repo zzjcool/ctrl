@@ -657,6 +657,20 @@ body.is-splitting .preview-panel-body .html-frame { pointer-events: none; }
   object-fit: contain;
 }
 
+.user-image[data-ratio] {
+  max-width: 100%;
+}
+
+.user-image[data-ratio] img {
+  width: 100%;
+  height: auto;
+}
+
+.user-image[data-ratio]:not(.is-loaded) {
+  min-width: 0;
+  min-height: 0;
+}
+
 .user-image:hover {
   background: var(--card-bg-hover);
 }
@@ -3846,7 +3860,7 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
 
 .row-body .prose {
   font-size: var(--text-read);
-  line-height: 1.7;
+  line-height: 1.75;
 }
 
 @media (hover: hover) {

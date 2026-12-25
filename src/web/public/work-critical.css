@@ -7,3 +7,123 @@
     --work: 0px;
   }
 }
+
+.timeline .sep {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5) 0 var(--space-2);
+}
+
+.timeline .sep-rule {
+  display: block;
+  flex: 1 1 auto;
+  height: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+}
+
+.bar-items .status-item {
+  gap: var(--space-1);
+}
+
+@media (min-width: 901px) {
+  .bar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    padding: var(--space-3) var(--space-5);
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  }
+}
+
+.rv-hint-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-2);
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rv-hint-glyph {
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.rv-hint-label,
+.rv-hint-key {
+  white-space: nowrap;
+}
+
+@container (max-width: 560px) {
+  .rv-hint-btn {
+    justify-content: center;
+    width: 28px;
+    height: 24px;
+    padding: 0;
+    gap: 0;
+  }
+
+  .rv-hint-glyph {
+    display: inline-flex;
+  }
+
+  .rv-hint-label,
+  .rv-hint-key {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .rv-hint-btn {
+    justify-content: center;
+    width: 28px;
+    height: 24px;
+    padding: 0;
+    gap: 0;
+  }
+
+  .rv-hint-glyph {
+    display: inline-flex;
+  }
+
+  .rv-hint-label,
+  .rv-hint-key {
+    display: none;
+  }
+}
+
+.rv-code-host {
+  position: relative;
+}
+
+.rv-code-copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.rv-code-host:hover .rv-code-copy,
+.rv-code-copy:focus-visible,
+.rv-code-copy.is-done {
+  opacity: 1;
+}

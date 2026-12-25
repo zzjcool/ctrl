@@ -33,3 +33,4 @@ export function splitImageMarkers(text: unknown): { text: string; images: string
 export function isImageType(type: unknown): boolean
 export function isVideoType(type: unknown): boolean
 export function attachmentRejectReason(file: { name?: string; type?: string } | null | undefined): string
+export function fitImageBox(link: unknown, meta: unknown): void

@@ -3,7 +3,7 @@ import { toast } from "./api.js"
 import { loadCapabilitiesDetail, loadFocusAgent, loadFocusDetail, loadJobDetail, loadRolesDetail, loadTriggers } from "./lazy-views.js"
 import { legacyHash, parseHash } from "./route.js"
 import { state } from "./store.js"
-import { addressState, adoptHistory, closeDetail, closeWork, detailOpen, hideWorkLoading, holdAddress, openWork, routeNote, settleAddress, showWorkLoading, workOpen } from "./work.js"
+import { addressState, adoptHistory, closeDetail, closeWork, detailOpen, ensureWorkCss, hideWorkLoading, holdAddress, openWork, routeNote, settleAddress, showWorkLoading, workOpen } from "./work.js"
 
 const ADDRESS_UNKNOWN = "无法识别当前地址，已返回列表。"
 const ADDRESS_FOCUS_GONE = "未找到对应的 focus（可能已被删除），已返回列表。"
@@ -155,6 +155,12 @@ export async function applyAddress(hash) {
   const replay = replayKey(target, depth)
   if (!claimReplay(replay, route)) return false
   try {
+    if (route.page !== null) {
+      try {
+        await ensureWorkCss(route.page)
+      } catch {}
+      if (!stillWanted(route)) return false
+    }
     const before = addressState()
     heldDo(() => {
       if (route.page === null) {

@@ -3,7 +3,7 @@ import { RAIL_KEY, RAIL_MODE_QUERY, RAIL_OPEN_VALUE, mountSideRail } from "./sid
 import { createSheetDrawer, prepareSheet } from "./drawer.js"
 import { applyAddress, wireAddress } from "./router.js"
 import { NARROW_BREAKPOINT_PX } from "./side-menu.js"
-import { closeDetail, closeWork, detailOpen, openFocusRow, openWork, releaseRailWork, workOpen, workPage } from "./work.js"
+import { closeDetail, closeWork, detailOpen, ensureWorkCss, openFocusRow, openWork, releaseRailWork, workOpen, workPage } from "./work.js"
 import { createCountsRail, renderCounts } from "./counts.js"
 import { ATTACHMENT_ACCEPT } from "./images.js"
 import { iconMarkup } from "./icons.js"
@@ -213,13 +213,16 @@ function showTimelineSeq(seq) {
 
 function openFocusDeepLink(id) {
   const wanted = String(id ?? "").trim()
-  if (wanted === "" || !openWork("focus")) return
-  const knownIn = (pool) => (Array.isArray(pool) ? pool : []).some((entry) => entry !== null && typeof entry === "object" && entry.id === wanted)
-  const known = knownIn(state.focus) || knownIn(state.focusDoneItems) || (state.focusFetched instanceof Map && state.focusFetched.has(wanted))
-  openFocusDetail(wanted)
-  if (known) return
-  void refreshFocus().then(() => {
+  if (wanted === "") return
+  void ensureWorkCss("focus").catch(() => {}).then(() => {
+    if (!openWork("focus")) return
+    const knownIn = (pool) => (Array.isArray(pool) ? pool : []).some((entry) => entry !== null && typeof entry === "object" && entry.id === wanted)
+    const known = knownIn(state.focus) || knownIn(state.focusDoneItems) || (state.focusFetched instanceof Map && state.focusFetched.has(wanted))
     openFocusDetail(wanted)
+    if (known) return
+    void refreshFocus().then(() => {
+      openFocusDetail(wanted)
+    })
   })
 }
 
@@ -382,17 +385,28 @@ const sideMenu = {
   rows: [],
 }
 
+let workEntrySeq = 0
+
 export function wireWorkEntries() {
   sideMenu.rows = Array.from(document.querySelectorAll("[data-work-open]"))
   for (const row of sideMenu.rows) {
+    const prefetch = () => {
+      const name = String(row.dataset.workOpen || "")
+      if (name !== "") void ensureWorkCss(name).catch(() => {})
+    }
+    row.addEventListener("touchstart", prefetch, { passive: true })
     row.addEventListener("click", () => {
       const name = String(row.dataset.workOpen || "")
       if (workPage() === name) return closeWork({ root: true })
-      if (name === "settings") {
-        openSettingsPage()
-        return
-      }
-      openWork(name, { root: true })
+      const seq = (workEntrySeq += 1)
+      void ensureWorkCss(name).catch(() => {}).then(() => {
+        if (seq !== workEntrySeq) return
+        if (name === "settings") {
+          openSettingsPage()
+          return
+        }
+        openWork(name, { root: true })
+      })
     })
   }
 }
@@ -648,6 +662,7 @@ function wireRailEvents() {
   els.panelToggle.addEventListener("click", () => {
     if (!railBreakpoint.matches) return toggleRail()
     if (railExpanded()) return setPanelOpen(false)
+    void ensureWorkCss("focus").catch(() => {})
     togglePanel()
   })
 }

@@ -2,7 +2,7 @@ import { el, oneLine } from "./web-utils.js"
 import { state } from "./store.js"
 import { iconMarkup } from "./icons.js"
 import { toDate, numberOf } from "./time-format.js"
-import { attachmentMeta, imageName, mediaUrl, videoName } from "./images.js"
+import { attachmentMeta, fitImageBox, imageName, mediaUrl, videoName } from "./images.js"
 import { previewParse } from "./markdown.js"
 import { openPreview } from "./preview.js"
 import { videoThumb } from "./video-media.js"
@@ -744,6 +744,7 @@ function imageThumb(file, bytes, options) {
     img.setAttribute("srcset", srcset)
     img.sizes = sizes
     img.setAttribute("sizes", sizes)
+    fitImageBox(link, meta)
   }
   img.addEventListener("load", () => link.classList.add("is-loaded"), { once: true })
   img.addEventListener("error", () => link.replaceWith(fileChip(file, bytes)), { once: true })

@@ -75,6 +75,10 @@ test("build-web splits shell deferred CSS and per-view CSS bundles and keeps fir
       ".boot-skeleton",
       ".row-body {",
       ".page.has-work {",
+      ".timeline .sep {",
+      ".rv-hint-btn {",
+      ".rv-code-copy {",
+      '.focus-item[data-notice-count][data-card="large"] {',
     ]
     for (const marker of criticalMarkers) {
       assert.ok(critical.includes(marker), `first-screen style ${marker} must stay in critical-css`)
