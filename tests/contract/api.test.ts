@@ -657,7 +657,7 @@ test("aborting a streaming turn stops it at once and drops the partial", async (
   assert.equal(settled.turn.partial, undefined, "the partial dies with the turn")
 })
 
-test("the model is offered the twenty control-plane tools, and dev mode changes nothing about them", async () => {
+test("the model is offered every control-plane tool, and dev mode changes nothing about them", async () => {
   const shared = [...CONTROL_PLANE_TOOL_NAMES]
 
   const off = await api("POST", "/api/dev-mode", { devMode: false })

@@ -32,6 +32,8 @@ export const TOOL_SUMMARY = {
     "Manage roles and capabilities by resource + action (list/get/create/update/delete/probe); secrets stay masked.",
   install_capability:
     "Install/update MCP, Skill or Extension (plugin) in one command; validates+probes, masks secrets, optional role binding.",
+  trigger_manage:
+    "Ctrl triggers via action list/get/preview/create/update/pause/resume/run/runs/delete; run costs tokens, delete final.",
   ask_user: `Put a user-only decision in their focus list (question ≤${QUESTION_TEXT_MAX} chars, ≤${QUESTION_OPTIONS_MAX} options ≤${QUESTION_OPTION_MAX} each), holding the waiting item.`,
   answer_question: "Answer a question you left open, so the item that was waiting for it starts again.",
   search_context:

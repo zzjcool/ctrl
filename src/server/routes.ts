@@ -116,6 +116,8 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
       }
     },
     focusActors: ctx.focusActors,
+    triggers: ctx.triggers,
+    onTriggerChange: () => ctx.triggerScheduler?.notify(),
     roleConfig: resolveFocusPiConfig({ ctrlRoot: ctx.root, env: ctx.env }),
   })
 }

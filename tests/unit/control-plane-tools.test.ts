@@ -53,6 +53,7 @@ const CONTROL_TOOLS = [
   "focus_drop",
   "role_capability",
   "install_capability",
+  "trigger_manage",
   "ask_user",
   "answer_question",
   "job_status",
