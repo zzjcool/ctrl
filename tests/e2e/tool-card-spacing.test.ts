@@ -59,6 +59,9 @@ interface SpacingFact {
   argsToHairline: number | null
   hairlineToOutText: number | null
   argsToOutVisual: number | null
+  titleToArgs: number | null
+  outToAction: number | null
+  actionGlyphBottomToCard: number | null
   bodyToFoot: number
   outRowToCardBottom: number
   actionsBottomGap: number
@@ -99,6 +102,10 @@ const MEASURE_FN = `window.__spacingCard = (card) => {
   const argsText = shown(find(".tool-args-value")) ? find(".tool-args-value") : find(".tool-stream-track .tchar") || find(".tool-stream-track")
   const argsVisual = textOf(argsText)
   const outVisual = textOf(visibleOut)
+  const titleText = shown(find(".tool-name")) ? find(".tool-name") : find(".tool-stream-label")
+  const titleVisual = textOf(titleText)
+  const actionText = Array.from(card.querySelectorAll(".tool-act")).find(shown)
+  const actionVisual = textOf(actionText)
   return {
     found: true,
     state: card.dataset.state || "",
@@ -108,8 +115,11 @@ const MEASURE_FN = `window.__spacingCard = (card) => {
     headToBody: round(body.top - head.bottom),
     rowBoxGap: round(out.top - args.bottom),
     argsToHairline: argsVisual ? round(out.top - argsVisual.bottom) : null,
-    hairlineToOutText: outVisual ? round(outVisual.top - out.top) : null,
+    hairlineToOutText: outVisual ? round(outVisual.top - (out.top + 1)) : null,
     argsToOutVisual: argsVisual && outVisual ? round(outVisual.top - argsVisual.bottom) : null,
+    titleToArgs: titleVisual && argsVisual ? round(argsVisual.top - titleVisual.bottom) : null,
+    outToAction: outVisual && actionVisual ? round(actionVisual.top - outVisual.bottom) : null,
+    actionGlyphBottomToCard: actionVisual ? round(rr.height - actionVisual.bottom) : null,
     bodyToFoot: round(foot.top - body.bottom),
     outRowToCardBottom: round(rr.height - out.bottom),
     actionsBottomGap: round(rr.height - actions.bottom),
@@ -199,25 +209,32 @@ function assertSpacing(fact: SpacingFact, label: string, variant: string, scheme
   const where = `${label}/${variant}`
   assert.equal(fact.found, true, `${where} found`)
   assert.equal(Math.round(fact.card.height), 120, `${where} card height`)
-  assert.equal(fact.card.padTop, "8px", `${where} pad top`)
+  assert.equal(fact.card.padTop, "4px", `${where} pad top`)
   assert.equal(fact.card.padBottom, "4px", `${where} pad bottom`)
-  assert.equal(fact.card.rowGap, "8px", `${where} card row gap`)
-  assert.equal(fact.card.gridRows, "24px 48px 20px", `${where} card tracks`)
+  assert.equal(fact.card.rowGap, "0px", `${where} card row gap`)
+  assert.equal(fact.card.gridRows, "24px 4px 64px 0px 20px", `${where} card tracks`)
   assert.equal(fact.head.height, 24, `${where} head height`)
-  assert.equal(fact.body.height, 48, `${where} body height`)
-  assert.equal(fact.body.rows, "20px 20px", `${where} body rows`)
+  assert.equal(fact.body.height, 64, `${where} body height`)
+  assert.equal(fact.body.rows, "20px 36px", `${where} body rows`)
   assert.equal(fact.body.rowGap, "8px", `${where} body row gap`)
   assert.equal(fact.args.height, 20, `${where} args height`)
-  assert.equal(fact.out.height, 20, `${where} out height`)
+  assert.equal(fact.out.height, 36, `${where} out height`)
   assert.equal(fact.foot.height, 20, `${where} foot height`)
   assert.equal(fact.actions.height, 20, `${where} actions height`)
-  assert.equal(fact.headToBody, 8, `${where} head-body gap`)
+  assert.equal(fact.headToBody, 4, `${where} head-body gap`)
   assert.ok(fact.rowBoxGap >= 8, `${where} row box gap ${fact.rowBoxGap} < 8`)
   assert.ok((fact.argsToHairline ?? 0) >= 10, `${where} args-to-hairline ${fact.argsToHairline} < 10`)
-  assert.ok((fact.hairlineToOutText ?? 0) >= 2, `${where} hairline-to-output ${fact.hairlineToOutText} < 2`)
-  assert.ok((fact.argsToOutVisual ?? 0) >= 12, `${where} args-to-output visual ${fact.argsToOutVisual} < 12`)
-  assert.equal(fact.bodyToFoot, 8, `${where} body-foot gap`)
-  assert.equal(fact.outRowToCardBottom, 32, `${where} out-to-card-bottom`)
+  assert.ok((fact.hairlineToOutText ?? 0) >= 8, `${where} hairline-to-output ${fact.hairlineToOutText} < 8`)
+  assert.ok(
+    Math.abs((fact.argsToHairline ?? 0) - (fact.hairlineToOutText ?? 0)) <= 1.5,
+    `${where} hairline gaps asymmetric ${fact.argsToHairline} / ${fact.hairlineToOutText}`,
+  )
+  assert.ok((fact.argsToOutVisual ?? 0) >= 20, `${where} args-to-output visual ${fact.argsToOutVisual} < 20`)
+  assert.ok((fact.titleToArgs ?? 0) >= 6, `${where} header-to-args ${fact.titleToArgs} < 6`)
+  assert.ok((fact.outToAction ?? 0) >= 10, `${where} output-to-action ${fact.outToAction} < 10`)
+  assert.ok((fact.actionGlyphBottomToCard ?? 0) >= 6, `${where} action bottom inset ${fact.actionGlyphBottomToCard} < 6`)
+  assert.equal(fact.bodyToFoot, 0, `${where} body-foot gap`)
+  assert.equal(fact.outRowToCardBottom, 24, `${where} out-to-card-bottom`)
   assert.equal(fact.actionsBottomGap, 4, `${where} actions-bottom gap`)
   assert.equal(fact.overflow, 0, `${where} no horizontal overflow`)
   assert.equal(fact.dark, scheme === "dark", `${where} color scheme`)

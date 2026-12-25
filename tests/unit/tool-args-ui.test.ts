@@ -123,14 +123,15 @@ test("the B card streams arguments in the same fixed 20px row", () => {
   assert.ok(has(track, "color", "var(--fg-dim)"), `stream track color got ${track}`)
 })
 
-test("the B card body is a two-row 20px grid with an 8px row gap and 44px label column", () => {
+test("the B card body is a 20/36 output grid with an 8px hairline gap and 44px label column", () => {
   assert.match(cleanStyles, /--space-1:\s*4px;/)
-  assert.match(cleanStyles, /--space-tool-row-gap:\s*var\(--space-2\);/)
+  assert.match(cleanStyles, /--space-tool-hairline-gap-top:\s*var\(--space-2\);/)
+  assert.match(cleanStyles, /--space-tool-hairline-gap-bottom:\s*var\(--space-2\);/)
   const body = ruleBody(baseTool, ".tool > .tool-body")
   assert.ok(has(body, "display", "grid"), `body display got ${body}`)
   assert.ok(has(body, "grid-template-columns", "44px minmax(0, 1fr)"), `body columns got ${body}`)
-  assert.ok(has(body, "grid-template-rows", "var(--space-tool-row-height) var(--space-tool-row-height)"), `body rows got ${body}`)
-  assert.ok(has(body, "row-gap", "var(--space-tool-row-gap)"), `body gap got ${body}`)
+  assert.ok(has(body, "grid-template-rows", "var(--space-tool-row-height) var(--space-tool-output-height)"), `body rows got ${body}`)
+  assert.ok(has(body, "row-gap", "var(--space-tool-hairline-gap-top)"), `body gap got ${body}`)
   assert.ok(has(body, "column-gap", "var(--space-3)"), `body column gap got ${body}`)
   assert.ok(has(body, "align-items", "center"), `body align got ${body}`)
   const label = ruleBody(baseTool, ".tool-row-label")
@@ -144,8 +145,8 @@ test("the B card body is a two-row 20px grid with an 8px row gap and 44px label 
   assert.ok(has(outLabel, "line-height", "calc(var(--space-tool-row-height) - 1px)"), `output label line got ${outLabel}`)
   const card = ruleBody(baseTool, ".tool")
   assert.ok(has(card, "height", "var(--space-tool-card-height)"), `card height got ${card}`)
-  assert.ok(has(card, "grid-template-rows", "var(--space-tool-head-height) var(--space-tool-body-height) var(--space-tool-foot-height)"), `card rows got ${card}`)
-  assert.ok(has(card, "row-gap", "var(--space-tool-gap)"), `card gap got ${card}`)
+  assert.ok(has(card, "grid-template-rows", "var(--space-tool-head-height) var(--space-tool-head-gap) var(--space-tool-body-height) var(--space-tool-foot-gap) var(--space-tool-foot-height)"), `card rows got ${card}`)
+  assert.ok(has(card, "row-gap", "0"), `card gap got ${card}`)
   assert.ok(has(card, "overflow", "hidden"), `card clip got ${card}`)
 })
 

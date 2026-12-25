@@ -155,7 +155,7 @@ test("the B card CSS fixes tools at 120px and removes the old preview media surf
   const previewCss = readFileSync(path.join(webDir, "preview.css"), "utf8")
   const tool = ruleBody(streamCss, ".tool")
   assert.match(tool, /height:\s*var\(--space-tool-card-height\);/, "every tool card is a fixed 120px box")
-  assert.match(tool, /grid-template-rows:\s*var\(--space-tool-head-height\) var\(--space-tool-body-height\) var\(--space-tool-foot-height\);/)
+  assert.match(tool, /grid-template-rows:\s*var\(--space-tool-head-height\)\s+var\(--space-tool-head-gap\)\s+var\(--space-tool-body-height\)\s+var\(--space-tool-foot-gap\)\s+var\(--space-tool-foot-height\);/)
   assert.match(tool, /overflow:\s*hidden;/)
   assert.doesNotMatch(streamCss, /\.has-media\b/)
   assert.doesNotMatch(streamCss, /\.tool-preview\b/)

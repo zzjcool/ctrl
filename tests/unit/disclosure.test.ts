@@ -251,6 +251,6 @@ test("the B tool card replaces the inline argument grid with one single-line val
   assert.match(argsValue, /color:\s*var\(--fg-dim\)/)
   const body = /\.tool > \.tool-body\s*\{([^}]*)\}/.exec(toolCss)?.[1] ?? ""
   assert.match(body, /grid-template-columns:\s*44px minmax\(0, 1fr\)/)
-  assert.match(body, /grid-template-rows:\s*var\(--space-tool-row-height\) var\(--space-tool-row-height\)/)
-  assert.match(body, /row-gap:\s*var\(--space-tool-row-gap\)/)
+  assert.match(body, /grid-template-rows:\s*var\(--space-tool-row-height\) var\(--space-tool-output-height\)/)
+  assert.match(body, /row-gap:\s*var\(--space-tool-hairline-gap-top\)/)
 })

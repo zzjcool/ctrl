@@ -2,8 +2,13 @@
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: var(--space-tool-head-height) var(--space-tool-body-height) var(--space-tool-foot-height);
-  row-gap: var(--space-tool-gap);
+  grid-template-rows:
+    var(--space-tool-head-height)
+    var(--space-tool-head-gap)
+    var(--space-tool-body-height)
+    var(--space-tool-foot-gap)
+    var(--space-tool-foot-height);
+  row-gap: 0;
   height: var(--space-tool-card-height);
   padding: var(--space-tool-pad-top) var(--space-tool-pad-x) var(--space-tool-pad-bottom);
   border: 0;
@@ -23,6 +28,7 @@
 }
 
 .tool > .tool-head {
+  grid-row: 1;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
@@ -125,10 +131,11 @@
 }
 
 .tool > .tool-body {
+  grid-row: 3;
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr);
-  grid-template-rows: var(--space-tool-row-height) var(--space-tool-row-height);
-  row-gap: var(--space-tool-row-gap);
+  grid-template-rows: var(--space-tool-row-height) var(--space-tool-output-height);
+  row-gap: var(--space-tool-hairline-gap-top);
   column-gap: var(--space-3);
   align-items: center;
   min-width: 0;
@@ -144,7 +151,9 @@
 }
 
 .tool-row-label-out {
+  align-self: start;
   border-top: 1px solid var(--line);
+  padding-top: var(--space-tool-hairline-gap-bottom);
   line-height: calc(var(--space-tool-row-height) - 1px);
 }
 
@@ -217,7 +226,9 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  height: var(--space-tool-row-height);
+  height: var(--space-tool-output-height);
+  padding-top: var(--space-tool-hairline-gap-bottom);
+  padding-bottom: var(--space-tool-hairline-gap-bottom);
   line-height: var(--space-tool-row-height);
   border-top: 1px solid var(--line);
   overflow: hidden;
@@ -295,6 +306,7 @@
 }
 
 .tool > .tool-foot {
+  grid-row: 5;
   display: flex;
   align-items: center;
   gap: var(--space-2);

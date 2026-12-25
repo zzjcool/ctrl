@@ -171,7 +171,7 @@ test("the B card CSS fixes view_image at 120px and styles its artifact instead o
   const previewCss = readFileSync(path.join(webDir, "preview.css"), "utf8")
   const tool = ruleBody(streamCss, ".tool")
   assert.match(tool, /height:\s*var\(--space-tool-card-height\);/, "the picture card shares the fixed 120px tool card")
-  assert.match(tool, /grid-template-rows:\s*var\(--space-tool-head-height\) var\(--space-tool-body-height\) var\(--space-tool-foot-height\);/)
+  assert.match(tool, /grid-template-rows:\s*var\(--space-tool-head-height\)\s+var\(--space-tool-head-gap\)\s+var\(--space-tool-body-height\)\s+var\(--space-tool-foot-gap\)\s+var\(--space-tool-foot-height\);/)
   assert.doesNotMatch(streamCss, /\.tool-image\b/)
   assert.doesNotMatch(previewCss, /\.tool-image\b/)
   assert.doesNotMatch(previewCss, /\.tool-image-frame\b/)
