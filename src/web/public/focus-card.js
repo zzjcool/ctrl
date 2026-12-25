@@ -33,16 +33,29 @@ function focusCardStageInfo(item) {
   return focusStageInfo(item)
 }
 
+function reducedMotion() {
+  return typeof window !== "undefined" && window && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches === true
+}
+
 function focusCardDecorate(row, item, prev) {
   if (typeof rememberFocusStats === "function") rememberFocusStats(item)
   const info = item.state === "queued" ? null : focusCardStageInfo(item)
   row.dataset.percent = info === null ? "" : `${info.percent}%`
   row.dataset.stage = info === null ? "" : `${info.names.join("/")}#${info.at}#${info.finished ? "done" : "now"}`
   row.dataset.unread = item !== null && typeof item === "object" && item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed") ? "1" : "0"
-  if (prev !== undefined && prev !== null && typeof prev.state === "string" && prev.state !== "" && prev.state !== item.state) {
+  if (prev !== undefined && prev !== null && typeof prev.state === "string" && prev.state !== "" && prev.state !== item.state && !reducedMotion()) {
     row.dataset.roll = "1"
   }
 }
+
+function clearFocusRoll(event) {
+  if (!event || event.animationName !== "focus-roll") return
+  const target = event.target
+  const row = target && typeof target.closest === "function" ? target.closest(".focus-item") : null
+  if (row && row.dataset && row.dataset.roll === "1") delete row.dataset.roll
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") document.addEventListener("animationend", clearFocusRoll)
 
 
 function stripFocusTitles(root) {

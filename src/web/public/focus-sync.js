@@ -136,6 +136,8 @@ function syncFocusList(list, nodes, options) {
     }
     if (existing !== undefined && !used.has(existing)) {
       used.add(existing)
+      const nextRoll = candidate && candidate.dataset ? candidate.dataset.roll : undefined
+      if (existing.dataset && existing.dataset.roll !== undefined && (nextRoll === undefined || nextRoll === "")) delete existing.dataset.roll
       if (id !== "" && (existing !== local || focusNodeSignature(existing) !== focusNodeSignature(candidate))) mergeFocusRow(existing, candidate)
       if (id !== "") pool.set(id, existing)
       resolved.push(existing)

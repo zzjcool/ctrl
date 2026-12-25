@@ -752,6 +752,72 @@ test("the card footer names the stage percent, rolls changes and keeps actions i
   assert.equal(findIn(acts, "focus-detail-open")?.textContent, "详情")
 })
 
+test("a live state roll clears after animation and never sticks on the next refresh", async () => {
+  const item = (state: string) => focusItem({ id: "foc-roll-clear", state, stages: ["规划", "实现", "验证"], stageCurrent: "实现" })
+  await paint([item("review")])
+  resetRequests()
+  respondWith((call: { path: string }) => {
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: [item("doing")], unreadCount: 0 })
+    if (call.path === "/api/v1/questions") return reply({ open: [], answered: [], count: 0 })
+    return reply({})
+  })
+  assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
+  const row = cardOf("focus-run")
+  assert.equal(row.dataset.roll, "1")
+  const stage = findIn(row, "focus-stage")
+  assert.ok(stage !== undefined)
+  for (const handler of documentHandlersOf("animationend")) handler({ animationName: "focus-roll", target: stage })
+  assert.equal(row.dataset.roll, undefined, "animationend clears the one-shot roll flag")
+  row.dataset.roll = "1"
+  const segs = findAllIn(row, "focus-stage-seg")
+  fire(segs[1] as FakeElement, "click")
+  assert.equal(segs[1]?.classList.contains("is-tip"), true)
+  resetRequests()
+  respondWith((call: { path: string }) => {
+    if (call.path.startsWith("/api/v1/focus?view=panel")) return reply({ items: [item("doing")], unreadCount: 0 })
+    if (call.path === "/api/v1/questions") return reply({ open: [], answered: [], count: 0 })
+    return reply({})
+  })
+  assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
+  const again = cardOf("focus-run")
+  assert.equal(again, row, "the settled card keeps its node")
+  assert.equal(again.dataset.roll, undefined, "a later refresh clears any stale roll flag")
+  assert.equal(segs[1]?.classList.contains("is-tip"), true, "clearing the stale flag keeps the open tooltip")
+})
+
+test("list card stage style keeps tooltips unclipped and roll fill from sticking", () => {
+  const stage = ruleBody(sheet, '.focus-item[data-card="large"] .focus-stage')
+  assert.match(stage, /overflow:\s*visible/, "list card stage never clips its floating tooltip")
+  const roll = /\.focus-item\[data-card="large"\]\[data-roll="1"\] \.focus-stage,[\s\S]*?\{([^}]*)\}/u.exec(sheet)
+  assert.ok(roll !== null, "the card roll rule exists")
+  assert.match(String(roll[1]), /animation: focus-roll var\(--motion-slow\) var\(--ease-out\) backwards;/)
+})
+
+test("a live card whose stages arrive on a later refresh fills them in place", async () => {
+  await paint([focusItem({ id: "foc-late-stage", state: "doing" })])
+  const row = cardOf("focus-run")
+  assert.equal(findAllIn(row, "focus-stage-seg").length, 0)
+  assert.equal(findIn(row, "focus-stage-name"), undefined)
+  resetRequests()
+  respondWith((call: { path: string }) => {
+    if (call.path.startsWith("/api/v1/focus?view=panel")) {
+      return reply({ items: [focusItem({ id: "foc-late-stage", state: "doing", stages: ["调研", "实现", "验收"], stageCurrent: "实现" })], unreadCount: 0 })
+    }
+    if (call.path === "/api/v1/questions") return reply({ open: [], answered: [], count: 0 })
+    return reply({})
+  })
+  assert.equal(await (app.refreshFocus() as Promise<boolean>), true)
+  const again = cardOf("focus-run")
+  assert.equal(again, row, "the late stage data updates the existing card node")
+  const segs = findAllIn(again, "focus-stage-seg")
+  assert.deepEqual(segs.map((seg) => seg.dataset.stage), ["调研", "实现", "验收"])
+  assert.equal(findIn(again, "focus-stage-name")?.textContent, "实现")
+  assert.equal(findIn(again, "focus-percent-value")?.textContent, "33%")
+  fire(segs[1] as FakeElement, "click")
+  assert.equal(segs[1]?.classList.contains("is-tip"), true)
+  assert.equal(segs[1]?.querySelector(".focus-seg-tip")?.textContent, "实现 · 进行中")
+})
+
 test("a refresh with unchanged data keeps the exact card DOM, sweep node and open tooltip", async () => {
   const items = [focusItem({ id: "foc-keep", state: "doing", stages: ["规划", "实现", "验证"], stageCurrent: "实现" })]
   resetRequests()

@@ -249,6 +249,7 @@
 
 .focus-item[data-card="large"] .focus-stage {
   padding-top: 0;
+  overflow: visible;
 }
 
 .focus-blocked-bar {
@@ -495,7 +496,7 @@
 .focus-item[data-card="large"][data-roll="1"] .focus-stage-summary,
 .focus-item[data-card="large"][data-roll="1"] .focus-state,
 .focus-item[data-card="large"][data-roll="1"] .focus-actions {
-  animation: focus-roll var(--motion-slow) var(--ease-out) both;
+  animation: focus-roll var(--motion-slow) var(--ease-out) backwards;
 }
 
 .focus-done-head {
