@@ -763,6 +763,7 @@ function paintInkProse(container, source, options) {
   if (!container) return false
   const text = String(source ?? "")
   if (text.includes("[image:") || text.includes("[file:")) return false
+  if (text.includes("```intelligent-ui") || text.includes("```openui")) return false
   let state = inkStates.get(container)
   if (!state) state = createInkState(container)
   if (!state.doc) return false
