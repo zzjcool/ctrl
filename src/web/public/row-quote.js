@@ -6,6 +6,10 @@ import { activateQuoteRef } from "./quote-menu.js"
 
 const SWIPE_WIDTH = 64
 
+const SWIPE_GAP = 4
+
+const SWIPE_SCALE_MIN = 0.88
+
 const SWIPE_START = 12
 
 const SWIPE_HOLD_MS = 450
@@ -376,7 +380,11 @@ function clearOffset(row, action) {
     clearStyleValue(inner, "transform")
     clearStyleValue(inner, "opacity")
   }
-  if (action && action.style) action.style.opacity = ""
+  if (action && action.style) {
+    clearStyleValue(action, "opacity")
+    clearStyleValue(action, "width")
+    clearStyleValue(action, "transform")
+  }
 }
 
 function applyOffset(row, offset, action) {
@@ -389,13 +397,22 @@ function applyOffset(row, offset, action) {
     if (armed) row.classList.add("is-swipe-armed")
     else row.classList.remove("is-swipe-armed")
   }
+  const reveal = Math.min(SWIPE_WIDTH, Math.max(0, -clamped))
+  const progress = reveal / SWIPE_WIDTH
+  const gap = SWIPE_GAP * Math.min(1, reveal / 16)
+  const blockWidth = Math.max(0, reveal - gap)
+  const blockScale = SWIPE_SCALE_MIN + (1 - SWIPE_SCALE_MIN) * progress
+  if (action && action.style) {
+    setStyleValue(action, "width", `${blockWidth.toFixed(2)}px`)
+    setStyleValue(action, "transform", `scaleX(${blockScale.toFixed(3)})`)
+  }
   const inner = actionInner(action)
   if (inner && inner.style) {
-    const reveal = Math.min(SWIPE_WIDTH, Math.max(0, -clamped))
-    const shift = Math.max(0, (SWIPE_WIDTH - reveal) / 2)
-    const contentWidth = Number(action.dataset && action.dataset.contentWidth) || 24
-    const opacity = Math.min(1, Math.max(0, (reveal - contentWidth) / 6))
-    setStyleValue(inner, "transform", `translateX(${shift.toFixed(2)}px)${armed ? " scale(1.04)" : ""}`)
+    const contentWidth = Number(action && action.dataset && action.dataset.contentWidth) || 24
+    const fit = Math.min(1, (blockWidth * 0.86) / contentWidth)
+    const scale = fit * (armed ? 1.04 : 1)
+    const opacity = Math.min(1, 0.2 + progress * 1.6)
+    setStyleValue(inner, "transform", `scale(${scale.toFixed(3)})`)
     setStyleValue(inner, "opacity", opacity.toFixed(3))
   }
 }

@@ -233,7 +233,8 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-1);
-    width: var(--space-8);
+    width: calc(var(--space-8) - var(--space-1));
+    max-width: calc(var(--space-8) - var(--space-1));
     min-height: 0;
     height: auto;
     contain: size;
@@ -251,7 +252,9 @@
     visibility: hidden;
     pointer-events: none;
     touch-action: manipulation;
-    transition: opacity var(--motion-fast) ease, background var(--motion-fast) ease, color var(--motion-fast) ease;
+    transform-origin: right center;
+    transition: opacity var(--motion-fast) ease, background var(--motion-fast) ease, color var(--motion-fast) ease,
+      width var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out);
   }
 
   .row[data-quote-row="true"].row-notice .row-quote-action {

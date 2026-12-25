@@ -169,6 +169,9 @@ function swipeFacts(page: PageContext, rowSelector: string): Promise<Record<stri
     const cardStyle = card ? getComputedStyle(card) : null
     const rowStyle = getComputedStyle(row)
     const bodyStyle = body ? getComputedStyle(body) : null
+    const actionRect = action ? action.getBoundingClientRect() : null
+    const bodyRect = body ? body.getBoundingClientRect() : null
+    const scaleMatch = actionStyle ? /^matrix\\(([^,]+),/u.exec(actionStyle.transform) : null
     return {
       open: row.classList.contains('is-swipe-open'),
       swiping: row.classList.contains('is-swiping'),
@@ -187,6 +190,12 @@ function swipeFacts(page: PageContext, rowSelector: string): Promise<Record<stri
         icon: Boolean(action.querySelector('.icon')),
         ...rect(action),
         radius: actionStyle.borderRadius,
+        radiusTopLeft: actionStyle.borderTopLeftRadius,
+        radiusTopRight: actionStyle.borderTopRightRadius,
+        radiusBottomLeft: actionStyle.borderBottomLeftRadius,
+        radiusBottomRight: actionStyle.borderBottomRightRadius,
+        scaleX: actionStyle.transform === "none" ? 1 : scaleMatch ? Number(scaleMatch[1]) : 0,
+        gap: actionRect && bodyRect ? actionRect.left - bodyRect.right : null,
         opacity: Number(actionStyle.opacity),
         visibility: actionStyle.visibility,
         pointerEvents: actionStyle.pointerEvents,
@@ -217,11 +226,17 @@ function assertSwipeGeometry(facts: Record<string, any>, label: string, full = t
   }
   const expectedRadius = facts.card && facts.card.radius && facts.card.radius !== "0px" ? facts.card.radius : "12px"
   assert.equal(action.radius, expectedRadius, `${label} action radius matches the card radius`)
+  for (const corner of ["radiusTopLeft", "radiusTopRight", "radiusBottomLeft", "radiusBottomRight"]) {
+    assert.equal(action[corner], expectedRadius, `${label} action ${corner} stays rounded like the card`)
+  }
+  assert.ok(action.gap >= 1.5 && action.gap <= 7, `${label} action keeps a soft gap from the card edge`)
   assert.ok(facts.meta.top >= action.bottom - 0.5, `${label} action never paints into the clock line`)
   assert.ok(action.left >= facts.row.left - 0.5 && action.right <= facts.row.right + 0.5, `${label} action stays inside the row`)
   assert.ok(facts.meta.left >= facts.row.left - 0.5 && facts.meta.right <= facts.row.right + 0.5, `${label} clock line stays visible inside the row`)
   assert.ok(action.inner, `${label} action has its content wrapper`)
   assert.ok(action.iconRect && action.labelRect, `${label} action renders icon and label`)
+  assert.ok(action.inner.left >= action.left - 0.5 && action.inner.right <= action.right + 0.5, `${label} action content stays inside the rounded block width`)
+  assert.ok(action.inner.top >= action.top - 0.5 && action.inner.bottom <= action.bottom + 0.5, `${label} action content stays inside the rounded block height`)
   if (full) {
     assert.ok(action.innerOpacity > 0.01, `${label} open action shows its icon and label`)
     assert.ok(Math.abs((action.inner.left + action.inner.right) / 2 - (action.left + action.right) / 2) <= 1, `${label} action content centers horizontally in the action`)
@@ -285,8 +300,13 @@ async function checkRowProgress(fixture: Fixture, page: PageContext, item: { key
     return { x: Math.round(rect.left + Math.min(rect.width * 0.72, rect.width - 40)), y: Math.round(rect.top + Math.min(40, Math.max(16, rect.height / 2))) }
   })()`)
   await touchStart(fixture.devtools, page, start, id)
+  await touchMove(fixture.devtools, page, { x: start.x - 16, y: start.y }, id)
+  await sleep(35)
   let firstBackground = ""
-  for (const progress of [0.25, 0.5, 0.75, 1]) {
+  const widths: number[] = []
+  const scales: number[] = []
+  const opacities: number[] = []
+  for (const progress of [0.1, 0.25, 0.5, 0.75, 1]) {
     const distance = Math.round(64 * progress)
     await touchMove(fixture.devtools, page, { x: start.x - distance, y: start.y }, id)
     await sleep(55)
@@ -298,30 +318,42 @@ async function checkRowProgress(fixture: Fixture, page: PageContext, item: { key
     assert.equal(facts.action.visibility, "visible", `${label} reveals the action immediately`)
     assert.equal(facts.action.pointerEvents, "none", `${label} mid-drag action never takes clicks`)
     assert.equal(facts.action.opacity, 1, `${label} action ground never fades with progress`)
-    if (progress === 0.25) firstBackground = facts.action.background
+    assert.ok(facts.action.width > 0.5, `${label} shows a rounded quote block`)
+    assert.ok(facts.action.innerOpacity > 0.15, `${label} keeps the quote content visible while fading in`)
+    if (progress === 0.1) firstBackground = facts.action.background
     if (progress >= 0.5) {
       assert.equal(facts.armed, true, `${label} past half arms the action`)
       assert.notEqual(facts.action.background, firstBackground, `${label} armed action deepens its ground`)
     } else {
       assert.equal(facts.armed, false, `${label} below half is not armed`)
-    }
-    const exposedLeft = facts.action.right - distance
-    if (facts.action.innerOpacity > 0.01) {
-      assert.ok(facts.action.inner.left >= exposedLeft - 1, `${label} content never clips on the left while fading in`)
-      assert.ok(facts.action.inner.right <= facts.action.right + 0.5, `${label} content never clips on the right`)
-    } else {
-      assert.equal(facts.action.innerOpacity, 0, `${label} below content width the action stays a clean strip`)
+      assert.equal(facts.action.background, firstBackground, `${label} below half keeps the resting accent ground`)
     }
     const icon = facts.action.iconRect
     const text = facts.action.labelRect
+    for (const part of [facts.action.inner, icon, text]) {
+      assert.ok(part.left >= facts.action.left - 0.5 && part.right <= facts.action.right + 0.5, `${label} quote content stays inside the rounded block width`)
+    }
+    assert.ok(Math.abs((facts.action.inner.left + facts.action.inner.right) / 2 - (facts.action.left + facts.action.right) / 2) <= 1, `${label} quote content centers in the rounded block`)
     assert.ok(icon.top >= facts.action.top - 0.5 && icon.bottom <= facts.action.bottom + 0.5, `${label} icon never overflows the card height`)
     assert.ok(text.top >= facts.action.top - 0.5 && text.bottom <= facts.action.bottom + 0.5, `${label} label never overflows the card height`)
+    widths.push(facts.action.width)
+    scales.push(facts.action.scaleX)
+    opacities.push(facts.action.innerOpacity)
   }
+  for (let index = 1; index < widths.length; index += 1) {
+    assert.ok(widths[index] > widths[index - 1] + 0.5, `${item.key} visible quote block grows with drag progress`)
+    assert.ok(scales[index] > scales[index - 1] + 0.005, `${item.key} quote block scale grows with drag progress`)
+    assert.ok(opacities[index] >= opacities[index - 1] - 0.01, `${item.key} quote content fades in with drag progress`)
+  }
+  assert.ok(opacities[2] >= opacities[0] + 0.2, `${item.key} quote content becomes clearer by half-open`)
   await touchEnd(fixture.devtools, page)
   await sleep(260)
   const opened = await swipeFacts(page, item.selector)
   assert.equal(opened.open, true, `${item.key} past-half release snaps open`)
   assertSwipeGeometry(opened, `${item.key} open`)
+  assert.ok(Math.abs(opened.action.width - 60) <= 0.5, `${item.key} open quote block settles at full width`)
+  assert.ok(Math.abs(opened.action.gap - 4) <= 0.5, `${item.key} open quote block keeps the 4px gap`)
+  assert.ok(opened.action.width > widths[widths.length - 1] - 0.5, `${item.key} open quote block is at least the 100% drag size`)
   assert.equal(opened.overflow, 0, `${item.key} open keeps zero horizontal overflow`)
 }
 
@@ -418,6 +450,9 @@ async function runDarkAndReduced(fixture: Fixture, page: PageContext): Promise<v
     const mid = await swipeFacts(page, item.selector)
     assertSwipeGeometry(mid, `${item.key} 50%`, false)
     assert.equal(mid.action.opacity, 1, `${item.key} mid-drag ground is opaque`)
+    assert.equal(mid.action.radiusTopLeft, item.key === "dark notice" ? "24px" : "12px", `${item.key} keeps the rounded left edge in dark mode`)
+    assert.equal(mid.action.radiusBottomLeft, item.key === "dark notice" ? "24px" : "12px", `${item.key} keeps the rounded bottom-left edge in dark mode`)
+    assert.ok(mid.action.innerOpacity > 0.15, `${item.key} shows its quote content at half-open in dark mode`)
     await touchMove(fixture.devtools, page, { x: startPoint.x - 64, y: startPoint.y }, 90)
     await sleep(60)
     await touchEnd(fixture.devtools, page)
@@ -442,6 +477,9 @@ async function runDarkAndReduced(fixture: Fixture, page: PageContext): Promise<v
   await sleep(60)
   const reducedMid = await swipeFacts(page, `.row[data-seq="${seq.user}"]`)
   assertSwipeGeometry(reducedMid, "reduced motion 50%", false)
+  assert.equal(reducedMid.action.radiusTopLeft, "12px", "reduced motion keeps the rounded left edge")
+  assert.equal(reducedMid.action.radiusBottomLeft, "12px", "reduced motion keeps the rounded bottom-left edge")
+  assert.ok(reducedMid.action.gap >= 1.5 && reducedMid.action.gap <= 7, "reduced motion keeps the rounded block gap")
   assert.equal(reducedMid.bodyTransition, "0s", "reduced motion turns the row slide instant")
   assert.equal(reducedMid.innerTransition, "0s", "reduced motion turns the action content instant")
   await touchMove(fixture.devtools, page, { x: start.x - 64, y: start.y }, 95)
