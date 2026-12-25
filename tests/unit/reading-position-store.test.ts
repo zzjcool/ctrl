@@ -18,7 +18,7 @@ test("migration 58 creates the reading position table on fresh and legacy databa
   const migration = MEMORY_MIGRATIONS.find((entry) => entry.version === 58)
   assert.ok(migration !== undefined)
   assert.equal(migration.name, "reading-position")
-  assert.equal(SCHEMA_VERSION, 61)
+  assert.equal(SCHEMA_VERSION, 62)
   const memory = openMemoryDb(":memory:")
   try {
     assert.equal(schemaVersion(memory), SCHEMA_VERSION)
@@ -86,6 +86,12 @@ test("reading position starts empty and each changed write increments the revisi
       scrollRatio: null,
       updatedAt: null,
       origin: { deviceId: "", tabId: "" },
+      ownerId: "",
+      ownerEpoch: 0,
+      ownerSince: null,
+      ownerHeartbeatAt: null,
+      ownerLeaseExpiresAt: null,
+      ownerActive: false,
     })
     const firstAt = new Date("2026-02-03T04:05:06.000Z")
     const first = writeReadingPosition(db, {
@@ -106,8 +112,14 @@ test("reading position starts empty and each changed write increments the revisi
       scrollRatio: 0.4,
       updatedAt: firstAt.toISOString(),
       origin: { deviceId: "dev-a", tabId: "tab-a" },
+      ownerId: "dev-a:tab-a",
+      ownerEpoch: 1,
+      ownerSince: firstAt.toISOString(),
+      ownerHeartbeatAt: firstAt.toISOString(),
+      ownerLeaseExpiresAt: new Date(firstAt.getTime() + 12_000).toISOString(),
+      ownerActive: true,
     })
-    assert.deepEqual(readReadingPosition(db, "main"), first.position)
+    assert.deepEqual(readReadingPosition(db, "main", firstAt), first.position)
     const second = writeReadingPosition(db, {
       sessionId: "main",
       expectedRevision: 1,
@@ -122,7 +134,7 @@ test("reading position starts empty and each changed write increments the revisi
     assert.equal(second.position.updatedAt, "2026-02-03T04:05:07.000Z")
     assert.deepEqual(second.position.anchor, { seq: 15, offsetRatio: 0.75 })
     assert.deepEqual(second.position.origin, { deviceId: "dev-b", tabId: "tab-b" })
-    assert.deepEqual(readReadingPosition(db, "main"), second.position)
+    assert.deepEqual(readReadingPosition(db, "main", new Date("2026-02-03T04:05:07.000Z")), second.position)
   } finally {
     db.close()
   }
@@ -146,7 +158,7 @@ test("an identical write is unchanged and does not bump revision, time or origin
       now: new Date("2026-03-02T00:00:00.000Z"),
     })
     assert.equal(unchanged.kind, "unchanged")
-    assert.deepEqual(unchanged.position, saved.position)
+    assert.deepEqual(unchanged.position, { ...saved.position, ownerActive: false })
     assert.equal(readReadingPosition(db, "main")?.revision, 1)
     assert.equal(readReadingPosition(db, "main")?.updatedAt, "2026-03-01T00:00:00.000Z")
     assert.deepEqual(readReadingPosition(db, "main")?.origin, { deviceId: "dev-a", tabId: "tab-a" })

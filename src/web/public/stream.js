@@ -19,6 +19,7 @@ export const STREAM_TOPICS = [
   "preview.show",
   "speed.update",
   "reading.position",
+  "reading.owner",
   "snapshot",
 ]
 
@@ -419,7 +420,7 @@ function applyStreamFrame(frame) {
     if (typeof applySpeed === "function") applySpeed(payload)
     return
   }
-  if (frame.topic === "reading.position") {
+  if (frame.topic === "reading.position" || frame.topic === "reading.owner") {
     applyReadingPosition(payload)
     return
   }

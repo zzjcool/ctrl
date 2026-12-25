@@ -1,12 +1,22 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import {
+  acquireReadingPosition,
+  claimReadingPosition,
   emptyReadingPosition,
   readReadingPosition,
+  releaseReadingPosition,
+  renewReadingPosition,
   sameReadingPosition,
+  writeOwnedReadingPosition,
   writeReadingPosition,
   READING_POSITION_ORIGIN_MAX_LENGTH,
+  READING_POSITION_OWNER_MAX_LENGTH,
 } from "../memory/store-read-position.ts"
-import type { ReadingPosition } from "../memory/store-read-position.ts"
+import type {
+  ReadingPosition,
+  ReadingPositionFields,
+  ReadingPositionResult,
+} from "../memory/store-read-position.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { LOG_ID } from "./agents.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
@@ -24,11 +34,11 @@ export const READING_POSITION_WRITE_WINDOW_MS = 2000
 
 const RATE_LIMIT_MAX_KEYS = 256
 
-interface ParsedReadingPositionBody {
-  anchor: { seq: number; offsetRatio: number } | null
-  atBottom: boolean
-  scrollRatio: number | null
-  origin: { deviceId: string; tabId: string }
+const READING_ACTIONS = ["claim", "acquire", "renew", "release"] as const
+
+type ReadingAction = (typeof READING_ACTIONS)[number]
+
+interface ParsedReadingPositionBody extends ReadingPositionFields {
   revision?: number
 }
 
@@ -48,7 +58,11 @@ export async function handleReadingPositionRoute(
     await updateReadingPosition(request, response, ctx)
     return
   }
-  methodNotAllowed(response, method, ["GET", "PUT"])
+  if (method === "POST") {
+    await createReadingPosition(request, response, ctx)
+    return
+  }
+  methodNotAllowed(response, method, ["GET", "PUT", "POST"])
 }
 
 function requireMemoryDb(ctx: AppContext): MemoryDb {
@@ -70,6 +84,30 @@ async function updateReadingPosition(
   ctx: AppContext,
 ): Promise<void> {
   const body = await readJson(request, { maxBytes: READING_POSITION_BODY_MAX_BYTES })
+  const action = parseAction(body.action, false)
+  if (action !== undefined) {
+    handleOwnershipAction(body, response, ctx, action, true)
+    return
+  }
+  if (body.ownerId !== undefined || body.ownerEpoch !== undefined) {
+    updateOwnedReadingPosition(body, response, ctx)
+    return
+  }
+  updateLegacyReadingPosition(body, response, ctx)
+}
+
+async function createReadingPosition(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+): Promise<void> {
+  const body = await readJson(request, { maxBytes: READING_POSITION_BODY_MAX_BYTES })
+  const action = parseAction(body.action, true)
+  if (action === undefined) throw new HttpError(400, "action is required")
+  handleOwnershipAction(body, response, ctx, action, false)
+}
+
+function updateLegacyReadingPosition(body: Record<string, unknown>, response: ServerResponse, ctx: AppContext): void {
   const parsed = parseReadingPositionBody(body)
   const db = requireMemoryDb(ctx)
   const sessionId = ctx.defaultLogId ?? LOG_ID
@@ -86,12 +124,119 @@ async function updateReadingPosition(
     scrollRatio: parsed.scrollRatio,
     origin: parsed.origin,
   })
+  respondOutcome(response, ctx, outcome)
+}
+
+function updateOwnedReadingPosition(body: Record<string, unknown>, response: ServerResponse, ctx: AppContext): void {
+  const ownerId = parseOwnerId(body.ownerId)
+  const ownerEpoch = parseOwnerEpoch(body.ownerEpoch, true) as number
+  const parsed = parseReadingPositionBody(body)
+  const db = requireMemoryDb(ctx)
+  const sessionId = ctx.defaultLogId ?? LOG_ID
+  validateAnchorSeq(ctx, sessionId, parsed.anchor)
+  const current = readReadingPosition(db, sessionId)
+  if (current === null || !sameReadingPosition(current, parsed)) {
+    enforceWriteRate(sessionId, parsed.origin)
+  }
+  const outcome = writeOwnedReadingPosition(db, {
+    sessionId,
+    ownerId,
+    ownerEpoch,
+    ...(parsed.revision === undefined ? {} : { expectedRevision: parsed.revision }),
+    anchor: parsed.anchor,
+    atBottom: parsed.atBottom,
+    scrollRatio: parsed.scrollRatio,
+    origin: parsed.origin,
+  })
+  respondOutcome(response, ctx, outcome)
+}
+
+function handleOwnershipAction(
+  body: Record<string, unknown>,
+  response: ServerResponse,
+  ctx: AppContext,
+  action: ReadingAction,
+  rateLimited: boolean,
+): void {
+  const db = requireMemoryDb(ctx)
+  const sessionId = ctx.defaultLogId ?? LOG_ID
+  const ownerId = parseOwnerId(body.ownerId)
+  const needsEpoch = action === "renew" || action === "release"
+  const ownerEpoch = parseOwnerEpoch(body.ownerEpoch, needsEpoch)
+  const revision = parseRevision(body.revision)
+  const position = action === "release" ? undefined : parseOptionalPosition(body)
+  if (position !== undefined) validateAnchorSeq(ctx, sessionId, position.anchor)
+  if (rateLimited && position !== undefined) {
+    const current = readReadingPosition(db, sessionId)
+    if (current === null || !sameReadingPosition(current, position)) {
+      enforceWriteRate(sessionId, position.origin)
+    }
+  }
+  const outcome = executeOwnershipAction(db, sessionId, action, ownerId, ownerEpoch, revision, position)
+  respondOutcome(response, ctx, outcome)
+}
+
+function executeOwnershipAction(
+  db: MemoryDb,
+  sessionId: string,
+  action: ReadingAction,
+  ownerId: string,
+  ownerEpoch: number | undefined,
+  revision: number | undefined,
+  position: ReadingPositionFields | undefined,
+): ReadingPositionResult {
+  if (action === "claim") {
+    return claimReadingPosition(db, { sessionId, ownerId, ...(position === undefined ? {} : { position }) })
+  }
+  if (action === "acquire") {
+    return acquireReadingPosition(db, { sessionId, ownerId, ...(position === undefined ? {} : { position }) })
+  }
+  if (action === "renew") {
+    return renewReadingPosition(db, {
+      sessionId,
+      ownerId,
+      ownerEpoch: ownerEpoch as number,
+      ...(revision === undefined ? {} : { expectedRevision: revision }),
+      ...(position === undefined ? {} : { position }),
+    })
+  }
+  return releaseReadingPosition(db, {
+    sessionId,
+    ownerId,
+    ownerEpoch: ownerEpoch as number,
+  })
+}
+
+function deniedMessage(reason: string): string {
+  if (reason === "owner-active") return "owner active"
+  if (reason === "expired") return "owner lease expired"
+  return "stale owner"
+}
+
+function respondOutcome(response: ServerResponse, ctx: AppContext, outcome: ReadingPositionResult): void {
   if (outcome.kind === "conflict") {
-    sendJson(response, 409, { error: "revision conflict", position: outcome.position })
+    sendJson(response, 409, { error: "revision conflict", reason: "revision", position: outcome.position })
+    return
+  }
+  if (outcome.kind === "denied") {
+    sendJson(response, 409, {
+      error: deniedMessage(outcome.reason),
+      reason: outcome.reason,
+      position: outcome.position,
+    })
     return
   }
   if (outcome.kind === "saved") ctx.eventBus?.publish("reading.position", outcome.position)
+  if (outcome.kind === "ownership") ctx.eventBus?.publish("reading.owner", outcome.position)
   sendJson(response, 200, outcome.position)
+}
+
+function parseAction(value: unknown, required: boolean): ReadingAction | undefined {
+  if (value === undefined && !required) return undefined
+  if (typeof value === "string" && (READING_ACTIONS as readonly string[]).includes(value)) {
+    return value as ReadingAction
+  }
+  throw new HttpError(400, "action must be claim, acquire, renew or release")
 }
 
 function parseAnchor(value: unknown): { seq: number; offsetRatio: number } | null {
@@ -150,19 +295,49 @@ function parseRevision(value: unknown): number | undefined {
   return value
 }
 
-function parseReadingPositionBody(body: Record<string, unknown>): ParsedReadingPositionBody {
+function parseOwnerId(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.trim() === "" ||
+    value.length > READING_POSITION_OWNER_MAX_LENGTH
+  ) {
+    throw new HttpError(
+      400,
+      `ownerId must be a non-empty string of at most ${READING_POSITION_OWNER_MAX_LENGTH} characters`,
+    )
+  }
+  return value
+}
+
+function parseOwnerEpoch(value: unknown, required: boolean): number | undefined {
+  if (value === undefined && !required) return undefined
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new HttpError(400, "ownerEpoch must be a non-negative integer")
+  }
+  return value
+}
+
+function parsePositionBody(body: Record<string, unknown>): ReadingPositionFields {
   const anchor = parseAnchor(body.anchor)
   if (typeof body.atBottom !== "boolean") throw new HttpError(400, "atBottom must be a boolean")
   const scrollRatio = parseScrollRatio(body.scrollRatio)
   const origin = parseOrigin(body.origin)
+  return { anchor, atBottom: body.atBottom, scrollRatio, origin }
+}
+
+function parseOptionalPosition(body: Record<string, unknown>): ReadingPositionFields | undefined {
+  const present =
+    body.anchor !== undefined ||
+    body.atBottom !== undefined ||
+    body.scrollRatio !== undefined ||
+    body.origin !== undefined
+  return present ? parsePositionBody(body) : undefined
+}
+
+function parseReadingPositionBody(body: Record<string, unknown>): ParsedReadingPositionBody {
+  const fields = parsePositionBody(body)
   const revision = parseRevision(body.revision)
-  return {
-    anchor,
-    atBottom: body.atBottom,
-    scrollRatio,
-    origin,
-    ...(revision === undefined ? {} : { revision }),
-  }
+  return revision === undefined ? fields : { ...fields, revision }
 }
 
 function validateAnchorSeq(ctx: AppContext, sessionId: string, anchor: { seq: number } | null): void {

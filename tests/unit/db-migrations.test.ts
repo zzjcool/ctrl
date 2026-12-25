@@ -261,7 +261,7 @@ test("migrations past schema 38 add deliverable and acked_by to focus and focus_
       if (item.version > 38) continue
       applied.run(item.version, item.name, stamp)
     }
-    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61])
+    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62])
     for (const table of ["focus", "focus_archive"]) {
       const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>).map((row) =>
         String(row.name ?? ""),

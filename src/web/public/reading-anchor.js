@@ -15,7 +15,21 @@ function textOf(value) {
 }
 
 export function emptyReadingPosition(sessionId = "main") {
-  return { sessionId, revision: 0, anchor: null, atBottom: true, scrollRatio: null, updatedAt: null, origin: { deviceId: "", tabId: "" } }
+  return {
+    sessionId,
+    revision: 0,
+    anchor: null,
+    atBottom: true,
+    scrollRatio: null,
+    updatedAt: null,
+    origin: { deviceId: "", tabId: "" },
+    ownerId: "",
+    ownerEpoch: 0,
+    ownerSince: null,
+    ownerHeartbeatAt: null,
+    ownerLeaseExpiresAt: null,
+    ownerActive: false,
+  }
 }
 
 function normalizeAnchor(raw) {
@@ -31,6 +45,7 @@ export function normalizeReadingPosition(raw) {
   if (typeof raw.revision !== "number" || !Number.isInteger(raw.revision) || raw.revision < 0) return null
   const origin = raw.origin && typeof raw.origin === "object" ? raw.origin : {}
   const scroll = typeof raw.scrollRatio === "number" && Number.isFinite(raw.scrollRatio) ? clamp01(raw.scrollRatio) : null
+  const ownerEpoch = typeof raw.ownerEpoch === "number" && Number.isInteger(raw.ownerEpoch) && raw.ownerEpoch >= 0 ? raw.ownerEpoch : 0
   return {
     sessionId: typeof raw.sessionId === "string" && raw.sessionId !== "" ? raw.sessionId : "main",
     revision: raw.revision,
@@ -39,6 +54,12 @@ export function normalizeReadingPosition(raw) {
     scrollRatio: scroll,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null,
     origin: { deviceId: textOf(origin.deviceId), tabId: textOf(origin.tabId) },
+    ownerId: textOf(raw.ownerId),
+    ownerEpoch,
+    ownerSince: typeof raw.ownerSince === "string" ? raw.ownerSince : null,
+    ownerHeartbeatAt: typeof raw.ownerHeartbeatAt === "string" ? raw.ownerHeartbeatAt : null,
+    ownerLeaseExpiresAt: typeof raw.ownerLeaseExpiresAt === "string" ? raw.ownerLeaseExpiresAt : null,
+    ownerActive: raw.ownerActive === true,
   }
 }
 
@@ -50,16 +71,29 @@ export function positionKey(position) {
   return `${anchorPart}:${position.atBottom === true ? 1 : 0}:${ratioPart}`
 }
 
-export function chooseReadingPosition(serverRaw, localRaw) {
+function localPendingAllowed(server, local, options) {
+  if (!local || options.pending !== true) return false
+  const selfClientId = typeof options.selfClientId === "string" ? options.selfClientId : ""
+  const selfOrigin = options.selfOrigin && typeof options.selfOrigin === "object" ? options.selfOrigin : null
+  if (selfOrigin && (local.origin.deviceId !== selfOrigin.deviceId || local.origin.tabId !== selfOrigin.tabId)) return false
+  if (server && server.ownerActive === true && server.ownerId !== "" && server.ownerId !== selfClientId) return false
+  if (server && local.revision < server.revision) return false
+  return !server || local.revision >= server.revision
+}
+
+export function chooseReadingPosition(serverRaw, localRaw, rawOptions = {}) {
   const server = normalizeReadingPosition(serverRaw)
   const local = normalizeReadingPosition(localRaw)
-  const pending = Boolean(localRaw && typeof localRaw === "object" && localRaw.pending === true)
+  const options = { ...rawOptions, pending: Boolean(localRaw && typeof localRaw === "object" && localRaw.pending === true) }
   if (!server && !local) return { position: emptyReadingPosition(), source: "default" }
-  if (local && (pending || !server || (server.revision === 0 && local.revision > 0) || local.revision > server.revision)) {
-    return { position: local, source: "local" }
+  const selfClientId = typeof options.selfClientId === "string" ? options.selfClientId : ""
+  if (server && server.ownerActive === true && server.ownerId !== "" && server.ownerId !== selfClientId) {
+    return { position: server, source: "server" }
   }
+  if (local && localPendingAllowed(server, local, options)) return { position: local, source: "local" }
   if (server && (!local || server.revision >= local.revision)) return { position: server, source: "server" }
-  return { position: local || emptyReadingPosition(), source: local ? "local" : "default" }
+  if (local) return { position: local, source: "local" }
+  return { position: emptyReadingPosition(), source: "default" }
 }
 
 function rowChildren(rows) {

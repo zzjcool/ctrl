@@ -18,7 +18,13 @@ export function classifyRemotePosition(raw, state) {
   const broadcast = source === "broadcast" || source === "storage"
   const selfOrigin = state && state.selfOrigin ? state.selfOrigin : { deviceId: "", tabId: "" }
   const origin = position.origin
-  if (origin.deviceId !== "" && origin.deviceId === selfOrigin.deviceId && origin.tabId === selfOrigin.tabId) return { kind: "self" }
+  const selfClientId = state && typeof state.selfClientId === "string" ? state.selfClientId : ""
+  const knownEpoch = state && Number.isInteger(state.knownEpoch) ? state.knownEpoch : 0
+  const frameEpoch = position.ownerEpoch
+  const selfByOrigin = origin.deviceId !== "" && origin.deviceId === selfOrigin.deviceId && origin.tabId === selfOrigin.tabId
+  const selfByOwner = selfClientId !== "" && position.ownerId !== "" && position.ownerId === selfClientId
+  if ((selfByOrigin || selfByOwner) && frameEpoch <= knownEpoch) return { kind: "self" }
+  if (frameEpoch < knownEpoch) return { kind: "stale" }
   if (state && typeof state.sessionId === "string" && state.sessionId !== "" && position.sessionId !== state.sessionId) return { kind: "wrong-session" }
   if (!broadcast && position.revision <= 0) return { kind: "invalid" }
   const known = Number.isFinite(state && state.knownRevision) ? state.knownRevision : 0
@@ -26,6 +32,10 @@ export function classifyRemotePosition(raw, state) {
   const key = positionKey(position)
   const appliedKey = state && typeof state.appliedKey === "string" ? state.appliedKey : ""
   const baselineKey = state && typeof state.baselineKey === "string" ? state.baselineKey : ""
+  const knownOwnerId = state && typeof state.ownerId === "string" ? state.ownerId : ""
+  const knownOwnerActive = Boolean(state && state.ownerActive === true)
+  const ownerChanged = frameEpoch > knownEpoch || (frameEpoch === knownEpoch && (position.ownerId !== knownOwnerId || position.ownerActive !== knownOwnerActive))
+  if (ownerChanged) return { kind: "accept", position, key, broadcast, ownerOnly: position.revision === known }
   if (position.revision === known) {
     if (!broadcast) return { kind: "duplicate" }
     if (key === appliedKey || key === baselineKey) return { kind: "duplicate" }
@@ -35,6 +45,20 @@ export function classifyRemotePosition(raw, state) {
     return { kind: "provisional", position, key, broadcast: true }
   }
   return { kind: "accept", position, key, broadcast }
+}
+
+export function editingTarget(target) {
+  if (!target || typeof target.closest !== "function") return false
+  return Boolean(target.closest("input, textarea, [contenteditable]"))
+}
+
+export function selectionActive() {
+  try {
+    if (typeof window === "undefined" || typeof window.getSelection !== "function") return false
+    return String(window.getSelection() || "").trim() !== ""
+  } catch {
+    return false
+  }
 }
 
 export function previewSurfaceOpen(doc) {

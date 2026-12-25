@@ -69,17 +69,25 @@ test("capture marks atBottom within the stick gap and falls back to scrollRatio 
   assert.deepEqual(gap, { anchor: null, atBottom: false, scrollRatio: 1400 / 2400 })
 })
 
-test("normalize validates payloads and chooseReadingPosition prefers pending local writes then higher revisions", () => {
+test("normalize validates payloads and chooseReadingPosition keeps newer server ownership over stale local pending", () => {
   assert.equal(normalizeReadingPosition(null), null)
   assert.equal(normalizeReadingPosition({ revision: -1 }), null)
   assert.equal(normalizeReadingPosition({ revision: 1.5 }), null)
   const normalized = normalizeReadingPosition({ sessionId: "", revision: 2, anchor: { seq: 9, offsetRatio: 2 }, atBottom: false, scrollRatio: -1, updatedAt: "2026-01-01T00:00:00.000Z", origin: { deviceId: "a", tabId: "b" } })
-  assert.deepEqual(normalized, { sessionId: "main", revision: 2, anchor: { seq: 9, offsetRatio: 1 }, atBottom: false, scrollRatio: 0, updatedAt: "2026-01-01T00:00:00.000Z", origin: { deviceId: "a", tabId: "b" } })
+  assert.deepEqual(normalized, { sessionId: "main", revision: 2, anchor: { seq: 9, offsetRatio: 1 }, atBottom: false, scrollRatio: 0, updatedAt: "2026-01-01T00:00:00.000Z", origin: { deviceId: "a", tabId: "b" }, ownerId: "", ownerEpoch: 0, ownerSince: null, ownerHeartbeatAt: null, ownerLeaseExpiresAt: null, ownerActive: false })
   const server = { revision: 3, atBottom: false, anchor: { seq: 30, offsetRatio: 0.5 }, scrollRatio: 0.5 }
   const local = { revision: 2, atBottom: false, anchor: { seq: 20, offsetRatio: 0.5 }, scrollRatio: 0.5 }
   assert.equal(chooseReadingPosition(server, local).source, "server")
   assert.equal(chooseReadingPosition(server, local).position.anchor.seq, 30)
-  assert.equal(chooseReadingPosition(server, { ...local, pending: true }).source, "local")
+  assert.equal(chooseReadingPosition(server, { ...local, pending: true }).source, "server")
+  const sameRevision = { ...server, anchor: { seq: 20, offsetRatio: 0.5 } }
+  const selfOrigin = { deviceId: "a", tabId: "b" }
+  const serverAtBottom = { revision: 3, atBottom: true, anchor: null, scrollRatio: 1, ownerId: "dev-reset:tab-reset", ownerEpoch: 1, ownerActive: true, origin: { deviceId: "dev-reset", tabId: "tab-reset" } }
+  const pendingLocal = { ...local, revision: 3, pending: true, origin: selfOrigin }
+  const stalePending = { ...pendingLocal, revision: 2 }
+  assert.equal(chooseReadingPosition(server, stalePending, { selfOrigin, selfClientId: "a:b" }).source, "server")
+  assert.equal(chooseReadingPosition(serverAtBottom, pendingLocal, { selfOrigin, selfClientId: "a:b" }).source, "server")
+  assert.equal(chooseReadingPosition(sameRevision, pendingLocal, { selfOrigin, selfClientId: "a:b" }).source, "local")
   assert.equal(chooseReadingPosition({ revision: 0, atBottom: true }, { revision: 4, atBottom: false, anchor: { seq: 5, offsetRatio: 0.2 } }).position.anchor.seq, 5)
   assert.deepEqual(chooseReadingPosition(null, null).position, emptyReadingPosition())
 })

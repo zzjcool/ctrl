@@ -217,6 +217,12 @@ test("GET returns the empty default and PUT saves the first revision with an ISO
       scrollRatio: null,
       updatedAt: null,
       origin: { deviceId: "", tabId: "" },
+      ownerId: "",
+      ownerEpoch: 0,
+      ownerSince: null,
+      ownerHeartbeatAt: null,
+      ownerLeaseExpiresAt: null,
+      ownerActive: false,
     })
     const origin = originOf("dev-life", "tab-life")
     const body = { anchor: { seq: 1, offsetRatio: 0.5 }, atBottom: false, scrollRatio: 0.25, origin, revision: 0 }
@@ -542,7 +548,9 @@ test("versioned and unversioned reading position routes share state and refuse o
     assert.equal(second.json.revision, 2)
     const viaPlain = await call(running, "GET", "/api/agent/reading-position")
     assert.deepEqual(viaPlain.json, second.json)
-    const method = await call(running, "POST", "/api/agent/reading-position", {})
+    const missingAction = await call(running, "POST", "/api/agent/reading-position", {})
+    assert.equal(missingAction.status, 400)
+    const method = await call(running, "DELETE", "/api/agent/reading-position")
     assert.equal(method.status, 405)
   } finally {
     await running.close()

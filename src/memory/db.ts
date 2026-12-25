@@ -108,6 +108,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(59, "triggers-tables", ensureTriggersTables),
   migration(60, "focus-trigger-origin", ensureTriggerColumns),
   migration(61, "trigger-usage-dimension", ensureUsageTriggerColumn),
+  migration(62, "reading-position-ownership", ensureSessionReadPositionTable),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0
