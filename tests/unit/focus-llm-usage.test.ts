@@ -11,6 +11,7 @@ import { createMainFocusTools } from "../../src/focus/main-tools.ts"
 import { createFocusActorService } from "../../src/focus/service.ts"
 import { completeFocusActorUsage, FocusUsageRecorder, focusViewUsage } from "../../src/focus/usage-accounting.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
+import { createActorFocus } from "../../src/memory/focus-actor-ledger.ts"
 import { focusUsageSummary, recordLlmRequest } from "../../src/memory/llm-requests.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import { mapPiSessionEvent } from "../../src/runtime/focus-session.ts"
@@ -190,12 +191,16 @@ function seedSummaryRows(db: ReturnType<typeof openMemoryDb>): void {
   })
 }
 
-function serviceForTest(db: ReturnType<typeof openMemoryDb>, home: string): ReturnType<typeof createFocusActorService> {
+function serviceForTest(
+  db: ReturnType<typeof openMemoryDb>,
+  home: string,
+  runtime: FakeFocusActorRuntime = new FakeFocusActorRuntime(),
+): ReturnType<typeof createFocusActorService> {
   return createFocusActorService({
     db,
     agentHome: home,
     defaultWorkspace: "/workspace",
-    runtime: new FakeFocusActorRuntime(),
+    runtime,
     guardrails: new FocusGuardrails({ db }),
     verifyChecks: async () => ({ passed: true, outcomes: [], evidence: [] }),
     dispatchSubagent: async () => ({ ok: true, jobId: "job-1", output: "dispatched" }),
@@ -266,7 +271,7 @@ test("focusUsageSummary merges focus worker and compaction rows into totals and 
     assert.equal(summary.ttftSamples, 1)
     assert.equal(summary.okCalls, 2)
     assert.equal(summary.errorCalls, 1)
-    assert.equal(summary.steps, 0)
+    assert.equal(summary.steps, 1)
     const focus = summary.byAgent.find((entry) => entry.agentKind === "focus")
     const worker = summary.byAgent.find((entry) => entry.agentKind === "worker")
     const compaction = summary.byAgent.find((entry) => entry.agentKind === "compaction")
@@ -407,6 +412,124 @@ test("focus_inspect and the focus list expose the extended usage summary", async
     assert.equal(row.usage.cacheRate, 0.2333)
     assert.equal(row.usage.steps, 1)
     assert.equal(row.usage.byAgent.length, 2)
+  } finally {
+    await service.close()
+    db.close()
+    rmTreeSync(home)
+  }
+})
+
+test("focus steps use persisted focus actor calls, ignore worker/compaction and fall back to llm_requests", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    for (let index = 0; index < 5; index += 1) {
+      recordLlmRequest(db, {
+        id: `hist-focus-${index}`,
+        ts: `2026-05-04T10:00:0${index}.000Z`,
+        kind: "focus_actor",
+        agentKind: "focus",
+        focusId: "foc-history",
+        inputTokens: 100,
+        outputTokens: 20,
+        cachedTokens: 30,
+        durationMs: 100,
+      })
+    }
+    for (let index = 0; index < 3; index += 1) {
+      recordLlmRequest(db, {
+        id: `hist-worker-${index}`,
+        ts: `2026-05-04T10:01:0${index}.000Z`,
+        kind: "worker",
+        agentKind: "worker",
+        focusId: "foc-history",
+        inputTokens: 50,
+        outputTokens: 10,
+        durationMs: 200,
+      })
+    }
+    recordLlmRequest(db, {
+      id: "hist-compaction",
+      ts: "2026-05-04T10:02:00.000Z",
+      kind: "focus_compaction",
+      agentKind: "compaction",
+      focusId: "foc-history",
+      inputTokens: 40,
+      outputTokens: 10,
+      durationMs: 150,
+    })
+    const summary = focusUsageSummary(db, "foc-history")
+    assert.equal(summary.steps, 5)
+    assert.equal(summary.calls, 9)
+    assert.equal(summary.byAgent.find((entry) => entry.agentKind === "focus")?.calls, 5)
+    const completed = focusViewUsage(db, "foc-history")
+    assert.equal(completed.steps, 5)
+    assert.equal(completed.calls, 9)
+    const restarted = focusViewUsage(db, "foc-history", { ...completed, calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, steps: 2 })
+    assert.equal(restarted.steps, 5, "a restarted live actor never lowers the historical step count")
+    const moving = focusViewUsage(db, "foc-history", { ...completed, calls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, steps: 6 })
+    assert.equal(moving.steps, 6, "an in-flight live step above persisted steps is reflected")
+    db.prepare("DELETE FROM focus_llm_usage WHERE focus_id = ?").run("foc-history")
+    const fallback = focusUsageSummary(db, "foc-history")
+    assert.equal(fallback.steps, 5)
+    assert.equal(fallback.calls, 9)
+    assert.equal(fallback.totalTokens, 5 * 120 + 3 * 60 + 50)
+    assert.equal(focusViewUsage(db, "foc-history").steps, 5)
+  } finally {
+    db.close()
+  }
+})
+
+test("focus service offsets live actor steps with persisted history across bindings", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ctrl-focus-step-offset-"))
+  const db = openMemoryDb(":memory:")
+  const runtime = new FakeFocusActorRuntime()
+  const service = serviceForTest(db, home, runtime)
+  try {
+    const focusId = "foc-step-offset"
+    createActorFocus(db, {
+      id: focusId,
+      title: "step offset",
+      goal: "keep steps",
+      cwd: "/workspace",
+      sessionDir: join(home, "focus", focusId),
+      stages: ["计划", "验收"],
+      stageCurrent: "计划",
+      now: new Date().toISOString(),
+    })
+    for (let index = 0; index < 5; index += 1) {
+      recordLlmRequest(db, {
+        id: `offset-${index}`,
+        ts: `2026-05-04T11:00:0${index}.000Z`,
+        kind: "focus_actor",
+        agentKind: "focus",
+        focusId,
+        inputTokens: 10,
+        outputTokens: 5,
+      })
+    }
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    runtime.setScript(focusId, async (_focusId, _message, emit) => {
+      emit("progress", { phase: "step_start" })
+      await gate
+      emit("usage", { promptTokens: 12, completionTokens: 4, cachedTokens: 0 })
+    })
+    const sent = await service.sendMessage({ focusId, sender: "human", text: "continue" })
+    assert.equal(sent.ok, true)
+    const live = service.inspectFocus(focusId)
+    assert.ok(live)
+    assert.equal(live.usage.steps, 6, "the live actor starts from persisted steps and counts the in-flight step")
+    release()
+    for (let index = 0; index < 100 && focusUsageSummary(db, focusId).steps < 6; index += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.equal(focusUsageSummary(db, focusId).steps, 6)
+    const settled = service.inspectFocus(focusId)
+    assert.ok(settled)
+    assert.equal(settled.usage.steps, 6, "the settled step is not double counted")
+    assert.equal(settled.usage.calls, 6)
   } finally {
     await service.close()
     db.close()

@@ -38,10 +38,10 @@ import {
   optionalText,
   positiveInteger,
   recordAutoRetryProgress,
-  resolveFocusQuestion,
+  resolveFocusQuestion, stepBinding,
   trimmed,
   validateFocusSend,
-  validationError,
+  validationError, withStepOffset,
 } from "./service-helpers.ts"
 import type {
   ActorBinding,
@@ -192,7 +192,7 @@ class FocusActorServiceImpl implements FocusActorService {
 
   private handleActorEvent(focusId: string, event: FocusActorEvent, binding: ActorBinding): void {
     if (this.bindings.get(focusId) !== binding) return
-    binding.usage = binding.handle.usage()
+    binding.usage = withStepOffset(binding.handle.usage(), binding.stepOffset ?? 0)
     this.syncBindingStatus(focusId, binding.handle)
     if (event.kind === "text" || event.kind === "tool_delta" || event.kind === "progress" || event.kind === "tool_call" || event.kind === "tool_result") this.idleRecovery.clearActivity(focusId)
     this.stalls.observeEvent(focusId, event.kind, this.nowMs(), event.data)
@@ -258,7 +258,7 @@ class FocusActorServiceImpl implements FocusActorService {
     if (previous !== undefined) previous.unsubscribe()
     this.usageRecorder.reset(focusId)
     this.stalls.rebind(focusId, this.nowMs())
-    const binding: ActorBinding = { handle, usage: handle.usage(), unsubscribe: () => undefined }
+    const binding: ActorBinding = stepBinding(handle, focusId, this.deps.db)
     this.bindings.set(focusId, binding)
     binding.unsubscribe = handle.onEvent((event) => this.handleActorEvent(focusId, event, binding))
     this.syncBindingStatus(focusId, handle)
@@ -267,7 +267,7 @@ class FocusActorServiceImpl implements FocusActorService {
   private focusUsage(focusId: string): FocusActorUsage {
     const binding = this.bindings.get(focusId)
     if (binding === undefined) return emptyFocusActorUsage()
-    binding.usage = binding.handle.usage()
+    binding.usage = withStepOffset(binding.handle.usage(), binding.stepOffset ?? 0)
     return binding.usage
   }
 

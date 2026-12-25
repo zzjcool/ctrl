@@ -10,6 +10,7 @@ import type { BlockedRef } from "../kernel/focus/types.ts"
 import { appendFocusMessage, getActorFocus, listFocusMessages, updateActorFocusProgress, updateActorFocusStage } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord, FocusMessageRecord } from "../memory/focus-actor-ledger.ts"
 import { createQuestion as createQuestionRow } from "../memory/questions.ts"
+import { focusPersistedSteps } from "../memory/llm-requests.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { isFocusMessageMode } from "../ports/focus-actor.ts"
 import type {
@@ -100,7 +101,20 @@ export type FocusActionResult =
 export interface ActorBinding {
   handle: FocusActorHandle
   usage: FocusActorUsage
+  stepOffset?: number
   unsubscribe: () => void
+}
+
+export function withStepOffset(usage: FocusActorUsage, offset: number): FocusActorUsage {
+  if (offset <= 0) return usage
+  const steps = typeof usage.steps === "number" && Number.isFinite(usage.steps) ? Math.max(0, Math.trunc(usage.steps)) : 0
+  return { ...usage, steps: steps + offset }
+}
+
+export function stepBinding(handle: FocusActorHandle, focusId: string, db: MemoryDb): ActorBinding {
+  const raw = handle.usage()
+  const stepOffset = Math.max(0, focusPersistedSteps(db, focusId) - Math.max(0, Math.trunc(raw.steps)))
+  return { handle, usage: withStepOffset(raw, stepOffset), stepOffset, unsubscribe: () => undefined }
 }
 
 export interface TransitionOptions {

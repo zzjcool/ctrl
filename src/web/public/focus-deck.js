@@ -234,7 +234,7 @@ export function buildRibbon(data) {
   const stage = stageRibbon(data)
   ribbon.append(ribbonCell("阶段", stage.value, stage.sub, stage.title))
   const run = usageRibbon(data)
-  ribbon.append(ribbonCell("运行", run.value, run.sub))
+  ribbon.append(ribbonCell("运行", run.value, run.sub, "步骤=主 Focus actor 的 LLM 执行步数；调用=含 worker/compaction 的总 LLM 调用"))
   const updated = typeof data.updatedAt === "string" ? data.updatedAt : ""
   ribbon.append(ribbonCell("更新", updated === "" ? "—" : timeAgo(updated) || "—", updated === "" ? "" : absoluteTime(updated), updated === "" ? "" : `更新于 ${absoluteTime(updated)}`))
   const role = typeof data.roleName === "string" && data.roleName !== "" ? data.roleName : typeof data.roleId === "string" && data.roleId !== "" ? data.roleId : "—"
@@ -312,8 +312,8 @@ export function buildTelemetry(data) {
   const tokens = typeof usage.totalTokens === "number" ? usage.totalTokens : (Number(usage.promptTokens) || 0) + (Number(usage.completionTokens) || 0)
   const grid = el("div", "fd-stats")
   grid.append(
-    telemetryTile("步骤", String(usage.steps ?? 0)),
-    telemetryTile("调用", String(usage.calls ?? 0)),
+    telemetryTile("步骤", String(usage.steps ?? 0), "主 Focus actor 的 LLM 执行步数（不含 worker/compaction）"),
+    telemetryTile("调用", String(usage.calls ?? 0), "含主 actor、worker 与 compaction 的总 LLM 调用次数"),
     telemetryTile("Token", formatTokenCount(tokens), String(tokens)),
     telemetryTile("缓存", typeof usage.cacheRate === "number" ? `${Math.round(usage.cacheRate * 100)}%` : "0%"),
     telemetryTile("耗时", formatDuration(usage.durationMs || 0) || "—"),

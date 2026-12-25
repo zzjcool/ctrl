@@ -306,6 +306,24 @@ function emptyLlmFocusUsage(focusId: string = ""): LlmFocusUsageSummary {
   }
 }
 
+export function focusPersistedSteps(db: MemoryDb, focusId: string): number {
+  const id = focusId.trim()
+  if (id === "") return 0
+  try {
+    const rollup = db
+      .prepare("SELECT COALESCE(sum(calls), 0) AS n FROM focus_llm_usage WHERE focus_id = ? AND agent_kind = 'focus'")
+      .get(id) as Record<string, unknown> | undefined
+    const calls = countOf(rollup?.n)
+    if (calls > 0) return calls
+    const requests = db
+      .prepare("SELECT count(*) AS n FROM llm_requests WHERE focus_id = ? AND kind = 'focus_actor'")
+      .get(id) as Record<string, unknown> | undefined
+    return countOf(requests?.n)
+  } catch {
+    return 0
+  }
+}
+
 export function focusUsageSummary(db: MemoryDb, focusId: string): LlmFocusUsageSummary {
   const summary = emptyLlmFocusUsage(focusId)
   const id = focusId.trim()
@@ -323,6 +341,21 @@ export function focusUsageSummary(db: MemoryDb, focusId: string): LlmFocusUsageS
           "FROM focus_llm_usage WHERE focus_id = ? GROUP BY agent_kind, model",
       )
       .all(id) as Array<Record<string, unknown>>
+    if (rows.length === 0) {
+      rows = db
+        .prepare(
+          "SELECT agent_kind, COALESCE(model, '') AS model, count(*) AS calls, " +
+            "COALESCE(sum(input_tokens), 0) AS input_tokens, COALESCE(sum(output_tokens), 0) AS output_tokens, " +
+            "COALESCE(sum(cached_tokens), 0) AS cached_tokens, COALESCE(sum(thought_tokens), 0) AS thought_tokens, " +
+            "COALESCE(sum(total_tokens), 0) AS total_tokens, COALESCE(sum(duration_ms), 0) AS duration_ms, " +
+            "COALESCE(sum(CASE WHEN ttft_ms IS NULL THEN 0 ELSE ttft_ms END), 0) AS ttft_sum, " +
+            "COALESCE(sum(CASE WHEN ttft_ms IS NULL THEN 0 ELSE 1 END), 0) AS ttft_calls, " +
+            "COALESCE(sum(CASE WHEN ok = 1 THEN 1 ELSE 0 END), 0) AS ok_calls, " +
+            "COALESCE(sum(CASE WHEN ok = 1 THEN 0 ELSE 1 END), 0) AS error_calls " +
+            "FROM llm_requests WHERE focus_id = ? GROUP BY agent_kind, model",
+        )
+        .all(id) as Array<Record<string, unknown>>
+    }
   } catch {
     return summary
   }
@@ -348,6 +381,7 @@ export function focusUsageSummary(db: MemoryDb, focusId: string): LlmFocusUsageS
   summary.models = [...byModel.entries()]
     .map(([model, acc]) => modelBreakdownOf(model, acc))
     .sort((left, right) => right.calls - left.calls || left.model.localeCompare(right.model))
+  summary.steps = focusPersistedSteps(db, id)
   return summary
 }
 

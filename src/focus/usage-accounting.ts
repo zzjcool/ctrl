@@ -198,8 +198,9 @@ export function completeFocusActorUsage(
 export function focusViewUsage(db: MemoryDb, focusId: string, liveUsage?: FocusActorUsage): FocusActorUsage {
   const live = liveUsage ?? emptyFocusActorUsage()
   const summary = focusUsageSummary(db, focusId)
-  if (summary.calls > 0) return { ...summary, steps: count(live.steps) }
-  return completeFocusActorUsage(live, focusId)
+  const steps = Math.max(summary.steps, count(live.steps))
+  if (summary.calls > 0) return { ...summary, steps }
+  return completeFocusActorUsage({ ...live, steps }, focusId)
 }
 
 interface AgentUsageInput {
