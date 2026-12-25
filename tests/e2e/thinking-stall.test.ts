@@ -206,6 +206,8 @@ function readPanelExpression(): string {
     const rate = document.getElementById('status-rate')
     const timer = document.getElementById('timer')
     const turnTimer = document.getElementById('turn-timer')
+    const clock = document.getElementById('status-clock')
+    const turnClock = document.getElementById('turn-clock')
     return {
       hidden: document.getElementById('run-panel').hidden,
       title: title ? title.textContent : '',
@@ -215,8 +217,8 @@ function readPanelExpression(): string {
       rateHidden: rate ? rate.hidden : true,
       timer: timer ? timer.textContent : '',
       turnTimer: turnTimer ? turnTimer.textContent : '',
-      clockHidden: document.getElementById('status-clock').hidden,
-      turnClockHidden: document.getElementById('turn-clock').hidden,
+      clockHidden: clock ? clock.hidden : true,
+      turnClockHidden: turnClock ? turnClock.hidden : true,
       phases: Array.from(document.querySelectorAll('.row [data-thinking-phase]')).map((node) => node.getAttribute('data-thinking-phase')),
       errors: Array.from(document.querySelectorAll('.row-error')).map((node) => node.textContent || ''),
       body: document.body.textContent || '',
