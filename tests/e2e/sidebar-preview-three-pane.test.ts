@@ -169,9 +169,9 @@ async function openPage(devtools: Devtools, url: string, viewport: Viewport, cle
   await devtools.send("Page.navigate", { url }, sessionId)
   await waitFor(ready)
   if (clearStorage) {
-    await evaluate(`(() => { localStorage.clear(); return true })()`)
+    await evaluate(`(() => { localStorage.clear(); window.__ctrlReloadMark = true; return true })()`)
     await devtools.send("Page.reload", {}, sessionId)
-    await waitFor(ready)
+    await waitFor(`typeof window.__ctrlReloadMark === "undefined" && ${ready}`)
   }
   const context: PageContext = {
     devtools,
@@ -469,8 +469,9 @@ async function openFocusPreview(context: PageContext): Promise<void> {
 }
 
 async function reloadReady(page: PageContext): Promise<void> {
+  await page.evaluate(`(() => { window.__ctrlReloadMark = true; return true })()`)
   await page.devtools.send("Page.reload", {}, page.sessionId)
-  await page.waitFor(`Boolean(document.getElementById('preview-panel') && document.getElementById('timeline') && !document.getElementById('timeline').classList.contains('is-booting'))`)
+  await page.waitFor(`typeof window.__ctrlReloadMark === "undefined" && Boolean(document.querySelector('[data-work-open="focus"]')) && Boolean(document.getElementById('preview-panel') && document.getElementById('timeline') && !document.getElementById('timeline').classList.contains('is-booting'))`)
 }
 
 async function resizeViewport(page: PageContext, width: number, height: number, mobile: boolean): Promise<Record<string, any>> {
