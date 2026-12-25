@@ -4,7 +4,18 @@ const INK_CLASS = "ink-batch"
 const INK_BATCH_MS = 30
 const INK_BATCH_CHARS = 28
 const INK_CLEANUP_MS = 640
+const INK_RICH_LANGS = ["intelligent-ui", "card", "html", "preview", "mermaid"]
 const inkStates = new WeakMap()
+function inkUsesRichFence(text) {
+  const re = /(?:^|\n)[ \t]{0,3}(?:`{3,}|~{3,})([^\n]*)/g
+  let match = re.exec(text)
+  while (match) {
+    const lang = match[1].trim().toLowerCase()
+    if (lang !== "" && INK_RICH_LANGS.some((name) => name.startsWith(lang) || lang.startsWith(name))) return true
+    match = re.exec(text)
+  }
+  return false
+}
 function inkNow() {
   return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()
 }
@@ -106,20 +117,10 @@ function createInkState(container) {
 }
 function resetInkFields(state) {
   clearInkTimers(state)
-  state.source = ""
-  state.pending = ""
-  state.initialized = false
-  state.lastCommit = -Infinity
-  state.flushId += 1
-  state.active = null
-  state.mode = "none"
-  state.lineStart = true
-  state.leadRaw = ""
-  state.pendingNewline = false
-  state.code = null
-  state.table = null
-  state.segment = null
-  state.animate = true
+  state.source = ""; state.pending = ""; state.initialized = false; state.lastCommit = -Infinity
+  state.flushId += 1; state.active = null; state.mode = "none"; state.lineStart = true
+  state.leadRaw = ""; state.pendingNewline = false; state.code = null; state.table = null
+  state.segment = null; state.animate = true
 }
 function resetInkProse(container) {
   const state = container ? inkStates.get(container) : null
@@ -762,8 +763,7 @@ function flushInkPending(state, animate) {
 function paintInkProse(container, source, options) {
   if (!container) return false
   const text = String(source ?? "")
-  if (text.includes("[image:") || text.includes("[file:")) return false
-  if (text.includes("```intelligent-ui") || text.includes("```openui")) return false
+  if (text.includes("[image:") || text.includes("[file:") || text.includes("```openui") || inkUsesRichFence(text)) return false
   let state = inkStates.get(container)
   if (!state) state = createInkState(container)
   if (!state.doc) return false
