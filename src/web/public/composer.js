@@ -270,7 +270,6 @@ async function sendMessage() {
   const key = idempotencyKeyFor(text)
   state.sending = true
   updateComposer()
-  state.stickToBottom = true
   const queuedSend = Boolean(state.turn && state.turn.running)
   const optimistic = queuedSend ? null : insertOptimisticUser(text)
   let inFlight = []
@@ -288,7 +287,6 @@ async function sendMessage() {
     retrySend = { key: "", text: "" }
     state.turn = { running: true, startedAt: new Date().toISOString() }
     state.optimisticUntil = Date.now() + 1500
-    state.stickToBottom = true
     scheduleStickToBottom()
     syncRunPanel()
     updateComposer()
