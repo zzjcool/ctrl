@@ -193,8 +193,6 @@ const FOCUS_SET_DESCRIPTION =
   "so on its last line. " +
   "`kind` marks a goal container: the scheduler never dispatches a goal that still has unsettled children, " +
   "and the goal converges by itself once every child is done or dropped. " +
-  "`schedule` makes the item repeat: a standard 5-field cron (分 时 日 月 周, in UTC), a @hourly/@daily/@weekly " +
-  "alias, or `every 30m`. A done item with a schedule re-arms as blocked until the next run. " +
   "The scheduler hands `text` to the worker that picks this item up, so open it with a declaration of how the " +
   "work lands: 「只读」 when the item must not change code, 「手工合并」 when a human lands the change by hand. " +
   "An item that declares neither is a code change: it is dispatched through self_edit, and its change lands as " +
@@ -362,15 +360,6 @@ const FOCUS_SET_PARAMETERS = schema(
       description:
         "goal marks a parent container that converges on its children and is never dispatched while one of " +
         "them is unsettled. task marks an ordinary unit of work.",
-    },
-    schedule: {
-      type: "string",
-      description:
-        "Repeat this item: a 5-field cron in UTC ('0 9 * * 1'), @hourly/@daily/@weekly, or 'every 30m'.",
-    },
-    clear_schedule: {
-      type: "boolean",
-      description: "Set true to drop the schedule so a done item stays done.",
     },
     repo: {
       type: "string",

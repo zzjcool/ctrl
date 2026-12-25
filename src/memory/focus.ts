@@ -14,13 +14,11 @@ import { questionTitle } from "./focus-title.ts"
 import { blockedByJson, evidenceJson, insertFocusRow, isDuplicateFocusKey, updateFocusRow } from "./focus-row.ts"
 import {
   insertFocusStateEventRow,
-  listRearmableFocusRows,
   listUnsettledGoalRows,
   type MemoryDb,
 } from "./store-focus.ts"
 import { oneLine, errorMessage } from "../shared/strings.ts"
 import { renderFocusPromptBlock } from "./focus-prompt.ts"
-import { nextScheduleAt } from "./schedule.ts"
 import { newPrefixedId } from "./values.ts"
 
 export { BLOCKED_REF_KINDS, FOCUS_STATES, FocusError } from "./focus-types.ts"
@@ -50,7 +48,7 @@ export {
   isSettledFocusState,
   isTerminalFocusState,
 } from "../kernel/focus/rules.ts"
-import { hasFocusField, inputDispatchKind, inputKind, mergeFocusChecks, scheduleText, scheduleValue } from "./focus-field.ts"
+import { hasFocusField, inputDispatchKind, inputKind, mergeFocusChecks } from "./focus-field.ts"
 import {
   DEFAULT_FOCUS_STATE,
   FOCUS_REQUIREMENTS,
@@ -142,10 +140,6 @@ export const DISPATCH_TICKET_SOURCES = ["chat", "self-edit", "backfill"] as cons
 
 const GOAL_SETTLED_REASON = "all child tasks settled"
 
-const SCHEDULE_REARM_REASON = "schedule re-arm"
-
-const SCHEDULE_SIGNAL_NAME = "schedule"
-
 const GOAL_CHILD_DROPPED_WHY = "所有子任务已放弃"
 
 const GOAL_CHILD_DROPPED_NOTE = "all child tasks dropped"
@@ -178,8 +172,6 @@ export interface UpsertFocusInput extends FocusProgressInput {
   seq?: number
   dispatchKind?: string
   kind?: string
-  schedule?: string
-  clearSchedule?: boolean
   repo?: string
   agentHome?: string
   now?: Date
@@ -294,7 +286,6 @@ export function reconcileTickets(input: TicketReconcileInput): TicketReconcileRe
         absorbDuplicateKey(item, error)
       }
     }
-    changed.push(...rearmScheduledFocus(db, now))
     const goals = settleGoalFocus(db, now)
     changed.push(...goals)
     if (touched === 0 && goals.length === 0) break
@@ -377,37 +368,6 @@ function writeReconciledTicket(
     systemReason: `ticket reconciled to ${next.state}`,
   })
   return true
-}
-
-function rearmScheduledFocus(db: MemoryDb, now: Date): TicketReconcileChange[] {
-  const rows = listRearmableFocusRows(db) as unknown[]
-  const changes: TicketReconcileChange[] = []
-  for (const raw of rows) {
-    const item = focusFromRow(raw)
-    const schedule = item.schedule
-    if (schedule === undefined) continue
-    const nextRunAt = nextScheduleAt(schedule, now.getTime())
-    if (nextRunAt === undefined) continue
-    const until = new Date(nextRunAt).toISOString()
-    let armed = true
-    try {
-      transitionFocus(db, {
-        id: item.id,
-        state: "blocked",
-        why: `定时重臂：下次 ${until}`,
-        blockedBy: [{ kind: "signal", name: SCHEDULE_SIGNAL_NAME, until }],
-        system: true,
-        systemKind: "internal-migration",
-        systemReason: SCHEDULE_REARM_REASON,
-        now,
-      })
-    } catch (error) {
-      absorbDuplicateKey(item, error)
-      armed = false
-    }
-    if (armed) changes.push({ id: item.id, rule: "schedule-rearm", from: "done", to: "blocked" })
-  }
-  return changes
 }
 
 function settleGoalFocus(db: MemoryDb, now: Date): TicketReconcileChange[] {
@@ -523,7 +483,6 @@ function openFocusRow(db: MemoryDb, args: OpenFocusRowArgs): FocusItem {
     repo: cleanFocusField(args.input.repo) ?? null,
     parentProposalId: cleanFocusField(args.input.parentProposalId) ?? null,
     kind: inputKind(args.input),
-    schedule: scheduleText(args.input.schedule, args.input.clearSchedule === true),
   })
   return getFocus(db, args.id) as FocusItem
 }
@@ -686,7 +645,6 @@ function updateExistingFocus(args: ExistingFocusWrite): FocusItem {
     repo: cleanFocusField(input.repo) ?? null,
     parentProposalId: cleanFocusField(input.parentProposalId) ?? null,
     kind: inputKind(input),
-    schedule: scheduleValue(input),
   })
   if (revives) clearFocusDelivery(db, target.id)
   return getFocus(db, target.id) as FocusItem

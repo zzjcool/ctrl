@@ -24,18 +24,16 @@ import { readAutonomyPaused, readMeta, writeMeta } from "../memory/db.ts"
 import { getPendingEdit } from "../memory/pending-edits.ts"
 import { oneLine } from "../shared/strings.ts"
 import {
-  listSchedulableFocus,
   openFocusCount,
-  resolveRef,
   staleFocusItems,
 } from "../memory/focus.ts"
-import type { BlockedRef, FocusItem, ResolvedRef } from "../memory/focus.ts"
+import type { FocusItem } from "../memory/focus.ts"
 import { createMemoryIndex } from "../memory/index.ts"
 import type { MemoryIndex } from "../memory/index.ts"
 import { MAX_PROPOSAL_LIMIT, getProposal, getProposalByJob, listProposals } from "../memory/proposals.ts"
 import type { Proposal } from "../memory/proposals.ts"
 import { setProposalFocusListener, syncFocusOnClosed } from "../memory/proposal-focus.ts"
-import { createRecordingLlm, todayBillableTokensByKind, todayTokensByKind } from "../memory/usage.ts"
+import { createRecordingLlm, todayBillableTokensByKind } from "../memory/usage.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { ImageAttachments } from "../media/attachments.ts"
 import { createAttachmentLlm } from "../media/files.ts"
@@ -69,17 +67,9 @@ import {
   proposalSummary,
 } from "./heartbeat.ts"
 import type { Heartbeat, ProposalSummary } from "./heartbeat.ts"
-import { notifyScheduler } from "./scheduler-hook.ts"
+import { installTriggerRuntime, startTriggerLoop } from "./trigger-wiring.ts"
 import { createSettingLlmFactory } from "./llm-factory.ts"
 import { applySecurityHeaders, hostNamesAllowed, refuseUnsafeRequest, sendJson, serveStatic } from "./http.ts"
-import {
-  DEFAULT_SCHEDULER_DEBOUNCE_MS,
-  DEFAULT_SCHEDULER_TICK_MS,
-  DEFAULT_SCHEDULER_TOKEN_BUDGET,
-  createScheduler,
-  schedulerAttemptKey,
-  schedulerBudgetState,
-} from "./scheduler.ts"
 import { createServerFocusActors } from "./focus-runtime-wiring.ts"
 import type { FocusActorService } from "../focus/service.ts"
 import type { FocusActorRuntime } from "../ports/focus-actor.ts"
@@ -138,6 +128,7 @@ export interface ServerConfig {
   heartbeatMaxPerDay?: number
   heartbeatIntervalMs?: number
   scheduler?: SchedulerConfig
+  triggers?: { enabled?: boolean }
 
 
 
@@ -191,10 +182,6 @@ function settingOverride(key: string): number | undefined {
   return isOverridden(key) ? getIntSetting(key) : undefined
 }
 
-function positiveOr(value: number | undefined, fallback: number): number {
-  return Number.isFinite(value) && value !== undefined && value >= 0 ? Math.floor(value) : fallback
-}
-
 function bootTrace(stage: string): void {
   if (process.env.CTRL_BOOT_TRACE !== "1") return
   console.error(`ctrl: boot ${stage} +${process.uptime().toFixed(2)}s`)
@@ -211,7 +198,6 @@ export interface JobExitWiring {
   publish?: (job: JobView) => void
   settleProposalFocus?: (proposal: Proposal | undefined) => void
   settleFocus?: (job: JobView) => void
-  notifyScheduler: () => void
   wake: (job: JobView) => void
   isSelfEdit?: (jobId: string) => boolean
   warn: (line: string) => void
@@ -300,11 +286,6 @@ export function jobExitHandler(wiring: JobExitWiring): (job: JobView) => Promise
         wiring.settleFocus?.(job)
       } catch (error) {
         wiring.warn(`ctrl: could not settle the focus of job ${job.id}: ${errorMessage(error)}`)
-      }
-      try {
-        wiring.notifyScheduler()
-      } catch (error) {
-        wiring.warn(`ctrl: could not notify the scheduler about job ${job.id}: ${errorMessage(error)}`)
       }
       try {
         if (!quiet) wiring.wake(job)
@@ -564,7 +545,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     },
   )
   ctx.focusRuntime = config.focusRuntime
-  ctx.focusActors = config.focusActors ?? createServerFocusActors({ ctx, ...(config.focusRuntime === undefined ? {} : { runtime: config.focusRuntime }), ...(config.autoSettleOnIdle === undefined ? {} : { autoSettleOnIdle: config.autoSettleOnIdle }) })
+  ctx.focusActors = config.focusActors ?? createServerFocusActors({ ctx, ...(config.focusRuntime === undefined ? {} : { runtime: config.focusRuntime }), ...(config.autoSettleOnIdle === undefined ? {} : { autoSettleOnIdle: config.autoSettleOnIdle }) }); installTriggerRuntime(ctx, config.triggers?.enabled !== false)
   try {
     const pumped = runner.pumpQueue()
     if (pumped.length > 0) process.stderr.write(`ctrl: started ${pumped.length} queued job(s)\n`)
@@ -628,7 +609,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
         const at = lastActivityMs(ensured.home)
         return at === undefined ? undefined : new Date(at).toISOString()
       },
-      schedulerLastDispatchAt: () => ctx.scheduler?.stats().lastDispatchAt ?? null,
+      schedulerLastDispatchAt: () => ctx.triggerScheduler?.lastDispatchAt() ?? null,
       notify: (items) => {
         for (const item of items) attentionNotice(ctx, item)
       },
@@ -678,46 +659,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       safetyWindowMs: settingOverride("heartbeatSafetyMs") ?? DEFAULT_HEARTBEAT_SAFETY_MS,
     },
   )
-  const schedulerConfig = config.scheduler ?? {}
-  if (schedulerConfig.enabled !== false) {
-    ctx.scheduler = createScheduler(
-      {
-        now: () => Date.now(),
-        listFocus: () => withDb(memory, [] as FocusItem[], (db) => listSchedulableFocus(db)),
-        resolveRef: (ref) => resolveSchedulerRef(memory, ensured.home, ref),
-        budget: () => {
-          const budget = settingOverride("schedulerTokenBudget") ?? DEFAULT_SCHEDULER_TOKEN_BUDGET
-          const todayTokens = withDb(memory, 0, (db) => todayTokensByKind(db, ["scheduler"], { timeZone: usageTimeZone() }))
-          const todayBillableTokens = withDb(memory, 0, (db) => todayBillableTokensByKind(db, ["scheduler"], { timeZone: usageTimeZone() }))
-          return schedulerBudgetState(todayTokens, todayBillableTokens, budget)
-        },
-        log: (line) => process.stderr.write(`ctrl: ${line}\n`),
-        readAttempts: (focusId, day) =>
-          withDb(memory, 0, (db) => {
-            const raw = readMeta(db, schedulerAttemptKey(focusId, day))
-            const parsed = raw === undefined ? 0 : Number.parseInt(raw, 10)
-            return Number.isFinite(parsed) ? parsed : 0
-          }),
-        slots: () => {
-          try {
-            return { running: countRunning(ensured.home), max: getIntSetting("focusMaxPerFocus") }
-          } catch (error) {
-            process.stderr.write(`ctrl: scheduler could not read the worker slots: ${errorMessage(error)}\n`)
-            return { running: 1, max: 1 }
-          }
-        },
-        paused: autonomyPaused,
-      },
-      {
-        debounceMs: () =>
-          settingOverride("schedulerDebounceMs") ??
-          positiveOr(schedulerConfig.debounceMs, DEFAULT_SCHEDULER_DEBOUNCE_MS),
-        tickMs:
-          settingOverride("schedulerTickMs") ?? positiveOr(schedulerConfig.tickMs, DEFAULT_SCHEDULER_TICK_MS),
-      },
-    )
-  }
-
   const retryTimer = setInterval(() => retryPendingTurn(), getIntSetting("pendingRetryMs"))
   retryTimer.unref?.()
   ctx.retryLoop = {
@@ -779,7 +720,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
       }
     },
     publish: (job) => ctx.eventBus?.publish("job.update", { id: job.id, state: job.state, code: job.code ?? null }),
-    notifyScheduler: () => notifyScheduler(ctx, "job"),
     wake: (job) => ctx.wake.notify(job),
     isSelfEdit: (jobId) => ctx.selfEdit.claims(jobId) || internalReviewerJobs.has(jobId),
     warn: (line) => process.stderr.write(`${line}\n`),
@@ -809,10 +749,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   }
   bootTrace("context:orphaned-jobs")
 
-  if (ctx.scheduler !== undefined) {
-    setProposalFocusListener(() => notifyScheduler(ctx, "proposal"))
-    ctx.scheduler.tick()
-  }
   return ctx
 }
 
@@ -822,23 +758,6 @@ export function deliverPendingNoticeText(ctx: AppContext, text: string): boolean
     process.stderr.write(`ctrl: the pending focus notice could not be written: ${result.error}\n`)
   }
   return result.kind !== "failed"
-}
-
-function resolveSchedulerRef(memory: MemoryIndex, agentHome: string, ref: BlockedRef): ResolvedRef {
-  const db = memory.handle()
-  if (db === undefined) return { kind: ref.kind, id: refLabel(ref), met: false, detail: "no-memory-db" }
-  try {
-    return resolveRef({ db, agentHome }, ref)
-  } catch (error) {
-    process.stderr.write(`ctrl: scheduler could not resolve ${refLabel(ref)}: ${errorMessage(error)}\n`)
-    return { kind: ref.kind, id: refLabel(ref), met: false, detail: "unresolved" }
-  }
-}
-
-function refLabel(ref: BlockedRef): string {
-  if (ref.kind === "user") return ref.note
-  if (ref.kind === "signal") return ref.name
-  return ref.id
 }
 
 function withDb<T>(memory: MemoryIndex, fallback: T, read: (db: DatabaseSync) => T): T {
@@ -931,6 +850,7 @@ function startLoops(ctx: AppContext, config: ServerConfig, sweepIntervalMs: numb
     apiKey: () => connection()?.apiKey,
     baseUrl: () => connection()?.baseUrl ?? env.PI_DURABLE_BASE_URL ?? DEFAULT_LLM_BASE_URL,
   }
+  startTriggerLoop(ctx)
   return startBackgroundLoops(() => sweepJobs(ctx), sweepIntervalMs, modelsUri, compaction, () => ctx.memory.handle(), modelOptions)
 }
 
@@ -983,7 +903,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       ctx.jobs.detachAll()
       stopNoticeReport(ctx); ctx.wake.stop()
       ctx.heartbeat.stop()
-      ctx.scheduler?.stop()
+      ctx.triggerScheduler?.stop()
       await ctx.focusActors?.close().catch((error: unknown) => warn(`ctrl: focus actors could not close: ${errorMessage(error)}`))
       setProposalFocusListener(undefined)
       ctx.stopSettingsPump?.()

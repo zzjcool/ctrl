@@ -12,6 +12,7 @@ import { cancelWorkFlight, hasWorkSkeleton, playWorkEnter } from "./work-motion.
 let settingsPageOpen = () => {}
 let rolesPageOpen = () => {}
 let capabilitiesPageOpen = () => {}
+let triggersPageOpen = () => {}
 let startObserve = () => {}
 let stopObserve = () => {}
 let renderMemories = () => {}
@@ -28,6 +29,7 @@ export function setWorkViews(hooks) {
   if (typeof source.settingsPageOpen === "function") settingsPageOpen = source.settingsPageOpen
   if (typeof source.rolesPageOpen === "function") rolesPageOpen = source.rolesPageOpen
   if (typeof source.capabilitiesPageOpen === "function") capabilitiesPageOpen = source.capabilitiesPageOpen
+  if (typeof source.triggersPageOpen === "function") triggersPageOpen = source.triggersPageOpen
   if (typeof source.startObserve === "function") startObserve = source.startObserve
   if (typeof source.stopObserve === "function") stopObserve = source.stopObserve
   if (typeof source.renderMemories === "function") renderMemories = source.renderMemories
@@ -49,9 +51,9 @@ const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
 const BACK_SETTLE_MS = 500
 
-export const WORK_NAMES = ["focus", "job", "memory", "observe", "roles", "capabilities", "settings"]
+export const WORK_NAMES = ["focus", "job", "memory", "observe", "roles", "capabilities", "triggers", "settings"]
 
-const WORK_TITLES = { focus: "focus", "focus-agent": "focus", job: "worker agent", memory: "记忆", observe: "观测", roles: "角色", capabilities: "能力", settings: "设置" }
+const WORK_TITLES = { focus: "focus", "focus-agent": "focus", job: "worker agent", memory: "记忆", observe: "观测", roles: "角色", capabilities: "能力", triggers: "触发器", settings: "设置" }
 
 const DETAIL_HOSTS = {
   focus: ["focus-panel", "focus-detail"],
@@ -59,9 +61,10 @@ const DETAIL_HOSTS = {
   job: ["job-panel", "job-detail"],
   roles: ["roles-panel", "roles-detail"],
   capabilities: ["capabilities-panel", "capabilities-detail"],
+  triggers: ["triggers-panel", "triggers-detail"],
 }
 
-const DETAIL_PAGES = { focus: "focus", "focus-agent": "focus", job: "job", roles: "roles", capabilities: "capabilities" }
+const DETAIL_PAGES = { focus: "focus", "focus-agent": "focus", job: "job", roles: "roles", capabilities: "capabilities", triggers: "triggers" }
 
 const DETAIL_FALLBACK = { job: "focus" }
 
@@ -73,6 +76,7 @@ const DETAIL_LOADING = {
   job: "job",
   "roles-detail": "roles",
   "capabilities-detail": "capabilities",
+  "triggers-detail": "triggers",
 }
 
 let wired = false
@@ -507,6 +511,7 @@ export function openWork(name, options) {
     rolesPageOpen()
   }
   if (name === "capabilities" && !stayed) capabilitiesPageOpen()
+  if (name === "triggers" && !stayed) triggersPageOpen()
   if (!stayed) routeNote("")
   if (root) resetStack()
   if (root) settleAddress({ replace: true })

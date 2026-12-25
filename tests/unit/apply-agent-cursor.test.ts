@@ -34,7 +34,6 @@ function applyAgentHarness(state: CursorState): (data: Record<string, unknown>) 
     "applyTurn",
     "applyMemoryMeta",
     "applyQueueMeta",
-    "applySchedulerMeta",
     "applyContextMeta",
     `${body}\nreturn applyAgent`,
   ) as (
@@ -44,14 +43,12 @@ function applyAgentHarness(state: CursorState): (data: Record<string, unknown>) 
     applyTurn: (turn: unknown) => void,
     applyMemoryMeta: (data: unknown) => void,
     applyQueueMeta: (data: unknown) => void,
-    applySchedulerMeta: (data: unknown) => void,
     applyContextMeta: (data: unknown) => void,
   ) => (data: Record<string, unknown>) => void
   return factory(
     state,
     () => "",
     (value) => (typeof value === "number" && Number.isFinite(value) ? value : null),
-    () => {},
     () => {},
     () => {},
     () => {},

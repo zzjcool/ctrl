@@ -34,9 +34,6 @@ function recorder(overrides: Partial<JobExitWiring> = {}): Recorder {
   const warnings: string[] = []
   const wiring: JobExitWiring = {
     handleExit: async () => undefined,
-    notifyScheduler: () => {
-      order.push("scheduler")
-    },
     wake: () => {
       order.push("wake")
     },
@@ -56,18 +53,7 @@ test("a failing handleExit still delivers the wake", async () => {
   })
   const handler = jobExitHandler(rec.wiring)
   await assert.rejects(handler(JOB), /the settle refused/)
-  assert.deepEqual(rec.order, ["scheduler", "wake"], "the wake must survive a failed exit handler")
-})
-
-test("the scheduler hears about the exit before the wake takes the turn slot", async () => {
-  const rec = recorder()
-  const handler = jobExitHandler(rec.wiring)
-  assert.equal(await handler(JOB), undefined)
-  assert.deepEqual(rec.order, ["scheduler", "wake"])
-  assert.ok(
-    rec.order.indexOf("scheduler") < rec.order.indexOf("wake"),
-    "notifying the scheduler after the synchronous wake leaves the scheduler two seconds behind a taken slot",
-  )
+  assert.deepEqual(rec.order, ["wake"], "the wake must survive a failed exit handler")
 })
 
 test("a wake that throws is logged and never replaces the exit error", async () => {
@@ -86,20 +72,6 @@ test("a wake that throws is logged and never replaces the exit error", async () 
   assert.ok(rec.warnings[0]?.includes("no turn slot is open"), rec.warnings[0])
 })
 
-test("a scheduler notify that throws cannot swallow the wake", async () => {
-  const rec = recorder({
-    notifyScheduler: () => {
-      throw new Error("scheduler is gone")
-    },
-  })
-  const handler = jobExitHandler(rec.wiring)
-  assert.equal(await handler(JOB), undefined)
-  assert.deepEqual(rec.order, ["wake"])
-  assert.equal(rec.warnings.length, 1, JSON.stringify(rec.warnings))
-  assert.ok(rec.warnings[0]?.includes(JOB.id), rec.warnings[0])
-  assert.ok(rec.warnings[0]?.includes("scheduler is gone"), rec.warnings[0])
-})
-
 test("a settled exit hands the proposal back to the runner", async () => {
   const proposal: Proposal = {
     id: "20261122-012128",
@@ -113,17 +85,16 @@ test("a settled exit hands the proposal back to the runner", async () => {
   const rec = recorder({ handleExit: async () => proposal })
   const handler = jobExitHandler(rec.wiring)
   assert.equal(await handler(JOB), proposal)
-  assert.deepEqual(rec.order, ["scheduler", "wake"])
+  assert.deepEqual(rec.order, ["wake"])
 })
 
 test("the runner wires its exit callback through the ordered handler", () => {
   const source = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
   assert.match(source, /runner\.onExit = jobExitHandler\(\{/, "the exit path has to stay on the shared handler")
-  assert.match(source, /notifyScheduler: \(\) => notifyScheduler\(ctx, "job"\)/, "the job exit must notify the scheduler")
   assert.match(source, /wake: \(job\) => ctx\.wake\.notify\(job\)/, "the job exit must still wake the agent")
 })
 
-test("a job that never started settles and notifies without waking anyone", async () => {
+test("a job that never started settles without waking anyone", async () => {
   const steps: string[] = []
   const rec = recorder({
     handleExit: async () => {
@@ -137,7 +108,7 @@ test("a job that never started settles and notifies without waking anyone", asyn
   const handler = jobExitHandler(rec.wiring)
   assert.equal(await handler({ ...JOB, neverStarted: true }), undefined)
   assert.deepEqual(steps, ["exit", "settle"], "the gate and the focus still hear about it")
-  assert.deepEqual(rec.order, ["scheduler"], "a cancelled queue entry is not something to narrate")
+  assert.deepEqual(rec.order, [], "a cancelled queue entry is not something to narrate")
   assert.equal(rec.warnings.length, 0, JSON.stringify(rec.warnings))
 })
 
@@ -145,12 +116,12 @@ test("a self-edit job that never started still wakes, because its branch needs a
   const rec = recorder({ isSelfEdit: () => true })
   const handler = jobExitHandler(rec.wiring)
   assert.equal(await handler({ ...JOB, neverStarted: true }), undefined)
-  assert.deepEqual(rec.order, ["scheduler", "wake"])
+  assert.deepEqual(rec.order, ["wake"])
 })
 
 test("a started job keeps its wake even when the self-edit probe misses", async () => {
   const rec = recorder({ isSelfEdit: () => false })
   const handler = jobExitHandler(rec.wiring)
   assert.equal(await handler(JOB), undefined)
-  assert.deepEqual(rec.order, ["scheduler", "wake"])
+  assert.deepEqual(rec.order, ["wake"])
 })

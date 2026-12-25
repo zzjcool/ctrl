@@ -72,8 +72,7 @@ function costNotes(): string[] {
   return [
     "total 与 days[] 只覆盖窗口内的 usage 行，不是全时累计。",
     "byKind 里 worker 的 ms 是 worker 运行耗时（startedAt 到 settledAt），focus_actor 每步一行记录该步耗时；不是单次 LLM 调用耗时。",
-    "scheduler.todayTokens 与 usage 不同源：前者只统计 kind='scheduler' 的行。",
-    "todayBillableTokens 是全部计费种类的全口径累计（prompt 减去缓存再加 completion），不等同于 scheduler.todayBillableTokens。",
+    "todayBillableTokens 是全部计费种类的全口径累计（prompt 减去缓存再加 completion），已扣除缓存命中的部分。",
     "缓存命中率 = cached_tokens / prompt_tokens，prompt_tokens 含未命中输入与 cacheRead/cacheWrite；历史行若把缓存算在 prompt_tokens 之外会得出 >100%，这里一律按 100% 封顶。",
     `avg7d 是最近 ${COST_AVG_DAYS} 个自然日的简单日均（按天平均，不按 calls 加权）；日均窗口没有耗时列，yesterday 与 avg7d 的 ms 是 — 而不是 0。`,
     "slowOps 只有 avg/max，没有分位；要看分位数用 latency.loopLag。",

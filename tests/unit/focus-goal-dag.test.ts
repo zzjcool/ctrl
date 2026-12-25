@@ -17,12 +17,13 @@ import {
 } from "../../src/memory/focus.ts"
 import type { BlockedRef, FocusItem, ResolvedRef } from "../../src/memory/focus.ts"
 import { createFocusSetTool } from "../../src/memory/tools.ts"
+import { HttpError } from "../../src/server/http.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { paintMarkdownInline } from "../../src/web/public/markdown.js"
-import { goalsHeldByChildren, pickNext } from "../../src/server/scheduler.ts"
+import { goalsHeldByChildren, pickNext } from "../../src/kernel/schedule/readiness.ts"
 import { appSources } from "./app-source.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
@@ -83,60 +84,59 @@ async function call(db: DatabaseSync, dir: string, method: string, segments: str
   return { status, json: payload === "" ? {} : (JSON.parse(payload) as Record<string, any>) }
 }
 
-test("kind and schedule are optional columns, so every old item keeps its exact shape", () => {
+test("kind is an optional column, so every old item keeps its exact shape", () => {
   const db = openMemoryDb(":memory:")
   try {
     upsertFocusStrict(db, { id: "foc-plain", text: "一条普通任务", accept: "看完" })
     const plain = getFocus(db, "foc-plain") as FocusItem
     assert.equal("kind" in plain, false, "an unset kind is not an empty field")
-    assert.equal("schedule" in plain, false, "an unset schedule is not an empty field")
 
     goal(db, "foc-goal", "把面板拆成三步")
-    upsertFocusStrict(db, {
-      id: "foc-nightly",
-      text: "每晚九点跑一次",
-      accept: "跑完",
-      schedule: "0 21 * * *",
-    })
     assert.equal((getFocus(db, "foc-goal") as FocusItem).kind, "goal")
-    assert.equal((getFocus(db, "foc-nightly") as FocusItem).schedule, "0 21 * * *")
 
-    transitionFocus(db, { id: "foc-nightly", state: "doing", evidence: ["开始跑"], kind: "task", system: true, systemKind: "internal-migration", systemReason: "probe" })
-    const moved = getFocus(db, "foc-nightly") as FocusItem
+    upsertFocusStrict(db, {
+      id: "foc-moved",
+      text: "会换种类的活",
+      accept: "跑完",
+      kind: "goal",
+    })
+    transitionFocus(db, { id: "foc-moved", state: "doing", evidence: ["开始跑"], kind: "task", system: true, systemKind: "internal-migration", systemReason: "probe" })
+    const moved = getFocus(db, "foc-moved") as FocusItem
     assert.equal(moved.kind, "task")
-    assert.equal(moved.schedule, "0 21 * * *", "a state move keeps the schedule")
-
-    transitionFocus(db, { id: "foc-nightly", clearSchedule: true, system: true, systemKind: "internal-migration", systemReason: "stop repeating" })
-    assert.equal("schedule" in (getFocus(db, "foc-nightly") as FocusItem), false, "clear_schedule drops the column")
   } finally {
     db.close()
   }
 })
 
-test("the focus_set tool carries kind and schedule and rejects a schedule it cannot parse", async () => {
+test("the focus_set tool carries kind and refuses old schedule arguments", async () => {
   const db = openMemoryDb(":memory:")
   try {
     const tool = createFocusSetTool({ db })
+    const properties = (tool.parameters as { properties: Record<string, unknown> }).properties
+    assert.equal("schedule" in properties, false, "the schema no longer offers schedule")
+    assert.equal("clear_schedule" in properties, false, "the schema no longer offers clear_schedule")
     const created = await tool.execute(
-      { text: "目标：把 DAG 拆出来", title: "DAG 拆出来", accept: "子任务全清", kind: "goal", schedule: "every 30m" },
+      { text: "目标：把 DAG 拆出来", title: "DAG 拆出来", accept: "子任务全清", kind: "goal" },
       CONTEXT,
     )
     assert.match(String(created.output), /^已新建：\[open\] /u)
     const id = String(created.output).split(" ")[1] as string
     const stored = getFocus(db, id) as FocusItem
     assert.equal(stored.kind, "goal")
-    assert.equal(stored.schedule, "every 30m")
+    assert.equal("schedule" in stored, false)
 
-    const rejected = await tool.execute({ id, schedule: "61 * * * *" }, CONTEXT)
-    assert.match(String(rejected.output), /unknown schedule/u)
-    assert.equal((getFocus(db, id) as FocusItem).schedule, "every 30m", "a rejected schedule changes nothing")
+    const rejected = await tool.execute({ id, schedule: "every 30m" }, CONTEXT)
+    assert.match(String(rejected.output), /old focus scheduling was removed/u)
+    assert.match(String(rejected.output), /\/api\/v1\/triggers/u)
+    assert.match(String(rejected.output), /旧 focus 定时/u)
+    assert.equal((getFocus(db, id) as FocusItem).state, "open", "a rejected schedule changes nothing")
+
+    const cleared = await tool.execute({ id, clear_schedule: true }, CONTEXT)
+    assert.match(String(cleared.output), /old focus scheduling was removed/u)
+    assert.equal((getFocus(db, id) as FocusItem).state, "open")
 
     const wrongKind = await tool.execute({ id, kind: "epic" }, CONTEXT)
     assert.match(String(wrongKind.output), /unknown kind/u)
-
-    const cleared = await tool.execute({ id, clear_schedule: true }, CONTEXT)
-    assert.match(String(cleared.output), /^\[open\] /u)
-    assert.equal("schedule" in (getFocus(db, id) as FocusItem), false)
   } finally {
     db.close()
   }
@@ -265,7 +265,7 @@ test("a plain follow-up chain keeps its old meaning: the parent is not held and 
   }
 })
 
-test("the panel reports kind, schedule and child progress only where they exist", async () => {
+test("the panel reports kind and child progress only where they exist and refuses old schedule fields", async () => {
   const dir = home()
   const db = openMemoryDb(":memory:")
   try {
@@ -280,11 +280,10 @@ test("the panel reports kind, schedule and child progress only where they exist"
       title: "目标容器",
       accept: "子任务全清",
       kind: "goal",
-      schedule: "0 9 * * 1",
     })
     assert.equal(created.status, 200, JSON.stringify(created.json))
     assert.equal(created.json.item.kind, "goal")
-    assert.equal(created.json.item.schedule, "0 9 * * 1")
+    assert.equal("schedule" in created.json.item, false)
     const goalId = created.json.item.id as string
 
     await call(db, dir, "POST", ["", "focus"], { text: "子任务", title: "子任务", accept: "做完", parent: goalId })
@@ -296,8 +295,17 @@ test("the panel reports kind, schedule and child progress only where they exist"
     assert.equal(row.kind, "goal")
 
     await assert.rejects(
-      () => call(db, dir, "POST", ["", "focus"], { text: "坏的定时", title: "坏的定时", schedule: "every never" }),
-      /schedule must be/u,
+      () => call(db, dir, "POST", ["", "focus"], { text: "旧的定时", title: "旧的定时", schedule: "0 9 * * 1" }),
+      (error: unknown) =>
+        error instanceof HttpError &&
+        error.status === 400 &&
+        /old focus scheduling was removed/u.test(error.message) &&
+        /\/api\/v1\/triggers/u.test(error.message) &&
+        /旧 focus 定时/u.test(error.message),
+    )
+    await assert.rejects(
+      () => call(db, dir, "POST", ["", "focus"], { text: "清旧定时", title: "清旧定时", clear_schedule: true }),
+      (error: unknown) => error instanceof HttpError && error.status === 400 && /old focus scheduling was removed/u.test(error.message),
     )
     await assert.rejects(
       () => call(db, dir, "POST", ["", "focus"], { text: "坏的种类", title: "坏的种类", kind: "epic" }),
@@ -508,7 +516,6 @@ test("the panel draws a goal as a collapsed-by-choice subtree with its own progr
         parent: null,
         children: ["foc-a", "foc-b"],
         kind: "goal",
-        schedule: "0 9 * * 1",
         childProgress: { total: 2, done: 1, dropped: 0, active: 1 },
         blockedBy: [],
         jobs: [],
@@ -539,8 +546,7 @@ test("the panel draws a goal as a collapsed-by-choice subtree with its own progr
   assert.equal(toggle.getAttribute("aria-expanded"), "true")
   assert.equal(toggle.textContent, "收起")
 
-  const schedule = (list.children[0] as FakeNode).find((node) => node.className === "focus-schedule")
-  assert.equal(schedule?.textContent, "定时 0 9 * * 1", "the schedule is a quiet meta line on the card")
+  assert.equal((list.children[0] as FakeNode).find((node) => node.className === "focus-schedule"), undefined, "the old schedule line is not drawn")
   const waiting = (list.children[2] as FakeNode).find((node) => node.className === "focus-blocked")
   assert.equal(waiting?.textContent, "等 条件 green", "a condition reads as a waiting line, not as a job")
 

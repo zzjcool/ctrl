@@ -1,6 +1,6 @@
 import { refreshAnswered, refreshFocus } from "./focus.js"
 import { toast } from "./api.js"
-import { loadCapabilitiesDetail, loadFocusAgent, loadFocusDetail, loadJobDetail, loadRolesDetail } from "./lazy-views.js"
+import { loadCapabilitiesDetail, loadFocusAgent, loadFocusDetail, loadJobDetail, loadRolesDetail, loadTriggers } from "./lazy-views.js"
 import { legacyHash, parseHash } from "./route.js"
 import { state } from "./store.js"
 import { addressState, adoptHistory, closeDetail, closeWork, detailOpen, hideWorkLoading, holdAddress, openWork, routeNote, settleAddress, showWorkLoading, workOpen } from "./work.js"
@@ -9,6 +9,7 @@ const ADDRESS_UNKNOWN = "无法识别当前地址，已返回列表。"
 const ADDRESS_FOCUS_GONE = "未找到对应的 focus（可能已被删除），已返回列表。"
 const ADDRESS_FOCUS_OFFLINE = "focus 列表加载失败，当前地址已保留，请稍后重试。"
 const ADDRESS_JOB_GONE = "未找到对应的 job（可能已被清理），已返回列表。"
+const ADDRESS_TRIGGER_GONE = "未找到对应的触发器，已返回列表。"
 const FOCUS_SETTLE_MS = 2000
 const FOCUS_SETTLE_STEP_MS = 60
 const REPLAY_DEDUPE_MS = 1200
@@ -109,6 +110,12 @@ async function openRoutedDetail(route) {
     hideWorkLoading("capabilities-detail")
     return (await heldDo(() => view.openCapabilityDetail(route.id))) === true
   }
+  if (route.page === "triggers") {
+    showWorkLoading("triggers-detail")
+    const view = await loadTriggers()
+    hideWorkLoading("triggers-detail")
+    return (await heldDo(() => view.openTriggerDetail(route.id))) === true
+  }
   return false
 }
 
@@ -189,7 +196,7 @@ export async function applyAddress(hash) {
     })
     hideWorkLoading()
     settleAddress({ replace: true })
-    routeNote(route.page === "job" ? ADDRESS_JOB_GONE : ADDRESS_FOCUS_GONE)
+    routeNote(route.page === "job" ? ADDRESS_JOB_GONE : route.page === "triggers" ? ADDRESS_TRIGGER_GONE : ADDRESS_FOCUS_GONE)
     return false
   } finally {
     replayInFlight.delete(replay)

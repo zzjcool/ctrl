@@ -14,10 +14,10 @@ import {
   MODEL_INHERIT,
   REASONING_EFFORT_VALUES,
 } from "../../src/engine/llm.ts"
-import { DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY, MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES } from "../../src/settings/defaults.ts"
+import { MAX_SEARCH_CHARS, MAX_SEARCH_QUERIES } from "../../src/settings/defaults.ts"
 import { DEFAULT_JOB_TIMEOUT_MINUTES } from "../../src/jobs/limits.ts"
 import { DEFAULT_FOCUS_MAX_CONCURRENT_SUBAGENTS, DEFAULT_FOCUS_MAX_PER_FOCUS_SUBAGENTS, DEFAULT_WORK_QUEUE_LIMIT } from "../../src/settings/defaults.ts"
-import { SETTING_AMOUNT_CEILING, SETTING_COUNT_CEILING } from "../../src/settings/limits.ts"
+import { MAX_TIMER_MS, SETTING_AMOUNT_CEILING, SETTING_COUNT_CEILING } from "../../src/settings/limits.ts"
 import { settingSpec } from "../../src/settings/registry.ts"
 import { BUILTIN_MODELS, knownModels } from "../../src/settings/models.ts"
 import { openMemoryDb, readMeta, writeMeta } from "../../src/memory/db.ts"
@@ -57,23 +57,13 @@ const EXPECTED_KEYS = [
   "heartbeatIdleMinutes",
   "heartbeatMaxPerDay",
   "heartbeatTokenBudget",
-  "schedulerTokenBudget",
   "heartbeatTickMs",
   "heartbeatSafetyMs",
+  "triggersEnabled",
+  "triggersTickMs",
   "dreamIdleMinutes",
   "dreamTickMs",
-  "schedulerCooldownMs",
-  "schedulerDebounceMs",
-  "schedulerMaxAttemptsPerDay",
-  "maxRelaysPerFocus",
-  "maxSplitFanOut",
-  "maxGoalChildren",
-  "focusResumeMinutes",
-  "focusWatchdogMinutes",
   "focusStallMinutes",
-  "focusWatchdogMaxRenewals",
-  "maxTransientRetries",
-  "schedulerTickMs",
   "maxSearchChars",
   "maxSearchQueries",
   "maxPendingAttempts",
@@ -404,14 +394,15 @@ test("GET /api/settings returns the full spec of every setting", async () => {
     assert.equal(byKey.get("jobsListLimit")?.fallback, DEFAULT_LIST_LIMIT)
     assert.equal(byKey.get("jobsListLimitMax")?.fallback, MAX_LIST_LIMIT)
     assert.equal(byKey.get("pendingRetryMs")?.restartRequired, true)
-    assert.equal(byKey.get("schedulerTickMs")?.restartRequired, true)
     assert.equal(byKey.get("heartbeatTickMs")?.restartRequired, true)
     assert.equal(byKey.get("dreamTickMs")?.restartRequired, true)
     assert.equal(byKey.get("heartbeatIdleMinutes")?.restartRequired, undefined)
     assert.equal(byKey.get("dreamIdleMinutes")?.restartRequired, undefined)
-    assert.equal(byKey.get("schedulerCooldownMs")?.restartRequired, undefined)
-    assert.equal(byKey.get("schedulerDebounceMs")?.restartRequired, undefined)
-    assert.equal(byKey.get("schedulerMaxAttemptsPerDay")?.restartRequired, undefined)
+    assert.equal(byKey.get("triggersEnabled")?.fallback, 1)
+    assert.equal(byKey.get("triggersEnabled")?.block, "automation")
+    assert.equal(byKey.get("triggersTickMs")?.fallback, 15_000)
+    assert.equal(byKey.get("triggersTickMs")?.min, 1_000)
+    assert.equal(byKey.get("triggersTickMs")?.restartRequired, undefined)
     assert.equal(byKey.get("turnModel")?.fallback, MODEL_INHERIT)
     assert.deepEqual(byKey.get("turnModel")?.options, [...knownModels()])
     assert.deepEqual(byKey.get("dreamModel")?.options, [...knownModels()])
@@ -455,10 +446,12 @@ test("the concurrency and timeout guards carry the widened ranges and the new de
   assert.equal(DEFAULT_JOB_TIMEOUT_MINUTES, 120)
   assert.deepEqual([timeout?.min, timeout?.max], [0, SETTING_AMOUNT_CEILING], "0 turns the hard timeout off, and the ceiling only stops a typed-in typo")
 
-  const attempts = settingSpec("schedulerMaxAttemptsPerDay")
-  assert.equal(attempts?.fallback(), DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY)
-  assert.equal(DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY, 10)
-  assert.deepEqual([attempts?.min, attempts?.max], [0, SETTING_COUNT_CEILING], "0 means unlimited, and the ceiling is a typo guard")
+  const triggersEnabled = settingSpec("triggersEnabled")
+  assert.equal(triggersEnabled?.fallback(), 1)
+  assert.deepEqual([triggersEnabled?.min, triggersEnabled?.max], [0, 1])
+  const triggersTick = settingSpec("triggersTickMs")
+  assert.equal(triggersTick?.fallback(), 15_000)
+  assert.deepEqual([triggersTick?.min, triggersTick?.max], [1_000, MAX_TIMER_MS])
 })
 
 test("knownModels falls back to the builtin models when nothing is configured", () => {

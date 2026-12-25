@@ -29,6 +29,7 @@ import { VERSION_PATH, readBuildInfo } from "./build-stamp.ts"
 import { HttpError, errorBody, readJson, sendJson } from "./http.ts"
 import { IMAGE_PATH, handleImageRoute } from "./image-routes.ts"
 import { handleFocusActorRoutes, isFocusActorPath } from "./focus-actor-routes.ts"
+import { handleTriggerRoutes, isTriggerPath } from "./trigger-routes.ts"
 import { handleJobsRoute } from "./job-routes.ts"
 import { handleRoleCapabilityRoutes } from "./capabilities-routes.ts"
 import { resolveFocusPiConfig } from "../runtime/pi-config.ts"
@@ -51,7 +52,7 @@ import {
   notFound,
 } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
-import { notifyFocusMutation, notifyScheduler } from "./scheduler-hook.ts"
+import { notifyFocusMutation } from "./focus-mutation.ts"
 import { handleUpdateRoute, UPDATE_API_PATH } from "./update-routes.ts"
 import { invalidateHotCache } from "./hot-cache.ts"
 import { ctrlVersion } from "../shared/ctrl-version.ts"
@@ -103,12 +104,10 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
       notifyFocusMutation(ctx, id)
       ctx.eventBus?.publish("focus.update", id === undefined || id === "" ? {} : { id })
     },
-    onQuestionsChange: () => notifyScheduler(ctx, "focus"),
     onQuestionAsked: (question) => {
       const focusText = question.focusId === undefined ? "" : `focus ${question.focusId} 在等这一句`
       notifyQuestion(questionNotification(question.text, focusText))
     },
-    onProposalDone: () => notifyScheduler(ctx, "proposal"),
     lastSeq: () => {
       try {
         return openSession(LOG_ID, { home: ctx.agentHome }).lastSeq()
@@ -198,7 +197,7 @@ export async function handleApiRequest(
     }
 
     if (isFocusActorPath(url.pathname, segments)) return await handleFocusActorRoutes(request, response, ctx, url, method, segments)
-
+    if (isTriggerPath(url.pathname, segments)) { await handleTriggerRoutes(request, response, ctx, url, method, segments); return true }
     if (await handleRoleCapabilityRoutes(request, response, ctx, url, method, segments)) return true
 
     if (isMemoryPath(url.pathname, segments)) {

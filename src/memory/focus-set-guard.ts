@@ -19,7 +19,6 @@ function jobRefPending(outcome: string): boolean {
 import { getFocus, type RefSource } from "./focus-read.ts"
 import { unmetRefsText } from "./focus-resolve.ts"
 import { getQuestion } from "./questions.ts"
-import { isValidSchedule } from "./schedule.ts"
 import type { MemoryDb } from "./store-focus.ts"
 
 const FOCUS_SET_DOING_REFUSAL =
@@ -115,6 +114,13 @@ function declaredChecks(raw: unknown, accepted: FocusCheck[] | undefined): { che
 
 export function planFocusSetWrite(ask: FocusSetAsk): FocusSetPlan {
   const args = ask.args
+  if ("schedule" in args || "clear_schedule" in args) {
+    return {
+      ok: false,
+      refusal:
+        "focus_set failed: old focus scheduling was removed; schedule and clear_schedule are no longer accepted — use /api/v1/triggers instead（旧 focus 定时已移除，请改用 /api/v1/triggers）",
+    }
+  }
   const text = typeof args.text === "string" ? args.text.trim() : undefined
   const id = typeof args.id === "string" ? args.id.trim() : ""
   const key = typeof args.key === "string" ? args.key.trim() : ""
@@ -130,13 +136,6 @@ export function planFocusSetWrite(ask: FocusSetAsk): FocusSetPlan {
   const rawKind = typeof args.kind === "string" ? args.kind.trim() : undefined
   if (rawKind !== undefined && rawKind !== "" && !isFocusKind(rawKind)) {
     return { ok: false, refusal: `unknown kind "${rawKind}": use one of ${FOCUS_KINDS.join(", ")}` }
-  }
-  const rawSchedule = typeof args.schedule === "string" ? args.schedule.trim() : undefined
-  if (rawSchedule !== undefined && rawSchedule !== "" && !isValidSchedule(rawSchedule)) {
-    return {
-      ok: false,
-      refusal: `focus_set failed: unknown schedule "${rawSchedule}" (5-field cron in UTC, @hourly/@daily/@weekly, or every 30m)`,
-    }
   }
   const evidence = Array.isArray(args.evidence) ? (args.evidence as FocusEvidence[]) : undefined
   const accepted = acceptedChecks(args.accept, args.checks)
@@ -177,8 +176,6 @@ export function planFocusSetWrite(ask: FocusSetAsk): FocusSetPlan {
       ...(typeof args.parent === "string" ? { parent: args.parent } : {}),
       ...(typeof args.dispatch_kind === "string" ? { dispatchKind: args.dispatch_kind } : {}),
       ...(rawKind === undefined || rawKind === "" ? {} : { kind: rawKind }),
-      ...(rawSchedule === undefined || rawSchedule === "" ? {} : { schedule: rawSchedule }),
-      ...(args.clear_schedule === true ? { clearSchedule: true } : {}),
       ...(typeof args.repo === "string" ? { repo: args.repo } : {}),
       plan: args.plan,
       stage: args.stage,

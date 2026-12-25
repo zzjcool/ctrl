@@ -31,6 +31,8 @@ import {
   errorText,
   fail,
   focusLimitsOf,
+  focusOpenMessageMeta,
+  focusTriggerFields,
   lastFocusErrorFromMessages,
   openWorkspace,
   optionalText,
@@ -486,12 +488,10 @@ class FocusActorServiceImpl implements FocusActorService {
     const problem = validationError(input)
     if (problem !== undefined) throw new Error(problem)
     const roleRef = optionalText(input.role)
-    let roleSnapshot: Role | undefined
-    if (roleRef !== undefined) {
-      const found = resolveRoleRef(this.deps.db, roleRef)
-      if (found === undefined) throw new Error(`role not found: ${roleRef}`)
-      roleSnapshot = await snapshotRoleForFocus(this.deps.db, found, this.deps.capabilityConfig)
-    }
+    const foundRole = roleRef === undefined ? undefined : resolveRoleRef(this.deps.db, roleRef)
+    if (roleRef !== undefined && foundRole === undefined) throw new Error(`role not found: ${roleRef}`)
+    const roleSnapshot = foundRole === undefined ? undefined : await snapshotRoleForFocus(this.deps.db, foundRole, this.deps.capabilityConfig)
+    const triggerFields = focusTriggerFields(input)
     const checks = normalizeFocusChecks(input.checks ?? []) ?? []
     const title = trimmed(input.title)
     const goal = trimmed(input.goal)
@@ -527,6 +527,7 @@ class FocusActorServiceImpl implements FocusActorService {
         ...(maxSteps === undefined ? {} : { maxSteps }),
         stages, stageCurrent: stages[0] ?? "",
         ...(input.key === undefined ? {} : { key: input.key }),
+        ...triggerFields,
         ...(plan.ids.length === 0 ? {} : { dependsOn: plan.ids }),
         ...(queued ? { actorState: "queued", queuedAt: now } : {}),
         ...(roleSnapshot === undefined ? {} : { roleId: roleSnapshot.id, roleName: roleSnapshot.name, roleSnapshot }),
@@ -541,7 +542,7 @@ class FocusActorServiceImpl implements FocusActorService {
       }
       appendFocusMessage(this.deps.db, {
         id: initial.id, focusId: id, sender: "main", mode: "normal", text: goal,
-        meta: { focusProtocolVersion: FOCUS_PROTOCOL_VERSION }, now,
+        meta: focusOpenMessageMeta(record), now,
       })
       if (queued) {
         const waiting = plan.pendingIds.length === 0 ? "" : `（等待前置：${plan.pendingIds.join(", ")}）`

@@ -61,9 +61,16 @@ interface CliObserveLatency {
 }
 
 interface CliObserveScheduler {
-  paused?: boolean
-  todayTokens?: number
-  pump?: { ready?: number; pumped?: number }
+  ticks?: number
+  processed?: number
+  created?: number
+  skipped?: number
+  failed?: number
+  missed?: number
+  lastTickAt?: number | null
+  lastDispatchAt?: number | null
+  lastSkipReason?: string | null
+  lastError?: string | null
 }
 
 interface CliObserveAnomalies {
@@ -175,11 +182,15 @@ function workersLine(queue: CliObserveQueue | undefined): string {
 }
 
 function schedulerLine(scheduler: CliObserveScheduler | undefined): string {
-  const pump = scheduler?.pump
   return (
-    `scheduler: ${scheduler?.paused === true ? "paused" : "running"}, pump ready ${count(pump?.ready)}, ` +
-    `pumped ${count(pump?.pumped)}, ${tokens(scheduler?.todayTokens)} tokens today`
+    `scheduler: ticks ${count(scheduler?.ticks)}, processed ${count(scheduler?.processed)}, ` +
+    `created ${count(scheduler?.created)}, skipped ${count(scheduler?.skipped)}, failed ${count(scheduler?.failed)}, ` +
+    `missed ${count(scheduler?.missed)}, last tick ${stampOf(scheduler?.lastTickAt)}, last dispatch ${stampOf(scheduler?.lastDispatchAt)}`
   )
+}
+
+function stampOf(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) ? new Date(value).toISOString() : "—"
 }
 
 function loopsLine(loops: CliObserveLoops | undefined): string {

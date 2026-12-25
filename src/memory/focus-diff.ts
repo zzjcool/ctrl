@@ -16,7 +16,6 @@ export function focusFieldDiff(before: FocusItem, after: FocusItem): string[] {
   if (before.kind !== after.kind) changed.push("kind")
   if (before.dispatchKind !== after.dispatchKind) changed.push("dispatch_kind")
   if (before.repo !== after.repo) changed.push("repo")
-  if (before.schedule !== after.schedule) changed.push("schedule")
   if (evidenceJson(before.evidence ?? []) !== evidenceJson(after.evidence ?? [])) changed.push("evidence")
   if (blockedByJson(before.blockedBy ?? []) !== blockedByJson(after.blockedBy ?? [])) changed.push("blocked_by")
   return changed

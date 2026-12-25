@@ -36,11 +36,12 @@ export function focusFromRow(raw: unknown): FocusItem {
   const parentProposalId = cleanFocusField(row.parent_proposal_id)
   const dispatchKind = isFocusDispatchKind(row.dispatch_kind) ? row.dispatch_kind : undefined
   const kind = isFocusKind(row.kind) ? row.kind : undefined
-  const schedule = cleanFocusField(row.schedule)
   const deliverable = cleanFocusField(row.deliverable)
   const repo = cleanFocusField(row.repo)
   const roleId = cleanFocusField(row.role_id)
   const roleName = cleanFocusField(row.role_name)
+  const triggerId = cleanFocusField(row.trigger_id)
+  const triggerName = cleanFocusField(row.trigger_name)
   const key = cleanFocusField(row.key)
   const title = cleanFocusField(row.title)
   const leaseJobId = cleanFocusField(row.lease_job_id)
@@ -76,11 +77,12 @@ export function focusFromRow(raw: unknown): FocusItem {
     ...(blockedBy.length > 0 ? { blockedBy } : {}),
     ...(dispatchKind !== undefined ? { dispatchKind } : {}),
     ...(kind !== undefined ? { kind } : {}),
-    ...(schedule !== undefined ? { schedule } : {}),
     ...(deliverable !== undefined ? { deliverable } : {}),
     ...(repo !== undefined ? { repo } : {}),
     ...(roleId !== undefined ? { roleId } : {}),
     ...(roleName !== undefined ? { roleName } : {}),
+    ...(triggerId !== undefined ? { triggerId } : {}),
+    ...(triggerName !== undefined ? { triggerName } : {}),
     ...(leaseJobId === undefined ? {} : { leaseJobId }),
     ...(leaseUntil === undefined ? {} : { leaseUntil }),
     ...(leaseAttempt === undefined || leaseAttempt === 0 ? {} : { leaseAttempt }),

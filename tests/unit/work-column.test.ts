@@ -165,11 +165,12 @@ test("the rail is one level: four navigation rows over one column of five pages"
     assert.match(scroll, new RegExp(`<p class="nav-group">${caption}</p>`), `the ${caption} group has no caption`)
   }
   const rows = scroll.match(/data-work-open="/g) ?? []
-  assert.equal(rows.length, 6, "six modules are six navigation rows")
+  assert.equal(rows.length, 7, "seven modules are seven navigation rows")
   const modules: Array<[string, string]> = [
     ["focus", "clock"],
     ["roles", "roles"],
     ["capabilities", "capabilities"],
+    ["triggers", "clock"],
     ["memory", "book"],
     ["observe", "pulse"],
     ["settings", "settings"],
@@ -187,7 +188,7 @@ test("the rail is one level: four navigation rows over one column of five pages"
   assert.equal(focus.includes("side-workers"), false)
   assert.equal(scroll.includes('data-work-open="agent"'), false, "the agent page left the rail")
   assert.equal(scroll.includes('data-work-open="inbox"'), false, "收件箱 is no longer a rail row: its questions live on the focus panel")
-  for (const name of ["focus", "job", "memory", "observe", "roles", "capabilities", "settings"]) {
+  for (const name of ["focus", "job", "memory", "observe", "roles", "capabilities", "triggers", "settings"]) {
     assert.match(html, new RegExp(`data-work-page="${name}"`), `${name} has no page in the work column`)
   }
   assert.equal(html.includes('data-work-page="worker"'), false, "the worker page left with its rail row")
@@ -202,7 +203,7 @@ test("the rail is one level: four navigation rows over one column of five pages"
 })
 
 test("work.js exports the page set, keeps a desktop preview open, and marks the open page", () => {
-  assert.match(workJs, /export const WORK_NAMES = \["focus", "job", "memory", "observe", "roles", "capabilities", "settings"\]/)
+  assert.match(workJs, /export const WORK_NAMES = \["focus", "job", "memory", "observe", "roles", "capabilities", "triggers", "settings"\]/)
   assert.match(workJs, /settings: "设置"/, "the fifth page needs a title for the work head")
   assert.match(workJs, /roles: "角色"/, "the roles page needs a title for the work head")
   assert.match(workJs, /capabilities: "能力"/, "the capabilities page needs a title for the work head")

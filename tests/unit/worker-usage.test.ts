@@ -245,6 +245,7 @@ test("an older usage table gains job_id without losing its rows", async () => {
   const columns = (db.prepare("PRAGMA table_info(usage)").all() as Array<Record<string, unknown>>).map((row) => row.name)
   assert.ok(columns.includes("job_id"))
   assert.ok(columns.includes("cached_tokens"))
+  assert.ok(columns.includes("trigger_id"))
   const kept = db.prepare("SELECT prompt_tokens FROM usage WHERE id = 'old-1'").get() as Record<string, unknown>
   assert.equal(kept.prompt_tokens, 7)
 
@@ -290,4 +291,64 @@ test("byKind splits the usage without changing the default summary shape", async
   assert.equal(split.byKind.turn?.promptTokens, 10)
   assert.equal(split.byKind.worker?.promptTokens, 70)
   assert.equal(split.byKind.worker?.calls, 2)
+})
+
+test("worker usage resolves the focus trigger id through jobs and tolerates old tables", async () => {
+  const home = await makeHome()
+  const db = await makeDb(home)
+  const focusId = "foc-trigger-worker"
+  db.prepare(
+    "INSERT INTO focus(id, title, text, state, updated_at, source, trigger_id, trigger_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(focusId, "triggered", "goal", "open", new Date().toISOString(), "focus_actor", "trg-worker", "worker trigger")
+  db.prepare("INSERT INTO jobs(id, state, task, focus_id, updated_at) VALUES (?, ?, ?, ?, ?)").run(
+    "20260303T000000Z-trigger1",
+    "exited",
+    "task",
+    focusId,
+    new Date().toISOString(),
+  )
+  recordWorkerUsage(db, "20260303T000000Z-trigger1", { calls: 1, promptTokens: 10, completionTokens: 2, cachedTokens: 0 })
+  const row = db
+    .prepare("SELECT trigger_id FROM usage WHERE job_id = ? AND kind = 'worker'")
+    .get("20260303T000000Z-trigger1") as Record<string, unknown>
+  assert.equal(row.trigger_id, "trg-worker")
+
+  recordWorkerUsage(db, "20260303T000000Z-override", { calls: 1, promptTokens: 3, completionTokens: 1, cachedTokens: 0 }, 0, "trg-explicit")
+  const explicitRow = db
+    .prepare("SELECT trigger_id FROM usage WHERE job_id = ? AND kind = 'worker'")
+    .get("20260303T000000Z-override") as Record<string, unknown>
+  assert.equal(explicitRow.trigger_id, "trg-explicit")
+
+  const legacyHome = await makeHome()
+  const file = memoryDbPath(legacyHome)
+  mkdirSync(path.dirname(file), { recursive: true })
+  const legacy = new DatabaseSync(file)
+  legacy.exec("CREATE TABLE jobs (id TEXT PRIMARY KEY, state TEXT NOT NULL, task TEXT NOT NULL DEFAULT '', focus_id TEXT, updated_at TEXT NOT NULL)")
+  legacy.exec("CREATE TABLE focus (id TEXT PRIMARY KEY, text TEXT, state TEXT, updated_at TEXT, source TEXT, trigger_id TEXT)")
+  legacy.exec(
+    "CREATE TABLE usage (id TEXT PRIMARY KEY, ts TEXT NOT NULL, kind TEXT NOT NULL, model TEXT, " +
+      "prompt_tokens INTEGER NOT NULL DEFAULT 0, completion_tokens INTEGER NOT NULL DEFAULT 0, " +
+      "ms INTEGER NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 1)",
+  )
+  legacy.prepare("INSERT INTO focus(id, text, state, updated_at, source, trigger_id) VALUES (?, ?, ?, ?, ?, ?)").run(
+    "foc-legacy",
+    "legacy",
+    "open",
+    new Date().toISOString(),
+    "focus_actor",
+    "trg-legacy",
+  )
+  legacy.prepare("INSERT INTO jobs(id, state, task, focus_id, updated_at) VALUES (?, ?, ?, ?, ?)").run(
+    "legacy-job",
+    "exited",
+    "task",
+    "foc-legacy",
+    new Date().toISOString(),
+  )
+  legacy.close()
+  const legacyDb = new DatabaseSync(file)
+  dbs.push(legacyDb)
+  recordWorkerUsage(legacyDb, "legacy-job", { calls: 1, promptTokens: 2, completionTokens: 1, cachedTokens: 0 })
+  const legacyRow = legacyDb.prepare("SELECT kind, prompt_tokens FROM usage WHERE kind = 'worker'").get() as Record<string, unknown>
+  assert.equal(legacyRow.prompt_tokens, 2)
 })

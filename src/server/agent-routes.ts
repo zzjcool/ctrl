@@ -48,8 +48,6 @@ import { createAbortableLlm } from "./turns.ts"
 import { turnView } from "./ui-projection.ts"
 import type { TurnAbortReason, TurnPhase } from "./turns.ts"
 import type { AgentSnapshot } from "./agent-snapshot.ts"
-import { notifyScheduler } from "./scheduler-hook.ts"
-import type { Scheduler } from "./scheduler.ts"
 import { dropPendingTurn, enqueueInterruptedTurn, enqueuePendingTurn, noteAbortedTurn, SHUTDOWN_TURN_ERROR } from "./pending-turns.ts"
 import { readSidecar } from "./sidecar.ts"
 import { beginSlow } from "../shared/slow-op.ts"
@@ -332,7 +330,7 @@ async function describeAgent(ctx: AppContext): Promise<Record<string, unknown>> 
     selfEdit: readSelfEdit(ctx, db),
     proposals: { open: db === undefined ? 0 : safeCount(() => countOpenProposals(db)) },
     jobs: { running: runningWorkers(ctx) },
-    scheduler: describeScheduler(ctx.scheduler),
+    scheduler: ctx.triggerScheduler?.stats(),
     heartbeat: readHeartbeatStatus(ctx.heartbeat),
     context: state.context,
     ...restartStatus(ctx),
@@ -354,22 +352,6 @@ function restartStatus(ctx: AppContext): Record<string, unknown> {
 }
 
 const OPEN_PROPOSAL_SQL = "SELECT count(*) AS n FROM proposals WHERE status = 'open'"
-
-function describeScheduler(scheduler: Scheduler | undefined): Record<string, unknown> | undefined {
-  if (scheduler === undefined) return undefined
-  const activity = scheduler.activity()
-  return {
-    ...scheduler.budget(),
-    skipped: activity.skipped,
-    ticksBySource: activity.ticksBySource,
-    countersSince: activity.countersSince,
-    suppressed: activity.suppressed,
-    lastSkipReason: activity.lastSkipReason,
-    lastSkipAt: activity.lastSkipAt,
-    lastTickAt: activity.lastTickAt,
-    pump: activity.pump,
-  }
-}
 
 interface SelfEditStatus {
   busy: boolean
@@ -508,7 +490,6 @@ export async function runTurn(
     noteSettledTurn(ctx, log, pendingKey, origin, before, signal.aborted)
     importAfterTurn(ctx)
     ctx.eventBus?.publish("events.append", { seq: before })
-    notifyScheduler(ctx, "turn")
   }
 }
 

@@ -37,6 +37,15 @@ export type Mode =
   | "settings-ls"
   | "settings-get"
   | "settings-set"
+  | "triggers-ls"
+  | "triggers-show"
+  | "triggers-add"
+  | "triggers-update"
+  | "triggers-rm"
+  | "triggers-pause"
+  | "triggers-resume"
+  | "triggers-run"
+  | "triggers-runs"
   | "doctor"
   | "auth-login"
   | "auth-status"
@@ -107,4 +116,38 @@ export interface Flags {
   key?: string
 
   value?: string
+
+  kind?: "cron" | "every" | "once"
+
+  expr?: string
+
+  timezone?: string
+
+  title?: string
+
+  goal?: string
+
+  stages?: string[]
+
+  role?: string
+
+  repo?: string
+
+  cwd?: string
+
+  tokenBudget?: number
+
+  maxSteps?: number
+
+  overlap?: "skip" | "allow"
+
+  catchUp?: "skip" | "once_within"
+
+  graceMs?: number
+
+  maxRunsPerDay?: number
+
+  notifyFailures?: boolean
+
+  enabled?: boolean
 }

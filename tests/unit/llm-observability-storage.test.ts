@@ -38,6 +38,7 @@ test("a fresh memory database has the llm_requests and focus_llm_usage tables an
       "llm_requests_focus_ts",
       "llm_requests_job",
       "llm_requests_kind_ts",
+      "llm_requests_trigger_ts",
       "llm_requests_ts",
     ])
     const migration = db.prepare("SELECT name FROM schema_migrations WHERE version = 48").get() as { name?: string }

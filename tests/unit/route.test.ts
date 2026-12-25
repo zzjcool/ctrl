@@ -9,12 +9,13 @@ import { moduleText } from "./app-source.ts"
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const source = readFileSync(path.join(repoRoot, "src/web/public/route.js"), "utf8")
 
-test("the address knows the focus list, the job detail and the three other surfaces", () => {
-  assert.deepEqual(routePages(), ["focus", "job", "memory", "observe", "roles", "capabilities", "settings"])
+test("the address knows the focus list, the job detail and every work surface", () => {
+  assert.deepEqual(routePages(), ["focus", "job", "memory", "observe", "roles", "capabilities", "triggers", "settings"])
   assert.equal(pageKnown("focus"), true)
   assert.equal(pageKnown("job"), true)
   assert.equal(pageKnown("roles"), true)
   assert.equal(pageKnown("capabilities"), true)
+  assert.equal(pageKnown("triggers"), true)
   assert.equal(pageKnown("worker"), false)
   assert.equal(pageKnown("agent"), false)
   assert.equal(pageKnown("inbox"), false)
@@ -32,6 +33,8 @@ test("one page is one segment, a detail is the same segment plus its id", () => 
   assert.deepEqual(parseHash("#/roles"), { page: "roles", id: null, ok: true })
   assert.deepEqual(parseHash("#/roles/new"), { page: "roles", id: "new", ok: true })
   assert.deepEqual(parseHash("#/roles/role-1"), { page: "roles", id: "role-1", ok: true })
+  assert.deepEqual(parseHash("#/triggers"), { page: "triggers", id: null, ok: true })
+  assert.deepEqual(parseHash("#/triggers/trg-1"), { page: "triggers", id: "trg-1", ok: true })
   assert.equal(formatHash("roles", null), "#/roles")
   assert.equal(formatHash("roles", "new"), "#/roles/new")
   assert.deepEqual(parseHash("#/agent"), { page: null, id: null, ok: false })

@@ -10,11 +10,8 @@ import {
   DEFAULT_HEARTBEAT_TOKEN_BUDGET,
   DEFAULT_MAX_INBOX_PENDING,
   DEFAULT_NOTICE_REPORT_DEBOUNCE_MS,
-  DEFAULT_SCHEDULER_COOLDOWN_MS,
-  DEFAULT_SCHEDULER_DEBOUNCE_MS,
-  DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
-  DEFAULT_SCHEDULER_TICK_MS,
-  DEFAULT_SCHEDULER_TOKEN_BUDGET,
+  DEFAULT_TRIGGERS_ENABLED,
+  DEFAULT_TRIGGERS_TICK_MS,
   DEFAULT_WORK_QUEUE_LIMIT,
   DREAM_IDLE_MS,
   DREAM_TICK_MS,
@@ -348,9 +345,9 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     unit: "token",
     notes:
       "heartbeat 自己的每日 token 预算：当天累计花掉多少 billable token 以后就不再自发开新一轮，单位 token，默认 2500000。" +
-      "它只算 heartbeat 自己开出来的回合，和 schedulerTokenBudget（scheduler 的预算）各管各的，两个额度互不占用。" +
+      "它只算 heartbeat 自己开出来的回合，和其它自动轮次各管各的，额度互不占用。" +
       "调大：忙的时候也能继续自发推进，但一天下来更贵；调小：额度一用完就安静下来，把余额留给人的对话。" +
-      "计费口径是「非缓存 token」：billable = (prompt - cached) + completion，缓存命中的 prompt 不算钱，和 schedulerTokenBudget 的口径一致；" +
+      "计费口径是「非缓存 token」：billable = (prompt - cached) + completion，缓存命中的 prompt 不算钱；" +
       "单回合成本按排除旧行后的实测：命中缓存的回合中位约 2.5 千 billable（实测 n=3），冷启动回合约 15.7 万 billable（实测 n=1，样本偏少，只作量级参考）。" +
       "容量怎么估：(预算 - 已用) / 单回合成本，按当天实际的命中缓存比例往里套——命中缓存多的日子能撑很久，全冷启动的日子掉得很快，所以这里不给固定的回合数。" +
       "它和 heartbeatMaxPerDay 不是一个维度：maxPerDay 管次数（全局硬上限，一天最多开几轮），预算管花费（这些轮一共花掉多少 token）。全部冷启动时会先撞预算，全部命中缓存时预算基本形同虚设、真正卡住的是 maxPerDay。" +
@@ -359,30 +356,6 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "超出预算后本次 tick 直接不启动，暂停到自然日切换（本地时区）后当天计费从 0 重新累计。" +
       "它每次 tick 判断时重新读当天用量，改完立刻生效、不用重启。" +
       "优先级：设置页/API 显式改过的值 > ctrl serve --heartbeat-budget 传进来的值 > 代码默认 2500000；flag 只在设置里还没有这项时写入，之后以设置页为准。",
-  },
-  {
-    key: "schedulerTokenBudget",
-    group: "core",
-    block: "automation",
-    tier: "advanced",
-    kind: "int",
-    min: 0,
-    max: SETTING_TOKEN_CEILING,
-    fallback: () => DEFAULT_SCHEDULER_TOKEN_BUDGET,
-    label: "scheduler 每日 token 预算",
-    unit: "token",
-    notes:
-      "scheduler（自己找活干）当天累计花掉多少 token 以后就暂停自动派发，单位 token，默认 1000000。" +
-      "调大：无人值守时能自己推进更多轮，但一天下来更贵；调小：额度一用完就停下来等你，余额留给人的对话。" +
-      "它只算 scheduler 自己开出来的回合，和 heartbeatTokenBudget 无关，后者只管心跳。" +
-      "它也只卡 scheduler 自己的对话回合：pump 直接给 focus 派 worker 是干活的路径，不按这个预算拦。" +
-      "计费口径是「非缓存 token」：billable = (prompt - cached) + completion，缓存命中的 prompt 不算钱；状态条上的今日总量含缓存，所以那个数字会比预算跑得快。" +
-      "单回合成本按排除旧行后的实测：命中缓存的调度回合中位约 3.7 千 billable（实测 n=19），冷启动回合约 22.7 万 billable（实测 n=2）。" +
-      "容量怎么估：(预算 - 已用) / 单回合成本；命中缓存的比例一变，同样的预算能换来几十倍的差额，所以这里不给固定的回合数。" +
-      "真正主控日常节奏的是 schedulerMaxAttemptsPerDay，不是这个预算：那条是「每条 focus 每天 10 次」，focus 越多当天总量越大，所以它按 focus 累加、并不封顶。预算只在极端情况下兜底，防止某一天把额度烧穿。" +
-      "更早写入的旧记录 cached_tokens = 0（缓存列是后加的），会被按 prompt + completion 全额计费，账面上的单回合成本因此高一个量级；那反映的是历史记账方式，不是现在的成本。" +
-      "0 表示不限制（不是禁止，照常按冷却和每天的尝试上限派发）。它每次派发判断时重新读当天用量，改完立刻生效、不用重启。" +
-      "超出预算后 scheduler 暂停到自然日切换（本地时区），暂停原因会在状态接口和界面状态条上显示出来。",
   },
   {
     key: "heartbeatTickMs",
@@ -428,6 +401,39 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     restartRequired: true,
   },
   {
+    key: "triggersEnabled",
+    group: "core",
+    block: "automation",
+    tier: "advanced",
+    kind: "int",
+    min: 0,
+    max: 1,
+    fallback: () => DEFAULT_TRIGGERS_ENABLED,
+    label: "触发器总开关",
+    unit: "1/0",
+    notes:
+      "定时 Focus 触发器是否允许自动运行，1 启用（默认）、0 暂停全部自动触发。" +
+      "调大：上限就是 1（启用），没有更高档位；调小：设为 0 暂停全部自动触发，到期触发器不会被创建或记 skipped，恢复后按 next_run_at 与错过策略处理；" +
+      "手工立即试跑也会在暂停时被拒绝（409）。它与 /api/autonomy 的暂停联动：任一处暂停都停止自动触发。" +
+      "每次检查实时读取，改完立即生效，不用重启。",
+  },
+  {
+    key: "triggersTickMs",
+    group: "core",
+    block: "automation",
+    tier: "advanced",
+    kind: "int",
+    min: 1_000,
+    max: MAX_TIMER_MS,
+    fallback: () => DEFAULT_TRIGGERS_TICK_MS,
+    label: "触发器巡检周期",
+    unit: "毫秒",
+    notes:
+      "触发器调度器最长多久醒一次检查到期任务，单位毫秒，默认 15000（15 秒）。" +
+      "调度器还会按最近的下次执行时间提前安排一次性定时器，所以调大只会影响空闲轮询与恢复速度；" +
+      "调小更及时但更频繁扫库。每次重新排定时器时实时读取，改完下一次排程就生效，不用重启。",
+  },
+  {
     key: "dreamIdleMinutes",
     group: "core",
     block: "automation",
@@ -466,75 +472,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "0 不生效（最小值 1000）；只想改「空闲多久才整理」用 dreamIdleMinutes，那个是立刻生效的。",
     restartRequired: true,
   },
-  {
-    key: "schedulerCooldownMs",
-    group: "core",
-    block: "automation",
-    tier: "advanced",
-    kind: "int",
-    min: 0,
-    max: MAX_TIMER_MS,
-    fallback: () => DEFAULT_SCHEDULER_COOLDOWN_MS,
-    label: "scheduler 冷却时间",
-    unit: "毫秒",
-    notes:
-      "同一条 focus 两次自动派发之间至少隔多久，单位毫秒，默认 60000（1 分钟）。" +
-      "它是按每条 focus 分别算的：同一条 focus 刚派过又在冷却期内会再等一会儿，避免秒退秒重派；其他就绪的 focus 不受影响，同一个 tick 里照样可以并行派出。" +
-      "调大：同一条 focus 不会连着推好几轮，给人留出反应时间，也更省额度；调小：焦点并行度高时推进更快，但容易出现连着自动开轮。" +
-      "0 表示没有冷却，条件满足就派发。它每次派发判断时重新读，改完立刻生效、不用重启。",
-  },
-  {
-    key: "schedulerDebounceMs",
-    group: "core",
-    block: "automation",
-    tier: "advanced",
-    kind: "int",
-    min: 0,
-    max: MAX_TIMER_MS,
-    fallback: () => DEFAULT_SCHEDULER_DEBOUNCE_MS,
-    label: "scheduler 防抖窗口",
-    unit: "毫秒",
-    notes:
-      "scheduler 收到 notify 后等多久再派发，用来把连着发生的几个事件合成一次，单位毫秒，默认 2000。" +
-      "调大：一串事件只会触发一次调度，更省；调小：反应更快，但可能刚派发完又被下一个事件叫起来。" +
-      "0 表示不防抖，收到 notify 立刻派发。它不是周期定时器，每次 notify 都按当前值重建计时，改完下一次 notify 就生效、不用重启。",
-  },
-  {
-    key: "schedulerMaxAttemptsPerDay",
-    group: "core",
-    block: "automation",
-    tier: "advanced",
-    kind: "int",
-    min: 0,
-    max: SETTING_COUNT_CEILING,
-    fallback: () => DEFAULT_SCHEDULER_MAX_ATTEMPTS_PER_DAY,
-    label: "scheduler 每条 focus 每天尝试上限",
-    unit: "次",
-    notes:
-      "同一条 focus 一天最多被 scheduler 自动推进几次，到了就记一条 why 留在 open，第二天自动复活，默认 10 次。" +
-      "调大：难题能多试几次；调小：更快放弃这一条、把接下来的机会让给别的 focus。" +
-      "每条 focus 各有自己的计数，不是所有条目共享一个额度。" +
-      "0 表示不限次数。它每次派发判断时重新读，改完立刻生效、不用重启。",
-  },
   ...FOCUS_AUTOMATION_SPECS,
-  {
-    key: "schedulerTickMs",
-    group: "core",
-    block: "automation",
-    tier: "advanced",
-    kind: "int",
-    min: 1_000,
-    max: MAX_TIMER_MS,
-    fallback: () => DEFAULT_SCHEDULER_TICK_MS,
-    label: "scheduler 巡检周期",
-    unit: "毫秒",
-    notes:
-      "scheduler 多久自己巡检一次有没有可推进的 focus，单位毫秒，默认 300000（5 分钟）。" +
-      "调大：更少扫库、更省电，但事件之外的时机发现得更慢；调小：发现得快，代价是更频繁地查 focus 和依赖。" +
-      "它是启动时一次性注册的 setInterval 周期，改完要重启才生效（不动态重建：重建时正在跑的回调会和新一轮叠跑，而回调里是同步 SQLite 查询，比等重启更危险）。" +
-      "0 不生效（最小值 1000）。只想改「冷多长时间」用 schedulerCooldownMs，那个是立刻生效的。",
-    restartRequired: true,
-  },
   {
     key: "maxSearchChars",
     group: "tuning",
@@ -719,7 +657,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "时区",
     notes:
       "用量按哪个时区切自然日，默认留空 = 跟随机器时区（ctrl 进程的 TZ，容器里通常是 UTC）。" +
-      "填 IANA 时区名（如 Asia/Shanghai、America/New_York）以后，观测页的「今天/昨天」、近 N 天用量曲线，以及 heartbeat / scheduler 的每日 token 预算，都按这个时区的零点重新切分：" +
+      "填 IANA 时区名（如 Asia/Shanghai、America/New_York）以后，观测页的「今天/昨天」、近 N 天用量曲线，以及 heartbeat 的每日 token 预算，都按这个时区的零点重新切分：" +
       "调成你所在的时区，跨零点那几小时的用量就落回你日历上的那一天；" +
       "留空或写错（+08:00 这种偏移写法、或者系统里不存在的名字）都不会报错，会静默回落成机器时区，日桶照旧算出来，所以改完看一眼「今天」的日期对不对。" +
       "它不改动已写入 usage 表的历史行，只影响按自然日归桶和「今日」的起点；改完下一次读取就生效，不用重启。",

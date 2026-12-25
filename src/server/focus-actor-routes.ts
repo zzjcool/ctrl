@@ -57,6 +57,8 @@ export function actorViewPatch(db: MemoryDb, focusId: string, liveUsage?: FocusA
       : {}),
     ...(actor.roleId === undefined ? {} : { roleId: actor.roleId }),
     ...(actor.roleName === undefined ? {} : { roleName: actor.roleName }),
+    ...(actor.triggerId === undefined ? {} : { triggerId: actor.triggerId }),
+    ...(actor.triggerName === undefined ? {} : { triggerName: actor.triggerName }),
     ...(actor.stageSummary === undefined ? {} : { stageSummary: actor.stageSummary }),
     ...(Array.isArray(actor.stages) && actor.stages.length > 0 ? { stages: actor.stages } : {}),
     ...(typeof actor.stageCurrent === "string" && actor.stageCurrent !== "" ? { stageCurrent: actor.stageCurrent } : {}),

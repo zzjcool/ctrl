@@ -10,7 +10,6 @@ import { renderMemory } from "./observe-memory.js"
 import { fillObserveModuleSkeleton, fillObserveSkeleton } from "./observe-skeleton.js"
 import { clearLoading } from "./skeleton.js"
 import { renderLatency, renderQueue, renderAnomalies, OBSERVE_SLOW_LIMIT } from "./observe-detail.js"
-import { renderScheduler, renderLoops } from "./observe-scheduler.js"
 import { HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, setHostRange, startHostLive, stopHostLive } from "./observe-host.js"
 import { costChartView, renderCostChart, setCostRange, setCostSeriesHandler } from "./observe-cost-chart.js"
 import { observeRangeState, renderObserveRange, setObserveRangeHandler, syncObserveRange } from "./observe-range.js"
@@ -35,7 +34,6 @@ const MARGIN_NEAR = 0.2
 const OBSERVE_SECTION_QUERIES = {
   verdict: "verdict",
   cost: "cost",
-  scheduler: "scheduler,loops",
   latency: "latency",
   memory: "memory",
   queue: "queue",
@@ -45,7 +43,6 @@ const OBSERVE_MODULE_KEYS = Object.keys(OBSERVE_SECTION_QUERIES)
 const observeModules = {
   verdict: { status: "idle", hasValue: false, value: null, error: false },
   cost: { status: "idle", hasValue: false, value: null, error: false },
-  scheduler: { status: "idle", hasValue: false, value: null, error: false },
   latency: { status: "idle", hasValue: false, value: null, error: false },
   memory: { status: "idle", hasValue: false, value: null, error: false },
   queue: { status: "idle", hasValue: false, value: null, error: false },
@@ -351,7 +348,6 @@ function renderCost(cost) {
 function moduleElements(key) {
   if (key === "verdict") return [els.observeVerdict, els.observeChecks]
   if (key === "cost") return [els.observeTokens, els.observeHit, els.observeCost, els.observeTrend, els.observeNotes]
-  if (key === "scheduler") return [els.observeFunnel, els.observePumpFlag, els.observeBudget, els.observeTicks, els.observeSkipped, els.observePump, els.observeHeartbeat, els.observeLoops, els.observeClock]
   if (key === "latency") return [els.observeLag, els.observeSlow, els.observeReads]
   if (key === "memory") return [els.observeRing]
   if (key === "queue") return [els.observeCache, els.observeRecalc, els.observeQueue, els.observeStorage, els.observeWorkers, els.observeGit]
@@ -402,21 +398,6 @@ function renderModuleFailure(key) {
     if (!costSeriesRendered && costChartView.error) renderCostTrendFailure()
     return
   }
-  if (key === "scheduler") {
-    if (els.observePumpFlag) {
-      els.observePumpFlag.textContent = ""
-      els.observePumpFlag.hidden = true
-    }
-    fill(els.observeFunnel, [])
-    fill(els.observeBudget, [errorNote("预算数据加载失败")])
-    fill(els.observeTicks, [])
-    fill(els.observeSkipped, [])
-    fill(els.observePump, [errorNote("调度数据加载失败")])
-    fill(els.observeHeartbeat, [])
-    fill(els.observeLoops, [])
-    fill(els.observeClock, [])
-    return
-  }
   if (key === "latency") {
     fill(els.observeLag, [errorNote("延迟数据加载失败")])
     fill(els.observeSlow, [])
@@ -448,10 +429,7 @@ function renderModuleValue(key) {
   const mod = observeModules[key]
   if (key === "verdict") renderVerdict(mod.value)
   else if (key === "cost") renderCost(mod.value)
-  else if (key === "scheduler") {
-    renderScheduler(mod.value.scheduler)
-    renderLoops(mod.value.loops)
-  } else if (key === "latency") renderLatency(mod.value, currentVerdict())
+  else if (key === "latency") renderLatency(mod.value, currentVerdict())
   else if (key === "memory") renderMemory(mod.value)
   else if (key === "queue") renderQueue(mod.value, currentVerdict())
   else if (key === "anomalies") renderAnomalies(mod.value)
@@ -462,10 +440,7 @@ function mergeObserveView(key, data) {
   const next = { ...base, generatedAt: observeMeta.generatedAt, days: observeMeta.days }
   if (key === "verdict") next.verdict = data.verdict
   else if (key === "cost") next.cost = data.cost
-  else if (key === "scheduler") {
-    next.scheduler = data.scheduler
-    next.loops = data.loops
-  } else if (key === "latency") next.latency = data.latency
+  else if (key === "latency") next.latency = data.latency
   else if (key === "memory") next.memory = data.memory
   else if (key === "queue") next.queue = data.queue
   else if (key === "anomalies") next.anomalies = data.anomalies
@@ -485,12 +460,6 @@ function applyModuleData(key, data) {
   if (key === "cost") {
     mod.value = data.cost
     renderCost(data.cost)
-    return
-  }
-  if (key === "scheduler") {
-    mod.value = { scheduler: data.scheduler, loops: data.loops }
-    renderScheduler(data.scheduler)
-    renderLoops(data.loops)
     return
   }
   if (key === "latency") {

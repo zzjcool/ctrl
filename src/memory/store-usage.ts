@@ -14,6 +14,7 @@ interface UsageInsert {
   cachedTokens: number
   jobId: string | null
   ttftMs?: number | null
+  triggerId?: string | null
 }
 
 const USAGE_COLUMN_CACHE = new WeakMap<MemoryDb, Set<string>>()
@@ -60,6 +61,10 @@ export function insertUsageRow(db: MemoryDb, row: UsageInsert): void {
   if (usageHasColumn(db, "ttft_ms")) {
     columns.push("ttft_ms")
     values.push(row.ttftMs ?? null)
+  }
+  if (usageHasColumn(db, "trigger_id")) {
+    columns.push("trigger_id")
+    values.push(row.triggerId ?? null)
   }
   const placeholders = columns.map(() => "?").join(", ")
   db.prepare(`INSERT INTO usage(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)

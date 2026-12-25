@@ -318,7 +318,7 @@ test("cost reads today, yesterday and the day series without inventing a worker 
     const notes = cost.notes.join("\n")
     assert.match(notes, /不是全时累计/u)
     assert.match(notes, /worker 的 ms 是 worker 运行耗时/u)
-    assert.match(notes, /scheduler\.todayTokens 与 usage 不同源/u)
+    assert.match(notes, /todayBillableTokens 是全部计费种类的全口径累计/u)
     assert.match(notes, /封顶/u)
     assert.ok(cost.notes.length >= 4)
   } finally {
@@ -428,9 +428,10 @@ test("unavailableMetrics names only the parts that failed", () => {
 
 test("scheduler and memory sections keep epoch millis and ISO apart", () => {
   const section = buildSchedulerSection(undefined, undefined)
-  assert.equal(section.budget, null)
-  assert.equal(section.countersSince, 0)
-  assert.equal(section.pump.enabled, false)
+  assert.equal(section.ticks, 0)
+  assert.equal(section.processed, 0)
+  assert.equal(section.lastTickAt, null)
+  assert.equal(section.lastDispatchAt, null)
   assert.equal(section.heartbeat.lastTickAt, null)
 
   const db = openMemoryDb(":memory:")

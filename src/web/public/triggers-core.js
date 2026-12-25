@@ -1,0 +1,295 @@
+import { request } from "./api.js"
+import { TRIGGERS_API } from "./constants.js"
+import { el, oneLine } from "./web-utils.js"
+
+const KIND_OPTIONS = [
+  { value: "cron", label: "cron 周期", placeholder: "0 9 * * * 或 @daily", hint: "5 段 cron 或 @hourly / @daily / @weekly / @monthly" },
+  { value: "every", label: "固定间隔", placeholder: "every 15m", hint: "格式 every N s|m|h|d，范围 1 秒到 366 天" },
+  { value: "once", label: "一次性", placeholder: "2026-12-31T09:00 或 ISO 时间", hint: "ISO 或本地 datetime；本地时间按有效时区解释，保存后存为 UTC ISO" },
+]
+
+const KIND_LABELS = { cron: "cron", every: "every", once: "once" }
+
+const STATUS_LABELS = { created: "已创建 Focus", skipped: "已跳过", missed: "已错过", failed: "失败" }
+
+const SKIP_REASON_LABELS = { overlap: "已有运行中的 Focus", daily_limit: "达到每日上限", missed: "错过计划时间" }
+
+const CRON_TEXT = { "@hourly": "每小时整点", "@daily": "每天 00:00", "@weekly": "每周日 00:00", "@monthly": "每月 1 日 00:00" }
+
+const WEEKDAY_TEXT = { "0": "每周日", "1": "每周一", "2": "每周二", "3": "每周三", "4": "每周四", "5": "每周五", "6": "每周六", "7": "每周日" }
+
+const CRON_PRESETS = [
+  { label: "@daily", value: "@daily" },
+  { label: "@hourly", value: "@hourly" },
+  { label: "每天 09:00", value: "0 9 * * *" },
+  { label: "工作日 09:00", value: "0 9 * * 1-5" },
+]
+
+const EVERY_PRESETS = [
+  { label: "每 15 分钟", value: "every 15m" },
+  { label: "每 1 小时", value: "every 1h" },
+  { label: "每 1 天", value: "every 1d" },
+]
+
+const GRACE_MAX_MS = 604800000
+
+const PREVIEW_DEBOUNCE_MS = 200
+
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function text(value) {
+  return typeof value === "string" ? value : ""
+}
+
+function pick(raw, camel, snake) {
+  return raw[camel] !== undefined ? raw[camel] : raw[snake]
+}
+
+function stringOrNull(value) {
+  return typeof value === "string" && value.trim() !== "" ? value : null
+}
+
+function numberOr(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null
+}
+
+function numberOrNull(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return null
+}
+
+function normalizeTemplate(raw) {
+  const value = isRecord(raw) ? raw : {}
+  const stages = Array.isArray(value.stages) ? value.stages.filter((entry) => typeof entry === "string" && entry.trim() !== "").map((entry) => entry.trim()) : []
+  const template = { title: text(value.title), goal: text(value.goal), stages, checks: Array.isArray(value.checks) ? value.checks : [], deployRequired: value.deployRequired === true || value.deploy_required === true }
+  const role = text(value.role)
+  const repo = text(value.repo)
+  const cwd = text(value.cwd)
+  if (role !== "") template.role = role
+  if (repo !== "") template.repo = repo
+  if (cwd !== "") template.cwd = cwd
+  const tokenBudget = numberOr(pick(value, "tokenBudget", "token_budget"))
+  const maxSteps = numberOr(pick(value, "maxSteps", "max_steps"))
+  if (tokenBudget !== null) template.tokenBudget = tokenBudget
+  if (maxSteps !== null) template.maxSteps = maxSteps
+  return template
+}
+
+function normalizeUsage(raw) {
+  const value = isRecord(raw) ? raw : {}
+  return { calls: numberOr(value.calls) ?? 0, promptTokens: numberOr(value.promptTokens) ?? 0, completionTokens: numberOr(value.completionTokens) ?? 0, totalTokens: numberOr(value.totalTokens) ?? 0 }
+}
+
+export function normalizeTrigger(raw) {
+  const value = isRecord(raw) ? raw : {}
+  const kind = value.kind === "every" || value.kind === "once" ? value.kind : "cron"
+  return {
+    id: value.id === undefined || value.id === null ? "" : String(value.id), name: text(value.name), kind, expr: text(value.expr),
+    timezone: text(value.timezone) || text(value.effectiveTimezone), timezoneInherited: value.timezoneInherited === true, enabled: value.enabled !== false,
+    template: normalizeTemplate(value.template), overlap: value.overlap === "allow" ? "allow" : "skip",
+    catchUp: pick(value, "catchUp", "catch_up") === "once_within" ? "once_within" : "skip",
+    graceMs: numberOrNull(pick(value, "graceMs", "grace_ms")), maxRunsPerDay: numberOrNull(pick(value, "maxRunsPerDay", "max_runs_per_day")),
+    notifyFailures: pick(value, "notifyFailures", "notify_failures") !== false,
+    nextRunAt: stringOrNull(value.nextRunAt), lastRunAt: stringOrNull(value.lastRunAt), lastStatus: stringOrNull(value.lastStatus), lastError: stringOrNull(value.lastError),
+    failureStreak: numberOr(value.failureStreak) ?? 0, createdBy: text(value.createdBy), createdAt: text(value.createdAt), updatedAt: text(value.updatedAt), usage: normalizeUsage(value.usage),
+  }
+}
+
+export function normalizeRun(raw) {
+  const value = isRecord(raw) ? raw : {}
+  return {
+    id: value.id === undefined || value.id === null ? "" : String(value.id), triggerId: text(value.triggerId), scheduledFor: text(value.scheduledFor), claimedAt: text(value.claimedAt),
+    finishedAt: stringOrNull(value.finishedAt), durationMs: numberOr(value.durationMs) ?? 0, status: text(value.status) || "failed", focusId: stringOrNull(value.focusId),
+    skipReason: stringOrNull(value.skipReason), error: stringOrNull(value.error), manual: value.manual === true,
+  }
+}
+
+export function sortTriggers(list) {
+  return list.sort((left, right) => {
+    const leftMs = left.nextRunAt === null ? NaN : Date.parse(left.nextRunAt)
+    const rightMs = right.nextRunAt === null ? NaN : Date.parse(right.nextRunAt)
+    const a = Number.isFinite(leftMs) ? leftMs : Number.POSITIVE_INFINITY
+    const b = Number.isFinite(rightMs) ? rightMs : Number.POSITIVE_INFINITY
+    if (a !== b) return a - b
+    if (left.name !== right.name) return left.name < right.name ? -1 : 1
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+  })
+}
+
+export function clipText(value, max) {
+  const flat = oneLine(value)
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
+}
+
+export function localStamp(date) {
+  const pad = (value) => String(value).padStart(2, "0")
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+export function presetValueOf(spec) {
+  return typeof spec.value === "function" ? spec.value() : spec.value
+}
+
+export function presetsFor(kind) {
+  if (kind === "cron") return CRON_PRESETS
+  if (kind === "every") return EVERY_PRESETS
+  const now = new Date()
+  const later = new Date(now.getTime() + 3600000)
+  const tomorrow = new Date(now.getTime())
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  tomorrow.setHours(9, 0, 0, 0)
+  return [
+    { label: "1 小时后", value: () => localStamp(later) },
+    { label: "明天 09:00", value: () => localStamp(tomorrow) },
+  ]
+}
+
+export function kindOption(kind) {
+  return KIND_OPTIONS.find((option) => option.value === kind) ?? KIND_OPTIONS[0]
+}
+
+export function kindLabel(kind) {
+  return Object.hasOwn(KIND_LABELS, kind) ? KIND_LABELS[kind] : kind
+}
+
+function hhmm(minute, hour) {
+  const pad = (value) => String(Number(value)).padStart(2, "0")
+  return `${pad(hour)}:${pad(minute)}`
+}
+
+function describeCron(expr) {
+  const raw = expr.trim()
+  const lower = raw.toLowerCase()
+  if (Object.hasOwn(CRON_TEXT, lower)) return CRON_TEXT[lower]
+  const parts = raw.split(/\s+/)
+  if (parts.length !== 5) return "cron 计划"
+  const [minute, hour, dom, month, dow] = parts
+  if (minute === "*" && hour === "*" && dom === "*" && month === "*" && dow === "*") return "每分钟"
+  if (minute.startsWith("*/") && hour === "*" && dom === "*" && month === "*" && dow === "*") return `每 ${minute.slice(2)} 分钟`
+  const numeric = (value) => /^\d+$/.test(value)
+  if (numeric(minute) && numeric(hour) && dom === "*" && month === "*" && dow === "*") return `每天 ${hhmm(minute, hour)}`
+  if (numeric(minute) && numeric(hour) && dom === "*" && month === "*" && dow === "1-5") return `工作日 ${hhmm(minute, hour)}`
+  if (numeric(minute) && numeric(hour) && dom === "*" && month === "*" && Object.hasOwn(WEEKDAY_TEXT, dow)) return `${WEEKDAY_TEXT[dow]} ${hhmm(minute, hour)}`
+  if (numeric(minute) && numeric(hour) && numeric(dom) && month === "*" && dow === "*") return `每月 ${Number(dom)} 日 ${hhmm(minute, hour)}`
+  return `cron ${raw}`
+}
+
+export function describeTriggerSchedule(kind, expr) {
+  const raw = text(expr).trim()
+  if (raw === "") return "未设置表达式"
+  if (kind === "every") {
+    const match = /^every\s+(\d+)\s*(s|m|h|d)$/i.exec(raw)
+    if (!match) return "固定间隔"
+    const unit = { s: "秒", m: "分钟", h: "小时", d: "天" }[match[2].toLowerCase()]
+    return `每 ${match[1]} ${unit}`
+  }
+  if (kind === "once") return "一次性运行"
+  if (kind === "cron") return describeCron(raw)
+  return raw
+}
+
+function formatLocal(date) {
+  const pad = (value) => String(value).padStart(2, "0")
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+export function formatInZone(value, timeZone) {
+  const raw = text(value)
+  if (raw === "") return ""
+  const date = new Date(raw)
+  if (!Number.isFinite(date.getTime())) return raw
+  if (text(timeZone).trim() === "") return formatLocal(date)
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(date)
+    const map = {}
+    for (const part of parts) map[part.type] = part.value
+    return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}:${map.second}`
+  } catch {
+    return formatLocal(date)
+  }
+}
+
+export function templateSummary(template) {
+  const title = template.title.trim() || "未命名模板"
+  const stages = template.stages.length === 0 ? "" : `${template.stages.length} 阶段`
+  const goal = clipText(template.goal, 72)
+  return `模板：${[title, stages, goal].filter((part) => part !== "").join(" · ")}`
+}
+
+export function lastResultText(item) {
+  const status = item.lastStatus ? STATUS_LABELS[item.lastStatus] || item.lastStatus : ""
+  const time = item.lastRunAt ? formatInZone(item.lastRunAt, item.timezone) : ""
+  if (status === "" && time === "") return "尚未运行"
+  const base = [status, time].filter((part) => part !== "").join(" · ")
+  return item.failureStreak > 0 ? `${base} · 连续失败 ${item.failureStreak}` : base
+}
+
+export function nextRunText(item) {
+  return item.nextRunAt ? formatInZone(item.nextRunAt, item.timezone) : "无"
+}
+
+export function statusLabel(status) {
+  return Object.hasOwn(STATUS_LABELS, status) ? STATUS_LABELS[status] : status || "未知"
+}
+
+export function skipReasonText(reason) {
+  if (reason === "missed") return SKIP_REASON_LABELS.missed
+  return Object.hasOwn(SKIP_REASON_LABELS, reason) ? SKIP_REASON_LABELS[reason] : reason || "已跳过"
+}
+
+export function focusLinkEl(id, label) {
+  const href = `#/focus/${encodeURIComponent(id)}/agent`
+  const link = el("a", "trig-focus-link", label || "查看 Focus")
+  link.href = href
+  link.setAttribute("href", href)
+  link.dataset.focusId = id
+  return link
+}
+
+export function showRunResult(node, outcome, run, error) {
+  if (!node) return
+  node.hidden = false
+  node.classList.toggle("is-fail", error !== "")
+  if (error !== "") {
+    node.replaceChildren(el("span", null, `试跑失败：${error}`))
+    return
+  }
+  const label = outcome === "created" ? "已创建 Focus" : outcome === "skipped" ? `已跳过${run && run.skipReason ? `：${skipReasonText(run.skipReason)}` : ""}` : outcome === "failed" ? "运行失败" : outcome === "missed" ? "已错过" : "试跑完成"
+  const nodes = [el("span", null, `试跑结果：${label}`)]
+  if (run && run.focusId) nodes.push(focusLinkEl(run.focusId, "查看 Focus"))
+  node.replaceChildren(...nodes)
+}
+
+export async function triggerActionRequest(item, action) {
+  const data = await request(`${TRIGGERS_API}/${encodeURIComponent(item.id)}/${action}`, { method: "POST", body: {} })
+  return normalizeTrigger(data && data.item ? data.item : { ...item, enabled: action === "resume" })
+}
+
+export async function triggerRunRequest(item) {
+  const data = await request(`${TRIGGERS_API}/${encodeURIComponent(item.id)}/run`, { method: "POST", body: {} })
+  const updated = normalizeTrigger(data && data.item ? data.item : item)
+  const run = normalizeRun(data && data.run ? data.run : null)
+  const outcome = data && typeof data.outcome === "string" ? data.outcome : run.status === "created" ? "created" : "skipped"
+  return { outcome, item: updated, run }
+}
+
+export async function loadTrigger(id) {
+  try {
+    const data = await request(`${TRIGGERS_API}/${encodeURIComponent(id)}`)
+    const rawItem = isRecord(data) && isRecord(data.item) ? data.item : data
+    const item = normalizeTrigger(rawItem)
+    if (item.id === "") return { item: null, runs: [], error: "触发器不存在" }
+    const runs = isRecord(data) && Array.isArray(data.runs) ? data.runs.map(normalizeRun).filter((run) => run.id !== "") : []
+    return { item, runs, error: "" }
+  } catch (error) {
+    return { item: null, runs: [], error: error && typeof error.message === "string" ? error.message : String(error) }
+  }
+}
+
+export { KIND_OPTIONS, GRACE_MAX_MS, PREVIEW_DEBOUNCE_MS, TRIGGERS_API, isRecord, text }

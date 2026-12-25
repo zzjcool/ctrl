@@ -145,10 +145,6 @@ function focusNotesEl(item, rerender, withJobs = true, prev) {
   if (goal !== null) nodes.push(goal)
   const blocked = focusBlockedEl(item)
   if (blocked !== null) nodes.push(blocked)
-  const schedule = typeof item.schedule === "string" ? item.schedule.trim() : ""
-  if (schedule !== "") nodes.push(el("div", "focus-schedule", `定时 ${schedule}`))
-  const auto = { "agent-in-progress": "agent 自己在做", "in-flight": "worker 在跑", "attempts-exhausted": "今日额度用完", "backed-off": "连续失败退避中", "no-worker": "没有空闲 worker 能力", "no-slot": "worker 槽位满" }[item.whyNotDispatchable]
-  if (typeof auto === "string") nodes.push(el("div", "focus-why", auto))
   if (withJobs && Array.isArray(item.jobs) && item.jobs.length > 0) nodes.push(focusJobsEl(item))
   return nodes
 }
@@ -681,8 +677,6 @@ function parseFocusInput(raw, now) {
     const kind = ref[2] === "job" ? "job" : ref[2] === "focus" ? "focus" : "proposal"
     return { text: ref[1].trim(), state: "blocked", blocked_by: [{ kind, id: ref[3] }] }
   }
-  const repeat = /^(.*?)(?:，|,|\s+)定时\s+(\S+)$/u.exec(clean)
-  if (repeat) return { text: repeat[1].trim(), schedule: repeat[2] }
   return { text: clean }
 }
 
@@ -731,7 +725,6 @@ async function addFocus(text) {
   const body = { text: parsed.text, title: focusTitleFor(parsed.text) }
   if (parsed.state) body.state = parsed.state
   if (parsed.blocked_by) body.blocked_by = parsed.blocked_by
-  if (parsed.schedule) body.schedule = parsed.schedule
   try {
     await request(FOCUS_API, { method: "POST", body })
     els.focusInput.value = ""

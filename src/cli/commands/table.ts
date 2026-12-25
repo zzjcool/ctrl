@@ -10,6 +10,7 @@ export const GROUP_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = {
   proposals: ["ls", "show", "apply", "discard"],
   settings: ["ls", "get", "set"],
   auth: ["login", "status"],
+  triggers: ["ls", "show", "add", "update", "rm", "pause", "resume", "run", "runs"],
 }
 
 export const LOCAL_COMMANDS: Readonly<Record<string, Mode>> = {

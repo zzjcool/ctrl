@@ -15,8 +15,6 @@ interface FocusFieldInput {
   reason?: string
   dispatchKind?: string
   kind?: string
-  schedule?: string
-  clearSchedule?: boolean
 }
 
 export function mergeFocusChecks(
@@ -46,14 +44,4 @@ export function inputDispatchKind(input: FocusFieldInput): string | null {
 
 export function inputKind(input: FocusFieldInput): string | null {
   return isFocusKind(input.kind) ? input.kind : null
-}
-
-export function scheduleValue(input: FocusFieldInput): string | null {
-  if (input.clearSchedule === true) return ""
-  return cleanFocusField(input.schedule) ?? null
-}
-
-export function scheduleText(value: unknown, clear: boolean): string | null {
-  if (clear) return null
-  return cleanFocusField(value) ?? null
 }

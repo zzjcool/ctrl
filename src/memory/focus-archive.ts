@@ -10,7 +10,6 @@ import {
   listArchiveCandidateRows,
   listPendingFocusSourceRows,
   listQuestionFocusIdRows,
-  listScheduledFocusIdRows,
   readFocusArchiveRow,
   readFocusArchiveRows,
   transaction,
@@ -64,10 +63,6 @@ function heldFocusIds(db: MemoryDb): Set<string> {
       const entry = ref as { kind?: unknown; id?: unknown }
       if (entry.kind === "focus" && typeof entry.id === "string" && entry.id !== "") held.add(entry.id)
     }
-  }
-  for (const row of listScheduledFocusIdRows(db)) {
-    const id = row.id
-    if (typeof id === "string" && id !== "") held.add(id)
   }
   for (const row of listQuestionFocusIdRows(db)) {
     const id = row.focus_id

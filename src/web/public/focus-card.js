@@ -91,6 +91,14 @@ function focusCardChipEl(item, label, tone) {
     if (roleId !== "") role.dataset.roleId = roleId
     tags.append(role)
   }
+  const triggerName = typeof item.triggerName === "string" ? item.triggerName.trim() : ""
+  const triggerId = typeof item.triggerId === "string" ? item.triggerId.trim() : ""
+  const triggerLabel = triggerName !== "" ? triggerName : triggerId
+  if (triggerLabel !== "") {
+    const trigger = el("span", "focus-role focus-trigger", `触发器 ${triggerLabel}`)
+    if (triggerId !== "") trigger.dataset.triggerId = triggerId
+    tags.append(trigger)
+  }
   if (chip !== null) {
     chip.tabIndex = 0
     chip.setAttribute("role", "button")

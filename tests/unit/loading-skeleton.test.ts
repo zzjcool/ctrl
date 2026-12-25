@@ -217,8 +217,6 @@ test("the observe page draws skeletons over its charts and its rows while it loa
   assert.equal(node("observe-chart").querySelectorAll(".observe-chart-bar").length, 7, "the chart waits with bars")
   assert.equal(node("observe-kinds").querySelectorAll(".observe-chart-bar").length, 5, "kinds keeps its own bar count")
   assert.equal(node("observe-ring").querySelectorAll(".observe-chart-bar").length, 0, "memory keeps no bars")
-  assert.equal(node("observe-budget").querySelectorAll(".ui-track").length, 1, "the budget keeps its meter")
-  assert.equal(node("observe-ticks").querySelectorAll(".observe-dist").length, 1, "the ticks keep their distribution block")
   assert.equal(node("observe-panel").querySelectorAll(".skeleton-label").length, 1, "one loading label covers the whole panel")
   assert.equal(node("observe-empty").hidden, true, "loading is not the empty state")
   assert.equal(node("observe-error").hidden, true)

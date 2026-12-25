@@ -121,19 +121,6 @@ export interface ObserveCostSeries {
   notes: string[]
 }
 
-interface ObservePump {
-  enabled: boolean
-  ready: number
-  pumpable: number
-  pumped: number
-  workersStarted: number
-  backoffFailures: number
-  wakesToday: number
-  wakeCap: number
-  lastReason: string | null
-  lastReasonAt: number | null
-}
-
 export interface ObserveHeartbeat {
   blocked: boolean
   lastError: string | null
@@ -145,18 +132,16 @@ export interface ObserveHeartbeat {
 }
 
 export interface ObserveSchedulerSection {
-  paused: boolean
-  reason: string | null
-  budget: number | null
-  todayTokens: number
-  todayBillableTokens: number
-  ticksBySource: Record<string, number>
-  skipped: Record<string, number>
-  countersSince: number
+  ticks: number
+  processed: number
+  created: number
+  skipped: number
+  failed: number
+  missed: number
   lastTickAt: number | null
+  lastDispatchAt: number | null
   lastSkipReason: string | null
-  suppressed: number
-  pump: ObservePump
+  lastError: string | null
   heartbeat: ObserveHeartbeat
 }
 

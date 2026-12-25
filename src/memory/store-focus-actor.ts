@@ -15,6 +15,34 @@ const FOCUS_ACTOR_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
   { name: "depends_on", type: "TEXT" },
 ]
 
+const FOCUS_TRIGGER_COLUMN_CACHE = new WeakMap<MemoryDb, boolean>()
+
+function focusHasTriggerColumns(db: MemoryDb): boolean {
+  const cached = FOCUS_TRIGGER_COLUMN_CACHE.get(db)
+  if (cached !== undefined) return cached
+  let found = false
+  try {
+    const columns = db.prepare("PRAGMA table_info(focus)").all() as Array<Record<string, unknown>>
+    found = columns.some((row) => String(row.name ?? "") === "trigger_id") && columns.some((row) => String(row.name ?? "") === "trigger_name")
+  } catch {
+    found = false
+  }
+  FOCUS_TRIGGER_COLUMN_CACHE.set(db, found)
+  return found
+}
+
+export function readFocusTriggerIdRow(db: MemoryDb, focusId: string): string | undefined {
+  try {
+    const row = db.prepare("SELECT trigger_id FROM focus WHERE id = ?").get(focusId) as Record<string, unknown> | undefined
+    const raw = row?.trigger_id
+    if (typeof raw !== "string") return undefined
+    const trimmed = raw.trim()
+    return trimmed === "" ? undefined : trimmed
+  } catch {
+    return undefined
+  }
+}
+
 const FOCUS_MESSAGES_DDL = `
 CREATE TABLE IF NOT EXISTS focus_messages (
   id TEXT PRIMARY KEY,
@@ -144,6 +172,8 @@ interface ActorFocusRowInsert {
   roleId?: string | null
   roleName?: string | null
   roleSnapshotJson?: string | null
+  triggerId?: string | null
+  triggerName?: string | null
 }
 
 export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): void {
@@ -209,6 +239,10 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
     row.roleName ?? null,
     row.roleSnapshotJson ?? null,
   ]
+  if (focusHasTriggerColumns(db)) {
+    columns.push("trigger_id", "trigger_name")
+    values.push(row.triggerId ?? null, row.triggerName ?? null)
+  }
   const placeholders = columns.map(() => "?").join(", ")
   db.prepare(`INSERT INTO focus(${columns.join(", ")}) VALUES (${placeholders})`).run(...values)
 }

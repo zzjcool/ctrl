@@ -152,54 +152,6 @@ function costBlock(overrides: Record<string, unknown> = {}): Record<string, unkn
   }
 }
 
-function pumpBlock(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    enabled: true,
-    ready: 5,
-    pumpable: 0,
-    pumped: 1,
-    workersStarted: 2,
-    backoffFailures: 1,
-    wakesToday: 4,
-    wakeCap: 24,
-    lastReason: "no focus",
-    lastReasonAt: 1_775_000_000_000,
-    ...overrides,
-  }
-}
-
-function heartbeatBlock(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    blocked: true,
-    lastError: "llm 429",
-    lastCheckAt: "2026-05-01T06:29:00.000Z",
-    lastDispatchAt: "2026-05-01T06:28:00.000Z",
-    lastTickAt: "2026-05-01T06:27:00.000Z",
-    lastSettleAt: null,
-    lastSkipReason: "静默窗口",
-    ...overrides,
-  }
-}
-
-function schedulerBlock(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    paused: true,
-    reason: "budget",
-    budget: 6_000_000,
-    todayTokens: 3_400_000,
-    todayBillableTokens: 2_000_000,
-    ticksBySource: { ticker: 12, turn: 7 },
-    skipped: { overBudget: 3 },
-    countersSince: 1_770_000_000_000,
-    lastTickAt: 1_775_000_000_000,
-    lastSkipReason: "今日预算用完",
-    suppressed: 2,
-    pump: pumpBlock(),
-    heartbeat: heartbeatBlock(),
-    ...overrides,
-  }
-}
-
 function latencyBlock(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     loopLag: { enabled: true, samples: 90, p50Ms: 0, p95Ms: null, p99Ms: null, maxMs: 180, over200: 0, blockedCount: 1, lastBlockedAt: "2026-05-01T05:00:00.000Z" },
@@ -287,7 +239,6 @@ function payload(overrides: Record<string, unknown> = {}): Record<string, unknow
     days: 7,
     verdict: { level: "warn", items: [check(), check({ metric: "loopLag.p99Ms", label: "loopLag p99", value: 42, threshold: 200, direction: "above", breached: false, detail: "在阈值内", since: null })] },
     cost: costBlock(),
-    scheduler: schedulerBlock(),
     latency: latencyBlock(),
     memory: memoryBlock(),
     queue: queueBlock(),
@@ -319,14 +270,6 @@ const TEXT_IDS = [
   "observe-chart",
   "observe-kinds",
   "observe-notes",
-  "observe-funnel",
-  "observe-pump-flag",
-  "observe-budget",
-  "observe-ticks",
-  "observe-skipped",
-  "observe-pump",
-  "observe-heartbeat",
-  "observe-clock",
   "observe-lag",
   "observe-slow",
   "observe-reads",
@@ -361,14 +304,6 @@ test("the frozen reply paints one badge, the check rows and a shape for every bl
   assert.equal(within("observe-kinds", ".observe-chart-canvas").length, 1, "the kind split is one chart")
   assert.equal(kidsOf("observe-notes").length, 2, "the data-quality notes are all there, inside the fold")
 
-  assert.equal(kidsOf("observe-funnel").length, 1, "the whole funnel is one labelled line, not four bars")
-  assert.equal(within("observe-budget", ".ui-track").length, 1, "the budget is one progress bar")
-  assert.equal(kidsOf("observe-ticks").length, 1, "the tick sources are one segmented bar")
-  assert.equal(kidsOf("observe-skipped").length, 1, "the skip reasons are one segmented bar")
-  assert.equal(within("observe-pump", ".observe-say").length, 2, "two labelled lines: the switch with the scheduler, then the two counters")
-  assert.equal(within("observe-heartbeat", ".observe-heart").length, 1)
-  assert.equal(within("observe-clock", ".ui-stat").length, 5, "five stamped instants, the duplicate of the dispatch stamp dropped")
-
   assert.equal(within("observe-lag", ".observe-chart-canvas").length, 1, "the percentiles ride one chart")
   assert.equal(within("observe-slow", ".observe-op").length, 2)
   assert.equal(within("observe-reads", ".ui-row").length, 4, "one row per bucket")
@@ -395,19 +330,15 @@ test("the token bill opens the page, and the verdict still lands above the fold"
   const hit = html.indexOf('id="observe-hit"')
   const stats = html.indexOf('id="observe-cost"')
   const rows = html.indexOf('id="observe-trend"')
-  const budget = html.indexOf('id="observe-budget"')
   const verdict = html.indexOf('id="observe-verdict"')
   const checks = html.indexOf('id="observe-checks"')
   const trend = html.indexOf('<h2 class="ui-card-title">成本趋势</h2>')
-  const rest = html.indexOf('<h2 class="ui-card-title">调度与泵</h2>')
   assert.ok(cost > page && tokens > cost, "the first card is the token bill and it opens on today's tokens")
   assert.ok(hit > tokens, "then the share of that input that came from the provider's cache")
   assert.ok(stats > hit, "then today, yesterday and the seven day average")
   assert.ok(rows > stats, "then one row per token, under the cards")
-  assert.ok(budget > rows, "then what the budget has left")
-  assert.ok(verdict > budget && checks > verdict, "and the verdict follows the bill, with nothing between them")
+  assert.ok(verdict > rows && checks > verdict, "and the verdict follows the bill, with nothing between them")
   assert.ok(trend > checks, "the history sits under the verdict: it is the one block that may scroll")
-  assert.ok(rest > trend, "the rest of the cards still come after the bill")
 
   await paint()
   assert.equal(textOf("observe-tokens").startsWith("输入 prompt 3.4M 输出 completion 900k 说明 "), true, "two numbers a reader opens the page for, with nothing standing under them")
@@ -416,7 +347,6 @@ test("the token bill opens the page, and the verdict still lands above the fold"
   assert.equal(cells.length, 2)
   assert.deepEqual(cells.map((cell) => cell.dataset.tone), ["a", "b"], "each cell is keyed to the series colour its table row uses")
   assert.match(String(cells[0]?.title), /缓存命中 35\.3%/, "the whole bill of today rides the cell's title")
-  assert.match(textOf("observe-budget"), /预算 今天已用 2,000,000，还剩 4,000,000/, "and the bill ends on the budget the scheduler holds")
   assert.match(textOf("observe-cost"), /^今天调用 12 昨天调用 — 近 7 天日均 9/, "the three cards are still calls, not tokens")
   assert.equal(within("observe-cost", ".ui-stack").length, 0, "and none of them carries the stacked bar that hid a small token")
   assert.equal(within("observe-trend", ".observe-trend-row").length, 2, "the token rows below them answer today against yesterday against the week")
@@ -647,7 +577,6 @@ test("every counted field that did not arrive is a dash, not a zero", async () =
     reply(
       payload({
         cost: null,
-        scheduler: { paused: false, reason: null, budget: null, todayTokens: null, todayBillableTokens: null, ticksBySource: null, skipped: null, countersSince: null, lastTickAt: null, lastSkipReason: null, suppressed: null, pump: null, heartbeat: null },
         latency: { loopLag: empty, slowOps: null, eventReads: null },
         memory: null,
         queue: {
@@ -675,9 +604,6 @@ test("every counted field that did not arrive is a dash, not a zero", async () =
   )
   await app.refreshObserve()
 
-  assert.equal(textOf("observe-funnel"), "", "a pump that did not arrive draws no funnel")
-  assert.equal(textOf("observe-pump"), "", "and no mini row of zeros")
-  assert.match(textOf("observe-budget"), /^预算 未设上限/, "a scheduler with no cap says so in words, never a dash standing where a sentence goes")
   assert.match(textOf("observe-lag"), /p50 — p95 — p99 — 最大 — 阈值 200ms/, "each percentile names itself and carries its own number or dash")
   assert.match(textOf("observe-lag"), /采样数 — · 200ms 以上 — 条 · 阻塞 — 次/)
   assert.match(textOf("observe-queue"), /^任务目录 — \/ — 表之前 — 没记录 — 有记录 — 历史 — · 可疑 — · 共 — 个$/, "a directory whose weights did not arrive is all dashes")
@@ -688,8 +614,6 @@ test("every counted field that did not arrive is a dash, not a zero", async () =
   assert.deepEqual(kidsOf("observe-cost"), [])
   assert.equal(textOf("observe-stamp"), `生成 ${stampOf(Date.parse("2026-05-01T06:30:00.000Z"))} · 近 7 天`)
   assert.equal(node("observe-window").hidden, true, "no anomalies reply means no window mark to show")
-  assert.equal(within("observe-clock", ".ui-stat").length, 5, "five stamp cells, each a dash")
-  assert.match(textOf("observe-clock"), /上次调度轮 — 计数起点 —/)
 })
 
 test("the daily chart is a library bar chart with a unit, a legend and today in the accent", async () => {
@@ -718,92 +642,6 @@ test("the data-quality notes are folded away by default, never dropped", async (
   const notes = kidsOf("observe-notes").map(flat)
   assert.deepEqual(notes, ["cachedTokens 只在增量读取时上报", "avg7d 少了 2026-04-23 那天"], "every note the reply carries reaches the page")
   assert.match(html, /<details class="ui-fold">\s*<summary class="ui-fold-label">数据说明<\/summary>/, "a closed disclosure holds them")
-})
-
-test("the scheduler shows the funnel, the tick and skip split, the budget and the heartbeat", async () => {
-  await paint()
-  const funnel = kidsOf("observe-funnel")[0]
-  assert.equal(funnel.className, "observe-dist", "the funnel is the same labelled line the tick and skip splits use")
-  assert.deepEqual(within("observe-funnel", ".observe-dist-item").map(flat), ["就绪 5", "可泵 0", "已泵 1", "已起 worker 2"], "every step is named in Chinese with the term kept beside it in the fold")
-  assert.equal(within("observe-funnel", ".ui-track").length, 0, "no bar: the steps do not share a scale worth measuring")
-  assert.equal(within("observe-funnel", ".ui-fill").length, 0, "and no empty slot standing in for a zero")
-  assert.equal(within("observe-funnel", ".observe-dist-total").length, 0, "a funnel has no total to print")
-
-  const ticks = kidsOf("observe-ticks")[0]
-  assert.deepEqual(cellTexts(ticks).slice(0, 2), ["调度轮次", "19"], "the line names a schedule pass and how many of them there were")
-  assert.deepEqual(within("observe-ticks", ".observe-dist-item").map(flat), ["定时轮 12", "回合 7"], "and names every trigger with its count: the timer and the turn signal are now different words")
-  const skipped = kidsOf("observe-skipped")[0]
-  assert.deepEqual(cellTexts(skipped).slice(0, 2), ["跳过", "3"])
-  assert.deepEqual(within("observe-skipped", ".observe-dist-item").map(flat), ["超预算 3"], "a skip reason is named, not a colour nobody can name")
-  assert.equal(within("observe-skipped", ".ui-stack").length, 0, "no unlabelled stacked bar survives")
-
-  const budget = kidsOf("observe-budget")[0]
-  assert.equal(flat(budget), "预算 今天已用 2,000,000，还剩 4,000,000", "the billable spend against the cap, as a sentence with no bare A / B fraction")
-  assert.equal(widthOf(node("observe-budget"), "ui-fill"), "33.3%", "2.0M of a 6M budget, and those are the tokens the scheduler pauses on")
-  assert.doesNotMatch(textOf("observe-budget"), /3\.4M|1,253/, "the non-billable count is never the numerator")
-  assert.match(textOf("observe-budget"), /口径：只统计调度器（kind=scheduler）这一类的计费 token，缓存部分按服务商折算。/, "what the number is made of")
-  assert.match(textOf("observe-budget"), /后果：超过上限后调度器暂停派单，直到重置。/, "what happens when it runs out")
-  assert.match(textOf("observe-budget"), /重置：每天按本地日期零点重新计数。/, "and when it comes back")
-  assert.match(textOf("observe-budget"), /不计费口径的今天 3,400,000（含缓存命中，比计费口径多）；已抑制日志 2 条/, "the raw count still reaches the page, labelled as the other scale")
-  assert.equal(within("observe-budget", ".observe-caption").length, 0, "and none of it stands in the open")
-  assert.deepEqual(within("observe-budget", ".ui-fold-label").map(flat), ["怎么算的"], "one short entry holds the whole how-it-is-counted block")
-  assert.deepEqual(within("observe-budget", ".ui-fold-line").map(flat), [
-    "口径：只统计调度器（kind=scheduler）这一类的计费 token，缓存部分按服务商折算。",
-    "后果：超过上限后调度器暂停派单，直到重置。",
-    "重置：每天按本地日期零点重新计数。",
-    "不计费口径的今天 3,400,000（含缓存命中，比计费口径多）；已抑制日志 2 条",
-  ], "in that order, and nothing is lost on the way in")
-
-  respondWith(() => reply(payload({ scheduler: schedulerBlock({ budget: 1_000_000, todayBillableTokens: 1_200_000 }) })))
-  await app.refreshObserve()
-  assert.equal(flat(kidsOf("observe-budget")[0]), "预算 今天已用 1,200,000，超出 200,000", "a spent cap is an overrun in words, not a fraction above one")
-  assert.equal(widthOf(node("observe-budget"), "ui-fill"), "100%", "the bar cannot grow past its track, so it fills it")
-  assert.equal(kidsOf("observe-budget")[0].dataset.level, "over", "and the sentence takes the fail ink the stylesheet keys on")
-
-  assert.match(textOf("observe-pump"), /开关 已开/, "a switch says what it is, not a bare 开")
-  assert.match(textOf("observe-pump"), /调度 已暂停/, "a paused scheduler names its state in a phrase")
-  assert.match(textOf("observe-pump"), /连续失败 1/)
-  assert.match(textOf("observe-pump"), /今日唤醒 4 \/ 24/)
-  assert.equal(textsOf("observe-pump", ".ui-fold-label")[0], "原因", "the last reason is folded, not a row of prose")
-  assert.match(textOf("observe-pump"), /暂停原因：当天计费预算用完/, "a pause states why, in words, inside the same fold")
-})
-
-test("epoch milliseconds and ISO strings are each formatted in their own way", async () => {
-  await paint()
-  assert.match(textOf("observe-clock"), new RegExp(`上次调度轮 ${stampOf(1_775_000_000_000)}`), "an epoch millisecond loses its leading 1970 and reads as a real time")
-  assert.match(textOf("observe-clock"), new RegExp(`计数起点 ${stampOf(1_770_000_000_000)}`))
-  assert.match(textOf("observe-clock"), new RegExp(`心跳检查 ${stampOf(Date.parse("2026-05-01T06:29:00.000Z"))}`))
-  assert.match(textOf("observe-clock"), /心跳结算 —/, "a settlement that never happened is a dash")
-  assert.match(textOf("observe-heartbeat"), /心跳 卡住/)
-  assert.equal(within("observe-heartbeat", ".ui-dot")[0]?.dataset.level, "fail", "a blocked heartbeat is the fail dot")
-  assert.match(textOf("observe-heartbeat"), /上次错误：llm 429/, "the error is reachable from the status dot")
-  assert.doesNotMatch(textOf("observe-clock"), /1970/, "no null timestamp is ever printed as the epoch")
-  assert.doesNotMatch(textOf("observe-clock"), /1[0-9]{12}/, "no raw epoch digits survive")
-
-  respondWith(() => reply(payload({ scheduler: { paused: false, reason: null, budget: null, todayTokens: 0, todayBillableTokens: 0, ticksBySource: {}, skipped: {}, countersSince: null, lastTickAt: null, lastSkipReason: null, suppressed: null, pump: null, heartbeat: null } })))
-  await app.refreshObserve()
-  assert.match(textOf("observe-clock"), /上次调度轮 —/)
-  assert.match(textOf("observe-budget"), /^预算 未设上限/, "a measured zero under no cap is still no cap, and the sentence says it")
-})
-
-test("ready work with nothing to pump is called out on its own mark", async () => {
-  await paint()
-  assert.equal(node("observe-pump-flag").hidden, false)
-  assert.equal(node("observe-pump-flag").textContent, "断流")
-  const marked = within("observe-funnel", ".observe-dist-item").filter((item) => item.dataset.level === "fail")
-  assert.deepEqual(marked.map(flat), ["可泵 0"], "the empty pumpable step is the mark, and the only one")
-  assert.match(workCss, /\.observe-dist-item\[data-level="fail"\] \.observe-dist-count \{[\s\S]*?color: var\(--fail\);/, "and it paints in the fail ink")
-
-  const pumped = pumpBlock({ pumpable: 3, backoffFailures: 0, wakesToday: 1, lastReason: null, lastReasonAt: null })
-  respondWith(() => reply(payload({ scheduler: schedulerBlock({ pump: pumped }) })))
-  await app.refreshObserve()
-  assert.equal(node("observe-pump-flag").hidden, true, "nothing is flagged while there is work to pump")
-
-  respondWith(() => reply(payload({ scheduler: schedulerBlock({ pump: { ...pumped, ready: 0, pumpable: 0 } }) })))
-  await app.refreshObserve()
-  assert.equal(node("observe-pump-flag").hidden, true, "an idle pump is not the defect")
-
-  assert.match(workCss, /\.observe-flag \{[\s\S]*?color: var\(--fail\);/, "the flag paints in the fail ink, not the note ink")
 })
 
 test("loop lag names every percentile with its number and draws the threshold as a line", async () => {
@@ -1034,7 +872,7 @@ test("the immediate recompute asks the endpoint for a fresh read", async () => {
   for (const handler of handlers) handler({})
   await settle()
   const calls = observeCalls()
-  assert.equal(calls.length, 7, "one click asks every module section once")
+  assert.equal(calls.length, 6, "one click asks every module section once")
   assert.equal(calls.every((call) => call.includes("fresh=1")), true, "the recompute carries the fresh flag on every section")
   assert.ok(calls.includes("/api/v1/observe?sections=verdict&fresh=1"), "the verdict section is one of the independent reads")
 })
@@ -1047,17 +885,17 @@ test("the page polls only while it is open, once every thirty seconds", async ()
   tick(300)
   await settle()
   const opened = observeCalls().length
-  assert.equal(opened, before + 7, "opening the page reads all seven module sections once immediately")
+  assert.equal(opened, before + 6, "opening the page reads all six module sections once immediately")
   tick(29_000)
   await settle()
   assert.equal(observeCalls().length, opened, "nothing is asked before the thirty seconds are up")
   tick(1_000)
   await settle()
-  assert.equal(observeCalls().length, opened + 7, "the poll asks every section once the interval lands")
+  assert.equal(observeCalls().length, opened + 6, "the poll asks every section once the interval lands")
   assert.equal(app.stopObserve(), true)
   tick(300_000)
   await settle()
-  assert.equal(observeCalls().length, opened + 7, "closing the page stops the poll")
+  assert.equal(observeCalls().length, opened + 6, "closing the page stops the poll")
   assert.equal(app.stopObserve(), false, "stopping an already stopped poll is a no-op")
 })
 
@@ -1111,8 +949,8 @@ test("the page is a card stack inside the same work-column page, with no rail co
   assert.match(html, /<p class="panel-note is-fail" id="observe-error" role="alert" hidden>/, "the failure line keeps the failure class and is announced when it paints")
 
   const cards = html.slice(page).match(/<section class="ui-card/g) ?? []
-  assert.equal(cards.length, 8, "eight cards share the one component")
-  assert.equal((html.slice(page).match(/class="ui-card-title"/g) ?? []).length, 8, "and every one of them takes its title from the component")
+  assert.equal(cards.length, 7, "seven cards share the one component")
+  assert.equal((html.slice(page).match(/class="ui-card-title"/g) ?? []).length, 7, "and every one of them takes its title from the component")
   assert.match(html, /<details class="ui-fold">/, "the notes card is a disclosure")
 })
 
@@ -1128,7 +966,7 @@ test("the default view is names, numbers and shapes, never a paragraph", async (
   assert.match(chartsJs, /const CHART_CALLS = "次"/, "the call axes carry their unit in the tick label instead of a title beside it")
   assert.match(chartsJs, /const CHART_LAG_TITLE = "事件循环卡顿分位 vs 阈值 · 对数刻度"/, "and the log scale is still said out loud, in the chart title the axis title used to repeat")
   assert.doesNotMatch(chartsJs, /title: (?:axisTitle|\{ display: true)/, "no axis carries a title anywhere: the chart title already names the block")
-  for (const id of ["observe-checks", "observe-pump", "observe-heartbeat", "observe-window", "observe-tokens", "observe-hit", "observe-budget"]) {
+  for (const id of ["observe-checks", "observe-window", "observe-tokens", "observe-hit"]) {
     for (const fold of within(id, ".ui-fold")) assert.notEqual(fold.open, true, `an explanation in #${id} starts folded`)
     for (const fold of within(id, ".observe-more")) assert.notEqual(fold.open, true, `an explanation in #${id} starts folded`)
   }
@@ -1173,28 +1011,4 @@ test("the today and yesterday cards name the configured zone, and stay bare with
   } finally {
     store.state.settings = []
   }
-})
-
-test("the loop counters come from the report, and a report without them shows a dash instead of a zero", async () => {
-  const loops = (): string => flat(node("observe-loops"))
-  const loopsBlock = {
-    inbox: { pending: 2, limit: 8, consumedSeq: 5, rejected429: 1, coalescedBatches: 3 },
-    steer: { steered: 4, fallback: 2, failed: 0 },
-    focusEngine: { ready: 1, oldestReadyWaitMs: 12_000, relays: 5, leaseReclaimed: 1, guardrailTrips: 0 },
-  }
-  respondWith(() => reply(payload({ loops: loopsBlock })))
-  await app.refreshObserve()
-  assert.match(loops(), /收件箱 2 \/ 8/u, "the inbox shows what waits and what it may hold")
-  assert.match(loops(), /429 1/u)
-  assert.match(loops(), /合并批 3/u)
-  assert.match(loops(), /注入 4 · 兜底 2 · 失败 0/u)
-  assert.match(loops(), /就绪 1/u)
-  assert.match(loops(), /最老等待 12s/u, "the oldest wait is a duration, not a raw millisecond count")
-  assert.match(loops(), /接力 5 · 回收 1 · 护栏 0/u)
-
-  respondWith(() => reply(payload({ loops: undefined })))
-  await app.refreshObserve()
-  assert.match(loops(), /收件箱 — \/ —/u, "an unread report prints dashes")
-  assert.match(loops(), /注入 — · 兜底 — · 失败 —/u)
-  assert.match(loops(), /就绪 —/u, "a missing scheduler read is a dash, never a zero")
 })

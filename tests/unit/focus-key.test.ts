@@ -8,13 +8,16 @@ import {
   getFocus,
   listFocus,
   openQuestionTicket,
+  reconcileTickets,
   transitionFocus,
   upsertFocus,
   writeFocus,
 } from "../../src/memory/focus.ts"
 import { isDuplicateFocusKey } from "../../src/memory/focus-row.ts"
 import { findFocusByKey, focusIdsBlockedOnQuestion } from "../../src/memory/focus-lookup.ts"
+import { conditionKey, ensureFocusConditionsTable, readConditionState } from "../../src/memory/conditions.ts"
 import { QUESTION_KEY_MAX, createQuestion, questionNote } from "../../src/memory/questions.ts"
+import { upsertConditionRow } from "../../src/memory/store-ask.ts"
 
 function settle(db: ReturnType<typeof openMemoryDb>, id: string): void {
   transitionFocus(db, { id, state: "done", evidence: ["settled"], system: true, systemKind: "internal-migration", systemReason: "test" })
@@ -166,28 +169,35 @@ test("closing a question finds every ticket it holds, not just the one it names"
   db.close()
 })
 
-test("a condition ticket releases itself once the probe says so", async () => {
-  const { mkdtempSync, writeFileSync } = await import("node:fs")
-  const { tmpdir } = await import("node:os")
-  const { join } = await import("node:path")
-  const { evaluatePendingConditions } = await import("../../src/memory/conditions.ts")
-  const { reconcileTickets } = await import("../../src/memory/focus.ts")
+test("a condition ticket reads its cached state and never probes on its own", () => {
   const db = openMemoryDb(":memory:")
-  const target = join(mkdtempSync(join(tmpdir(), "ctrl-cond-")), "flag")
-  transitionFocus(db, {
-    id: "foc-cond",
-    text: "等文件出现",
-    state: "blocked",
-    blockedBy: [{ kind: "condition", id: "c1", check: "file", target }],
-  })
-  await evaluatePendingConditions(db)
-  reconcileTickets({ db, agentHome: "/nonexistent-cond-home" })
-  assert.equal(getFocus(db, "foc-cond")?.state, "blocked", "nothing to see yet")
-  writeFileSync(target, "ok")
-  await evaluatePendingConditions(db)
-  reconcileTickets({ db, agentHome: "/nonexistent-cond-home" })
-  assert.equal(getFocus(db, "foc-cond")?.state, "open", "the probe is what releases it")
-  db.close()
+  try {
+    const ref = { kind: "condition" as const, id: "c1", check: "file" as const, target: "/tmp/condition-never-probed" }
+    transitionFocus(db, {
+      id: "foc-cond",
+      text: "等文件出现",
+      state: "blocked",
+      why: "等文件出现",
+      blockedBy: [ref],
+    })
+    reconcileTickets({ db, agentHome: "/nonexistent-cond-home" })
+    assert.equal(getFocus(db, "foc-cond")?.state, "blocked", "an unchecked condition does not release a ticket")
+    ensureFocusConditionsTable(db)
+    upsertConditionRow(db, {
+      key: conditionKey(ref),
+      check: ref.check,
+      target: ref.target,
+      expect: null,
+      met: true,
+      detail: "matched",
+      checkedAt: new Date().toISOString(),
+    })
+    assert.equal(readConditionState(db, conditionKey(ref))?.met, true)
+    reconcileTickets({ db, agentHome: "/nonexistent-cond-home" })
+    assert.equal(getFocus(db, "foc-cond")?.state, "open", "the cached state is what releases it")
+  } finally {
+    db.close()
+  }
 })
 
 test("a decision ticket keeps the whole question key, so two long keys never share a ticket", () => {

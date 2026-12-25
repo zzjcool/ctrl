@@ -7,13 +7,11 @@ import { count } from "./observe-math.ts"
 import { emptyLoops } from "./observe-types.ts"
 import type { ObserveLoops } from "./observe-types.ts"
 import type { AppContext } from "./route-shared.ts"
-import type { SchedulerReadinessView } from "./scheduler.ts"
 
 interface LoopSources {
   inbox: InboxState | null
   totals: { relays: number; steered: number; fallback: number } | null
   metrics: LoopMetrics | null
-  readiness: SchedulerReadinessView | null
 }
 
 export function buildLoopsSection(ctx: AppContext, db: DatabaseSync | undefined): ObserveLoops {
@@ -39,10 +37,6 @@ function loopsFrom(sources: LoopSources): ObserveLoops {
     loops.steer.fallback = sources.totals.fallback
     loops.focusEngine.relays = sources.totals.relays
   }
-  if (sources.readiness !== null) {
-    loops.focusEngine.ready = sources.readiness.ready
-    loops.focusEngine.oldestReadyWaitMs = sources.readiness.oldestReadyWaitMs
-  }
   return loops
 }
 
@@ -51,7 +45,6 @@ function sources(ctx: AppContext, db: DatabaseSync | undefined): LoopSources {
     inbox: readInbox(ctx),
     totals: readTotals(db),
     metrics: readMetrics(db),
-    readiness: readReadiness(ctx),
   }
 }
 
@@ -71,16 +64,6 @@ function readMetrics(db: DatabaseSync | undefined): LoopMetrics | null {
   if (db === undefined) return null
   try {
     return readLoopMetrics(db)
-  } catch {
-    return null
-  }
-}
-
-function readReadiness(ctx: AppContext): SchedulerReadinessView | null {
-  const scheduler = ctx.scheduler
-  if (scheduler === undefined) return null
-  try {
-    return scheduler.readiness()
   } catch {
     return null
   }

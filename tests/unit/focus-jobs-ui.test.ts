@@ -226,47 +226,6 @@ test("a focus card without jobs renders no counter and no clickable rows", () =>
   assert.equal(card.find((node) => node.className === "focus-jobs"), undefined)
 })
 
-test("a focus card says why it did not move today, and says nothing when it can move", () => {
-  const sandbox = focusCardSandbox()
-  const idle = sandbox.focusItemEl({
-    id: "foc-idle",
-    text: "今天不动的那条",
-    state: "open",
-    jobs: [],
-    whyNotDispatchable: "backed-off",
-    backedOff: true,
-    attempts: 3,
-    dispatchedToday: 0,
-  })
-  const why = idle.find((node) => node.className === "focus-why")
-  assert.ok(why !== undefined, "a focus that cannot move says why on the card")
-  assert.equal(why.textContent, "连续失败退避中")
-  assert.equal(idle.find((node) => node.className === "focus-blocked"), undefined, "the blocked line is not reused")
-
-  const labels = {
-    "agent-in-progress": "agent 自己在做",
-    "in-flight": "worker 在跑",
-    "attempts-exhausted": "今日额度用完",
-    "no-slot": "worker 槽位满",
-    "no-worker": "没有空闲 worker 能力",
-  }
-  for (const [reason, label] of Object.entries(labels)) {
-    const card = sandbox.focusItemEl({ id: `foc-${reason}`, text: "条目", state: "open", jobs: [], whyNotDispatchable: reason })
-    assert.equal(card.find((node) => node.className === "focus-why")?.textContent, label)
-  }
-
-  const free = sandbox.focusItemEl({ id: "foc-free", text: "能动的", state: "open", jobs: [], whyNotDispatchable: null })
-  assert.equal(free.find((node) => node.className === "focus-why"), undefined, "a dispatchable focus stays quiet")
-  const waiting = sandbox.focusItemEl({
-    id: "foc-waiting",
-    text: "等依赖的",
-    state: "open",
-    jobs: [],
-    whyNotDispatchable: "not-ready",
-  })
-  assert.equal(waiting.find((node) => node.className === "focus-why"), undefined, "the blocked line already explains it")
-})
-
 interface DetailHost {
   byId: Map<string, FakeEl>
   opened: Array<{ page: string; title: string }>

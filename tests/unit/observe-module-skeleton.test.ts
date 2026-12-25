@@ -121,21 +121,6 @@ function fullPayload(overrides: Record<string, unknown> = {}): Record<string, un
       byKind: [],
       notes: ["note"],
     },
-    scheduler: {
-      paused: false,
-      reason: null,
-      budget: null,
-      todayTokens: 0,
-      todayBillableTokens: 0,
-      ticksBySource: {},
-      skipped: {},
-      countersSince: null,
-      lastTickAt: null,
-      lastSkipReason: null,
-      suppressed: null,
-      pump: null,
-      heartbeat: null,
-    },
     latency: { loopLag: null, slowOps: null, eventReads: null },
     memory: {
       memories: 10,
@@ -145,7 +130,6 @@ function fullPayload(overrides: Record<string, unknown> = {}): Record<string, un
       compaction: { running: false, claim: null, failures: 0, needsAttention: false, retryAfter: null, last: null },
     },
     queue: { cachedAt: null, stale: false, error: null, workers: null, jobsDirs: null, git: null, disk: null },
-    loops: null,
     anomalies: {
       window: { from: null, to: null },
       truncated: false,
@@ -181,12 +165,12 @@ function drawObserveSkeletons(): void {
 }
 
 test("observe declares real module blocks and paints one labelled skeleton per page region", () => {
-  for (const name of ["host", "cost", "cost-chart", "verdict", "cost-trend", "scheduler", "latency", "memory", "queue", "anomalies"]) {
+  for (const name of ["host", "cost", "cost-chart", "verdict", "cost-trend", "latency", "memory", "queue", "anomalies"]) {
     assert.ok(html.includes(`data-observe-module="${name}"`), `index.html marks the ${name} module`)
   }
   assert.match(html, /data-observe-module="host"[\s\S]*?<h2 class="ui-card-title">本机与今日<\/h2>/, "本机与今日 is its own observed module block")
   drawObserveSkeletons()
-  for (const id of ["observe-checks", "observe-tokens", "observe-hit", "observe-cost", "observe-trend", "observe-notes", "observe-chart", "observe-kinds", "observe-funnel", "observe-budget", "observe-ticks", "observe-skipped", "observe-pump", "observe-heartbeat", "observe-loops", "observe-clock", "observe-lag", "observe-slow", "observe-reads", "observe-ring", "observe-queue", "observe-storage", "observe-workers", "observe-git", "observe-anomalies"]) {
+  for (const id of ["observe-checks", "observe-tokens", "observe-hit", "observe-cost", "observe-trend", "observe-notes", "observe-chart", "observe-kinds", "observe-lag", "observe-slow", "observe-reads", "observe-ring", "observe-queue", "observe-storage", "observe-workers", "observe-git", "observe-anomalies"]) {
     assert.ok(lines(id).length > 0, `#${id} waits with its own skeleton`)
     assert.equal(node(id).querySelectorAll(".skeleton-label").length, 0, `#${id} carries no duplicate loading label`)
   }
@@ -274,7 +258,7 @@ test("verdict and cost skeletons keep their real row, table and card shapes", ()
   assert.ok(noteRows.every((row) => hasSkeleton(row)))
 })
 
-test("charts, scheduler and clock skeletons match their real blocks", () => {
+test("charts match their real blocks", () => {
   drawObserveSkeletons()
   const costChart = node("observe-cost-chart")
   assert.equal(costChart.dataset.state, "loading")
@@ -299,30 +283,6 @@ test("charts, scheduler and clock skeletons match their real blocks", () => {
   assert.equal(node("observe-chart").querySelectorAll(".observe-chart-title").length, 1)
   assert.equal(node("observe-chart").querySelectorAll(".observe-legend").length, 1)
   assert.equal(node("observe-kinds").querySelectorAll(".observe-chart-title").length, 1)
-  for (const id of ["observe-funnel", "observe-ticks", "observe-skipped"]) {
-    const dists = node(id).querySelectorAll(".observe-dist") as FakeElement[]
-    assert.equal(dists.length, 1, `#${id} waits as an observe-dist`)
-    assert.equal(dists[0].classList.contains("is-skeleton"), true)
-    assert.ok(dists[0].querySelectorAll(".observe-dist-item").length > 0)
-  }
-  const budget = node("observe-budget")
-  assert.equal(budget.querySelectorAll(".observe-budget-say").length, 1)
-  assert.equal(budget.querySelectorAll(".ui-track").length, 1)
-  assert.equal(budget.querySelectorAll(".ui-fill").length, 1)
-  assert.equal(budget.querySelectorAll(".ui-fold").length, 1)
-  assert.match(flatText(budget), /怎么算的/)
-  assert.equal(node("observe-pump").querySelectorAll(".observe-say").length, 2)
-  const heart = node("observe-heartbeat").querySelectorAll(".observe-heart") as FakeElement[]
-  assert.equal(heart.length, 1)
-  assert.equal(heart[0].classList.contains("is-skeleton"), true)
-  assert.equal(node("observe-loops").querySelectorAll(".observe-say").length, 3)
-  const metricRows = node("observe-clock").querySelectorAll(".ui-metric-row") as FakeElement[]
-  assert.equal(metricRows.length, 1)
-  assert.equal(metricRows[0].dataset.columns, "2")
-  const clockCards = node("observe-clock").querySelectorAll(".ui-stat") as FakeElement[]
-  assert.equal(clockCards.length, 5, "clock waits with five inline metrics")
-  assert.equal(allSkeletons(clockCards), true)
-  assert.equal(clockCards.every((card) => card.classList.contains("is-inline")), true)
 })
 
 test("latency, memory, queue and anomalies skeletons reuse their real shapes", () => {
@@ -434,9 +394,6 @@ test("a delayed module keeps its skeleton while other modules land and render", 
   assert.equal(modules().memory.status, "ready", "memory does not wait for verdict")
   assert.match(textOf("observe-ring"), /记忆 10/, "memory shows its numbers while verdict is pending")
   assert.deepEqual(lines("observe-ring"), [], "memory drops its skeleton when its own data lands")
-  assert.equal(modules().scheduler.status, "ready")
-  assert.match(textOf("observe-budget"), /预算 未设上限/)
-  assert.deepEqual(lines("observe-budget"), [], "scheduler drops only its own skeleton")
   assert.equal(modules().queue.status, "ready")
   assert.match(textOf("observe-cache"), /缓存新鲜/)
   assert.equal(modules().anomalies.status, "ready")
@@ -470,8 +427,6 @@ test("one failed module shows its own error without blanking the rest", async ()
   assert.equal(node("observe-error").hidden, true, "a partial failure is not the whole page failure line")
   assert.equal(modules().memory.status, "ready")
   assert.match(textOf("observe-ring"), /记忆 10/, "memory still renders its data")
-  assert.equal(modules().scheduler.status, "ready")
-  assert.match(textOf("observe-budget"), /预算 未设上限/, "scheduler still renders its data")
   assert.equal(modules().anomalies.status, "ready")
   assert.match(textOf("observe-anomalies"), /吞掉的错误/, "anomalies still render their tiles")
   assert.equal(modules().queue.status, "ready")

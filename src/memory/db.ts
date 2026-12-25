@@ -5,22 +5,7 @@ import { VERIFICATION_FAILED_ERROR, parseProposalTests, testsGreen } from "./pro
 import { dedupeActiveHashes } from "./memories.ts"
 import { ensureMemoryIndex } from "./memory-fts.ts"
 import { runMigrations, type MemoryMigration } from "./migrations.ts"
-import {
-  MEMORIES_ACTIVE_HASH_INDEX,
-  MEMORIES_DDL,
-  MEMORIES_FTS_DDL,
-  MEMORY_EDGES_DDL,
-  MEMORY_OPS_DDL,
-  addActiveHashIndex,
-  dropActiveHashIndex,
-  dropMemoryEmbeddingsTable,
-  ensureMemoryEdgesTable,
-  ensureMemoryOpsTable,
-  migrateMemoriesV11,
-  openDatabaseSync,
-  readActiveHashIndex,
-  type MemoryDb,
-} from "./store-sqlite.ts"
+import { MEMORIES_ACTIVE_HASH_INDEX, MEMORIES_DDL, MEMORIES_FTS_DDL, MEMORY_EDGES_DDL, MEMORY_OPS_DDL, addActiveHashIndex, dropActiveHashIndex, dropMemoryEmbeddingsTable, ensureMemoryEdgesTable, ensureMemoryOpsTable, migrateMemoriesV11, openDatabaseSync, readActiveHashIndex, type MemoryDb } from "./store-sqlite.ts"
 import { FOCUS_ADDED_COLUMNS } from "./focus-row.ts"
 import { ensureFocusMessagesTable, migrateFocusActorColumns, migrateFocusCreatedAt, migrateFocusDeliverableColumn, migrateFocusDependsOnColumn, migrateFocusQueueColumn, migrateFocusStageColumns } from "./store-focus-actor.ts"
 export { migrateFocusCreatedAt }
@@ -33,6 +18,7 @@ import { migrateDropSystemCheckupFocuses, migrateLegacyCheckupFocuses } from "./
 import { ensureCapabilitiesTable } from "../capabilities/schema.ts"
 import { migrateMemoryPointersOnce } from "./pointers.ts"
 import { ensureSessionReadPositionTable } from "./store-read-position.ts"
+import { ensureTriggerColumns, ensureTriggersTables, ensureUsageTriggerColumn } from "./store-triggers.ts"
 
 export {
   MEMORIES_ACTIVE_HASH_INDEX,
@@ -119,6 +105,9 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(56, "focus-created-at", migrateFocusCreatedAt),
   migration(57, "memory-pointers", migrateMemoryPointersOnce),
   migration(58, "reading-position", ensureSessionReadPositionTable),
+  migration(59, "triggers-tables", ensureTriggersTables),
+  migration(60, "focus-trigger-origin", ensureTriggerColumns),
+  migration(61, "trigger-usage-dimension", ensureUsageTriggerColumn),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0
@@ -263,7 +252,8 @@ CREATE TABLE IF NOT EXISTS usage (
   ok INTEGER NOT NULL DEFAULT 1,
   cached_tokens INTEGER NOT NULL DEFAULT 0,
   job_id TEXT,
-  ttft_ms INTEGER
+  ttft_ms INTEGER,
+  trigger_id TEXT
 );
 
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);

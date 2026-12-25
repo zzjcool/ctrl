@@ -89,7 +89,7 @@ before(async () => {
     port: 0,
     host: "127.0.0.1",
     dream: false,
-    scheduler: { enabled: false },
+    triggers: { enabled: false },
     selfEdit: { repoRoot: repoDir, verifyCommands: ["true"] },
     env: {
       ...process.env,
@@ -152,7 +152,7 @@ test("the first reply carries all ten sections and does not wait on the expensiv
   assert.equal(reply.json.loops.steer.steered, 0)
   assert.equal(reply.json.loops.steer.fallback, 0)
   assert.equal(reply.json.loops.steer.failed, 0)
-  assert.equal(reply.json.loops.focusEngine.ready, null, "no scheduler in this process, so no readiness number")
+  assert.equal(reply.json.loops.focusEngine.ready, null, "no observer scheduler readiness source in this process, so no readiness number")
   assert.equal(reply.json.loops.focusEngine.oldestReadyWaitMs, null)
   assert.equal(reply.json.loops.focusEngine.relays, 0)
   assert.equal(reply.json.loops.focusEngine.leaseReclaimed, 0)
@@ -166,9 +166,11 @@ test("the first reply carries all ten sections and does not wait on the expensiv
   assert.equal(worktrees.value, null, "a pending source has no number")
   assert.match(worktrees.detail, /贵部分/u)
 
-  assert.equal(reply.json.scheduler.paused, false)
-  assert.equal(reply.json.scheduler.countersSince, 0)
+  for (const key of ["ticks", "processed", "created", "skipped", "failed", "missed"]) assert.equal(reply.json.scheduler[key], 0)
+  for (const key of ["lastTickAt", "lastDispatchAt", "lastSkipReason", "lastError"]) assert.equal(reply.json.scheduler[key], null)
   assert.equal(reply.json.scheduler.heartbeat.lastTickAt, null)
+  assert.equal("pump" in reply.json.scheduler, false, "the retired observer pump is gone")
+  assert.equal("budget" in reply.json.scheduler, false, "the retired observer scheduler budget is gone")
   assert.equal(typeof reply.json.latency.eventReads.uptimeMs, "number")
   assert.equal(reply.json.memory.memories, 0)
   assert.equal(reply.json.memory.raw, 0)
@@ -287,7 +289,7 @@ test("cost separates kinds, clamps the hit rate and says what it cannot mean", a
   const notes = cost.notes.join("\n")
   assert.match(notes, /不是全时累计/u)
   assert.match(notes, /worker 的 ms 是 worker 运行耗时/u)
-  assert.match(notes, /scheduler\.todayTokens 与 usage 不同源/u)
+  assert.match(notes, /todayBillableTokens 是全部计费种类的全口径累计/u)
   assert.match(notes, /封顶/u)
 })
 
@@ -400,34 +402,17 @@ const SECTION_SHAPES: Shape[] = [
   {
     path: "scheduler",
     keys: [
-      "budget",
-      "countersSince",
+      "created",
+      "failed",
       "heartbeat",
+      "lastDispatchAt",
+      "lastError",
       "lastSkipReason",
       "lastTickAt",
-      "paused",
-      "pump",
-      "reason",
+      "missed",
+      "processed",
       "skipped",
-      "suppressed",
-      "ticksBySource",
-      "todayBillableTokens",
-      "todayTokens",
-    ],
-  },
-  {
-    path: "scheduler.pump",
-    keys: [
-      "backoffFailures",
-      "enabled",
-      "lastReason",
-      "lastReasonAt",
-      "pumpable",
-      "pumped",
-      "ready",
-      "wakeCap",
-      "wakesToday",
-      "workersStarted",
+      "ticks",
     ],
   },
   {

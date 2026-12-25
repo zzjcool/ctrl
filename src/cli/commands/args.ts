@@ -13,7 +13,7 @@ function seqNumber(raw: string): number {
   return Number.parseInt(raw, 10)
 }
 
-const LIST_MODES: readonly string[] = ["focus-ls", "mem-ls", "proposals-ls", "settings-ls", "auth-login", "auth-status"]
+const LIST_MODES: readonly string[] = ["focus-ls", "mem-ls", "proposals-ls", "settings-ls", "auth-login", "auth-status", "triggers-ls"]
 
 const TARGET_LABELS: Readonly<Record<string, string>> = {
   "focus-show": "a focus id",
@@ -24,6 +24,12 @@ const TARGET_LABELS: Readonly<Record<string, string>> = {
   "proposals-apply": "a proposal id",
   "proposals-discard": "a proposal id",
   "settings-get": "a setting key",
+  "triggers-show": "a trigger id",
+  "triggers-rm": "a trigger id",
+  "triggers-pause": "a trigger id",
+  "triggers-resume": "a trigger id",
+  "triggers-run": "a trigger id",
+  "triggers-runs": "a trigger id",
 }
 
 function isGroupedMode(mode: string): boolean {
@@ -58,6 +64,7 @@ export function checkClientArguments(flags: Flags, positional: readonly string[]
   if (flags.idempotencyKey !== undefined && flags.mode !== "say") {
     throw new UsageError("--idempotency-key is only for ctrl say")
   }
+  if (flags.mode === "triggers-add" || flags.mode === "triggers-update") return checkTriggerWriteArguments(flags, positional)
   if (flags.mode === "focus-ack") {
     checkFocusAckArguments(flags, positional)
     return
@@ -156,4 +163,209 @@ function checkFocusWriteArguments(flags: Flags, positional: readonly string[]): 
   }
   flags.id = word(id, "focus id")
   flags.text = text
+}
+
+interface TriggerOptionContext {
+  take: () => string
+}
+
+const TRIGGER_KINDS = ["cron", "every", "once"] as const
+
+const TRIGGER_OVERLAPS = ["skip", "allow"] as const
+
+const TRIGGER_CATCH_UPS = ["skip", "once_within"] as const
+
+const TRIGGER_GRACE_MAX_MS = 7 * 24 * 60 * 60 * 1000
+
+export function triggerValueOptions(flags: Flags): Record<string, (ctx: TriggerOptionContext) => void> {
+  return {
+    "--name": ({ take }) => {
+      triggerOnly(flags, "--name")
+      flags.name = word(take(), "--name")
+    },
+    "--kind": ({ take }) => {
+      triggerOnly(flags, "--kind")
+      flags.kind = choiceFlag(take(), "--kind", TRIGGER_KINDS)
+    },
+    "--expr": ({ take }) => {
+      triggerOnly(flags, "--expr")
+      flags.expr = word(take(), "--expr")
+    },
+    "--timezone": ({ take }) => {
+      triggerOnly(flags, "--timezone")
+      flags.timezone = word(take(), "--timezone")
+    },
+    "--title": ({ take }) => {
+      triggerOnly(flags, "--title")
+      flags.title = word(take(), "--title")
+    },
+    "--goal": ({ take }) => {
+      triggerOnly(flags, "--goal")
+      flags.goal = word(take(), "--goal")
+    },
+    "--stages": ({ take }) => {
+      triggerOnly(flags, "--stages")
+      flags.stages = [...(flags.stages ?? []), ...stageValues(take(), "--stages")]
+    },
+    "--stage": ({ take }) => {
+      triggerOnly(flags, "--stage")
+      flags.stages = [...(flags.stages ?? []), ...stageValues(take(), "--stage")]
+    },
+    "--role": ({ take }) => {
+      triggerOnly(flags, "--role")
+      flags.role = word(take(), "--role")
+    },
+    "--repo": ({ take }) => {
+      triggerOnly(flags, "--repo")
+      flags.repo = word(take(), "--repo")
+    },
+    "--cwd": ({ take }) => {
+      triggerOnly(flags, "--cwd")
+      flags.cwd = word(take(), "--cwd")
+    },
+    "--token-budget": ({ take }) => {
+      triggerOnly(flags, "--token-budget")
+      flags.tokenBudget = positiveIntegerFlag(take(), "--token-budget")
+    },
+    "--max-steps": ({ take }) => {
+      triggerOnly(flags, "--max-steps")
+      flags.maxSteps = positiveIntegerFlag(take(), "--max-steps")
+    },
+    "--overlap": ({ take }) => {
+      triggerOnly(flags, "--overlap")
+      flags.overlap = choiceFlag(take(), "--overlap", TRIGGER_OVERLAPS)
+    },
+    "--catch-up": ({ take }) => {
+      triggerOnly(flags, "--catch-up")
+      flags.catchUp = choiceFlag(take(), "--catch-up", TRIGGER_CATCH_UPS)
+    },
+    "--grace-ms": ({ take }) => {
+      triggerOnly(flags, "--grace-ms")
+      flags.graceMs = positiveIntegerFlag(take(), "--grace-ms", TRIGGER_GRACE_MAX_MS)
+    },
+    "--max-runs-per-day": ({ take }) => {
+      triggerOnly(flags, "--max-runs-per-day")
+      flags.maxRunsPerDay = positiveIntegerFlag(take(), "--max-runs-per-day")
+    },
+  }
+}
+
+export function triggerFlagOptions(flags: Flags): Record<string, () => void> {
+  return {
+    "--notify": () => {
+      setTriggerToggle(flags, "notifyFailures", true, "--notify", "--no-notify")
+    },
+    "--no-notify": () => {
+      setTriggerToggle(flags, "notifyFailures", false, "--notify", "--no-notify")
+    },
+    "--enable": () => {
+      setTriggerToggle(flags, "enabled", true, "--enable", "--disable")
+    },
+    "--disable": () => {
+      setTriggerToggle(flags, "enabled", false, "--enable", "--disable")
+    },
+  }
+}
+
+function triggerOnly(flags: Flags, label: string): void {
+  if (flags.mode !== "triggers-add" && flags.mode !== "triggers-update") {
+    throw new UsageError(`${label} is only for ctrl triggers add and update`)
+  }
+}
+
+function setTriggerToggle(
+  flags: Flags,
+  field: "notifyFailures" | "enabled",
+  value: boolean,
+  positive: string,
+  negative: string,
+): void {
+  triggerOnly(flags, value ? positive : negative)
+  const current = flags[field]
+  if (current !== undefined && current !== value) throw new UsageError(`cannot combine ${positive} and ${negative}`)
+  flags[field] = value
+}
+
+function choiceFlag<T extends string>(raw: string, label: string, choices: readonly T[]): T {
+  const value = raw.trim().toLowerCase()
+  if (!(choices as readonly string[]).includes(value)) {
+    throw new UsageError(`${label} must be one of ${choices.join(", ")}, got "${raw}"`)
+  }
+  return value as T
+}
+
+function positiveIntegerFlag(raw: string, label: string, max = Number.MAX_SAFE_INTEGER): number {
+  const text = raw.trim()
+  if (!/^\d+$/.test(text)) throw new UsageError(`${label} must be a positive integer, got "${raw}"`)
+  const value = Number.parseInt(text, 10)
+  if (!Number.isSafeInteger(value) || value < 1 || value > max) {
+    throw new UsageError(`${label} must be between 1 and ${max}, got ${raw}`)
+  }
+  return value
+}
+
+function stageValues(raw: string, label: string): string[] {
+  const stages = raw
+    .split(",")
+    .map((stage) => stage.trim())
+    .filter((stage) => stage !== "")
+  if (stages.length === 0) throw new UsageError(`${label} must not be empty`)
+  return stages
+}
+
+function checkTriggerWriteArguments(flags: Flags, positional: readonly string[]): void {
+  if (flags.mode === "triggers-add") {
+    if (positional.length > 0) throw new UsageError(`unexpected argument: ${positional[0]}`)
+    requireTriggerAddFields(flags)
+    checkTriggerStages(flags, "ctrl triggers add")
+    return
+  }
+  const id = positional[0]
+  if (id === undefined) throw new UsageError("ctrl triggers update needs a trigger id")
+  if (positional.length > 1) throw new UsageError(`unexpected argument: ${positional[1]}`)
+  flags.id = word(id, "trigger id")
+  if (!hasTriggerField(flags)) throw new UsageError("ctrl triggers update needs at least one field to change")
+  checkTriggerStages(flags, "ctrl triggers update")
+}
+
+function requireTriggerAddFields(flags: Flags): void {
+  const missing: string[] = []
+  if (flags.name === undefined) missing.push("--name")
+  if (flags.kind === undefined) missing.push("--kind")
+  if (flags.expr === undefined) missing.push("--expr")
+  if (flags.title === undefined) missing.push("--title")
+  if (flags.goal === undefined) missing.push("--goal")
+  if (flags.stages === undefined || flags.stages.length === 0) missing.push("--stages")
+  if (missing.length > 0) throw new UsageError(`ctrl triggers add needs ${missing.join(", ")}`)
+}
+
+function checkTriggerStages(flags: Flags, command: string): void {
+  if (flags.stages === undefined) return
+  if (flags.stages.length < 2 || flags.stages.length > 6) {
+    throw new UsageError(`${command} --stages needs 2-6 comma-separated stages, got ${flags.stages.length}`)
+  }
+}
+
+function hasTriggerField(flags: Flags): boolean {
+  const values: readonly unknown[] = [
+    flags.name,
+    flags.kind,
+    flags.expr,
+    flags.timezone,
+    flags.title,
+    flags.goal,
+    flags.stages,
+    flags.role,
+    flags.repo,
+    flags.cwd,
+    flags.tokenBudget,
+    flags.maxSteps,
+    flags.overlap,
+    flags.catchUp,
+    flags.graceMs,
+    flags.maxRunsPerDay,
+    flags.notifyFailures,
+    flags.enabled,
+  ]
+  return values.some((value) => value !== undefined)
 }

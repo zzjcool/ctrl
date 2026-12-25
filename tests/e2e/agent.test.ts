@@ -83,7 +83,7 @@ async function startCtrl(opts: StartOptions): Promise<RunningServer> {
     port: 0,
     host: "127.0.0.1",
 
-    scheduler: { enabled: false },
+    triggers: { enabled: false },
     env: {
       ...process.env,
       PI_DURABLE_API_KEY: "test-key",
@@ -568,9 +568,9 @@ test("/api/search finds older turns through the SQLite mirror", async () => {
 })
 
 const PANEL_FOCUS_KEYS = [
-  "accept", "asking", "attempts", "backedOff", "blockedBy", "children", "dispatchedToday", "id", "jobs",
+  "accept", "asking", "blockedBy", "children", "id", "jobs",
   "originSeqs", "parent", "proposals", "ready", "seq", "source", "state", "stats", "text", "title",
-  "unread", "updatedAt", "whyNotDispatchable",
+  "unread", "updatedAt",
 ].sort()
 
 test("focus and memories are the panel's two surfaces (MEMORY.md §10.1)", async () => {
@@ -579,9 +579,6 @@ test("focus and memories are the panel's two surfaces (MEMORY.md §10.1)", async
   assert.equal(created.status, 200, created.text)
   const focusId = created.json.item.id as string
   assert.deepEqual(Object.keys(created.json.item).sort(), PANEL_FOCUS_KEYS)
-  assert.equal(created.json.item.attempts, 0, "a fresh focus has spent no automatic attempt today")
-  assert.equal(created.json.item.dispatchedToday, 0)
-  assert.equal(created.json.item.backedOff, false)
   assert.deepEqual(created.json.item.jobs, [])
   assert.deepEqual(created.json.item.proposals, [])
   assert.equal(created.json.item.ready, true)

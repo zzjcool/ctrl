@@ -1,6 +1,7 @@
 import { cacheRateOf, focusUsageSummary, recordLlmRequest } from "../memory/llm-requests.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { recordUsage } from "../memory/usage.ts"
+import { readFocusTriggerIdRow } from "../memory/store-focus-actor.ts"
 import { emptyFocusActorUsage } from "../ports/focus-actor.ts"
 import type { FocusActorEvent, FocusActorUsage, FocusActorUsageAgent, FocusActorUsageModel } from "../ports/focus-actor.ts"
 
@@ -60,6 +61,7 @@ export class FocusUsageRecorder {
     const promptTokens = Math.max(tokenField(event.data, nested, "promptTokens", "prompt_tokens"), cachedTokens)
     const completionTokens = tokenField(event.data, nested, "completionTokens", "completion_tokens")
     const jobId = `focus:${focusId}:${event.at}:${event.seq}`
+    const triggerId = readFocusTriggerIdRow(this.db, focusId)
     recordUsage(this.db, {
       kind: "focus_actor",
       jobId,
@@ -69,6 +71,7 @@ export class FocusUsageRecorder {
       cachedTokens,
       ms,
       ok: true,
+      ...(triggerId === undefined ? {} : { triggerId }),
     })
     recordLlmRequest(this.db, {
       id: `llm:focus:${focusId}:${event.at}:${event.seq}`,
@@ -87,6 +90,7 @@ export class FocusUsageRecorder {
       ttftMs: null,
       ok: event.data.ok !== false,
       error: textField(event.data.error) ?? null,
+      ...(triggerId === undefined ? {} : { triggerId }),
     })
   }
 

@@ -58,25 +58,9 @@ function snapshotPayload(): Record<string, unknown> {
     generatedAt: "2026-05-04T12:00:00.000Z",
     days: 7,
     verdict: { level: "ok", items: [] },
-    scheduler: {
-      paused: false,
-      reason: null,
-      budget: 6_000_000,
-      todayTokens: 3_400_000,
-      todayBillableTokens: 2_000_000,
-      ticksBySource: {},
-      skipped: {},
-      countersSince: null,
-      lastTickAt: null,
-      lastSkipReason: null,
-      suppressed: null,
-      pump: null,
-      heartbeat: null,
-    },
     latency: null,
     memory: null,
     queue: null,
-    loops: null,
     anomalies: null,
     cost: {
       today: { calls: 1, promptTokens: 1000, completionTokens: 500, cachedTokens: 100, ms: 100 },
@@ -353,7 +337,7 @@ test("hiding the page pauses observe polling and coming back refreshes once", as
   await settle()
   const reads = (): number => requests.filter((call) => call.path.startsWith("/api/v1/observe?")).length
   const opened = reads()
-  assert.equal(opened, 7, "the open page reads all seven sections")
+  assert.equal(opened, 6, "the open page reads all six sections")
   doc.visibilityState = "hidden"
   for (const handler of documentHandlersOf("visibilitychange")) handler()
   tick(90_000)
@@ -362,7 +346,7 @@ test("hiding the page pauses observe polling and coming back refreshes once", as
   doc.visibilityState = "visible"
   for (const handler of documentHandlersOf("visibilitychange")) handler()
   await settle()
-  assert.equal(reads(), opened + 7, "coming back refreshes every section once")
+  assert.equal(reads(), opened + 6, "coming back refreshes every section once")
   app.stopObserve()
 })
 

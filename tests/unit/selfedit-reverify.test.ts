@@ -234,7 +234,7 @@ test("reverify refuses unknown, applied, discarded and missing branches through 
   }
 })
 
-test("POST /api/proposals/:id/reverify runs gate.reverify, returns 200 with refreshed proposal and wakes scheduler", async () => {
+test("POST /api/proposals/:id/reverify runs gate.reverify and returns 200 with a refreshed proposal", async () => {
   const repo = await makeRepo()
   const db = await makeDb()
   await seedBranch(repo, "self/http-rev", "note.txt", "reverified via http\n")
@@ -250,7 +250,6 @@ test("POST /api/proposals/:id/reverify runs gate.reverify, returns 200 with refr
     tests: RED,
   })
   const gate = makeGate({ repo, db, commands: ["true", "true", "true", "true"] })
-  const schedulerEvents: string[] = []
   let statusCode = 0
   let body = ""
   const response = {
@@ -264,11 +263,6 @@ test("POST /api/proposals/:id/reverify runs gate.reverify, returns 200 with refr
   const ctx = {
     selfEdit: gate,
     memory: { handle: () => db },
-    scheduler: {
-      notify(source: string) {
-        schedulerEvents.push(source)
-      },
-    },
   } as unknown as AppContext
 
   await handleProposalRoutes(response, ctx, "POST", ["api", "proposals", "http-rev", "reverify"])
@@ -279,7 +273,6 @@ test("POST /api/proposals/:id/reverify runs gate.reverify, returns 200 with refr
   assert.equal(parsed.proposal.status, "open")
   assert.equal(parsed.proposal.reason, "green")
   assert.ok(typeof parsed.proposal.verifiedHeadSha === "string" && parsed.proposal.verifiedHeadSha.length === 40)
-  assert.deepEqual(schedulerEvents, ["proposal"])
   const endedRow = db.prepare("SELECT ended_at FROM proposals WHERE id = ?").get("http-rev") as Record<string, unknown>
   assert.equal(endedRow.ended_at, null, "reverify green clears ended_at to SQL NULL")
 

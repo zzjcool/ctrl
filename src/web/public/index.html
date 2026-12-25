@@ -47,6 +47,7 @@
     <link rel="stylesheet" href="/speed.css" />
     <link rel="stylesheet" href="/tool-duration.css" />
     <link rel="stylesheet" href="/tool-stream.css" />
+    <link rel="stylesheet" href="/triggers.css" />
   </head>
   <body>
     <div class="page" id="page" data-rail-open="false">
@@ -151,6 +152,10 @@
             <button class="side-title side-entry" type="button" data-work-open="capabilities" data-label="能力" aria-current="false">
               <span class="icon" data-icon="capabilities" aria-hidden="true"></span>
               <span class="side-name">能力</span>
+            </button>
+            <button class="side-title side-entry" type="button" data-work-open="triggers" data-label="触发器" aria-current="false">
+              <span class="icon" data-icon="clock" aria-hidden="true"></span>
+              <span class="side-name">触发器</span>
             </button>
           </section>
 
@@ -435,7 +440,6 @@
                     <div class="observe-trend" id="observe-trend"></div>
                   </div>
                 </details>
-                <div class="observe-part" id="observe-budget"></div>
               </section>
 
               <div class="observe-deck">
@@ -457,35 +461,6 @@
                     <p class="ui-fold-line">按类别 kind：wake 唤醒 / turn 回合 / worker 子任务 / heartbeat 心跳 / scheduler 调度。</p>
                   </div>
                   <ul class="observe-notes" id="observe-notes"></ul>
-                </details>
-              </section>
-
-              <section class="ui-card" data-observe-module="scheduler">
-                <header class="ui-card-head">
-                  <h2 class="ui-card-title">调度与泵</h2>
-                </header>
-                <div class="ui-list" id="observe-funnel"></div>
-                <p class="observe-flag" id="observe-pump-flag" hidden></p>
-                <div class="ui-list" id="observe-ticks"></div>
-                <div class="ui-list" id="observe-skipped"></div>
-                <div class="observe-part" id="observe-pump"></div>
-                <div class="observe-part" id="observe-heartbeat"></div>
-                <div class="observe-part" id="observe-loops"></div>
-                <div class="observe-part" id="observe-clock"></div>
-                <details class="ui-fold">
-                  <summary class="ui-fold-label">说明</summary>
-                  <div class="ui-fold-body">
-                    <p class="ui-fold-line">泵 pump：把就绪的聚焦项变成 worker 的那一步。</p>
-                    <p class="ui-fold-line">ready 就绪：可派的聚焦项数；pumpable 可泵：此刻真能起 worker 的数。</p>
-                    <p class="ui-fold-line">pumped 已泵：累计起泵次数；workersStarted 已起 worker：累计启动的 worker 数。</p>
-                    <p class="ui-fold-line">tick 调度轮次：一次调度评估（先泵再派单），按触发者分 turn 回合 / job 任务 / focus 聚焦项 / proposal 提案 / ticker 定时轮（定时器到点）。</p>
-                    <p class="ui-fold-line">跳过原因：turnRunning 回合占用 / jobRunning 任务占用 / overBudget 超预算 / cooldown 冷却中 / other 其他。</p>
-                    <p class="ui-fold-line">今日唤醒：今天用掉的唤醒次数与每日上限；连续失败：泵连着失败的次数。</p>
-                    <p class="ui-fold-line">heartbeat 心跳：定时自查；检查 / 派单 / 结算 是它最近一次动作的时间。</p>
-                    <p class="ui-fold-line">收件箱：主对话未消费的条数与上限；429 是被上限挡下的发送数；合并批：多条消息合成一批送达的次数。</p>
-                    <p class="ui-fold-line">注入 steer：修订实时送进运行中 worker 的次数；兜底：没注入成功、随下一轮派单送出的次数；失败：worker 拒绝或报错的次数。</p>
-                    <p class="ui-fold-line">就绪 ready：可派的聚焦项；最老等待：最早就绪的一项已经等了多久；接力 relays：后台自动续跑的步数；回收：过期 doing 租约被收回的次数；护栏：接力与拆解护栏拦下的次数。</p>
-                  </div>
                 </details>
               </section>
 
@@ -601,6 +576,31 @@
             <p class="panel-empty" id="capabilities-empty" hidden>还没有能力，点右上角添加能力</p>
           </div>
           <div class="work-detail is-scroll capabilities-detail" id="capabilities-detail" hidden></div>
+        </section>
+        <section class="work-page" data-work-page="triggers" aria-label="触发器" hidden>
+          <div class="work-body triggers-page" id="triggers-panel">
+            <div class="triggers-toolbar">
+              <p class="triggers-count is-mono" id="triggers-count">—</p>
+              <div class="triggers-tools">
+                <button class="triggers-refresh" id="triggers-refresh" type="button" aria-label="刷新触发器">
+                  <span class="icon" data-icon="refresh" aria-hidden="true"></span>
+                  <span>刷新</span>
+                </button>
+                <button class="triggers-new" id="triggers-new" type="button">
+                  <span class="icon" data-icon="plus" aria-hidden="true"></span>
+                  <span>新建触发器</span>
+                </button>
+              </div>
+            </div>
+            <p class="panel-note is-fail" id="triggers-error" role="alert" hidden></p>
+            <p class="trig-run-result" id="triggers-run-result" role="status" hidden></p>
+            <ul class="triggers-list" id="triggers-list" aria-label="触发器列表"></ul>
+            <div class="panel-empty triggers-empty" id="triggers-empty" hidden>
+              <span class="triggers-empty-text">还没有触发器，点右上角新建触发器</span>
+              <button class="trig-btn triggers-empty-new" id="triggers-empty-new" type="button">新建触发器</button>
+            </div>
+          </div>
+          <div class="work-detail is-scroll triggers-detail" id="triggers-detail" hidden></div>
         </section>
         <section class="work-page" data-work-page="settings" aria-label="设置" hidden>
           <div class="settings-content" id="settings-content">
@@ -768,9 +768,6 @@
             <span class="status-item" hidden id="status-window-item">
               <span class="status-key">窗口</span>
               <span class="status-value is-mono" id="status-window">0</span>
-            </span>
-            <span class="status-item" hidden id="status-scheduler-item">
-              <span class="status-value is-mono" id="status-scheduler">—</span>
             </span>
           </p>
           <span class="bar-spacer"></span>

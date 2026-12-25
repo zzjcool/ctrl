@@ -123,10 +123,10 @@ test("a row takes any visual, and the tiles and the section reuse the same atoms
 
 test("the observe page draws with the shared components instead of a private copy", () => {
   const observeJs = read("observe.js")
-  const pageJs = [observeJs, read("observe-detail.js"), read("observe-scheduler.js")].join("\n")
+  const pageJs = [observeJs, read("observe-detail.js")].join("\n")
   assert.match(observeJs, /from "\.\/ui\.js"/)
   assert.match(observeJs, /from "\.\/format\.js"/, "the formatters are the shared ones")
-  for (const name of ["statCard", "dataRow", "stackedBar", "fillBar", "meterBar", "tileGrid", "fold", "metricRow", "uiList", "dotOf"]) {
+  for (const name of ["statCard", "dataRow", "stackedBar", "fillBar", "meterBar", "tileGrid", "fold", "uiList", "dotOf"]) {
     assert.match(pageJs, new RegExp(`\\b${name}\\b`), `the observe page does not reach ${name}`)
   }
   for (const privateName of ["svgNode", "stackBar", "trackBar", "progressRow", "statCard", "distRow", "funnelRow", "ringOf", "dreamCell", "tileOf", "foldOf", "readRow", "diskRow", "miniCell", "miniRow", "rulerOf", "axisOf", "tokenOf"]) {

@@ -185,7 +185,6 @@ export function readFocus(data) {
     if (!id || !text) continue
     const title = typeof entry.title === "string" ? entry.title.trim() : ""
     const kind = typeof entry.kind === "string" ? entry.kind.trim() : ""
-    const schedule = typeof entry.schedule === "string" ? entry.schedule.trim() : ""
     const progress = entry.childProgress && typeof entry.childProgress === "object" ? entry.childProgress : null
     const plan = readStages(entry.plan), questions = readFocusQuestions(entry.questions), waitingOnFocus = readFocusWaitingOn(entry.waitingOnFocus)
     const stage = typeof entry.stage === "string" ? entry.stage.trim() : "", stages = Array.isArray(entry.stages) ? entry.stages.filter((name) => typeof name === "string" && name.trim() !== "").map((name) => name.trim()) : "", stageCurrent = typeof entry.stageCurrent === "string" ? entry.stageCurrent.trim() : ""
@@ -204,7 +203,8 @@ export function readFocus(data) {
       ...(questions.length === 0 ? {} : { questions }),
       jobs: readFocusJobs(entry.jobs),
       kind,
-      schedule,
+      ...(typeof entry.triggerId === "string" && entry.triggerId.trim() !== "" ? { triggerId: entry.triggerId.trim() } : {}),
+      ...(typeof entry.triggerName === "string" && entry.triggerName.trim() !== "" ? { triggerName: entry.triggerName.trim() } : {}),
       ...(plan.length === 0 ? {} : { plan }),
       ...(stage === "" ? {} : { stage }), ...(stages.length === 0 ? {} : { stages }), ...(stageCurrent === "" ? {} : { stageCurrent }),
       ...(typeof entry.deliverable === "string" && entry.deliverable.trim() !== "" ? { deliverable: entry.deliverable.trim() } : {}),

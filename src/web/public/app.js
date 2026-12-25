@@ -143,7 +143,6 @@ function applyAgent(data) {
   if (data && data.turn !== undefined) applyTurn(data.turn)
   applyMemoryMeta(data)
   applyQueueMeta(data)
-  applySchedulerMeta(data)
   applyContextMeta(data)
 }
 function applyTurn(turn) {
@@ -177,21 +176,6 @@ function applyQueueMeta(data) {
   if (queue) {
     const open = numberOf(queue.open)
     if (open !== null) state.proposalOpen = Math.max(0, open)
-  }
-}
-
-function applySchedulerMeta(data) {
-  const scheduler = data && typeof data.scheduler === "object" && data.scheduler ? data.scheduler : null
-  if (scheduler === null) {
-    state.scheduler = null
-    return
-  }
-  state.scheduler = {
-    paused: scheduler.paused === true,
-    reason: typeof scheduler.reason === "string" && scheduler.reason ? scheduler.reason : null,
-    todayTokens: numberOf(scheduler.todayTokens),
-    todayBillableTokens: numberOf(scheduler.todayBillableTokens),
-    budget: numberOf(scheduler.budget),
   }
 }
 
@@ -274,20 +258,6 @@ function updateHead() {
   els.proposalsValue.textContent = proposalOpen === null ? "" : String(proposalOpen)
   els.proposalsItem.title =
     proposalOpen === null ? "待处理提案" : `${proposalOpen} 个提案等着拍板（/api/agent 的 proposals.open）`
-
-  const scheduler = state.scheduler
-  const schedulerPaused = scheduler !== null && scheduler.paused === true
-  els.schedulerItem.hidden = !schedulerPaused
-  if (schedulerPaused) {
-    const mega = (value) => `${(Math.max(0, value === null ? 0 : value) / 1_000_000).toFixed(2)}M`
-    const billable = numberOf(scheduler.todayBillableTokens)
-    const cachedTotal = mega(scheduler.todayTokens)
-    const spent = mega(billable === null ? scheduler.todayTokens : billable)
-    const limit = mega(scheduler.budget)
-    const cachedNote = billable === null || billable === scheduler.todayTokens ? "" : `（含缓存共 ${cachedTotal}）`
-    els.schedulerValue.textContent = `自己找活干已暂停：今日预算 ${spent}/${limit}${cachedNote}`
-    els.schedulerItem.title = `scheduler 今日花掉 ${spent} billable token（含缓存共 ${cachedTotal}），预算 ${limit}，暂停原因：${scheduler.reason || "daily token budget is spent"}，到自然日切换才恢复（/api/agent 的 scheduler）`
-  }
 
   const kind = resumeKind()
   els.resume.hidden = !kind

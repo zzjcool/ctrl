@@ -226,15 +226,6 @@ function readableTime(value) {
   return date === null ? "" : absoluteTime(date)
 }
 
-function dispatchLine(item) {
-  const parts = []
-  if (typeof item.attempts === "number") parts.push(`尝试 ${item.attempts}`)
-  if (typeof item.dispatchedToday === "number") parts.push(`今日 ${item.dispatchedToday}`)
-  if (item.backedOff === true) parts.push("退避中")
-  if (typeof item.whyNotDispatchable === "string" && item.whyNotDispatchable !== "") parts.push(item.whyNotDispatchable)
-  return parts.join(" · ")
-}
-
 function metaRows(item) {
   const rows = [
     ["状态", `${item.state} · ${focusStatusLabel(item)}`],
@@ -248,7 +239,6 @@ function metaRows(item) {
     ["租约", leaseLine(item)],
     ["接力", item.relayCount > 0 ? `${item.relayCount} 轮` : ""],
     ["心跳", heartbeatLine(item)],
-    ["调度", dispatchLine(item)],
     ["限额", item.limits !== null && typeof item.limits === "object" && Object.keys(item.limits).length > 0 ? JSON.stringify(item.limits) : ""],
     ...usageMetaRows(item.usage),
     ["验收标准", typeof item.accept === "string" ? item.accept : "", true],

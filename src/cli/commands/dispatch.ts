@@ -28,6 +28,7 @@ import {
 import { runSayCommand } from "./say.ts"
 import { runSettingsGetCommand, runSettingsListCommand, runSettingsSetCommand } from "./settings.ts"
 import { runStatusCommand } from "./status.ts"
+import { runTriggersCommand } from "./triggers.ts"
 import type { ClientOptions } from "../http.ts"
 import type { Flags, Mode } from "../flags.ts"
 
@@ -62,6 +63,15 @@ const CLIENT_MODES: readonly Mode[] = [
   "settings-ls",
   "settings-get",
   "settings-set",
+  "triggers-ls",
+  "triggers-show",
+  "triggers-add",
+  "triggers-update",
+  "triggers-rm",
+  "triggers-pause",
+  "triggers-resume",
+  "triggers-run",
+  "triggers-runs",
   "doctor",
   "auth-login",
   "auth-status",
@@ -102,8 +112,7 @@ export function clientOptions(flags: Flags, io: CommandIo): ClientOptions {
 export async function runClientCommand(flags: Flags, io: CommandIo = {}): Promise<number> {
   const options = clientOptions(flags, io)
   switch (flags.mode) {
-    case "status":
-      return await runStatusCommand(options)
+    case "status": return await runStatusCommand(options)
     case "log":
       return await runLogCommand({ ...options, tail: flags.tail })
     case "attach":
@@ -120,8 +129,7 @@ export async function runClientCommand(flags: Flags, io: CommandIo = {}): Promis
         text: flags.text ?? "",
         ...(flags.idempotencyKey === undefined ? {} : { idempotencyKey: flags.idempotencyKey }),
       })
-    case "abort":
-      return await runAbortCommand(options)
+    case "abort": return await runAbortCommand(options)
     case "inbox":
       return flags.inboxSeq === undefined
         ? await runInboxListCommand(options)
@@ -176,6 +184,7 @@ export async function runClientCommand(flags: Flags, io: CommandIo = {}): Promis
     case "auth-status":
       return await runAuthStatusCommand(options)
     default:
+      if (flags.mode.startsWith("triggers-")) return await runTriggersCommand(flags, options)
       throw new Error(`not a server command: ${flags.mode}`)
   }
 }

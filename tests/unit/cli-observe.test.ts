@@ -19,7 +19,7 @@ const REPORT = {
     ],
   },
   cost: { today: { calls: 2, promptTokens: 1_000, completionTokens: 200, cachedTokens: 0 }, avg7d: null, notes: [] },
-  scheduler: { paused: false, todayTokens: 10, pump: { ready: 0, pumped: 1 } },
+  scheduler: { ticks: 12, processed: 3, created: 2, skipped: 1, failed: 0, missed: 0, lastTickAt: 1_775_000_000_000, lastDispatchAt: null, lastSkipReason: "no-due", lastError: null },
   loops: {
     inbox: { pending: 2, limit: 8, consumedSeq: 41, rejected429: 1, coalescedBatches: 3 },
     steer: { steered: 4, fallback: 2, failed: 0 },
@@ -73,7 +73,7 @@ test("ctrl observe prints the readout as one summary and reads /api/observe", as
       "  checks: 3 in range",
       "  cost: today 1.0k in / 200 out, 2 calls; 7d avg - in, 0 calls",
       "  workers: 0 running, 0 queued, 1 ok, 0 failed (2 total)",
-      "  scheduler: running, pump ready 0, pumped 1, 10 tokens today",
+      "  scheduler: ticks 12, processed 3, created 2, skipped 1, failed 0, missed 0, last tick 2026-03-31T23:33:20.000Z, last dispatch —",
       "  loops: inbox 2/8 pending, 1 refused, 3 merged; steer 4 live / 2 fallback / 0 failed; focus ready 1, oldest 12.0s, relays 5, leased 1, guard 0",
       "  memory: 3 memories, 1 summaries, 0 edges",
       "  latency: loop lag p95 12ms, 0 blocked, 0 slow ops",

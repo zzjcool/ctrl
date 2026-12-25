@@ -5,9 +5,7 @@ import {
   skeletonLine,
   skelChart,
   skelDataRow,
-  skelDistribution,
   skelFold,
-  skelMetricRow,
   skelSayLine,
   skelStatCard,
   skelTileGrid,
@@ -244,72 +242,6 @@ function fillCostTrendSkeleton() {
   fillCostNotesSkeleton()
 }
 
-function budgetSkeleton() {
-  const say = el("p", "observe-budget-say is-skeleton")
-  const name = el("span", "observe-budget-name")
-  name.appendChild(skeletonLine())
-  const sentence = el("span")
-  sentence.appendChild(skeletonLine())
-  say.append(name, sentence)
-  const track = el("span", "ui-track is-skeleton")
-  const fillNode = el("span", "ui-fill")
-  track.appendChild(fillNode)
-  const help = skelFold("怎么算的", "observe-help")
-  return [say, track, help]
-}
-
-function heartbeatSkeleton() {
-  const heart = el("div", "observe-heart is-skeleton")
-  const dot = el("span", "ui-dot")
-  dot.dataset.level = "none"
-  dot.setAttribute("aria-hidden", "true")
-  const name = el("span", "observe-heart-name")
-  name.appendChild(skeletonLine())
-  const value = el("span", "observe-heart-value")
-  value.appendChild(skeletonLine())
-  heart.append(dot, name, value)
-  return heart
-}
-
-function fillSchedulerSkeleton() {
-  if (els.observeFunnel) {
-    setState(els.observeFunnel, "loading")
-    fill(els.observeFunnel, [skelDistribution({ share: false, items: 4 })])
-  }
-  if (els.observePumpFlag) {
-    els.observePumpFlag.textContent = ""
-    els.observePumpFlag.hidden = true
-  }
-  if (els.observeBudget) {
-    setState(els.observeBudget, "loading")
-    fill(els.observeBudget, budgetSkeleton())
-  }
-  if (els.observeTicks) {
-    setState(els.observeTicks, "loading")
-    fill(els.observeTicks, [skelDistribution({ items: 5 })])
-  }
-  if (els.observeSkipped) {
-    setState(els.observeSkipped, "loading")
-    fill(els.observeSkipped, [skelDistribution({ items: 5 })])
-  }
-  if (els.observePump) {
-    setState(els.observePump, "loading")
-    fill(els.observePump, [skelSayLine(2), skelSayLine(2)])
-  }
-  if (els.observeHeartbeat) {
-    setState(els.observeHeartbeat, "loading")
-    fill(els.observeHeartbeat, [heartbeatSkeleton()])
-  }
-  if (els.observeLoops) {
-    setState(els.observeLoops, "loading")
-    fill(els.observeLoops, [skelSayLine(3), skelSayLine(3), skelSayLine(4)])
-  }
-  if (els.observeClock) {
-    setState(els.observeClock, "loading")
-    fill(els.observeClock, [skelMetricRow(5)])
-  }
-}
-
 function opSkeleton() {
   const row = el("div", "observe-op is-skeleton")
   const name = el("span", "observe-op-name")
@@ -443,7 +375,6 @@ const OBSERVE_MODULE_SKELETONS = {
   verdict: fillVerdictSkeleton,
   cost: fillCostSkeleton,
   costTrend: fillCostTrendSkeleton,
-  scheduler: fillSchedulerSkeleton,
   latency: fillLatencySkeleton,
   memory: fillMemorySkeleton,
   queue: fillQueueSkeleton,

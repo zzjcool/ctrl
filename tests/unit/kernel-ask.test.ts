@@ -9,19 +9,12 @@ import {
   askRequest,
 } from "../../src/kernel/ask/ask.ts"
 import {
-  commandPlan,
-  commandVerdict,
+  conditionFromRow,
   conditionKey,
   conditionRefsIn,
   conditionState,
-  conditionTally,
-  httpVerdict,
-  patternVerdict,
-  probeCondition,
-  probeTargets,
-  probeTimeout,
 } from "../../src/kernel/ask/conditions.ts"
-import type { ConditionProbes, ConditionRef } from "../../src/kernel/ask/conditions.ts"
+import type { ConditionRef } from "../../src/kernel/ask/conditions.ts"
 import {
   PROSE_QUESTION_GATE_ENABLED,
   lastTurnProseQuestions,
@@ -282,92 +275,9 @@ test("the condition refs of the blocked focus rows are deduped, trimmed and sort
   assert.deepEqual(conditionRefsIn([]), [])
 })
 
-test("a file condition answers from its pattern, and only reads the file when the pattern needs it", () => {
-  let reads = 0
-  const read = (): string | undefined => {
-    reads += 1
-    return "deployed\n"
-  }
-  assert.deepEqual(patternVerdict(read, undefined), { met: true, detail: "found" })
-  assert.deepEqual(patternVerdict(read, ""), { met: true, detail: "found" })
-  assert.equal(reads, 0, "an unconditional file condition never opens the file")
-  assert.deepEqual(patternVerdict(read, "^deployed"), { met: true, detail: "matched" })
-  assert.deepEqual(patternVerdict(read, "^ready"), { met: false, detail: "no match" })
-  assert.deepEqual(patternVerdict(read, "("), { met: false, detail: "invalid-expect" })
-  assert.equal(reads, 3)
-  assert.deepEqual(patternVerdict(() => undefined, "^deployed"), { met: false, detail: "unreadable" })
-})
-
-test("an http condition reads its expectation as a status, a json path or a pattern", () => {
-  assert.deepEqual(httpVerdict(204, "", undefined), { met: true, detail: "HTTP 204" })
-  assert.deepEqual(httpVerdict(500, "", ""), { met: false, detail: "HTTP 500" })
-  assert.deepEqual(httpVerdict(201, "", "201"), { met: true, detail: "HTTP 201" })
-  assert.deepEqual(httpVerdict(200, "", "status:201"), { met: false, detail: "HTTP 200" })
-  const body = JSON.stringify({ deploy: { ready: true, empty: "", notReady: false } })
-  assert.deepEqual(httpVerdict(200, body, "json:deploy.ready"), { met: true, detail: "HTTP 200" })
-  assert.deepEqual(httpVerdict(200, body, "json:deploy"), { met: true, detail: "HTTP 200" })
-  assert.deepEqual(httpVerdict(200, body, "json:deploy.empty"), { met: false, detail: "HTTP 200" })
-  assert.deepEqual(httpVerdict(200, body, "json:deploy.notReady"), { met: false, detail: "HTTP 200" })
-  assert.deepEqual(httpVerdict(200, body, "json:deploy.missing"), { met: false, detail: "HTTP 200" })
-  assert.deepEqual(httpVerdict(200, "not json", "json:"), { met: false, detail: "HTTP 200" })
-  assert.deepEqual(httpVerdict(200, body, "ready"), { met: true, detail: "HTTP 200" })
-  assert.deepEqual(httpVerdict(200, body, "("), { met: false, detail: "invalid-expect" })
-})
-
-test("a command condition only runs a bare allowlisted program", () => {
-  const allowlist = ["git", "true"] as const
-  assert.deepEqual(commandPlan(condition({ check: "command", target: "git  status " }), allowlist), {
-    argv: ["git", "status"],
-    refusal: undefined,
-  })
-  assert.deepEqual(commandPlan(condition({ check: "command", target: "/usr/bin/git log" }), allowlist).argv, [
-    "/usr/bin/git",
-    "log",
-  ])
-  assert.deepEqual(commandPlan(condition({ check: "command", target: "rm -rf /" }), allowlist).refusal, {
-    met: false,
-    detail: "command not allowed: rm",
-  })
-  assert.deepEqual(commandPlan(condition({ check: "command", target: "git; rm -rf /" }), allowlist).refusal, {
-    met: false,
-    detail: "refused-target",
-  })
-  assert.deepEqual(commandPlan(condition({ check: "command", target: "   " }), allowlist).refusal, {
-    met: false,
-    detail: "refused-target",
-  })
-  assert.deepEqual(commandVerdict(0), { met: true, detail: "exit=0" })
-  assert.deepEqual(commandVerdict(2), { met: false, detail: "exit=2" })
-  assert.equal(probeTimeout(undefined, 5_000), 5_000)
-  assert.equal(probeTimeout(0, 5_000), 1)
-  assert.equal(probeTimeout(12.9, 5_000), 12)
-})
-
-test("the probe never asks a signal condition, and reports what it checked and met", async () => {
-  const probes: ConditionProbes = {
-    file: () => ({ met: true, detail: "found" }),
-    http: async () => ({ met: false, detail: "HTTP 500" }),
-    command: async () => ({ met: true, detail: "exit=0" }),
-  }
-  const signal = await probeCondition(condition({ check: "signal", target: "deploy" }), AT, probes)
-  assert.deepEqual(signal, {
-    key: "signal|deploy|",
-    check: "signal",
-    target: "deploy",
-    met: false,
-    detail: "unchecked",
-    checkedAt: AT.toISOString(),
-  })
-  const refs = [
-    condition({ check: "signal", target: "deploy" }),
-    condition({ target: "/tmp/ready", expect: "ready" }),
-    condition({ check: "http", target: "http://local/health" }),
-  ]
-  assert.deepEqual(
-    probeTargets(refs).map((ref) => ref.check),
-    ["file", "http"],
-  )
-  assert.deepEqual(conditionState(refs[1] as ConditionRef, { met: true, detail: "matched" }, AT), {
+test("a cached condition row keeps its key, verdict and checked time", () => {
+  const ref = condition({ target: "/tmp/ready", expect: "ready" })
+  assert.deepEqual(conditionState(ref, { met: true, detail: "matched" }, AT), {
     key: "file|/tmp/ready|ready",
     check: "file",
     target: "/tmp/ready",
@@ -376,8 +286,34 @@ test("the probe never asks a signal condition, and reports what it checked and m
     detail: "matched",
     checkedAt: AT.toISOString(),
   })
-  assert.deepEqual(conditionTally([{ ...signal, met: true }]), { checked: 1, met: 1, states: [{ ...signal, met: true }] })
-  assert.deepEqual(conditionTally([]), { checked: 0, met: 0, states: [] })
+  assert.deepEqual(
+    conditionFromRow({
+      condition_key: "file|/tmp/ready|ready",
+      check_kind: "file",
+      target: "/tmp/ready",
+      expect: "ready",
+      met: 1,
+      detail: "matched",
+      checked_at: AT.toISOString(),
+    }),
+    {
+      key: "file|/tmp/ready|ready",
+      check: "file",
+      target: "/tmp/ready",
+      expect: "ready",
+      met: true,
+      detail: "matched",
+      checkedAt: AT.toISOString(),
+    },
+  )
+  assert.deepEqual(conditionFromRow({}), {
+    key: "",
+    check: "signal",
+    target: "",
+    met: false,
+    detail: "unchecked",
+    checkedAt: "",
+  })
 })
 
 test("prose questions are the decision sentences of the turn, and the gate stays quiet once ask_user is used", () => {

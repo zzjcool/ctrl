@@ -131,6 +131,8 @@ export interface FocusOpenInput {
   role?: string
   key?: string
   dependsOn?: readonly string[]
+  triggerId?: string
+  triggerName?: string
 }
 
 export interface FocusUpdateInput {
@@ -426,6 +428,23 @@ export function optionalText(value: unknown): string | undefined {
   return text === "" ? undefined : text
 }
 
+export function focusTriggerFields(input: Pick<FocusOpenInput, "triggerId" | "triggerName">): { triggerId?: string; triggerName?: string } {
+  const triggerId = optionalText(input.triggerId)
+  const triggerName = optionalText(input.triggerName)
+  return {
+    ...(triggerId === undefined ? {} : { triggerId }),
+    ...(triggerName === undefined ? {} : { triggerName }),
+  }
+}
+
+export function focusOpenMessageMeta(record: Pick<ActorFocusRecord, "triggerId" | "triggerName">): Record<string, unknown> {
+  return {
+    focusProtocolVersion: FOCUS_PROTOCOL_VERSION,
+    ...(record.triggerId === undefined ? {} : { triggerId: record.triggerId }),
+    ...(record.triggerName === undefined ? {} : { triggerName: record.triggerName }),
+  }
+}
+
 export function positiveInteger(value: unknown, field: string): number | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
@@ -598,9 +617,12 @@ export function buildFocusInitialMessage(
       : record.roleSnapshot === undefined
         ? []
         : [`角色：${record.roleSnapshot.name}（${record.roleSnapshot.id}）`]
+  const triggerName = record.triggerName ?? record.triggerId
+  const triggerLines = triggerName === undefined ? [] : [`来源：触发器「${triggerName}」`]
   return [
     "当前任务上下文：",
     `你是 Focus Agent ${record.id}，标题：${record.title}。`,
+    ...triggerLines,
     ...roleLines,
     `工作目录：${record.cwd}${record.repo === undefined ? "" : `（仓库 ${record.repo}）`}${branchSuffix}。`,
     ...repoLines,
@@ -668,6 +690,8 @@ export function validationError(input: FocusOpenInput): string | undefined {
   }
   const keyProblem = keyValidationError(input.key)
   if (keyProblem !== undefined) return keyProblem
+  const triggerProblem = triggerFieldProblem(input.triggerId, "triggerId") ?? triggerFieldProblem(input.triggerName, "triggerName")
+  if (triggerProblem !== undefined) return triggerProblem
   const dependsProblem = dependsOnValidationError(input.dependsOn)
   if (dependsProblem !== undefined) return dependsProblem
   const checksProblem = focusChecksRefusal(input.checks)
@@ -675,6 +699,12 @@ export function validationError(input: FocusOpenInput): string | undefined {
   if (input.stages === undefined) return FOCUS_OPEN_STAGES_REQUIRED
   const checked = validateFocusStageList(input.stages)
   if (!checked.ok) return checked.error
+  return undefined
+}
+
+function triggerFieldProblem(value: unknown, field: string): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== "string" || value.trim() === "") return `${field} must be a non-empty string`
   return undefined
 }
 

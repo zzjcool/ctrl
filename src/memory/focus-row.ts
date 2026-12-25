@@ -26,7 +26,6 @@ interface FocusRowInput {
   repo: string | null
   parentProposalId: string | null
   kind: string | null
-  schedule: string | null
   progress?: FocusProgressRow
   releaseKey?: boolean
   deliveredAt?: string | null

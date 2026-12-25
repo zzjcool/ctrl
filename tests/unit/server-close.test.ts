@@ -65,14 +65,14 @@ function balancedBlock(text: string, open: number): string {
   assert.fail("the block never closes")
 }
 
-test("buildContext binds the settled and exit hooks before the first scheduler tick", () => {
+test("buildContext binds the settled and exit hooks before the trigger scheduler starts", () => {
   const source = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
   const settled = source.indexOf("ctx.turns.onSettled(() => {")
   const exit = source.indexOf("runner.onExit = jobExitHandler({")
-  const tick = source.indexOf("ctx.scheduler.tick()")
+  const tick = source.indexOf("startTriggerLoop(ctx)")
   assert.ok(settled > 0, "the settled hook is registered")
   assert.ok(exit > 0, "the exit handler is registered")
-  assert.ok(tick > 0, "the first scheduler tick still happens")
+  assert.ok(tick > 0, "the trigger scheduler still starts")
   assert.ok(tick > settled, "a turn settled by the first tick must find the settled hook already bound")
   assert.ok(tick > exit, "a job exiting from the first tick must find the exit handler already bound")
 
@@ -82,6 +82,7 @@ test("buildContext binds the settled and exit hooks before the first scheduler t
   assert.match(body, /try \{/, "close guards the shutdown steps")
   assert.match(body, /finally \{/, "close still finishes when a shutdown step throws")
   assert.match(body, /ctx\.stopSettingsPump\?\.\(\)/, "close detaches the settings pump listener")
+  assert.match(body, /ctx\.triggerScheduler\?\.stop\(\)/, "close stops the trigger scheduler")
   assert.match(body, /ctx\.memory\.close\(\)/, "close releases the database")
 })
 

@@ -67,7 +67,6 @@ interface FocusRowWrite {
   repo: string | null
   parentProposalId: string | null
   kind: string | null
-  schedule: string | null
   progress: readonly (string | null)[]
   releaseKey?: boolean
   deliveredAt?: string | null
@@ -97,7 +96,6 @@ export function insertFocusRow(db: MemoryDb, row: FocusRowWrite): void {
     "dispatch_kind",
     "repo",
     "kind",
-    "schedule",
     ...FOCUS_PROGRESS_COLUMNS,
   ]
   const values: Array<string | number | null> = [
@@ -119,7 +117,6 @@ export function insertFocusRow(db: MemoryDb, row: FocusRowWrite): void {
     row.dispatchKind,
     row.repo,
     row.kind,
-    row.schedule,
     ...row.progress,
   ]
   if (focusHasColumn(db, "parent_proposal_id")) {
@@ -160,7 +157,6 @@ export function updateFocusRow(db: MemoryDb, row: FocusRowWrite): void {
     "dispatch_kind = COALESCE(?, dispatch_kind)",
     "repo = COALESCE(?, repo)",
     "kind = COALESCE(?, kind)",
-    "schedule = CASE WHEN ? = '' THEN NULL ELSE COALESCE(NULLIF(?, ''), schedule) END",
   ]
   const values: Array<string | number | null> = [
     row.text,
@@ -181,8 +177,6 @@ export function updateFocusRow(db: MemoryDb, row: FocusRowWrite): void {
     row.dispatchKind,
     row.repo,
     row.kind,
-    row.schedule,
-    row.schedule,
   ]
   for (const [index, name] of FOCUS_PROGRESS_COLUMNS.entries()) {
     assignments.push(`${name} = CASE WHEN ? = '' THEN NULL ELSE COALESCE(NULLIF(?, ''), ${name}) END`)
@@ -278,12 +272,6 @@ export function listGoalChildStateRows(db: MemoryDb, goalId: string): MemoryRowD
   return db.prepare("SELECT state FROM focus WHERE parent = ? ORDER BY id").all(goalId)
 }
 
-export function listRearmableFocusRows(db: MemoryDb): MemoryRowData[] {
-  return db
-    .prepare("SELECT * FROM focus WHERE state = 'done' AND schedule IS NOT NULL AND trim(schedule) <> ''")
-    .all()
-}
-
 export function listUnsettledGoalRows(db: MemoryDb): MemoryRowData[] {
   return db
     .prepare(
@@ -294,12 +282,8 @@ export function listUnsettledGoalRows(db: MemoryDb): MemoryRowData[] {
 
 export function listPendingFocusSourceRows(db: MemoryDb): MemoryRowData[] {
   return db
-    .prepare("SELECT id, parent, blocked_by, schedule FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')")
+    .prepare("SELECT id, parent, blocked_by FROM focus WHERE state IS NULL OR (state <> 'done' AND state <> 'dropped')")
     .all()
-}
-
-export function listScheduledFocusIdRows(db: MemoryDb): MemoryRowData[] {
-  return db.prepare("SELECT id FROM focus WHERE schedule IS NOT NULL AND trim(schedule) <> ''").all()
 }
 
 export function listQuestionFocusIdRows(db: MemoryDb): MemoryRowData[] {
@@ -309,7 +293,7 @@ export function listQuestionFocusIdRows(db: MemoryDb): MemoryRowData[] {
 export function focusTableColumnNames(db: MemoryDb): string[] {
   return focusTableColumns(db)
     .map((row) => String(row.name ?? ""))
-    .filter((name) => name !== "")
+    .filter((name) => name !== "" && name !== "schedule")
 }
 
 function tableColumnNames(db: MemoryDb, table: string): string[] {

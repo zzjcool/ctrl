@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { PANEL_FOCUS_ACCEPT } from "../../src/memory/focus.ts"
+import { HttpError } from "../../src/server/http.ts"
 import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { appSources } from "./app-source.ts"
@@ -269,7 +270,7 @@ test("a line ending in 等到 posts a blocked signal the server parks until that
   }
 })
 
-test("等确认、等 job and 定时 ride the same line and reach the same fields the tool writes", async () => {
+test("等确认、等 job、等提案 and 等定时 no longer posts an old schedule", async () => {
   const confirm = panel()
   await confirm.add("发版，等用户确认")
   assert.deepEqual((confirm.sent[0] as Sent).body, {
@@ -299,14 +300,19 @@ test("等确认、等 job and 定时 ride the same line and reach the same field
 
   const repeat = panel()
   await repeat.add("每日巡检，定时 @daily")
-  assert.deepEqual((repeat.sent[0] as Sent).body, { text: "每日巡检", title: "每日巡检", schedule: "@daily" })
+  assert.deepEqual((repeat.sent[0] as Sent).body, { text: "每日巡检，定时 @daily", title: "每日巡检，定时 @daily" })
 
   const h = harness()
   try {
-    const stored = await call(h, "POST", (repeat.sent[0] as Sent).body)
-    assert.equal(stored.status, 200, JSON.stringify(stored.json))
-    assert.equal(stored.json.item.schedule, "@daily")
-    assert.equal(stored.json.item.state, "open")
+    await assert.rejects(
+      () => call(h, "POST", { text: "每日巡检", title: "每日巡检", schedule: "@daily" }),
+      (error: unknown) => error instanceof HttpError && error.status === 400 && /old focus scheduling was removed/u.test(error.message),
+    )
+    await assert.rejects(
+      () => call(h, "POST", { text: "每日巡检", title: "每日巡检", clear_schedule: true }),
+      (error: unknown) => error instanceof HttpError && error.status === 400 && /\/api\/v1\/triggers/u.test(error.message),
+    )
+    assert.deepEqual(await panelItems(h), [], "a refused schedule lands nothing")
   } finally {
     h.close()
   }

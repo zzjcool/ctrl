@@ -88,6 +88,10 @@ export function loadCapabilitiesList() {
   return view("capabilities", () => import("./capabilities.js"))
 }
 
+export function loadTriggers() {
+  return view("triggers", () => import("./triggers.js"))
+}
+
 function loadMemory() {
   return view("memory", () =>
     import("./memory-drawer.js").then((mod) => {
@@ -401,6 +405,25 @@ function capabilitiesPageOpen() {
     .catch(() => hideWorkLoading("capabilities"))
 }
 
+function triggersPageOpen() {
+  const mod = loadedView("triggers")
+  if (mod) {
+    hideWorkLoading("triggers")
+    mod.triggersPageOpen()
+    return
+  }
+  void loadTriggers()
+    .then((loaded) => {
+      if (workPage() === "triggers" && !detailOpen()) {
+        hideWorkLoading("triggers")
+        loaded.triggersPageOpen()
+      } else {
+        hideWorkLoading("triggers")
+      }
+    })
+    .catch(() => hideWorkLoading("triggers"))
+}
+
 setWorkViews({
   startObserve,
   stopObserve,
@@ -410,6 +433,7 @@ setWorkViews({
   settingsPageOpen,
   rolesPageOpen,
   capabilitiesPageOpen,
+  triggersPageOpen,
 })
 
 function preloadViews() {
@@ -422,6 +446,7 @@ function preloadViews() {
     loadRolesDetail(),
     loadCapabilitiesList(),
     loadCapabilitiesDetail(),
+    loadTriggers(),
     loadMemory(),
     loadJobDetail(),
   ]).then(() => undefined)

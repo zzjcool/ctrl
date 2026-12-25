@@ -2049,16 +2049,6 @@ body[data-conn="down"] .face-mouth-glow { fill: var(--conn-down); }
   border-color: var(--accent);
 }
 
-.focus-schedule {
-  grid-column: 2 / -1;
-  padding-top: 4px;
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  font-variant-numeric: tabular-nums;
-  color: var(--fg-faint);
-  word-break: break-word;
-}
-
 .focus-blocked,
 .focus-why {
   grid-column: 2 / -1;

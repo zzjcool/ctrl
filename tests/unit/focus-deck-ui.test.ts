@@ -148,7 +148,7 @@ async function waitFor(check: () => boolean): Promise<void> {
   assert.fail("condition never became true")
 }
 
-test("the fields drawer carries all 64 canonical fields with groups and dialog semantics", async () => {
+test("the fields drawer carries all 60 canonical fields with groups and dialog semantics", async () => {
   prepare(base(), view())
   await settleAsync()
   const open = first(nodes("focus-deck-top"), "focus-deck-fields-open")
@@ -161,7 +161,7 @@ test("the fields drawer carries all 64 canonical fields with groups and dialog s
   assert.equal(panel?.getAttribute("aria-modal"), "true")
   const fieldNodes = byClass(layer, "fd-field")
   const canonical = fieldNodes.map((node) => node.dataset.field).filter((key) => key !== undefined)
-  assert.equal(new Set(canonical).size, 64, "all canonical fields exist once")
+  assert.equal(new Set(canonical).size, 60, "all canonical fields exist once")
   assert.deepEqual([...new Set(canonical)].sort(), [...fields.CANONICAL_FIELD_KEYS].sort())
   const groups = byClass(layer, "fd-group")
   assert.ok(groups.length >= 11, "fields are grouped")

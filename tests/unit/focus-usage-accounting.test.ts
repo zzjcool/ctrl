@@ -5,7 +5,10 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { FocusGuardrails } from "../../src/focus/guardrails.ts"
 import { createFocusActorService } from "../../src/focus/service.ts"
+import { buildFocusInitialMessage } from "../../src/focus/service-helpers.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
+import { listFocusMessages } from "../../src/memory/focus-actor-ledger.ts"
+import { focusFromRow } from "../../src/memory/focus-from-row.ts"
 import type { MemoryDb } from "../../src/memory/store-sqlite.ts"
 import { usageSummaryByKind } from "../../src/memory/usage.ts"
 import { buildCost } from "../../src/server/observe-cost.ts"
@@ -253,6 +256,58 @@ test("a usage event without a recorded step start still writes a row with zero m
       { kind: "focus_actor", prompt_tokens: 7, completion_tokens: 3, cached_tokens: 1, ms: 0 },
       { kind: "focus_actor", prompt_tokens: 1, completion_tokens: 1, cached_tokens: 0, ms: 0 },
     ])
+  } finally {
+    await h.close()
+  }
+})
+
+test("trigger origin is persisted, shown in the initial message and carried into usage rows", async () => {
+  const h = serviceFor("ctrl-focus-usage-trigger-")
+  const { db, runtime, service } = h
+  try {
+    await assert.rejects(
+      () => service.openFocus({ title: "bad", goal: "bad trigger", stages: ["计划", "验收"], triggerId: "  " }),
+      /triggerId must be a non-empty string/u,
+    )
+    await assert.rejects(
+      () => service.openFocus({ title: "bad", goal: "bad trigger", stages: ["计划", "验收"], triggerName: 7 as unknown as string }),
+      /triggerName must be a non-empty string/u,
+    )
+    const focus = await service.openFocus({
+      title: "triggered",
+      goal: "account trigger usage",
+      stages: ["计划", "实现", "验收"],
+      triggerId: "trg-daily",
+      triggerName: "每日简报",
+    })
+    assert.equal(focus.triggerId, "trg-daily")
+    assert.equal(focus.triggerName, "每日简报")
+    const row = db.prepare("SELECT * FROM focus WHERE id = ?").get(focus.id) as Record<string, unknown>
+    assert.equal(row.source, "focus_actor")
+    assert.equal(row.trigger_id, "trg-daily")
+    assert.equal(row.trigger_name, "每日简报")
+    const initial = listFocusMessages(db, focus.id, 5)[0]
+    assert.equal(initial?.meta?.triggerId, "trg-daily")
+    assert.equal(initial?.meta?.triggerName, "每日简报")
+    assert.match(buildFocusInitialMessage(focus), /来源：触发器「每日简报」/u)
+    const mapped = focusFromRow(row)
+    assert.equal(mapped.triggerId, "trg-daily")
+    assert.equal(mapped.triggerName, "每日简报")
+    const view = service.inspectFocus(focus.id)
+    assert.equal(view?.triggerId, "trg-daily")
+    assert.equal(view?.triggerName, "每日简报")
+    runtime.emit(focus.id, "turn_start", "2026-05-04T10:00:00.000Z")
+    runtime.emit(focus.id, "usage", "2026-05-04T10:00:00.500Z", { promptTokens: 40, completionTokens: 5, model: "model-a" })
+    const usage = db.prepare("SELECT kind, trigger_id FROM usage ORDER BY rowid ASC").all() as Array<Record<string, unknown>>
+    assert.deepEqual(usage.map((entry) => ({ ...entry })), [{ kind: "focus_actor", trigger_id: "trg-daily" }])
+    const llm = db.prepare("SELECT kind, trigger_id FROM llm_requests ORDER BY rowid ASC").all() as Array<Record<string, unknown>>
+    assert.deepEqual(llm.map((entry) => ({ ...entry })), [{ kind: "focus_actor", trigger_id: "trg-daily" }])
+    const plain = await service.openFocus({ title: "plain", goal: "no trigger", stages: ["计划", "验收"] })
+    assert.equal(Object.hasOwn(plain, "triggerId"), false)
+    runtime.emit(plain.id, "turn_start", "2026-05-04T10:01:00.000Z")
+    runtime.emit(plain.id, "usage", "2026-05-04T10:01:00.500Z", { promptTokens: 1, completionTokens: 1 })
+    const usageRows = db.prepare("SELECT trigger_id FROM usage WHERE kind = 'focus_actor' ORDER BY rowid ASC").all() as Array<Record<string, unknown>>
+    assert.deepEqual(usageRows.map((entry) => entry.trigger_id), ["trg-daily", null])
   } finally {
     await h.close()
   }

@@ -227,18 +227,19 @@ test("a model outside the whitelist is rejected with 400 and never stored", asyn
   }
 })
 
-test("schedulerTickMs is advertised as requiring a restart, the value items are not", async () => {
+test("heartbeat and dream ticks require a restart while live automation settings do not", async () => {
   const db = scratchDb()
   try {
     const reply = await callSettings(db, "GET")
     assert.equal(reply.status, 200)
     const byKey = settingsByKey(reply)
-    assert.equal(byKey.get("schedulerTickMs")?.restartRequired, true)
-    assert.equal(byKey.get("schedulerTickMs")?.value, 300_000)
-    assert.equal(byKey.get("schedulerTickMs")?.min, 1_000)
-    assert.equal(byKey.get("schedulerCooldownMs")?.restartRequired, undefined)
-    assert.equal(byKey.get("schedulerDebounceMs")?.restartRequired, undefined)
-    assert.equal(byKey.get("schedulerMaxAttemptsPerDay")?.restartRequired, undefined)
+    assert.equal(byKey.get("heartbeatTickMs")?.restartRequired, true)
+    assert.equal(byKey.get("dreamTickMs")?.restartRequired, true)
+    assert.equal(byKey.get("triggersTickMs")?.restartRequired, undefined)
+    assert.equal(byKey.get("triggersTickMs")?.value, 15_000)
+    assert.equal(byKey.get("triggersTickMs")?.min, 1_000)
+    assert.equal(byKey.get("triggersEnabled")?.restartRequired, undefined)
+    assert.equal(byKey.get("triggersEnabled")?.value, 1)
     assert.equal(byKey.get("heartbeatIdleMinutes")?.restartRequired, undefined)
     assert.equal(byKey.get("turnModel")?.kind, "enum")
     assert.equal(byKey.get("turnEffort")?.kind, "enum")
@@ -247,7 +248,6 @@ test("schedulerTickMs is advertised as requiring a restart, the value items are 
     assert.equal(byKey.get("dreamEffort")?.fallback, "off")
     assert.equal(byKey.get("dreamIdleMinutes")?.fallback, 10)
     assert.equal(byKey.get("heartbeatTokenBudget")?.fallback, 2_500_000)
-    assert.equal(byKey.get("schedulerMaxAttemptsPerDay")?.fallback, 10)
     assert.deepEqual(storedRows(db), [], "reading must not copy defaults into the database")
   } finally {
     db.close()

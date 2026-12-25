@@ -8,6 +8,7 @@ import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engin
 import { FOCUS_STAGE_MAX_NAME_HARD, FOCUS_STAGE_MAX_NAME_LENGTH } from "../../src/focus/stage.ts"
 import { MAX_FOCUS_TITLE, MAX_FOCUS_TITLE_HARD } from "../../src/kernel/focus/state.ts"
 import { createActorFocus, updateActorFocusState } from "../../src/memory/focus-actor-ledger.ts"
+import { actorViewPatch } from "../../src/server/focus-actor-routes.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { rmTree } from "../support/scratch.ts"
@@ -686,4 +687,35 @@ test("abort stops the running turn, reports missing focuses and refuses other me
   assert.equal(missing.status, 404)
   const wrongMethod = await send("GET", `/api/v1/focus/${id}/abort`)
   assert.equal(wrongMethod.status, 405)
+})
+
+test("focus views expose trigger origin only when the focus came from a trigger", async () => {
+  const triggered = await openFocus({ triggerId: "trg-route", triggerName: "路由触发器" })
+  const plain = await openFocus()
+  const events = await send("GET", `/api/v1/focus/${triggered}/events`)
+  assert.equal(events.status, 200, events.text)
+  assert.equal(events.json.triggerId, "trg-route")
+  assert.equal(events.json.triggerName, "路由触发器")
+  const detail = await send("GET", `/api/v1/focus/${triggered}`)
+  assert.equal(detail.status, 200, detail.text)
+  assert.equal(detail.json.item.triggerId, "trg-route")
+  assert.equal(detail.json.item.triggerName, "路由触发器")
+  const list = await send("GET", "/api/v1/focus?all=1&limit=all")
+  const item = (list.json.items as Array<Record<string, unknown>>).find((entry) => entry.id === triggered)
+  assert.equal(item?.triggerId, "trg-route")
+  assert.equal(item?.triggerName, "路由触发器")
+  const plainDetail = await send("GET", `/api/v1/focus/${plain}`)
+  assert.equal(plainDetail.status, 200, plainDetail.text)
+  assert.equal(Object.hasOwn(plainDetail.json.item, "triggerId"), false)
+  assert.equal(Object.hasOwn(plainDetail.json.item, "triggerName"), false)
+  const plainEvents = await send("GET", `/api/v1/focus/${plain}/events`)
+  assert.equal(Object.hasOwn(plainEvents.json, "triggerId"), false)
+  const db = fixture.running.ctx.memory.handle()
+  assert.ok(db, "the server wires the memory database")
+  const patch = actorViewPatch(db, triggered)
+  assert.equal(patch.triggerId, "trg-route")
+  assert.equal(patch.triggerName, "路由触发器")
+  const plainPatch = actorViewPatch(db, plain)
+  assert.equal(Object.hasOwn(plainPatch, "triggerId"), false)
+  assert.equal(Object.hasOwn(plainPatch, "triggerName"), false)
 })

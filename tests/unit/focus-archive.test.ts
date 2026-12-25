@@ -53,18 +53,15 @@ test("an item another live item waits on is never archived, or the wait would ne
   db.close()
 })
 
-test("the parent of a live item and a scheduled item are both held back", () => {
+test("the parent of a live item is held back", () => {
   const db = openMemoryDb(":memory:")
   transitionFocus(db, { id: "foc-parent", text: "父", state: "open", accept: "x", now: OLD })
   settle(db, "foc-parent", OLD)
   transitionFocus(db, { id: "foc-child", text: "子", state: "open", accept: "x", parent: "foc-parent", now: NOW })
-  transitionFocus(db, { id: "foc-cron", text: "每天站会", state: "open", accept: "x", schedule: "every 30m", now: OLD })
-  settle(db, "foc-cron", OLD)
   const result = archiveSettledFocus(db, { now: NOW })
   assert.deepEqual(result.archived, [])
-  assert.equal(result.held, 2)
+  assert.equal(result.held, 1)
   assert.equal(getFocus(db, "foc-parent")?.state, "done", "a chain keeps its parent")
-  assert.equal(getFocus(db, "foc-cron")?.state, "done", "a re-arming item keeps its row")
   db.close()
 })
 

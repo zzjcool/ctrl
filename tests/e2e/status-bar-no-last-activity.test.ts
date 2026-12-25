@@ -101,7 +101,6 @@ async function verifyView(devtools: Devtools, url: string, viewport: Viewport, d
       "status-proposals",
       "status-memory",
       "status-window",
-      "status-scheduler",
     ])
     const expectedVisible = viewport.width <= 900 ? ["status-workers", "status-focus", "status-speed"] : ["status-events", "status-workers", "status-focus", "status-speed"]
     assert.deepEqual(facts.visibleIds, expectedVisible, `${label} keeps the remaining status badges`)

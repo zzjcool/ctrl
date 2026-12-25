@@ -41,7 +41,7 @@ export const ALL_BILLABLE_USAGE_KINDS = [
 
 export type BillableUsageKind = (typeof ALL_BILLABLE_USAGE_KINDS)[number]
 
-interface UsageEntry {
+export interface UsageEntry {
   kind: string
   model?: string | null
   promptTokens?: number
@@ -51,6 +51,7 @@ interface UsageEntry {
   ttftMs?: number | null
   ok?: boolean
   jobId?: string
+  triggerId?: string | null
 }
 
 export interface UsageTotals {
@@ -81,6 +82,7 @@ interface RecordingLlmOptions {
   focusId?: string | null
   jobId?: string | null
   provider?: string | null
+  triggerId?: string | null
 }
 
 export function recordUsage(db: MemoryDb, entry: UsageEntry): void {
@@ -100,6 +102,7 @@ export function recordUsage(db: MemoryDb, entry: UsageEntry): void {
       cachedTokens: count(entry.cachedTokens),
       jobId: jobId ?? null,
       ttftMs: entry.ttftMs === undefined || entry.ttftMs === null ? null : count(entry.ttftMs),
+      triggerId: triggerIdOf(entry.triggerId),
     })
   } catch (error) {
     process.stderr.write(`ctrl: usage record failed: ${errorMessage(error)}\n`)
@@ -112,6 +115,12 @@ function usageRecordedForJob(db: MemoryDb, jobId: string, kind: string): boolean
   } catch {
     return false
   }
+}
+
+function triggerIdOf(value: unknown): string | null {
+  if (typeof value !== "string") return null
+  const trimmed = value.trim()
+  return trimmed === "" ? null : trimmed
 }
 
 export function createRecordingLlm(client: LlmClient, opts: RecordingLlmOptions): LlmClient {
@@ -315,6 +324,7 @@ function writeUsage(
     ms,
     ttftMs,
     ok,
+    triggerId: opts.triggerId ?? null,
   })
 }
 
@@ -355,6 +365,7 @@ function writeLlmRequest(
     error: ok ? null : errorMessage(error),
     httpStatus: ok ? 200 : meta?.httpStatus ?? null,
     retries: ok ? 0 : meta?.retries ?? 0,
+    triggerId: opts.triggerId ?? null,
   })
 }
 

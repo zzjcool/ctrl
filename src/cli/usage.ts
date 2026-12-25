@@ -37,6 +37,15 @@ Usage:
   ctrl settings ls [--json]
   ctrl settings get <key> [--json]
   ctrl settings set <key> <value> [--json]
+  ctrl triggers ls [--json]
+  ctrl triggers show <id> [--json]
+  ctrl triggers add --name <name> --kind <cron|every|once> --expr <expr> --title <title> --goal <goal> --stages "a,b" [options] [--json]
+  ctrl triggers update <id> [options] [--json]
+  ctrl triggers rm <id> [--json]
+  ctrl triggers pause <id> [--json]
+  ctrl triggers resume <id> [--json]
+  ctrl triggers run <id> [--json]
+  ctrl triggers runs <id> [--json]
   ctrl doctor [--json]
   ctrl auth login [--json]
   ctrl auth status [--json]
@@ -102,6 +111,48 @@ Settings commands:
   ls                 every setting with its current value, marked when it was set
   get <key>          one setting with its fallback, range or options
   set <key> <value>  write one setting; integer settings go out as JSON numbers
+
+Trigger commands:
+  ls                 every trigger with name, kind and expr, timezone, next run, last
+                     status, enabled state and id (--json prints the response unchanged)
+  show <id>          one trigger's schedule, template, policy, usage and recent runs
+  add                create a trigger from flags; --name, --kind, --expr, --title,
+                     --goal and --stages are required
+  update <id>        PATCH only the fields whose flags are given
+  rm <id>            delete a trigger and its run history; created focus items stay
+  pause <id>         disable the trigger without clearing its next run time
+  resume <id>        re-enable the trigger and recompute the next run
+  run <id>           run the trigger now; prints outcome, focus or skip reason
+  runs <id>          recent run history for one trigger
+
+  Trigger flags (add/update):
+    --name <name>    display name (1-120 characters)
+    --kind <kind>    cron, every or once
+    --expr <expr>    cron expression, "every N s|m|h|d", or once ISO/local datetime
+    --timezone <tz>  IANA timezone; omitted inherits the server setting
+    --title <text>   Focus title for created runs
+    --goal <text>    Focus goal for created runs
+    --stages "a,b"   comma-separated stage names (2-6; --stage may be repeated)
+    --role <ref>     role reference for created Focus actors
+    --repo <path>    repository for created Focus actors
+    --cwd <path>     working directory for created Focus actors
+    --token-budget <n>   positive token budget per run
+    --max-steps <n>      positive step limit per run
+    --overlap <mode>     skip or allow a run while a Focus is still live
+    --catch-up <mode>    skip or once_within missed slots
+    --grace-ms <n>       catch-up grace window, 1..604800000 ms
+    --max-runs-per-day <n>  positive daily created-run limit
+    --notify / --no-notify  notify on failures (default on)
+    --enable / --disable    enabled state (default on)
+
+  Examples:
+    ctrl triggers add --name daily --kind cron --expr "0 9 * * *" --timezone Asia/Shanghai \\
+      --title "Daily check" --goal "Check open items and summarize" --stages "check,report"
+    ctrl triggers add --name heartbeat --kind every --expr "every 30m" \\
+      --title "Pulse" --goal "Review progress" --stages "review,update"
+    ctrl triggers update trg-123 --expr "*/15 * * * *" --timezone UTC --disable
+    ctrl triggers run trg-123
+    ctrl triggers runs trg-123 --json
 
 Backup commands:
   backup             pack agent.json, sessions/, memory.db, store.sqlite, media/

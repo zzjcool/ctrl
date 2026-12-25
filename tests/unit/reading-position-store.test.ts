@@ -18,7 +18,7 @@ test("migration 58 creates the reading position table on fresh and legacy databa
   const migration = MEMORY_MIGRATIONS.find((entry) => entry.version === 58)
   assert.ok(migration !== undefined)
   assert.equal(migration.name, "reading-position")
-  assert.equal(SCHEMA_VERSION, 58)
+  assert.equal(SCHEMA_VERSION, 61)
   const memory = openMemoryDb(":memory:")
   try {
     assert.equal(schemaVersion(memory), SCHEMA_VERSION)

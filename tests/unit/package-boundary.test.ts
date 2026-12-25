@@ -34,6 +34,7 @@ export const BUSINESS_PACKAGES = [
   "server",
   "settings",
   "tools",
+  "triggers",
   "web",
   "workers",
 ]

@@ -13,7 +13,10 @@ import { SETTING_SPECS, settingSpec } from "../../src/settings/registry.ts"
 import { getIntSetting } from "../../src/settings/settings.ts"
 import { resetSettings, seedSettings } from "./settings-harness.ts"
 
+const TRIGGER_TOGGLE_CEILING = 1
+
 const GUARDS: ReadonlyArray<[string, number]> = [
+  ["TRIGGER_TOGGLE_CEILING", TRIGGER_TOGGLE_CEILING],
   ["MAX_TIMER_MS", MAX_TIMER_MS],
   ["SDK_MAX_TOKENS_CEILING", SDK_MAX_TOKENS_CEILING],
   ["SETTING_AMOUNT_CEILING", SETTING_AMOUNT_CEILING],
@@ -34,19 +37,11 @@ const RELEASED: ReadonlyArray<[string, number]> = [
   ["heartbeatIdleMinutes", 1_440],
   ["heartbeatMaxPerDay", 48],
   ["heartbeatTokenBudget", 5_000_000],
-  ["schedulerTokenBudget", 20_000_000],
   ["heartbeatTickMs", 3_600_000],
   ["heartbeatSafetyMs", 3_600_000],
+  ["triggersTickMs", 3_600_000],
   ["dreamIdleMinutes", 1_440],
   ["dreamTickMs", 3_600_000],
-  ["schedulerCooldownMs", 3_600_000],
-  ["schedulerDebounceMs", 600_000],
-  ["schedulerMaxAttemptsPerDay", 200],
-  ["maxRelaysPerFocus", 100],
-  ["maxSplitFanOut", 50],
-  ["maxGoalChildren", 200],
-  ["focusResumeMinutes", 1_440],
-  ["schedulerTickMs", 3_600_000],
   ["maxSearchChars", 20_000],
   ["maxSearchQueries", 10],
   ["maxPendingAttempts", 10],
@@ -61,7 +56,7 @@ afterEach(() => {
   resetSettings()
 })
 
-test("every int ceiling is one of the six named guards, so a fresh magic number cannot slip in", () => {
+test("every int ceiling is one of the named guards, so a fresh magic number cannot slip in", () => {
   const values = new Set(GUARDS.map(([, value]) => value))
   for (const spec of INT_SPECS) {
     assert.ok(spec.max !== undefined, `${spec.key} has no ceiling at all`)

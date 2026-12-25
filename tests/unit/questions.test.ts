@@ -10,7 +10,7 @@ import { openMemoryDb } from "../../src/memory/db.ts"
 import { completeFocus, getFocus, listFocus, openQuestionTicket, reconcileTickets, transitionFocus } from "../../src/memory/focus.ts"
 import type { BlockedRef, ResolvedRef } from "../../src/memory/focus.ts"
 import { createAskTool } from "../../src/memory/ask.ts"
-import { schedulerReadiness } from "../../src/server/scheduler.ts"
+import { schedulerReadiness } from "../../src/kernel/schedule/readiness.ts"
 import {
   QUESTION_ANSWERED,
   QUESTION_OPEN,
@@ -71,7 +71,6 @@ function context(h: Harness): AppContext {
   return {
     agentHome: h.home,
     memory: { handle: () => h.db },
-    scheduler: { notify: (source: string) => h.notified.push(source) },
     turns: { start: () => h.startTurns, state: () => ({ running: false }) },
   } as unknown as AppContext
 }
@@ -153,7 +152,7 @@ test("withdrawing a question drops the focus it held instead of releasing it", a
       [],
       "even with every ref met, a dropped focus is never dispatched",
     )
-    assert.deepEqual(h.notified, ["focus"], "the scheduler is woken once the question closes")
+    assert.deepEqual(h.notified, [], "no retired scheduler is woken when the question closes")
   } finally {
     h.close()
   }
@@ -190,13 +189,13 @@ test("withdraw only moves an open question and refuses a long reason", async () 
     const longest = await call(h, "POST", ["", "questions", open.id, "withdraw"], { reason: "x".repeat(80) })
     assert.equal(longest.status, 200, JSON.stringify(longest.json))
     assert.equal(getQuestion(h.db, open.id)?.status, QUESTION_WITHDRAWN)
-    assert.equal(h.notified.at(-1), "focus")
+    assert.deepEqual(h.notified, [], "no retired scheduler is woken by a withdraw")
   } finally {
     h.close()
   }
 })
 
-test("answering a question wakes the scheduler on focus", async () => {
+test("answering a question closes it without waking a retired scheduler", async () => {
   const h = harness()
   try {
     const question = createQuestion(h.db, { text: "要不要花这笔钱" })
@@ -205,7 +204,7 @@ test("answering a question wakes the scheduler on focus", async () => {
     assert.equal(reply.status, 202, JSON.stringify(reply.json))
     assert.equal(reply.json.started, true)
     assert.equal(reply.json.question.status, QUESTION_ANSWERED)
-    assert.deepEqual(h.notified, ["focus"], "the answer reconciles the focus and then wakes the scheduler")
+    assert.deepEqual(h.notified, [], "the answer reconciles the focus without waking a retired scheduler")
   } finally {
     h.close()
   }
@@ -696,18 +695,8 @@ test("an answer reaches the agent even when the focus sweep cannot finish", asyn
     const ticket = openQuestionTicket(h.db, question)
     assert.ok(ticket !== undefined)
     setQuestionFocus(h.db, question.id, ticket.id)
-    const stuck = transitionFocus(h.db, {
-      id: "foc-stuck",
-      text: "每天都要做的那件事",
-      state: "done",
-      evidence: ["做过一次"],
-      schedule: "every 30m",
-      system: true,
-      systemKind: "internal-migration",
-      systemReason: "test",
-    })
     h.db.exec(
-      `CREATE TRIGGER foul_focus BEFORE UPDATE ON focus WHEN OLD.id = '${stuck.id}' ` +
+      `CREATE TRIGGER foul_focus BEFORE UPDATE ON focus WHEN OLD.id = '${ticket.id}' ` +
         "BEGIN SELECT RAISE(ABORT, 'the focus table is not writable'); END",
     )
     createSession({ sessionId: "main", home: h.home, cwd: h.home, model: "fake-model" })

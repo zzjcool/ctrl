@@ -11,7 +11,6 @@ import { memoryDbPath, openMemoryDb } from "../../src/memory/db.ts"
 import { createProposal } from "../../src/memory/proposals.ts"
 import { recordUsage, todayBillableTokensByKind, todayTokensByKind } from "../../src/memory/usage.ts"
 import { DEFAULT_HEARTBEAT_TOKEN_BUDGET } from "../../src/server/heartbeat.ts"
-import { SCHEDULER_BUDGET_SPENT_REASON, DEFAULT_SCHEDULER_TOKEN_BUDGET, schedulerBudgetState } from "../../src/server/scheduler.ts"
 import { startServer } from "../../src/server/server.ts"
 import type { RunningServer } from "../../src/server/server.ts"
 import { settingSpec } from "../../src/settings/registry.ts"
@@ -177,7 +176,7 @@ test("a zero heartbeat budget never pauses, no matter how much the day already b
     assert.equal(
       running.ctx.heartbeat.tick(),
       true,
-      "zero means unlimited, exactly like schedulerTokenBudget",
+      "zero means unlimited",
     )
   } finally {
     await running.close()
@@ -212,49 +211,19 @@ test("a heartbeat row from before the cache column is billed in full", async () 
   }
 })
 
-test("the scheduler budget keeps billing only its own uncached rounds", () => {
-  const db = openMemoryDb(":memory:")
-  try {
-    seedBeats(db, MEASURED_ROUNDS)
-    assert.equal(todayBillableTokensByKind(db, ["scheduler"]), 0, "heartbeat spend must not reach the scheduler")
-    assert.equal(todayTokensByKind(db, ["scheduler"]), 0)
-
-    recordUsage(db, { kind: "scheduler", promptTokens: 1_000, cachedTokens: 900, completionTokens: 60, ms: 1 })
-    const billable = todayBillableTokensByKind(db, ["scheduler"])
-    assert.equal(billable, 160)
-    assert.equal(todayTokensByKind(db, ["scheduler"]), 1_060)
-
-    const paused = schedulerBudgetState(todayTokensByKind(db, ["scheduler"]), billable, 160)
-    assert.equal(paused.paused, true, "the scheduler still pauses once its billable spend reaches the budget")
-    assert.equal(paused.reason, SCHEDULER_BUDGET_SPENT_REASON)
-    assert.equal(paused.todayBillableTokens, 160)
-    assert.equal(paused.todayTokens, 1_060)
-
-    const under = schedulerBudgetState(todayTokensByKind(db, ["scheduler"]), billable, 161)
-    assert.equal(under.paused, false)
-    assert.equal(under.reason, null)
-  } finally {
-    db.close()
-  }
-})
-
-test("the server wires both budgets to the same uncached column", () => {
+test("the server wires the heartbeat budget to the uncached column and retires the observer scheduler settings", () => {
   const server = readFileSync(path.join(repoRoot, "src/server/server.ts"), "utf8")
   assert.match(
     server,
     /todayBillableTokensByKind\(db, \["heartbeat"\], \{ timeZone: usageTimeZone\(\) \}\)/,
     "the heartbeat budget must bill uncached tokens on the configured zone",
   )
-  assert.match(
-    server,
-    /todayBillableTokensByKind\(db, \["scheduler"\], \{ timeZone: usageTimeZone\(\) \}\)/,
-    "the scheduler budget must stay billable on the configured zone",
-  )
-  assert.match(server, /schedulerBudgetState\(todayTokens, todayBillableTokens, budget\)/)
+  assert.doesNotMatch(server, /schedulerTokenBudget|schedulerTickMs|schedulerDebounceMs/, "the retired observer scheduler settings stay out of runtime code")
+  assert.doesNotMatch(server, /todayBillableTokensByKind\(db, \["scheduler"\]/, "no observer scheduler budget is wired")
 
   const start = server.indexOf("ctx.heartbeat = createHeartbeat(")
   assert.ok(start > 0, "the heartbeat wiring must be in server.ts")
-  const heartbeatBlock = server.slice(start, server.indexOf("const schedulerConfig", start))
+  const heartbeatBlock = server.slice(start, server.indexOf("const retryTimer", start))
   assert.ok(heartbeatBlock.length > 0)
   assert.equal(
     heartbeatBlock.includes("todayTokensByKind"),
@@ -306,7 +275,6 @@ test("the heartbeatTokenBudget notes spell out the meter, the zero, the pause an
     "the notes must carry the exact billing formula",
   )
   assert.match(spec.notes, /0 表示不限制/, "zero is unlimited, not forbidden")
-  assert.match(spec.notes, /schedulerTokenBudget/, "the notes must say it is not the scheduler budget")
   assert.match(spec.notes, /自然日/, "the notes must say it pauses until the natural day rolls over")
   assert.match(spec.notes, /heartbeatMaxPerDay/, "the notes must tie the capacity to the daily cap")
   assert.match(spec.notes, /2500000/, "the notes must state the new default")
@@ -322,7 +290,7 @@ const STALE_NOTE_NUMBERS = [
 ]
 
 test("neither budget note still quotes a number carried over from the uncached era", () => {
-  for (const key of ["heartbeatTokenBudget", "schedulerTokenBudget"]) {
+  for (const key of ["heartbeatTokenBudget"]) {
     const spec = settingSpec(key)
     assert.ok(spec, `the registry must carry ${key}`)
     for (const stale of STALE_NOTE_NUMBERS) {
@@ -360,7 +328,7 @@ test("the heartbeatTokenBudget notes separate the daily cap from the spend", () 
 })
 
 test("both budget notes say the pre-cache rows were billed in full and are not today's cost", () => {
-  for (const key of ["heartbeatTokenBudget", "schedulerTokenBudget"]) {
+  for (const key of ["heartbeatTokenBudget"]) {
     const spec = settingSpec(key)
     assert.ok(spec, `the registry must carry ${key}`)
     assert.match(spec.notes, /cached_tokens = 0/, `${key} must warn that pre-cache rows bill in full`)
@@ -369,27 +337,10 @@ test("both budget notes say the pre-cache rows were billed in full and are not t
   }
 })
 
-test("the two budgets keep their fallbacks, floors and ceilings after the note rewrite", () => {
+test("the heartbeat budget keeps its fallback, floor and ceiling after the note rewrite", () => {
   const heartbeat = settingSpec("heartbeatTokenBudget")
   assert.ok(heartbeat, "the registry must carry heartbeatTokenBudget")
   assert.equal(heartbeat.min, 0)
   assert.equal(heartbeat.max, SETTING_TOKEN_CEILING, "the heartbeat budget reads the shared token guard")
   assert.equal(heartbeat.fallback(), 2_500_000)
-  const scheduler = settingSpec("schedulerTokenBudget")
-  assert.ok(scheduler, "the registry must carry schedulerTokenBudget")
-  assert.equal(scheduler.min, 0)
-  assert.equal(scheduler.max, SETTING_TOKEN_CEILING)
-  assert.equal(scheduler.fallback(), 1_000_000)
-})
-
-test("the schedulerTokenBudget default and meter survive next to the resized heartbeat budget", () => {
-  const spec = settingSpec("schedulerTokenBudget")
-  assert.ok(spec, "the registry must carry schedulerTokenBudget")
-  assert.equal(spec.fallback(), DEFAULT_SCHEDULER_TOKEN_BUDGET)
-  assert.equal(DEFAULT_SCHEDULER_TOKEN_BUDGET, 1_000_000)
-  assert.equal(spec.min, 0)
-  assert.equal(spec.max, SETTING_TOKEN_CEILING)
-  assert.match(spec.notes, /billable = \(prompt - cached\) \+ completion/, "the scheduler keeps the same meter")
-  assert.match(spec.notes, /回合数/, "the scheduler notes keep their capacity guidance")
-  assert.match(spec.notes, /heartbeatTokenBudget/, "the scheduler notes must still exclude heartbeat spend")
 })

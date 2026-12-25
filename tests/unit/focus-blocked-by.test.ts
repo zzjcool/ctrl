@@ -18,7 +18,7 @@ import { rmTreeSync } from "../support/scratch.ts"
 const DAY_MS = 24 * 60 * 60 * 1000
 
 const FOCUS_VIEW_BASE =
-  "asking,attempts,backedOff,blockedBy,children,dispatchedToday,id,jobs,originSeqs,parent,proposals,ready,seq,source,state,stats,text,title,unread,updatedAt,whyNotDispatchable"
+  "asking,blockedBy,children,id,jobs,originSeqs,parent,proposals,ready,seq,source,state,stats,text,title,unread,updatedAt"
 
 const FOCUS_VIEW_KEYS = `accept,${FOCUS_VIEW_BASE}`
 
@@ -508,7 +508,7 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
       why: "等 job",
       blocked_by: [{ kind: "job", id: RUNNING_JOB }],
     })
-    assert.equal(Object.keys(itemOf(blocked)).sort().join(","), FOCUS_VIEW_BASE.replace(",whyNotDispatchable", ",why,whyNotDispatchable"))
+    assert.equal(Object.keys(itemOf(blocked)).sort().join(","), `${FOCUS_VIEW_BASE},why`)
     assert.equal(itemOf(blocked).ready, false)
 
     const dropped = await postFocus(h, { text: "放弃的也在", state: "dropped", reason: "不做了" })
@@ -520,13 +520,6 @@ test("the focus view keeps every old key and adds ready and blockedBy", async ()
       assert.ok(Array.isArray(row.blockedBy), `${String(row.id)} carries blockedBy`)
       assert.ok(Array.isArray(row.jobs), `${String(row.id)} carries jobs`)
       assert.ok(Array.isArray(row.proposals), `${String(row.id)} carries proposals`)
-      assert.equal(typeof row.attempts, "number", `${String(row.id)} carries the automatic attempts spent today`)
-      assert.equal(typeof row.dispatchedToday, "number", `${String(row.id)} carries the workers started today`)
-      assert.equal(typeof row.backedOff, "boolean", `${String(row.id)} carries the backoff flag`)
-      assert.ok(
-        row.whyNotDispatchable === null || typeof row.whyNotDispatchable === "string",
-        `${String(row.id)} carries whyNotDispatchable`,
-      )
       assert.equal(typeof row.id, "string")
       assert.equal(typeof row.text, "string")
       assert.equal(typeof row.state, "string")

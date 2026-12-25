@@ -14,12 +14,13 @@ interface Rule {
   media: string | null
 }
 
-const RAIL_ROWS = ["focus", "roles", "capabilities", "memory", "observe", "settings"]
+const RAIL_ROWS = ["focus", "roles", "capabilities", "memory", "observe", "triggers", "settings"]
 
 const RAIL_ICON: Record<string, string> = {
   focus: "clock",
   roles: "roles",
   capabilities: "capabilities",
+  triggers: "clock",
   memory: "book",
   observe: "pulse",
   settings: "settings",
@@ -144,8 +145,8 @@ test("every rail row carries a leading icon, a name and a data label with no cou
     assert.equal(markup.includes("title="), false, `${row} carries no native title bubble`)
     assert.equal(markup.includes("chevron"), false, `${row} carries no disclosure mark`)
   }
-  assert.equal(RAIL_ROWS.length, 6)
-  assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 6, "the rail carries exactly six navigation rows")
+  assert.equal(RAIL_ROWS.length, 7)
+  assert.equal((scroll.match(/data-work-open="/g) ?? []).length, 7, "the rail carries exactly seven navigation rows")
   assert.equal(rowMarkup("memory").includes("side-count"), false, "the memory row carries no informational badge")
   assert.equal(scroll.includes("memory-btn-count"), false, "the memory badge node is gone, not an empty placeholder")
   assert.equal(rowMarkup("focus").includes("worker-count"), false, "the focus row carries no worker badge")

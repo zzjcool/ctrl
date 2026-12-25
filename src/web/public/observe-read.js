@@ -1,7 +1,5 @@
 import { numberOf } from "./time-format.js"
 
-const HEARTBEAT_STAMPS = ["lastCheckAt", "lastDispatchAt", "lastTickAt", "lastSettleAt"]
-
 function stringOrNull(value) {
   if (typeof value !== "string") return null
   const text = value.trim()
@@ -172,51 +170,6 @@ function readCostSeries(payload) {
     byKind,
     buckets,
     notes: readNotes(raw.notes),
-  }
-}
-
-function readDistribution(value) {
-  const raw = objectOf(value)
-  if (raw === null) return []
-  const list = []
-  for (const [key, entry] of Object.entries(raw)) list.push({ key, count: numberOf(entry) })
-  list.sort((left, right) => (right.count ?? -1) - (left.count ?? -1))
-  return list
-}
-
-function readPump(value) {
-  const numbers = readNumbers(value, ["ready", "pumpable", "pumped", "workersStarted", "backoffFailures", "wakesToday", "wakeCap", "lastReasonAt"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return { enabled: raw.enabled === true, lastReason: stringOrNull(raw.lastReason), ...numbers }
-}
-
-function readHeartbeat(value) {
-  const raw = objectOf(value)
-  if (raw === null) return null
-  const stamps = {}
-  for (const name of HEARTBEAT_STAMPS) stamps[name] = stringOrNull(raw[name])
-  return {
-    blocked: raw.blocked === true,
-    lastError: stringOrNull(raw.lastError),
-    lastSkipReason: stringOrNull(raw.lastSkipReason),
-    ...stamps,
-  }
-}
-
-function readScheduler(value) {
-  const numbers = readNumbers(value, ["budget", "todayTokens", "todayBillableTokens", "countersSince", "lastTickAt", "suppressed"])
-  const raw = objectOf(value)
-  if (numbers === null || raw === null) return null
-  return {
-    paused: raw.paused === true,
-    reason: stringOrNull(raw.reason),
-    lastSkipReason: stringOrNull(raw.lastSkipReason),
-    ticks: readDistribution(raw.ticksBySource),
-    skipped: readDistribution(raw.skipped),
-    pump: readPump(raw.pump),
-    heartbeat: readHeartbeat(raw.heartbeat),
-    ...numbers,
   }
 }
 
@@ -430,16 +383,6 @@ function readAnomalies(value) {
   }
 }
 
-function readLoops(value) {
-  const raw = objectOf(value)
-  if (raw === null) return null
-  const inbox = readNumbers(raw.inbox, ["pending", "limit", "consumedSeq", "rejected429", "coalescedBatches"])
-  const steer = readNumbers(raw.steer, ["steered", "fallback", "failed"])
-  const engine = readNumbers(raw.focusEngine, ["ready", "oldestReadyWaitMs", "relays", "leaseReclaimed", "guardrailTrips"])
-  if (inbox === null || steer === null || engine === null) return null
-  return { inbox, steer, focusEngine: engine }
-}
-
 function readObserve(payload) {
   const raw = objectOf(payload)
   if (raw === null) return null
@@ -448,11 +391,9 @@ function readObserve(payload) {
     days: numberOf(raw.days),
     verdict: readVerdict(raw.verdict),
     cost: readCost(raw.cost),
-    scheduler: readScheduler(raw.scheduler),
     latency: readLatency(raw.latency),
     memory: readMemory(raw.memory),
     queue: readQueue(raw.queue),
-    loops: readLoops(raw.loops),
     anomalies: readAnomalies(raw.anomalies),
   }
 }

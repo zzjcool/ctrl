@@ -6,7 +6,6 @@ import { syncFocusOnApplied, syncFocusOnClosed } from "../memory/proposal-focus.
 import { proposalList, proposalWithRaw } from "./ui-projection.ts"
 import { methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
-import { notifyScheduler } from "./scheduler-hook.ts"
 
 export function isProposalPath(_pathname: string, segments: string[]): boolean {
   return segments[1] === "proposals"
@@ -45,7 +44,6 @@ export async function handleProposalRoutes(
     const body = await readJson(request)
     if (typeof body.sha !== "string") throw new HttpError(400, "sha must be a string")
     const result = await guard(() => ctx.selfEdit.rollbackToCheckpoint(body.sha as string))
-    notifyScheduler(ctx, "proposal")
     ctx.eventBus?.publish("proposal.update", { id: "rollback", status: "applied" })
     sendJson(response, 200, { rolledBack: true, sha: result.sha, reverted: result.reverted, restarting: true })
     return
@@ -82,7 +80,6 @@ export async function handleProposalRoutes(
     } catch (error) {
       console.error(`could not sync focus for applied proposal ${proposal.id}: ${errorMessage(error)}`)
     }
-    notifyScheduler(ctx, "proposal")
     ctx.eventBus?.publish("proposal.update", { id: proposal.id, status: proposal.status })
     sendJson(response, 200, { applied: true, restarting: true })
     ctx.selfEdit.scheduleRestart()
@@ -91,7 +88,6 @@ export async function handleProposalRoutes(
 
   if (action === "reverify") {
     const proposal = await guard(() => ctx.selfEdit.reverify(id))
-    notifyScheduler(ctx, "proposal")
     ctx.eventBus?.publish("proposal.update", { id: proposal.id, status: proposal.status })
     sendJson(response, 200, { proposal: proposalWithRaw(proposal) })
     return
@@ -104,7 +100,6 @@ export async function handleProposalRoutes(
     } catch (error) {
       console.error(`could not sync focus for discarded proposal ${proposal.id}: ${errorMessage(error)}`)
     }
-    notifyScheduler(ctx, "proposal")
     ctx.eventBus?.publish("proposal.update", { id: proposal.id, status: proposal.status })
     sendJson(response, 200, { discarded: true, proposal: proposalWithRaw(proposal) })
     return

@@ -3,14 +3,14 @@ import { absoluteTime, formatDuration, toDate } from "./time-format.js"
 import { formatTokenCount } from "./focus-agent.js"
 
 const CANONICAL_GROUPS = [
-  ["身份", ["focusId", "title", "state", "unread", "roleId", "roleName", "source", "kind", "schedule", "parent", "children", "originSeqs", "seq"]],
+  ["身份", ["focusId", "title", "state", "unread", "roleId", "roleName", "source", "kind", "triggerName", "parent", "children", "originSeqs", "seq"]],
   ["关联", ["jobId", "questionId", "proposalId"]],
   ["任务与目标", ["goal", "text"]],
   ["阶段与运行环境", ["stages", "stageCurrent", "stageSummary", "actorState", "actorStatus", "model", "repo", "cwd", "sessionDir", "activeSubagents"]],
   ["交付与证据", ["deliverable", "evidence"]],
   ["验收与部署", ["checks", "deployRequired"]],
   ["问句与阻塞", ["questions", "blockedBy", "ready", "asking", "waitingOnFocus"]],
-  ["调度与依赖", ["attempts", "dispatchedToday", "backedOff", "whyNotDispatchable", "jobs", "proposals", "limits", "tokenBudget", "maxSteps"]],
+  ["调度与依赖", ["jobs", "proposals", "limits", "tokenBudget", "maxSteps"]],
   ["时间与回执", ["updatedAt", "deliveredAt", "ackedAt", "ackedBy", "noticeSeq", "noticeSummary", "lease", "relayCount", "watchdogRenewals", "nextCheckAt", "watchdogNote", "checkpoint"]],
   ["原因与修订", ["why", "reason", "accept", "revisions"]],
   ["用量与统计", ["usage", "stats"]],
@@ -59,7 +59,7 @@ function fieldValue(key, data, questions) {
     case "unread": return data.unread === true ? "未读" : "已读"
     case "source": return data.source === "focus_actor" ? "focus_actor · 新 actor" : data.source
     case "kind": return data.kind ?? "focus"
-    case "schedule": return data.schedule ?? (data.ready === false ? (data.whyNotDispatchable || "blocked") : "ready")
+    case "triggerName": return data.triggerName ?? data.triggerId
     case "parent": return data.parentId ?? data.parent
     case "children": return data.children ?? idsOf(data.childIds)
     case "jobId": return idsOf((Array.isArray(data.jobs) ? data.jobs : []).map((job) => job && job.id))

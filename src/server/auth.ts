@@ -263,6 +263,7 @@ const PUBLIC_PATHS = new Set([
   "/speed.css",
   "/tool-duration.css",
   "/tool-stream.css",
+  "/triggers.css",
 ])
 
 export function isPublicPath(pathname: string): boolean {

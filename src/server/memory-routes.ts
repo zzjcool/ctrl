@@ -18,7 +18,6 @@ import type { MemoryRow, MemoryState } from "../memory/memories.ts"
 import { QUESTION_ANSWERED, QUESTION_NOTE_MAX, QUESTION_OPEN, WITHDRAWN_QUESTION_FOCUS_REASON, answerQuestion, formatAnswerMessage, formatClosedMessage, getQuestion, listQuestions, openQuestionCount, withdrawQuestion } from "../memory/questions.ts"
 import type { Question } from "../memory/questions.ts"
 import { getProposalByJob } from "../memory/proposals.ts"
-import { isValidSchedule } from "../memory/schedule.ts"
 import { distillSopsFromLessons, listSops } from "../memory/sops.ts"
 import type { SopRow } from "../memory/sops.ts"
 import { USAGE_MAX_DAYS, usageSummary, usageSummaryByKind } from "../memory/usage.ts"
@@ -36,8 +35,7 @@ import { handleMemoryAdminRoutes, isMemoryAdminPath } from "./memory-admin-route
 import { intParam, methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 import type { FocusActorUsage } from "../ports/focus-actor.ts"
-import type { FocusDispatchability } from "./scheduler.ts"
-import { notifyFocusMutation, notifyScheduler } from "./scheduler-hook.ts"
+import { notifyFocusMutation } from "./focus-mutation.ts"
 import { errorMessage } from "../shared/strings.ts"
 import { cachedHotSync, cachedJobsByFocus, invalidateHotCache } from "./hot-cache.ts"
 import { focusQuestionMemo, panelFocusCacheKey, type FocusQuestionMemo } from "./focus-cache.ts"
@@ -112,7 +110,6 @@ async function handleQuestions(
     if (withdrawn === undefined) throw new HttpError(404, `question ${id} is not open`)
     dropQuestionFocus(db, withdrawn)
     reconcileQuestionFocus(db, ctx.agentHome, id)
-    notifyScheduler(ctx, "focus")
     const started = tellAgentQuestionClosed(ctx, withdrawn)
     sendJson(response, 200, { question: questionView(withdrawn), started })
     return
@@ -131,7 +128,6 @@ async function handleQuestions(
   const answered = woken ?? answerQuestion(db, { id, answer: text })
   if (answered === undefined) throw new HttpError(404, `question ${id} is not open`)
   if (woken === undefined) reconcileQuestionFocus(db, ctx.agentHome, id)
-  notifyScheduler(ctx, "focus")
   const message = formatAnswerMessage(answered, text)
   const started = startUserTurn(ctx, message)
   if (!started) openSession(LOG_ID, { home: ctx.agentHome }).appendUserMessage(message)
@@ -318,7 +314,6 @@ async function handleFocus(
       throw error
     }
     if (item === undefined) throw new HttpError(404, "focus item not found")
-    notifyScheduler(ctx, "focus")
     ctx.eventBus?.publish("focus.update", { id: item.id, state: item.state })
     sendJson(response, 200, {
       item: focusViewOne(item, ctx, db),
@@ -350,6 +345,12 @@ async function handleFocusRoot(
   }
   if (method === "POST") {
     const body = await readJson(request)
+    if ("schedule" in body || "clear_schedule" in body) {
+      throw new HttpError(
+        400,
+        "old focus scheduling was removed: POST /api/focus no longer accepts schedule or clear_schedule — use /api/v1/triggers instead（旧 focus 定时调度已移除，POST /api/focus 不再接受 schedule/clear_schedule，请改用 /api/v1/triggers）",
+      )
+    }
     if (typeof body.goal === "string" && (typeof body.text !== "string" || body.text.trim() === "")) {
       await handleFocusActorOpen(response, ctx, body)
       return
@@ -374,12 +375,6 @@ async function handleFocusRoot(
     if (body.kind !== undefined && body.kind !== "" && !isFocusKind(body.kind)) {
       throw new HttpError(400, `kind must be one of ${FOCUS_KINDS.join(", ")}`)
     }
-    if (body.schedule !== undefined && body.schedule !== "" && !isValidSchedule(body.schedule)) {
-      throw new HttpError(
-        400,
-        "schedule must be a 5-field cron in UTC, an @hourly/@daily/@weekly alias, or 'every 30m'",
-      )
-    }
     const blockedBy = routeBlockedBy(body.blocked_by)
     const landsNew = updateId === undefined || updateId === "" || getFocus(db, updateId) === undefined
     const title = typeof body.title === "string" ? body.title.trim() : ""
@@ -400,8 +395,6 @@ async function handleFocusRoot(
         ...(typeof body.parent === "string" ? { parent: body.parent } : {}),
         ...(typeof body.dispatch_kind === "string" ? { dispatchKind: body.dispatch_kind } : {}),
         ...(typeof body.kind === "string" ? { kind: body.kind } : {}),
-        ...(typeof body.schedule === "string" ? { schedule: body.schedule } : {}),
-        ...(body.clear_schedule === true ? { clearSchedule: true } : {}),
         ...(typeof body.repo === "string" ? { repo: body.repo } : {}),
         ...(blockedBy !== undefined ? { blockedBy } : {}),
         ...(body.clear_blocked_by === true ? { clearBlockedBy: true } : {}),
@@ -680,31 +673,16 @@ function usageDays(raw: string): number {
   if (parsed < 1 || parsed > USAGE_MAX_DAYS) throw invalid
   return parsed
 }
-const UNAVAILABLE: FocusDispatchability = {
-  attempts: 0,
-  dispatchedToday: 0,
-  backedOff: false,
-  inFlight: false,
-  whyNotDispatchable: "no-worker",
-}
-function focusAuto(ctx: AppContext): Map<string, FocusDispatchability> {
-  try {
-    return ctx.scheduler?.dispatchability() ?? new Map()
-  } catch {
-    return new Map()
-  }
-}
 function focusViews(items: FocusItem[], ctx: AppContext, db: DatabaseSync): Array<Record<string, unknown>> {
   const jobs = cachedJobsByFocus(ctx.agentHome)
   const children = focusChildren(db)
-  const auto = focusAuto(ctx)
   const questions = focusQuestionMemo(db)
-  return items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, auto, ctx.focusActors?.inspectFocus(item.id)?.usage, questions, ctx.focusSpeed?.rateFor(item.id), Date.now()))
+  return items.map((item) => focusView(item, db, ctx.agentHome, jobs, children, ctx.focusActors?.inspectFocus(item.id)?.usage, questions, ctx.focusSpeed?.rateFor(item.id), Date.now()))
 }
 function focusViewOne(item: FocusItem, ctx: AppContext, db: DatabaseSync): Record<string, unknown> {
   const views = focusViews([item], ctx, db)
   const view = views[0]
-  return view ?? focusView(item, db, ctx.agentHome, new Map(), new Map(), focusAuto(ctx), undefined, undefined, ctx.focusSpeed?.rateFor(item.id), Date.now())
+  return view ?? focusView(item, db, ctx.agentHome, new Map(), new Map(), undefined, undefined, ctx.focusSpeed?.rateFor(item.id), Date.now())
 }
 function focusView(
   item: FocusItem,
@@ -712,7 +690,6 @@ function focusView(
   agentHome: string,
   jobs: Map<string, FocusJobRef[]> = jobsByFocus(agentHome),
   children: Map<string, string[]> = new Map(),
-  auto?: Map<string, FocusDispatchability>,
   liveUsage?: FocusActorUsage,
   memo?: FocusQuestionMemo,
   tps?: number,
@@ -722,7 +699,6 @@ function focusView(
   const blockedBy = blocked.blockedBy.map((ref) => questionRef(db, ref, memo))
   const questions = memo === undefined ? listQuestions(db, { focusId: item.id }) : memo.byFocus.get(item.id) ?? []
   const related = jobs.get(item.id) ?? []
-  const dispatchable = auto === undefined ? UNAVAILABLE : auto.get(item.id) ?? UNAVAILABLE
   const kids = children.get(item.id) ?? []
   const actorPatch = actorViewPatch(db, item.id, liveUsage)
   const state = typeof actorPatch.state === "string" ? actorPatch.state : item.state
@@ -731,7 +707,7 @@ function focusView(
     id: item.id,
     text: item.text,
     state: item.state,
-    ...actorPatch, ...(item.roleId === undefined ? {} : { roleId: item.roleId }), ...(item.roleName === undefined ? {} : { roleName: item.roleName }),
+    ...actorPatch, ...(item.roleId === undefined ? {} : { roleId: item.roleId }), ...(item.roleName === undefined ? {} : { roleName: item.roleName }), ...(item.triggerId === undefined ? {} : { triggerId: item.triggerId }), ...(item.triggerName === undefined ? {} : { triggerName: item.triggerName }),
     updatedAt: item.updatedAt,
     stats: focusStatsOf({ state, createdAt: item.createdAt, updatedAt: item.updatedAt, deliveredAt: item.deliveredAt, usage, tps, nowMs }),
     seq: item.seq ?? null,
@@ -747,7 +723,6 @@ function focusView(
     ...(item.kind !== undefined ? { kind: item.kind } : {}),
     ...(item.title !== undefined ? { title: item.title } : {}),
     ...(item.deliverable !== undefined ? { deliverable: item.deliverable } : {}),
-    ...(item.schedule !== undefined ? { schedule: item.schedule } : {}),
     ...(kids.length > 0 ? { childProgress: goalChildProgress(db, item.id) } : {}),
     ...(item.evidence !== undefined && item.evidence.length > 0 ? { evidence: item.evidence } : {}),
     ...(item.accept !== undefined ? { accept: item.accept } : {}),
@@ -759,10 +734,6 @@ function focusView(
     originSeqs: item.originSeqs ?? [],
     blockedBy,
     ...(questions.length > 0 ? { questions: questions.map(questionView) } : {}),
-    attempts: dispatchable.attempts,
-    dispatchedToday: dispatchable.dispatchedToday,
-    backedOff: dispatchable.backedOff,
-    whyNotDispatchable: dispatchable.whyNotDispatchable,
     jobs: related.map((job) => ({
       id: job.id,
       state: job.state,

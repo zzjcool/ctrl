@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS llm_requests (
   http_status INTEGER,
   retries INTEGER NOT NULL DEFAULT 0,
   request_id TEXT,
-  response_id TEXT
+  response_id TEXT,
+  trigger_id TEXT
 );
 
 CREATE INDEX IF NOT EXISTS llm_requests_ts ON llm_requests(ts);
@@ -72,6 +73,7 @@ interface LlmRequestInput {
   agentKind?: string
   focusId?: string | null
   jobId?: string | null
+  triggerId?: string | null
   model?: string | null
   provider?: string | null
   inputTokens?: number
@@ -219,41 +221,38 @@ function llmRequestTablesPresent(db: MemoryDb): boolean {
   }
 }
 
+function llmRequestsHasTriggerColumn(db: MemoryDb): boolean {
+  try {
+    const columns = db.prepare("PRAGMA table_info(llm_requests)").all() as MemoryRowData[]
+    return columns.some((row) => String(row.name ?? "") === "trigger_id")
+  } catch {
+    return false
+  }
+}
+
 export function recordLlmRequest(db: MemoryDb, input: LlmRequestInput): boolean {
   try {
     ensureLlmRequestsTables(db)
     const row = normalizeRecord(input)
+    const columns = [
+      "id", "ts", "kind", "agent_kind", "focus_id", "job_id", "model", "provider",
+      "input_tokens", "output_tokens", "cached_tokens", "cache_rate", "thought_tokens", "total_tokens",
+      "duration_ms", "ttft_ms", "ok", "error", "http_status", "retries", "request_id", "response_id",
+    ]
+    const values: Array<string | number | null> = [
+      row.id, row.ts, row.kind, row.agentKind, row.focusId, row.jobId, row.model, row.provider,
+      row.inputTokens, row.outputTokens, row.cachedTokens, row.cacheRate, row.thoughtTokens, row.totalTokens,
+      row.durationMs, row.ttftMs, row.ok ? 1 : 0, row.error, row.httpStatus, row.retries, row.requestId,
+      row.responseId,
+    ]
+    if (llmRequestsHasTriggerColumn(db)) {
+      columns.push("trigger_id")
+      values.push(textOf(input.triggerId))
+    }
+    const placeholders = columns.map(() => "?").join(", ")
     const result = db
-      .prepare(
-        "INSERT OR IGNORE INTO llm_requests(id, ts, kind, agent_kind, focus_id, job_id, model, provider, " +
-          "input_tokens, output_tokens, cached_tokens, cache_rate, thought_tokens, total_tokens, duration_ms, " +
-          "ttft_ms, ok, error, http_status, retries, request_id, response_id) " +
-          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(
-        row.id,
-        row.ts,
-        row.kind,
-        row.agentKind,
-        row.focusId,
-        row.jobId,
-        row.model,
-        row.provider,
-        row.inputTokens,
-        row.outputTokens,
-        row.cachedTokens,
-        row.cacheRate,
-        row.thoughtTokens,
-        row.totalTokens,
-        row.durationMs,
-        row.ttftMs,
-        row.ok ? 1 : 0,
-        row.error,
-        row.httpStatus,
-        row.retries,
-        row.requestId,
-        row.responseId,
-      )
+      .prepare(`INSERT OR IGNORE INTO llm_requests(${columns.join(", ")}) VALUES (${placeholders})`)
+      .run(...values)
     const inserted = Number(result.changes ?? 0) > 0
     if (inserted && row.focusId !== null) upsertFocusRollup(db, row)
     if (inserted) maybeCleanupLlmRequests(db, Date.parse(row.ts))

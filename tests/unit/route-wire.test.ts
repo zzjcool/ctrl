@@ -106,7 +106,7 @@ test("a replay of the same address cannot multiply history entries", () => {
 test("an id that no longer exists falls back to its list with one line, never a blank page", () => {
   const apply = moduleSlice("router.js", "export async function applyAddress(", "export function wireAddress(")
   assert.match(apply, /openWork\(route\.page === "job" \? "focus" : route\.page\)/, "the fallback closes the detail and reopens the list")
-  assert.match(apply, /routeNote\(route\.page === "job" \? ADDRESS_JOB_GONE : ADDRESS_FOCUS_GONE\)/, "the fallback says one line about the missing id")
+  assert.match(apply, /routeNote\(route\.page === "job" \? ADDRESS_JOB_GONE : route\.page === "triggers" \? ADDRESS_TRIGGER_GONE : ADDRESS_FOCUS_GONE\)/, "the fallback says one line about the missing id")
   assert.match(apply, /if \(route\.page === "focus" && state\.focusError\)/, "a fetch failure is not read as a deleted id")
   assert.match(apply, /settleAddress\(\{ replace: true \}\)/, "the fallback normalises the address instead of leaving a dead link")
   const note = moduleSlice("work.js", "export function routeNote(", "function whileHeld(")
@@ -134,6 +134,6 @@ test("the address never adds a second navigation surface", () => {
   assert.doesNotMatch(moduleSlice("router.js", "export async function applyAddress(", "export function wireAddress("), /createOverlay|aria-modal/, "a replay only drives the navigation that already exists")
   const pages = (html.match(/data-work-page="/g) ?? []).length
   const rows = (html.match(/data-work-open="/g) ?? []).length
-  assert.equal(pages, 7, "seven pages, one per address")
-  assert.equal(rows, 6, "six nav rows: focus, roles, capabilities, memory, observe and settings")
+  assert.equal(pages, 8, "eight pages, one per address")
+  assert.equal(rows, 7, "seven nav rows: focus, roles, capabilities, memory, observe, triggers and settings")
 })

@@ -81,6 +81,8 @@ export function focusSearchText(item) {
   pushParts(parts, item.noticeSummary)
   pushParts(parts, item.roleId)
   pushParts(parts, item.roleName)
+  pushParts(parts, item.triggerId)
+  pushParts(parts, item.triggerName)
   pushParts(parts, item.repo)
   pushParts(parts, item.accept)
   pushParts(parts, item.why)

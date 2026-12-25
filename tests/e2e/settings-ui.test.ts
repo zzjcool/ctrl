@@ -180,7 +180,7 @@ async function openSettings(page: Page, options: { cleanStorage?: boolean; befor
   if (options.cleanStorage !== false) await page.evaluate(`(() => { for (const key of ["ctrl-settings-advanced", "ctrl-settings-folds", "ctrl-theme", "ctrl-palette"]) localStorage.removeItem(key); return true })()`)
   await page.evaluate(`(() => { document.querySelector('[data-work-open="settings"]').click(); return true })()`)
   await page.waitFor(`document.querySelector('.work-page[data-work-page="settings"]') && !document.querySelector('.work-page[data-work-page="settings"]').hidden`)
-  if (options.waitRows === true) await page.waitFor(`document.querySelectorAll('.setting-row:not(.is-skeleton)').length === 53`)
+  if (options.waitRows === true) await page.waitFor(`document.querySelectorAll('.setting-row:not(.is-skeleton)').length === 43`)
   else if (typeof options.waitRows === "number") await page.waitFor(`document.querySelectorAll('.setting-row:not(.is-skeleton)').length === ${options.waitRows}`)
   if (options.waitFor !== undefined) await page.waitFor(options.waitFor)
   await sleep(120)
@@ -298,13 +298,13 @@ async function collectSettingsFacts(page: Page): Promise<any> {
 }
 
 function assertSettingsPageFacts(facts: any): void {
-  assert.equal(fixture.payload.settings.length, 53)
+  assert.equal(fixture.payload.settings.length, 43)
   assert.deepEqual(facts.structure, {
     page: true, searchIcon: true, searchType: "search", clearHidden: true, clearLabel: "清空搜索", clearIcon: true,
     providersBeforeBody: true, bodyBeforeSystem: true, systemBeforeVersion: true, errorHidden: true, clampedHidden: true, emptyHidden: true,
     searchCountHidden: true, advancedControl: true, advText: "显示高级配置", advPressed: "false",
   })
-  assert.deepEqual(facts.counts, { rows: 53, visible: 13, count: "13 项", changedHidden: true })
+  assert.deepEqual(facts.counts, { rows: 43, visible: 13, count: "13 项", changedHidden: true })
   assert.deepEqual(facts.groups.map((g: any) => g.block), BLOCK_ORDER)
   assert.deepEqual(facts.groups.map((g: any) => g.name), BLOCK_ORDER.map((block) => BLOCK_LABELS[block]))
   for (const group of facts.groups) {
@@ -321,7 +321,7 @@ function assertSettingsPageFacts(facts: any): void {
   })
   assert.deepEqual(facts.rows.map((row: any) => row.key), expectedOrder)
   assert.equal(facts.oldNodes, 0)
-  assert.equal(Object.keys(facts.labelCounts).length, 53)
+  assert.equal(Object.keys(facts.labelCounts).length, 43)
   for (const count of Object.values(facts.labelCounts)) assert.equal(count, 1)
 }
 
@@ -389,7 +389,7 @@ async function collectRepeatedSelectValues(page: Page): Promise<string[][]> {
 async function assertAdvancedGate(page: Page): Promise<void> {
   await clickSelector(page, ".settings-advanced")
   const on = await page.evaluate<any>(`(() => ({ text: __t.q(".settings-advanced").textContent, pressed: __t.q(".settings-advanced").getAttribute("aria-pressed"), storage: localStorage.getItem("ctrl-settings-advanced"), count: __t.q("#settings-count").textContent, visible: __t.qa(".setting-row").filter(__t.vis).length, details: __t.qa("details.settings-adv").map((n) => ({ open: n.open, hidden: n.hidden })) }))()`)
-  assert.deepEqual([on.text, on.pressed, on.storage, on.count, on.visible], ["隐藏高级配置", "true", "1", "53 项", 53])
+  assert.deepEqual([on.text, on.pressed, on.storage, on.count, on.visible], ["隐藏高级配置", "true", "1", "43 项", 43])
   for (const detail of on.details) assert.deepEqual([detail.open, detail.hidden], [true, false])
   await clickSelector(page, ".settings-advanced")
   const off = await page.evaluate<any>(`(() => ({ text: __t.q(".settings-advanced").textContent, pressed: __t.q(".settings-advanced").getAttribute("aria-pressed"), storage: localStorage.getItem("ctrl-settings-advanced"), count: __t.q("#settings-count").textContent, visible: __t.qa(".setting-row").filter(__t.vis).length, details: __t.qa("details.settings-adv").map((n) => ({ open: n.open, hidden: n.hidden })) }))()`)
@@ -397,7 +397,7 @@ async function assertAdvancedGate(page: Page): Promise<void> {
   for (const detail of off.details) assert.deepEqual([detail.open, detail.hidden], [false, false])
 }
 
-test("the page renders all 53 API settings in six fixed groups with metadata and the advanced gate", async () => {
+test("the page renders all 43 API settings in six fixed groups with metadata and the advanced gate", async () => {
   await resetServer()
   const start = fixture.devtools.events.length
   const page = await openSettingsPage({ waitRows: true })
@@ -408,7 +408,7 @@ test("the page renders all 53 API settings in six fixed groups with metadata and
     const repeatedValues = await collectRepeatedSelectValues(page)
     assert.deepEqual(repeatedValues, [])
     assert.equal(fixture.payload.settings.filter((setting) => setting.tier === "basic").length, 13)
-    assert.equal(fixture.payload.settings.filter((setting) => setting.tier === "advanced").length, 40)
+    assert.equal(fixture.payload.settings.filter((setting) => setting.tier === "advanced").length, 30)
     await assertAdvancedGate(page)
     assert.deepEqual(consoleErrors(fixture.devtools.events, start), [])
   } finally {
@@ -424,19 +424,19 @@ test("the advanced switch and group folds survive a reload while details follow 
     assert.equal(await page.evaluate<string>("localStorage.getItem('ctrl-settings-advanced')"), "1")
     await clickSelector(page, '.settings-group[data-block="model"] .settings-group-fold')
     const folded = await page.evaluate<any>(`(() => { const g = __t.group("model"); return { text: g.querySelector(".settings-group-fold-text").textContent, expanded: g.querySelector(".settings-group-fold").getAttribute("aria-expanded"), bodyHidden: g.querySelector(".settings-group-body").hidden, count: g.querySelector(".settings-group-count").textContent, visible: __t.qa(".setting-row").filter(__t.vis).length, storage: localStorage.getItem("ctrl-settings-folds") } })()`)
-    assert.deepEqual(folded, { text: "展开", expanded: "false", bodyHidden: true, count: "10", visible: 43, storage: "model" })
+    assert.deepEqual(folded, { text: "展开", expanded: "false", bodyHidden: true, count: "10", visible: 33, storage: "model" })
     await openSettings(page, { cleanStorage: false, waitRows: true })
     const reloaded = await page.evaluate<any>(`(() => { const g = __t.group("model"); return { text: __t.q(".settings-advanced").textContent, pressed: __t.q(".settings-advanced").getAttribute("aria-pressed"), advStorage: localStorage.getItem("ctrl-settings-advanced"), foldText: g.querySelector(".settings-group-fold-text").textContent, foldExpanded: g.querySelector(".settings-group-fold").getAttribute("aria-expanded"), bodyHidden: g.querySelector(".settings-group-body").hidden, count: __t.q("#settings-count").textContent, visible: __t.qa(".setting-row").filter(__t.vis).length, details: __t.qa("details.settings-adv").map((n) => ({ open: n.open, hidden: n.hidden })), blocks: __t.qa(".settings-group").map((n) => n.dataset.block) } })()`)
-    assert.deepEqual([reloaded.text, reloaded.pressed, reloaded.advStorage, reloaded.foldText, reloaded.foldExpanded, reloaded.bodyHidden, reloaded.count, reloaded.visible], ["隐藏高级配置", "true", "1", "展开", "false", true, "53 项", 43])
+    assert.deepEqual([reloaded.text, reloaded.pressed, reloaded.advStorage, reloaded.foldText, reloaded.foldExpanded, reloaded.bodyHidden, reloaded.count, reloaded.visible], ["隐藏高级配置", "true", "1", "展开", "false", true, "43 项", 33])
     assert.equal(reloaded.details.length, 4)
     for (const detail of reloaded.details) assert.deepEqual([detail.open, detail.hidden], [true, false])
     assert.deepEqual(reloaded.blocks, BLOCK_ORDER)
     await clickSelector(page, '.settings-group[data-block="model"] .settings-group-fold')
     const unfolded = await page.evaluate<any>(`(() => { const g = __t.group("model"); return { storage: localStorage.getItem("ctrl-settings-folds"), bodyHidden: g.querySelector(".settings-group-body").hidden, text: g.querySelector(".settings-group-fold-text").textContent, expanded: g.querySelector(".settings-group-fold").getAttribute("aria-expanded"), visible: __t.qa(".setting-row").filter(__t.vis).length } })()`)
-    assert.deepEqual(unfolded, { storage: null, bodyHidden: false, text: "收起", expanded: "true", visible: 53 })
+    assert.deepEqual(unfolded, { storage: null, bodyHidden: false, text: "收起", expanded: "true", visible: 43 })
     await clickSelector(page, ".settings-advanced")
     const gated = await page.evaluate<any>(`(() => { const a = __t.group("automation"); return { pressed: __t.q(".settings-advanced").getAttribute("aria-pressed"), text: __t.q(".settings-advanced").textContent, count: __t.q("#settings-count").textContent, visible: __t.qa(".setting-row").filter(__t.vis).length, details: __t.qa("details.settings-adv").map((n) => ({ open: n.open, hidden: n.hidden })), automationVisible: __t.vis(a), summary: a.querySelector(".settings-adv-summary").textContent, automationRows: Array.from(a.querySelectorAll(".setting-row")).filter(__t.vis).length, automationCount: a.querySelector(".settings-group-count").textContent, blocks: __t.qa(".settings-group").map((n) => n.dataset.block) } })()`)
-    assert.deepEqual([gated.pressed, gated.text, gated.count, gated.visible, gated.automationVisible, gated.summary, gated.automationRows, gated.automationCount], ["false", "显示高级配置", "13 项", 13, true, "高级配置 21 项", 0, "21"])
+    assert.deepEqual([gated.pressed, gated.text, gated.count, gated.visible, gated.automationVisible, gated.summary, gated.automationRows, gated.automationCount], ["false", "显示高级配置", "13 项", 13, true, "高级配置 11 项", 0, "11"])
     assert.deepEqual(gated.blocks, BLOCK_ORDER)
     for (const detail of gated.details) assert.deepEqual([detail.open, detail.hidden], [false, false])
     assert.deepEqual(consoleErrors(fixture.devtools.events, start), [])
@@ -737,18 +737,18 @@ test("search filters by every field, auto-opens matching advanced details and re
     for (const group of Object.values(restored.groups) as any[]) if (group.details !== null) assert.deepEqual([group.details.open, group.details.hidden], [false, false])
     await clickSelector(page, ".settings-advanced")
     const advancedOn = await searchState(page)
-    assert.deepEqual([advancedOn.advancedPressed, advancedOn.advStorage, advancedOn.count, advancedOn.visibleKeys.length, advancedOn.groups.model.bodyHidden], ["true", "1", "53 项", 43, true])
+    assert.deepEqual([advancedOn.advancedPressed, advancedOn.advStorage, advancedOn.count, advancedOn.visibleKeys.length, advancedOn.groups.model.bodyHidden], ["true", "1", "43 项", 33, true])
     await setSearch(page, "外观")
     assert.deepEqual((await searchState(page)).visibleKeys, expectedSearchKeys("外观"))
     await clickSelector(page, "#settings-search-clear")
     const cleared = await searchState(page)
-    assert.deepEqual([cleared.query, cleared.active, cleared.clearHidden, cleared.emptyHidden, cleared.searchCountHidden, cleared.providersHidden, cleared.systemHidden, cleared.versionHidden, cleared.advancedPressed, cleared.advStorage, cleared.count, cleared.visibleKeys.length, cleared.groups.model.foldExpanded, cleared.groups.model.bodyHidden, cleared.foldStorage], ["", "settings-search", true, true, true, false, false, before.versionHidden, "true", "1", "53 项", 43, "false", true, "model"])
+    assert.deepEqual([cleared.query, cleared.active, cleared.clearHidden, cleared.emptyHidden, cleared.searchCountHidden, cleared.providersHidden, cleared.systemHidden, cleared.versionHidden, cleared.advancedPressed, cleared.advStorage, cleared.count, cleared.visibleKeys.length, cleared.groups.model.foldExpanded, cleared.groups.model.bodyHidden, cleared.foldStorage], ["", "settings-search", true, true, true, false, false, before.versionHidden, "true", "1", "43 项", 33, "false", true, "model"])
     for (const group of Object.values(cleared.groups) as any[]) if (group.details !== null) assert.equal(group.details.open, true)
     await setSearch(page, "外观")
     await page.evaluate(`__t.q("#settings-search").focus()`)
     await pressEscape(page)
     const escaped = await searchState(page)
-    assert.deepEqual([escaped.query, escaped.active, escaped.clearHidden, escaped.emptyHidden, escaped.advancedPressed, escaped.advStorage, escaped.visibleKeys.length, escaped.groups.model.bodyHidden, escaped.foldStorage], ["", "settings-search", true, true, "true", "1", 43, true, "model"])
+    assert.deepEqual([escaped.query, escaped.active, escaped.clearHidden, escaped.emptyHidden, escaped.advancedPressed, escaped.advStorage, escaped.visibleKeys.length, escaped.groups.model.bodyHidden, escaped.foldStorage], ["", "settings-search", true, true, "true", "1", 33, true, "model"])
     for (const group of Object.values(escaped.groups) as any[]) if (group.details !== null) assert.equal(group.details.open, true)
     assert.deepEqual(consoleErrors(fixture.devtools.events, start), [])
   } finally {
@@ -765,7 +765,7 @@ test("loading shows the shaped skeleton, failures retry into a fresh request and
     assert.ok(waiting.lines >= 8)
     assert.match(waiting.label, /正在读取设置/)
     await loading.evaluate(`(() => { window.__settingsPlan.getMode = "pass"; window.__settingsRelease(); return true })()`)
-    await loading.waitFor(`document.querySelectorAll(".setting-row:not(.is-skeleton)").length === 53`)
+    await loading.waitFor(`document.querySelectorAll(".setting-row:not(.is-skeleton)").length === 43`)
     assert.deepEqual(await loading.evaluate<any>(`(() => ({ skeletons: __t.qa(".settings-group.is-skeleton").length, skeletonRows: __t.qa(".setting-row.is-skeleton").length, count: __t.q("#settings-count").textContent, errorHidden: __t.q("#settings-error").hidden }))()`), { skeletons: 0, skeletonRows: 0, count: "13 项", errorHidden: true })
   } finally {
     await loading.close()
@@ -785,8 +785,8 @@ test("loading shows the shaped skeleton, failures retry into a fresh request and
     assert.deepEqual([retrying.errorHidden, retrying.skeletons, retrying.skeletonRows], [true, 2, 8])
     assert.ok(retrying.calls > failed.calls)
     await failure.evaluate(`(() => { window.__settingsPlan.getMode = "pass"; window.__settingsRelease(); return true })()`)
-    await failure.waitFor(`document.querySelectorAll(".setting-row:not(.is-skeleton)").length === 53 && __t.q("#settings-error").hidden`)
-    assert.deepEqual(await failure.evaluate<any>(`(() => ({ rows: __t.qa(".setting-row:not(.is-skeleton)").length, errorHidden: __t.q("#settings-error").hidden, skeletons: __t.qa(".settings-group.is-skeleton").length, count: __t.q("#settings-count").textContent }))()`), { rows: 53, errorHidden: true, skeletons: 0, count: "13 项" })
+    await failure.waitFor(`document.querySelectorAll(".setting-row:not(.is-skeleton)").length === 43 && __t.q("#settings-error").hidden`)
+    assert.deepEqual(await failure.evaluate<any>(`(() => ({ rows: __t.qa(".setting-row:not(.is-skeleton)").length, errorHidden: __t.q("#settings-error").hidden, skeletons: __t.qa(".settings-group.is-skeleton").length, count: __t.q("#settings-count").textContent }))()`), { rows: 43, errorHidden: true, skeletons: 0, count: "13 项" })
   } finally {
     await failure.close()
   }
@@ -882,7 +882,7 @@ async function checkLayout(options: { name: string; width: number; height: numbe
     assert.equal(facts.overflow.body <= 1, true, `${options.name} body overflows ${facts.overflow.body}px`)
     assert.deepEqual(facts.overflow.containers, [], `${options.name} containers overflow`)
     assert.deepEqual(facts.overflow.rows, [], `${options.name} rows overflow`)
-    assert.deepEqual([facts.visibleRows, facts.count, facts.row.display, facts.row.flexDirection, facts.row.childClasses], [53, "53 项", "flex", "column", ["setting-label-line", "setting-meta", "setting-desc", "setting-control"]])
+    assert.deepEqual([facts.visibleRows, facts.count, facts.row.display, facts.row.flexDirection, facts.row.childClasses], [43, "43 项", "flex", "column", ["setting-label-line", "setting-meta", "setting-desc", "setting-control"]])
     assert.ok(facts.panel.width >= 300 && facts.panel.height > 0 && facts.panel.left >= -0.5 && facts.panel.right <= options.width + 0.5, `${options.name} panel bounds ${JSON.stringify(facts.panel)}`)
     assert.deepEqual([facts.viewport.w, facts.viewport.h, facts.viewport.dpr, facts.viewport.dark], [options.width, options.height, options.dpr, options.scheme === "dark"])
     if (options.scheme === "dark") assert.ok(facts.bgSum < 300, `${options.name} dark bg ${facts.bgSum}`)

@@ -140,7 +140,7 @@ export async function collectObserveSections(
     })
   }
   if (selected.has("cost")) report.cost = buildCost(db, input.days, now, usageTimeZone())
-  if (selected.has("scheduler")) report.scheduler = buildSchedulerSection(input.ctx.scheduler, input.ctx.heartbeat)
+  if (selected.has("scheduler")) report.scheduler = buildSchedulerSection(input.ctx.triggerScheduler, input.ctx.heartbeat)
   if (selected.has("latency")) report.latency = buildLatencySection()
   if (selected.has("memory")) report.memory = buildMemorySection(db, now)
   if (selected.has("queue")) report.queue = observeQueueSection(expensive, now.getTime())

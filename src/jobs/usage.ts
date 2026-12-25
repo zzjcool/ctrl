@@ -163,7 +163,30 @@ export function workerDurationMs(meta: Pick<JobMeta, "startedAt" | "settledAt">,
   return elapsed > 0 ? Math.trunc(elapsed) : 0
 }
 
-export function recordWorkerUsage(db: DatabaseSync, jobId: string, usage: JobUsage, ms: number = 0): void {
+function focusTriggerIdOfJob(db: DatabaseSync, jobId: string): string | undefined {
+  try {
+    const row = db.prepare("SELECT focus_id FROM jobs WHERE id = ? LIMIT 1").get(jobId) as Record<string, unknown> | undefined
+    const focusId = typeof row?.focus_id === "string" ? row.focus_id.trim() : ""
+    if (focusId === "") return undefined
+    const focusRow = db.prepare("SELECT trigger_id FROM focus WHERE id = ? LIMIT 1").get(focusId) as Record<string, unknown> | undefined
+    const raw = focusRow?.trigger_id
+    if (typeof raw !== "string") return undefined
+    const trimmed = raw.trim()
+    return trimmed === "" ? undefined : trimmed
+  } catch {
+    return undefined
+  }
+}
+
+export function recordWorkerUsage(
+  db: DatabaseSync,
+  jobId: string,
+  usage: JobUsage,
+  ms: number = 0,
+  triggerId?: string | null,
+): void {
+  const explicit = typeof triggerId === "string" ? triggerId.trim() : ""
+  const resolved = explicit === "" ? focusTriggerIdOfJob(db, jobId) : explicit
   recordUsage(db, {
     kind: WORKER_USAGE_KIND,
     jobId,
@@ -173,6 +196,7 @@ export function recordWorkerUsage(db: DatabaseSync, jobId: string, usage: JobUsa
     cachedTokens: usage.cachedTokens,
     ms,
     ok: true,
+    ...(resolved === undefined ? {} : { triggerId: resolved }),
   })
 }
 

@@ -18,7 +18,7 @@ import { AgentBusyError } from "../server/agent-lock.ts"
 import type { Heartbeat } from "../server/heartbeat.ts"
 import { describeRunningTasks, startLoopLagMonitor } from "../server/loop-lag.ts"
 import { runCompactionCommand } from "./compaction.ts"
-import { UsageError, checkClientArguments, word } from "./commands/args.ts"
+import { UsageError, checkClientArguments, triggerFlagOptions, triggerValueOptions, word } from "./commands/args.ts"
 import { runBackupCommand, runRestoreCommand } from "./commands/backup.ts"
 import { isClientMode, runClientCommand } from "./commands/dispatch.ts"
 import type { CommandIo } from "./commands/dispatch.ts"
@@ -66,6 +66,7 @@ const MODE_OPTIONS: Readonly<Record<string, Mode>> = {
 
 function valueOptions(flags: Flags): Record<string, (ctx: OptionContext) => void> {
   return {
+    ...triggerValueOptions(flags),
     "--port": ({ take }) => {
       flags.port = integer(take(), "--port", 0, 65_535)
     },
@@ -125,6 +126,7 @@ function valueOptions(flags: Flags): Record<string, (ctx: OptionContext) => void
 
 function flagOptions(flags: Flags): Record<string, () => void> {
   return {
+    ...triggerFlagOptions(flags),
     "--json": () => {
       flags.json = true
     },
@@ -167,6 +169,13 @@ function takeValue(rest: readonly string[], index: number, name: string, inline:
   return { value: next, used: index + 1 }
 }
 
+const TRIGGER_SUBCOMMAND_ALIASES: Readonly<Record<string, string>> = { list: "ls", create: "add", "run-now": "run" }
+
+function subcommandAlias(group: string, sub: string): string {
+  if (group !== "triggers") return sub
+  return TRIGGER_SUBCOMMAND_ALIASES[sub] ?? sub
+}
+
 export function parseArgs(argv: string[]): Flags {
   const flags: Flags = {
     mode: "serve",
@@ -195,9 +204,10 @@ export function parseArgs(argv: string[]): Flags {
   } else if (first !== undefined && GROUP_SUBCOMMANDS[first] !== undefined) {
     rest.shift()
     const known = GROUP_SUBCOMMANDS[first]
-    const sub = rest.shift()
-    if (sub === undefined) throw new UsageError(`${first} needs a subcommand: ${known.join(", ")}`)
-    if (!known.includes(sub)) throw new UsageError(`unknown ${first} subcommand: ${sub}`)
+    const rawSub = rest.shift()
+    if (rawSub === undefined) throw new UsageError(`${first} needs a subcommand: ${known.join(", ")}`)
+    const sub = subcommandAlias(first, rawSub)
+    if (!known.includes(sub)) throw new UsageError(`unknown ${first} subcommand: ${rawSub}`)
     flags.mode = `${first}-${sub}` as Mode
   } else if (first !== undefined && CLIENT_COMMANDS[first] !== undefined) {
     rest.shift()

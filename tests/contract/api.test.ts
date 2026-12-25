@@ -117,7 +117,6 @@ async function startCtrl(opts: {
     port: 0,
     host: "127.0.0.1",
     dream: false,
-    scheduler: { debounceMs: 60_000 },
     selfEdit: {
       repoRoot: opts.repo,
       verifyCommands: ["true"],
@@ -383,102 +382,35 @@ test("GET /api/agent is exactly agent, session, resumePoint, turn, memory, conte
   assert.equal(reply.json.context.chars, 0)
 })
 
-test("GET /api/agent reports the scheduler budget and says why it paused", async () => {
+test("GET /api/agent reports the trigger scheduler summary without the retired pump or budget", async () => {
   const reply = await api("GET", "/api/agent")
   assert.equal(reply.status, 200, reply.text)
   const scheduler = reply.json.scheduler
   assert.deepEqual(Object.keys(scheduler).sort(), [
-    "budget",
-    "countersSince",
-    "lastSkipAt",
+    "created",
+    "failed",
+    "lastDispatchAt",
+    "lastError",
     "lastSkipReason",
     "lastTickAt",
-    "paused",
-    "pump",
-    "reason",
+    "missed",
+    "processed",
     "skipped",
-    "suppressed",
-    "ticksBySource",
-    "todayBillableTokens",
-    "todayTokens",
+    "ticks",
   ])
-  assert.equal(typeof scheduler.paused, "boolean")
-  assert.equal(scheduler.paused, false, "a fresh fixture has no scheduler usage at all")
-  assert.equal(scheduler.reason, null, "an unpaused scheduler must report a null reason")
-  assert.equal(typeof scheduler.todayTokens, "number")
-  assert.equal(scheduler.todayTokens, 0)
-  assert.equal(typeof scheduler.todayBillableTokens, "number")
-  assert.equal(scheduler.todayBillableTokens, 0)
-  assert.equal(typeof scheduler.budget, "number")
-  assert.equal(scheduler.budget, 1_000_000, "the scheduler reads its own default, not the heartbeat budget")
-  assert.deepEqual(Object.keys(scheduler.pump).sort(), [
-    "backoffFailures",
-    "claimed",
-    "enabled",
-    "lastPumpAt",
-    "lastReason",
-    "lastReasonAt",
-    "pumpable",
-    "pumped",
-    "ready",
-    "wakeCap",
-    "wakeFallbacks",
-    "wakesToday",
-    "workersStarted",
-  ])
-  assert.equal(scheduler.pump.enabled, true, "the server wires the worker slots into the pump")
-  assert.equal(scheduler.pump.ready, 0, "a fixture without focus has nothing to pump")
-  assert.equal(scheduler.pump.pumpable, 0)
-  assert.equal(scheduler.pump.pumped, 0)
-  assert.deepEqual(scheduler.pump.claimed, [])
-  assert.equal(scheduler.pump.lastPumpAt, null)
-  assert.equal(scheduler.pump.lastReason, "no-ready", "the pump reports why it stayed quiet")
-  assert.equal(
-    scheduler.pump.workersStarted,
-    0,
-    "the pump counts the workers it starts instead of carrying a token budget",
-  )
-  assert.equal(scheduler.pump.backoffFailures, 0, "the legacy pump backoff counter is gone")
-  assert.equal(scheduler.pump.wakeCap, 0, "the legacy pump wake cap is gone")
-  assert.deepEqual(scheduler.pump.wakeFallbacks, {}, "a fresh fixture has not fallen back to a wake yet")
-  assert.equal(scheduler.pump.wakesToday, 0)
-  assert.equal(typeof scheduler.countersSince, "number", "countersSince says when the skipped counters started counting")
-  assert.ok(Number.isFinite(scheduler.countersSince), `countersSince must be a real stamp: ${String(scheduler.countersSince)}`)
-  assert.ok(
-    scheduler.countersSince <= Date.now(),
-    `countersSince cannot be in the future: ${String(scheduler.countersSince)}`,
-  )
-  assert.deepEqual(Object.keys(scheduler.skipped).sort(), [
-    "cooldown",
-    "jobRunning",
-    "other",
-    "overBudget",
-    "turnRunning",
-  ])
-  for (const [reason, count] of Object.entries(scheduler.skipped as Record<string, unknown>)) {
-    assert.equal(typeof count, "number", `skipped.${reason} must be a number`)
-    assert.ok(Number.isInteger(count) && (count as number) >= 0, `skipped.${reason} is a counter`)
+  for (const key of ["ticks", "processed", "created", "skipped", "failed", "missed"]) {
+    assert.equal(typeof scheduler[key], "number", `scheduler.${key} must be a number`)
+    assert.ok(Number.isInteger(scheduler[key]) && scheduler[key] >= 0, `scheduler.${key} is a counter`)
   }
-  assert.deepEqual(Object.keys(scheduler.ticksBySource).sort(), ["focus", "job", "proposal", "ticker", "turn"])
-  for (const [source, count] of Object.entries(scheduler.ticksBySource as Record<string, unknown>)) {
-    assert.equal(typeof count, "number", `ticksBySource.${source} must be a number`)
-    assert.ok(Number.isInteger(count) && (count as number) >= 0, `ticksBySource.${source} is a counter`)
-  }
-  assert.equal(typeof scheduler.suppressed, "number")
-  assert.ok(Number.isInteger(scheduler.suppressed) && scheduler.suppressed >= 0, "suppressed counts lines")
-  assert.ok(
-    scheduler.lastSkipReason === null ||
-      ["turnRunning", "jobRunning", "overBudget", "cooldown", "other"].includes(scheduler.lastSkipReason),
-    `unexpected lastSkipReason: ${String(scheduler.lastSkipReason)}`,
-  )
-  assert.ok(
-    scheduler.lastSkipAt === null || typeof scheduler.lastSkipAt === "number",
-    "lastSkipAt is a stamp or null",
-  )
-  assert.ok(
-    scheduler.lastTickAt === null || typeof scheduler.lastTickAt === "number",
-    "lastTickAt is a stamp or null, and unlike the heartbeat's lastTickAt it moves on every tick entry, not on every dispatch",
-  )
+  assert.ok(scheduler.lastTickAt === null || typeof scheduler.lastTickAt === "number", "lastTickAt is epoch millis or null")
+  assert.ok(scheduler.lastDispatchAt === null || typeof scheduler.lastDispatchAt === "number", "lastDispatchAt is epoch millis or null")
+  assert.ok(scheduler.lastSkipReason === null || typeof scheduler.lastSkipReason === "string")
+  assert.ok(scheduler.lastError === null || typeof scheduler.lastError === "string")
+  assert.equal("pump" in scheduler, false, "the retired observer pump is gone")
+  assert.equal("paused" in scheduler, false, "the retired observer budget pause is gone")
+  assert.equal("budget" in scheduler, false, "the retired observer token budget is gone")
+  assert.equal("todayTokens" in scheduler, false)
+  assert.equal("ticksBySource" in scheduler, false)
 })
 
 test("focus and memories answer with an empty shape instead of 404", async () => {
@@ -821,11 +753,8 @@ test("a job dispatched with a focus carries it onto /api/focus and /api/jobs rep
   assert.deepEqual(Object.keys(created.json.item).sort(), [
     "accept",
     "asking",
-    "attempts",
-    "backedOff",
     "blockedBy",
     "children",
-    "dispatchedToday",
     "id",
     "jobs",
     "originSeqs",
@@ -840,13 +769,8 @@ test("a job dispatched with a focus carries it onto /api/focus and /api/jobs rep
     "title",
     "unread",
     "updatedAt",
-    "whyNotDispatchable",
   ])
   assert.deepEqual(created.json.item.originSeqs, [], "a focus made in the panel came from no message")
-  assert.equal(created.json.item.attempts, 0, "a fresh focus has spent no automatic attempt today")
-  assert.equal(created.json.item.dispatchedToday, 0, "a fresh focus has started no worker today")
-  assert.equal(created.json.item.backedOff, false)
-  assert.equal(created.json.item.whyNotDispatchable, null, "a ready focus with a free slot is dispatchable")
 
   await quiesce()
   fixture.fake.push({ content: "linked worker done", stream: true })
@@ -1079,7 +1003,7 @@ test("GET /api/settings keeps the full setting shape, the fixed kinds and the fi
     }
   }
   const byKey = new Map(settings.map((entry) => [String(entry.key), entry]))
-  for (const key of ["turnModel", "dreamModel", "schedulerModel"]) {
+  for (const key of ["turnModel", "dreamModel"]) {
     const model = byKey.get(key) as Record<string, any>
     assert.equal(model.kind, "enum")
     assert.equal(model.group, "core")
@@ -1093,8 +1017,6 @@ test("GET /api/settings keeps the full setting shape, the fixed kinds and the fi
   assert.equal(byKey.get("maxSearchChars")?.group, "tuning")
   assert.equal(byKey.get("maxSearchChars")?.block, "memory")
   assert.equal(byKey.get("maxSearchChars")?.tier, "basic")
-  assert.equal(byKey.get("schedulerTickMs")?.block, "automation")
-  assert.equal(byKey.get("schedulerTickMs")?.tier, "advanced")
   assert.equal(byKey.get("turnModel")?.block, "model")
   assert.equal(byKey.get("turnModel")?.tier, "basic")
   for (const key of ["focusMaxConcurrent", "focusMaxPerFocus"]) assert.equal(`${byKey.get(key)?.block}:${byKey.get(key)?.tier}`, "jobs:basic", `${key} stays visible in jobs`)
@@ -1102,15 +1024,6 @@ test("GET /api/settings keeps the full setting shape, the fixed kinds and the fi
   assert.equal(byKey.get("jobsListLimit")?.block, "jobs")
   assert.equal(byKey.get("jobsListLimit")?.tier, "advanced")
   assert.deepEqual(settings.filter((entry) => entry.block === "appearance").map((entry) => `${String(entry.key)}:${String(entry.tier)}`), ["theme:basic", "palette:basic"], "外观 is one press away: both its rows ship basic")
-  const schedulerBudget = byKey.get("schedulerTokenBudget") as Record<string, any>
-  assert.equal(schedulerBudget.kind, "int")
-  assert.equal(schedulerBudget.group, "core")
-  assert.equal(schedulerBudget.min, 0)
-  assert.equal(schedulerBudget.fallback, 1_000_000)
-  assert.equal(schedulerBudget.value, 1_000_000)
-  assert.equal(schedulerBudget.overridden, false)
-  assert.match(schedulerBudget.notes, /不限制/)
-  assert.match(schedulerBudget.notes, /缓存/)
   assert.equal((await api("PUT", "/api/settings")).status, 405)
 })
 
@@ -1321,79 +1234,4 @@ test("the usage ledger counts every model call and buckets it by local day", asy
     assert.equal(days.reduce((sum, day) => sum + day[field], 0), reply.json.total[field], `buckets sum to ${field}`)
   }
   assert.equal(days.filter((day) => day.promptTokens >= 1000).length, 1, "the seed sits in exactly one bucket")
-})
-
-test("the scheduler budget follows the live override and bills only the uncached tokens", async () => {
-  const written = await api("POST", "/api/settings", { values: { schedulerTokenBudget: 1000 } })
-  assert.equal(written.status, 200, written.text)
-
-  const loose = await api("GET", "/api/agent")
-  const before = loose.json.scheduler
-  assert.equal(before.budget, 1000, "the budget must be the live setting override")
-  assert.equal(before.paused, false)
-  assert.equal(before.reason, null)
-
-  const db = openMemoryDb(memoryDbPath(fixture.running.ctx.agentHome))
-  try {
-    db.prepare(
-      "INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok, cached_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
-    ).run("contract-scheduler-budget", new Date().toISOString(), "scheduler", "fake-model", 5_000, 100, 5, 4_000)
-  } finally {
-    db.close()
-  }
-
-  const reply = await api("GET", "/api/agent")
-  assert.equal(reply.status, 200, reply.text)
-  const scheduler = reply.json.scheduler
-  assert.equal(scheduler.paused, true)
-  assert.equal(scheduler.reason, "daily token budget is spent")
-  assert.equal(scheduler.budget, 1000)
-  assert.equal(scheduler.todayTokens - before.todayTokens, 5_100, "the shown total includes the cached prompt")
-  assert.equal(
-    scheduler.todayBillableTokens - before.todayBillableTokens,
-    1_100,
-    "the pause bills prompt minus cache plus completion",
-  )
-  assert.notEqual(scheduler.todayTokens, scheduler.todayBillableTokens)
-
-  const cleared = await api("DELETE", "/api/settings")
-  assert.equal(cleared.status <= 299, true, cleared.text)
-  const restored = await api("GET", "/api/agent")
-  assert.equal(restored.json.scheduler.budget, 1_000_000, "clearing the override falls back to the code default")
-  assert.equal(restored.json.scheduler.paused, false, "the measured spend is well under the default budget")
-})
-
-test("GET /api/agent counts every held tick under its reason", async () => {
-  const scheduler = fixture.running.ctx.scheduler
-  assert.ok(scheduler !== undefined, "the fixture runs with the scheduler on")
-  const written = await api("POST", "/api/settings", { values: { schedulerTokenBudget: 1000 } })
-  assert.equal(written.status, 200, written.text)
-  const db = openMemoryDb(memoryDbPath(fixture.running.ctx.agentHome))
-  try {
-    db.prepare(
-      "INSERT INTO usage(id, ts, kind, model, prompt_tokens, completion_tokens, ms, ok, cached_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
-    ).run("contract-held-tick", new Date().toISOString(), "scheduler", "fake-model", 5_000, 100, 5, 4_000)
-  } finally {
-    db.close()
-  }
-  try {
-    const before = scheduler.activity().skipped.overBudget
-    for (let i = 0; i < 5; i += 1) assert.equal(scheduler.tick(), false, "a spent budget holds every tick")
-    const delta = scheduler.activity().skipped.overBudget - before
-    assert.equal(delta, 5, "five held ticks are five counted skips even though they log once")
-
-    const reply = await api("GET", "/api/agent")
-    assert.equal(reply.status, 200, reply.text)
-    assert.equal(reply.json.scheduler.skipped.overBudget, before + 5)
-    assert.equal(reply.json.scheduler.lastSkipReason, "overBudget")
-    assert.equal(typeof reply.json.scheduler.lastSkipAt, "number")
-    assert.equal(
-      typeof reply.json.scheduler.lastTickAt,
-      "number",
-      "a scheduler held by its budget still stamps its tick clock, which is not the dispatch clock",
-    )
-  } finally {
-    const cleared = await api("DELETE", "/api/settings")
-    assert.equal(cleared.status <= 299, true, cleared.text)
-  }
 })

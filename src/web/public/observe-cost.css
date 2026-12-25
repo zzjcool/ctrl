@@ -138,34 +138,6 @@
   height: var(--space-2);
 }
 
-.observe-budget-say.is-skeleton span {
-  display: inline-block;
-}
-
-.observe-budget-say.is-skeleton .observe-budget-name {
-  width: 32px;
-}
-
-.observe-budget-say.is-skeleton .observe-budget-name .skeleton-line {
-  display: block;
-  width: 100%;
-}
-
-.observe-budget-say.is-skeleton > span:last-child {
-  width: 120px;
-}
-
-.observe-budget-say.is-skeleton > span:last-child .skeleton-line {
-  display: block;
-  width: 100%;
-}
-
-.observe-budget-say + .ui-track.is-skeleton .ui-fill {
-  width: 40%;
-  background: var(--line-strong);
-  border-radius: var(--radius-lg);
-}
-
 .observe-cache .observe-cache-text .skeleton-line {
   display: block;
   width: 96px;

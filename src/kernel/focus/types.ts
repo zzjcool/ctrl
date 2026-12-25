@@ -77,13 +77,15 @@ export interface FocusItem extends FocusProgress {
 
   kind?: FocusKind
 
-  schedule?: string
-
   repo?: string
 
   roleId?: string
 
   roleName?: string
+
+  triggerId?: string
+
+  triggerName?: string
 
   deliverable?: string
 

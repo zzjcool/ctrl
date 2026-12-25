@@ -60,6 +60,8 @@ export interface ActorFocusRecord {
   roleId?: string
   roleName?: string
   roleSnapshot?: RoleSnapshot
+  triggerId?: string
+  triggerName?: string
 }
 
 export interface FocusMessageRecord {
@@ -94,6 +96,8 @@ interface CreateActorFocusInput {
   roleId?: string
   roleName?: string
   roleSnapshot?: RoleSnapshot
+  triggerId?: string
+  triggerName?: string
 }
 
 interface UpdateActorFocusStatePatch {
@@ -229,6 +233,8 @@ function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRecord | u
   const roleId = cleanText(raw.role_id)
   const roleName = cleanText(raw.role_name)
   const roleSnapshot = parseRoleSnapshotJson(raw.role_snapshot_json)
+  const triggerId = cleanText(raw.trigger_id)
+  const triggerName = cleanText(raw.trigger_name)
   return {
     id,
     title: cleanText(raw.title) ?? cleanText(raw.text) ?? "",
@@ -258,6 +264,8 @@ function actorFocusFromRow(raw: MemoryRowData | undefined): ActorFocusRecord | u
     ...(roleId === undefined ? {} : { roleId }),
     ...(roleName === undefined ? {} : { roleName }),
     ...(roleSnapshot === undefined ? {} : { roleSnapshot }),
+    ...(triggerId === undefined ? {} : { triggerId }),
+    ...(triggerName === undefined ? {} : { triggerName }),
   }
 }
 
@@ -299,6 +307,8 @@ export function createActorFocus(db: MemoryDb, input: CreateActorFocusInput): Ac
     roleId: input.roleId ?? null,
     roleName: input.roleName ?? null,
     roleSnapshotJson: input.roleSnapshot === undefined ? null : JSON.stringify(input.roleSnapshot),
+    triggerId: input.triggerId === undefined ? null : cleanText(input.triggerId) ?? null,
+    triggerName: input.triggerName === undefined ? null : cleanText(input.triggerName) ?? null,
   })
   const created = getActorFocus(db, input.id)
   if (created === undefined) throw new Error(`focus ${input.id} vanished after insert`)
