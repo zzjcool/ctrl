@@ -10,6 +10,7 @@ export interface Viewport {
   width: number
   height: number
   mobile: boolean
+  dpr?: number
 }
 
 export interface DevtoolsEvent {
@@ -172,7 +173,7 @@ export async function openPage(
   await devtools.send("Log.enable", {}, sessionId)
   await devtools.send(
     "Emulation.setDeviceMetricsOverride",
-    { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: viewport.mobile },
+    { width: viewport.width, height: viewport.height, deviceScaleFactor: viewport.dpr ?? 1, mobile: viewport.mobile },
     sessionId,
   )
   if (viewport.mobile) await devtools.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, sessionId)

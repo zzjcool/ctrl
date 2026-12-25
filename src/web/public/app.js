@@ -156,6 +156,7 @@ function applyTurn(turn) {
   const keepOptimistic = !incoming.running && Date.now() < state.optimisticUntil
   if (incoming.running) state.optimisticUntil = 0
   if (!keepOptimistic) state.turn = incoming
+  if (!keepOptimistic && wasRunning && !incoming.running && state.partialEl) partialHold.hold()
   if (incoming.running && typeof resumeToolStreams === "function") resumeToolStreams()
   if (!incoming.running && wasRunning && typeof settleToolStreams === "function") settleToolStreams()
   if (incoming.running && !partialHold.release(incoming.startedAt ?? "")) clearPartial(true)

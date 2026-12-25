@@ -130,6 +130,48 @@ let surfacedTurnError = ""
 
 let versionCheckedAt = 0
 
+const PARTIAL_SETTLE_GRACE_MS = 15_000
+
+let partialSettleSince = 0
+
+let partialSettlePolls = 0
+
+function turnAborted(turn) {
+  return Boolean(turn && (turn.aborted === true || typeof turn.error === "string"))
+}
+
+function awaitingDurableMessage() {
+  const turn = state.turn && typeof state.turn === "object" ? state.turn : null
+  if (turn && turn.running === true) return false
+  if (turnAborted(turn)) return false
+  return Boolean(state.partialEl)
+}
+
+function settlePendingNow() {
+  const pending = awaitingDurableMessage()
+  if (!pending) {
+    partialSettleSince = 0
+    partialSettlePolls = 0
+    return false
+  }
+  const now = Date.now()
+  if (partialSettleSince === 0) partialSettleSince = now
+  if (now - partialSettleSince < PARTIAL_SETTLE_GRACE_MS) return true
+  partialSettleSince = 0
+  partialSettlePolls = 0
+  return false
+}
+
+function pollStep(events, running, settlePending) {
+  if (events.length >= 200) return { next: POLL_CATCHUP_MS, urgent: false }
+  if (settlePending) {
+    partialSettlePolls += 1
+    const next = partialSettlePolls <= 2 ? POLL_CATCHUP_MS : partialSettlePolls <= 6 ? 120 : partialSettlePolls <= 12 ? 250 : 500
+    return { next, urgent: true }
+  }
+  return { next: running || state.workerCount > 0 ? POLL_RUNNING_MS : POLL_IDLE_MS, urgent: false }
+}
+
 export async function pollOnce() {
   if (polling && Date.now() - pollingSince < POLL_STUCK_MS) {
     schedulePoll(state.turn && state.turn.running ? POLL_RUNNING_MS : POLL_IDLE_MS)
@@ -143,6 +185,7 @@ export async function pollOnce() {
   const since = state.since
   const wasRunning = Boolean(state.turn && state.turn.running)
   let next = POLL_IDLE_MS
+  let settleUrgent = false
   try {
     const now = Date.now()
     const checkVersion = now - versionCheckedAt >= VERSION_POLL_MS
@@ -164,7 +207,8 @@ export async function pollOnce() {
       trimTimeline()
       if (state.stickToBottom) scheduleStickToBottom()
     }
-    if (!(state.turn && state.turn.running)) releasePartialHold()
+    const settlePending = settlePendingNow()
+    if (!(state.turn && state.turn.running) && !settlePending) releasePartialHold()
     const total = numberOf(data && data.total)
     if (total !== null) state.eventCount = Math.max(state.eventCount, total, state.since)
 
@@ -184,8 +228,9 @@ export async function pollOnce() {
       surfacedTurnError = turnError
       toast(`本轮执行失败：${turnError}`)
     }
-    const busy = running || state.workerCount > 0
-    next = events.length >= 200 ? POLL_CATCHUP_MS : busy ? POLL_RUNNING_MS : POLL_IDLE_MS
+    const step = pollStep(events, running, settlePending)
+    next = step.next
+    settleUrgent = step.urgent
     if (wasRunning && !running) {
       revealFlush()
       void refreshInbox()
@@ -203,7 +248,7 @@ export async function pollOnce() {
       next = Math.min(1000 * 2 ** Math.min(Math.max(state.errors - 1, 0), 3), 8000)
     }
   } finally {
-    if (pollCycle === cycle) polling = false, pollingSince = 0, schedulePoll(next)
+    if (pollCycle === cycle) polling = false, pollingSince = 0, schedulePoll(next, settleUrgent)
   }
 }
 
