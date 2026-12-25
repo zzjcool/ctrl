@@ -6,6 +6,11 @@ let scheduleTaskMeasure = () => {}
 
 const RESTICK_GAP_PX = 4
 const STICK_SLACK_PX = 24
+const FOLLOW_TAU_MS = 65
+const FOLLOW_SETTLE_TAU_MS = 55
+const FOLLOW_MAX_STEP_PX = 19
+const FOLLOW_SNAP_PX = 0.35
+const FOLLOW_CLAMP_SLACK_PX = 12
 
 let stickObserver = null
 let stickPoll = 0
@@ -14,6 +19,12 @@ let scrollFrame = 0
 let scrollEpoch = 0
 let viewportFrame = 0
 let booting = true
+let followRaf = 0
+let followActive = false
+let followY = 0
+let followLastTs = 0
+let followWrittenTop = null
+let touchStartY = null
 
 function timelineGap() {
   return els.timeline.scrollHeight - els.timeline.clientHeight - els.timeline.scrollTop
@@ -118,6 +129,7 @@ function watchViewportSize() {
 }
 
 function scrollToBottom() {
+  resetSmoothFollow()
   if (stickFrame) {
     window.cancelAnimationFrame(stickFrame)
     stickFrame = 0
@@ -146,7 +158,224 @@ function stopStickToBottom() {
     window.cancelAnimationFrame(scrollFrame)
     scrollFrame = 0
   }
+  resetSmoothFollow()
   updateJumpPill()
+}
+
+function followReducedMotion() {
+  if (typeof window === "undefined" || !window || typeof window.matchMedia !== "function") return false
+  const query = window.matchMedia("(prefers-reduced-motion: reduce)")
+  return Boolean(query && query.matches === true)
+}
+
+function followMotionAvailable() {
+  if (typeof window === "undefined" || !window) return false
+  if (typeof window.matchMedia !== "function") return false
+  return !followReducedMotion()
+}
+
+function smoothStreaming() {
+  if (state.turn && state.turn.running === true) return true
+  if (state.partialEl && state.partialEl.row) return true
+  if (state.thinkingEl && state.thinkingEl.row) return true
+  return false
+}
+
+function smoothEligible() {
+  if (!els.timeline || !els.rows) return false
+  if (booting || !state.stickToBottom) return false
+  if (typeof document !== "undefined" && document && document.hidden === true) return false
+  if (!followMotionAvailable()) return false
+  return smoothStreaming()
+}
+
+function clearFollowStyle() {
+  const rows = els.rows
+  if (!rows || !rows.style) return
+  if (rows.style.transform) rows.style.transform = ""
+  if (rows.style.willChange) rows.style.willChange = ""
+}
+
+function resetSmoothFollow() {
+  if (followRaf) {
+    if (typeof window !== "undefined" && window && typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(followRaf)
+    followRaf = 0
+  }
+  const rows = els.rows
+  if (followActive || (rows && rows.style && (rows.style.transform || rows.style.willChange))) clearFollowStyle()
+  followActive = false
+  followY = 0
+  followLastTs = 0
+  followWrittenTop = null
+}
+
+function scheduleFollowFrame() {
+  if (followRaf) return
+  if (typeof window === "undefined" || !window || typeof window.requestAnimationFrame !== "function") return
+  followRaf = window.requestAnimationFrame(followFrame)
+}
+
+function followTarget() {
+  const timeline = els.timeline
+  if (!timeline) return null
+  const height = Number(timeline.scrollHeight)
+  const client = Number(timeline.clientHeight)
+  if (!Number.isFinite(height) || !Number.isFinite(client)) return null
+  return Math.max(0, height - client)
+}
+
+function writeFollowPosition(value) {
+  const timeline = els.timeline
+  const rows = els.rows
+  const top = Math.floor(value + 0.00001)
+  const frac = value - top
+  if (followWrittenTop !== top) {
+    if (typeof window !== "undefined" && window && typeof window.__ctrlReadingProgrammatic === "function") {
+      try {
+        window.__ctrlReadingProgrammatic(top)
+      } catch {}
+    }
+    if (timeline) timeline.scrollTop = top
+    followWrittenTop = top
+    state.lastTimelineScrollTop = top
+    delete state.lastScrollActual
+  }
+  if (rows && rows.style) {
+    const next = frac > 0.001 ? `translate3d(0,${(-frac).toFixed(3)}px,0)` : ""
+    if (rows.style.transform !== next) rows.style.transform = next
+    if (next !== "") {
+      if (rows.style.willChange !== "transform") rows.style.willChange = "transform"
+    } else if (rows.style.willChange === "transform") {
+      rows.style.willChange = ""
+    }
+  }
+  followY = value
+}
+
+function finishFollow(target) {
+  const timeline = els.timeline
+  const top = Math.max(0, Math.round(Number(target) || 0))
+  if (timeline && followWrittenTop !== top) {
+    if (typeof window !== "undefined" && window && typeof window.__ctrlReadingProgrammatic === "function") {
+      try {
+        window.__ctrlReadingProgrammatic(top)
+      } catch {}
+    }
+    timeline.scrollTop = top
+    state.lastTimelineScrollTop = top
+    delete state.lastScrollActual
+  }
+  clearFollowStyle()
+  followActive = false
+  followY = top
+  followWrittenTop = top
+  followLastTs = 0
+}
+
+function followStep(dt, tau, target) {
+  const delta = target - followY
+  if (delta <= 0) return
+  const k = 1 - Math.exp(-Math.max(0, dt) / tau)
+  let step = delta * k
+  if (step > FOLLOW_MAX_STEP_PX) step = FOLLOW_MAX_STEP_PX
+  if (step > delta) step = delta
+  followY += step
+  if (target - followY < 0.04) followY = target
+}
+
+function followSelectionActive() {
+  try {
+    if (typeof window === "undefined" || !window || typeof window.getSelection !== "function") return false
+    const selection = window.getSelection()
+    if (!selection || selection.isCollapsed === true) return false
+    const text = typeof selection.toString === "function" ? String(selection.toString()) : ""
+    if (text === "") return false
+    const rows = els.rows
+    const inside = (node) => Boolean(node && rows && (node === rows || (typeof rows.contains === "function" && rows.contains(node))))
+    return inside(selection.anchorNode) || inside(selection.focusNode)
+  } catch {
+    return false
+  }
+}
+
+function followSurfaceBusy() {
+  if (typeof document === "undefined" || !document) return false
+  const body = document.body
+  if (body && body.classList) {
+    if (body.classList.contains("panel-open") || body.classList.contains("sheet-open") || body.classList.contains("preview-sheet-open")) return true
+  }
+  if (typeof document.getElementById === "function") {
+    const panel = document.getElementById("preview-panel")
+    if (panel && panel.hidden === false && panel.classList && panel.classList.contains("is-open")) return true
+  }
+  if (typeof document.querySelector === "function" && document.querySelector('[role="dialog"][aria-modal="true"]:not([hidden])')) return true
+  return false
+}
+
+function followFrame(stamp) {
+  followRaf = 0
+  const timeline = els.timeline
+  if (!timeline) {
+    resetSmoothFollow()
+    return
+  }
+  if (!state.stickToBottom) {
+    resetSmoothFollow()
+    return
+  }
+  if (typeof document !== "undefined" && document && document.hidden === true) {
+    followLastTs = 0
+    return
+  }
+  const live = smoothStreaming()
+  if (!followActive && !smoothEligible()) return
+  if (!followActive) {
+    followActive = true
+    followY = Number(timeline.scrollTop) || 0
+    followWrittenTop = Math.floor(followY)
+    followLastTs = 0
+  }
+  if (followReducedMotion()) {
+    const direct = followTarget()
+    if (direct === null) resetSmoothFollow()
+    else finishFollow(direct)
+    return
+  }
+  const target = followTarget()
+  if (target === null) {
+    resetSmoothFollow()
+    return
+  }
+  const current = Number(timeline.scrollTop) || 0
+  if (followWrittenTop !== null && Math.abs(current - followWrittenTop) > 0.51) {
+    const drop = followWrittenTop - current
+    if (current < followWrittenTop - 0.5 && target - current > 1.5 && live && drop > FOLLOW_CLAMP_SLACK_PX) {
+      stopStickToBottom()
+      return
+    }
+    followY = current > target ? target : current
+    followWrittenTop = Math.floor(current)
+    state.lastTimelineScrollTop = current
+    delete state.lastScrollActual
+  }
+  if (followSelectionActive() || followSurfaceBusy()) {
+    followLastTs = 0
+    scheduleFollowFrame()
+    return
+  }
+  const now = Number.isFinite(stamp) ? stamp : Date.now()
+  let dt = followLastTs > 0 && now > followLastTs ? now - followLastTs : 1000 / 60
+  if (dt > 250) dt = 250
+  followLastTs = now
+  if (target < followY - 0.01) followY = target
+  followStep(dt, live ? FOLLOW_TAU_MS : FOLLOW_SETTLE_TAU_MS, target)
+  if (!live && Math.abs(target - followY) <= FOLLOW_SNAP_PX) {
+    finishFollow(target)
+    return
+  }
+  if (followY > target) followY = target
+  writeFollowPosition(followY)
+  if (live || followActive) scheduleFollowFrame()
 }
 
 function jumpToLatest() {
@@ -164,6 +393,10 @@ function stickOnce() {
 
 function scheduleStickToBottom() {
   if (booting || !state.stickToBottom || stickFrame) return
+  if (followActive || smoothEligible()) {
+    scheduleFollowFrame()
+    return
+  }
   const epoch = scrollEpoch
   stickFrame = window.requestAnimationFrame(() => {
     stickFrame = 0
@@ -197,9 +430,20 @@ function processTimelineScroll() {
   const anchor = typeof state.lastScrollActual === "number" ? state.lastScrollActual : state.lastTimelineScrollTop
   const delta = top - anchor
   delete state.lastScrollActual
+  if (delta === 0 && state.stickToBottom) {
+    state.lastTimelineScrollTop = top
+    updateJumpPill()
+    return
+  }
   const gap = timelineGap()
-  if (delta < 0 && gap > STICK_SLACK_PX) {
+  const clampDrop = followActive && followWrittenTop !== null ? followWrittenTop - top : Infinity
+  const clamp = followActive && state.stickToBottom && clampDrop <= FOLLOW_CLAMP_SLACK_PX
+  if (delta < 0 && gap > STICK_SLACK_PX && !clamp) {
     stopStickToBottom()
+  } else if (clamp && delta < 0) {
+    followY = top
+    followWrittenTop = Math.floor(top)
+    scheduleFollowFrame()
   } else if (!state.stickToBottom && delta > 0 && gap <= RESTICK_GAP_PX) {
     state.stickToBottom = true
     state.pendingNewCount = 0
@@ -229,6 +473,10 @@ function watchTimelineFrame() {
   if (frameObserver) return
   frameObserver = new ResizeObserver(() => {
     if (booting || !state.stickToBottom) return
+    if (followActive || smoothEligible()) {
+      scheduleFollowFrame()
+      return
+    }
     stickOnce()
   })
   frameObserver.observe(els.timeline)
@@ -258,9 +506,35 @@ function setBooting(value) {
 export function wireScroll(deps) {
   ({ settingsNotesFit, scheduleTaskMeasure } = deps)
   watchTimelineFrame()
+  if (els.timeline && typeof els.timeline.addEventListener === "function") {
+    els.timeline.addEventListener("wheel", (event) => {
+      if (!event || event.isTrusted !== true) return
+      if (Number(event.deltaY) < 0 && state.stickToBottom) stopStickToBottom()
+    }, { passive: true })
+    els.timeline.addEventListener("touchstart", (event) => {
+      const touch = event && event.touches && event.touches.length ? event.touches[0] : null
+      touchStartY = touch ? Number(touch.clientY) : null
+    }, { passive: true })
+    els.timeline.addEventListener("touchmove", (event) => {
+      if (!event || event.isTrusted !== true || !state.stickToBottom) return
+      const touch = event.touches && event.touches.length ? event.touches[0] : null
+      const y = touch ? Number(touch.clientY) : null
+      if (touchStartY !== null && y !== null && Number.isFinite(y) && y - touchStartY > 4) stopStickToBottom()
+    }, { passive: true })
+    const clearTouch = () => {
+      touchStartY = null
+    }
+    els.timeline.addEventListener("touchend", clearTouch, { passive: true })
+    els.timeline.addEventListener("touchcancel", clearTouch, { passive: true })
+  }
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden !== true || !scrollFrame) return
+      if (document.hidden !== true) {
+        if (state.stickToBottom && (followActive || smoothEligible())) scheduleFollowFrame()
+        return
+      }
+      followLastTs = 0
+      if (!scrollFrame) return
       window.cancelAnimationFrame(scrollFrame)
       scrollFrame = 0
       processTimelineScroll()

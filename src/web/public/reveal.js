@@ -1,5 +1,6 @@
 import { state } from "./store.js"
 import { renderProse } from "./prose.js"
+import { paintInkProse, resetInkProse } from "./ink-prose.js"
 import { splitImageMarkers } from "./images.js"
 import { imageThumb } from "./cards.js"
 
@@ -23,6 +24,7 @@ let revealArrivals = []
 let revealFlushLeft = 0
 let revealLastStamp = Number.NaN
 let revealBootOpen = true
+let revealStaticPaint = false
 
 function revealSealBoot() {
   revealBootOpen = false
@@ -76,7 +78,10 @@ function revealImages(node, files) {
   if (strip.parentElement !== node.row) node.row.appendChild(strip)
 }
 
-function revealProse(node, source) {
+function revealProse(node, source, options) {
+  const reduced = Boolean(options && options.reduced === true)
+  if (!reduced && typeof paintInkProse === "function" && paintInkProse(node.body, source, options) === true) return
+  if (typeof resetInkProse === "function") resetInkProse(node.body)
   if (!source.includes("[image:") && !source.includes("[file:")) {
     renderProse(node.body, source)
     if (node.imageStrip !== undefined) revealImages(node, [])
@@ -101,7 +106,11 @@ function revealPaint() {
   if (at === revealDrawn && source === revealPainted) return
   revealDrawn = at
   revealPainted = source
-  revealProse(node, source)
+  revealProse(node, source, {
+    animate: !revealStaticPaint,
+    final: at >= revealText.length,
+    reduced: revealReducedMotion(),
+  })
 }
 
 function revealStop() {
@@ -117,6 +126,8 @@ function revealSchedule() {
 
 function revealReset() {
   revealStop()
+  if (typeof resetInkProse === "function" && revealRow && revealRow.body) resetInkProse(revealRow.body)
+  revealStaticPaint = false
   revealText = ""
   revealShown = 0
   revealDrawn = -1
@@ -136,7 +147,12 @@ function revealShowAll() {
   revealFlushLeft = 0
   if (!revealText) return
   revealShown = revealText.length
-  revealPaint()
+  revealStaticPaint = true
+  try {
+    revealPaint()
+  } finally {
+    revealStaticPaint = false
+  }
 }
 
 function revealWindowRate(arrivals, at, chars) {
