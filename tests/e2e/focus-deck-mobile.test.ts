@@ -6,6 +6,7 @@ import { test } from "node:test"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { createActorFocus, updateActorFocusState, updateActorFocusStatus } from "../../src/memory/focus-actor-ledger.ts"
 import { markFocusDelivered } from "../../src/memory/focus-delivery.ts"
+import { writeJobMeta } from "../../src/jobs/store.ts"
 import {
   closeChrome,
   connect,
@@ -57,7 +58,7 @@ async function emulatePhone(devtools: Devtools, page: PageContext): Promise<void
 
 async function openFocus(page: PageContext, id: string): Promise<void> {
   await page.evaluate(`(() => { location.hash = "#/focus/${id}"; return true })()`)
-  await page.waitFor(`(() => { const d = document.getElementById("focus-detail"); return Boolean(d && !d.hidden && d.querySelector(".focus-deck")) })()`, 20_000)
+  await page.waitFor(`(() => { const d = document.getElementById("focus-detail"); return Boolean(d && !d.hidden && d.querySelector(".focus-deck") && !d.querySelector(".focus-detail-section-skeleton")) })()`, 20_000)
   await sleep(650)
 }
 
@@ -118,7 +119,7 @@ async function readShell(page: PageContext): Promise<ShellFacts> {
     const visible = (el) => { const s = css(el); const b = el.getBoundingClientRect(); return s.display !== "none" && s.visibility !== "hidden" && b.width > 0 && b.height > 0 && el.getClientRects().length > 0 }
     const controls = [...detail.querySelectorAll("button, a[href], input, summary")].filter((el) => visible(el) && !el.closest(".focus-md"))
     const buttons = controls.filter((el) => el.tagName === "BUTTON")
-    const nonUnified = buttons.filter((el) => !el.classList.contains("focus-deck-tab") && !el.classList.contains("focus-stage-seg") && !el.classList.contains("c-btn")).map((el) => String(el.className))
+    const nonUnified = buttons.filter((el) => !el.classList.contains("focus-deck-tab") && !el.classList.contains("focus-stage-seg") && !el.classList.contains("focus-worker-row") && !el.classList.contains("c-btn")).map((el) => String(el.className))
     const small = controls.filter((el) => { const b = el.getBoundingClientRect(); return b.height < 43.5 || (b.width < 43.5 && el.tagName !== "SUMMARY" && el.tagName !== "INPUT") }).map((el) => ({ cls: String(el.className).slice(0, 40), text: String(el.textContent || "").trim().slice(0, 16), w: Math.round(el.getBoundingClientRect().width), h: Math.round(el.getBoundingClientRect().height) }))
     const clipped = [...detail.querySelectorAll("*")].filter((el) => {
       if (["IMG", "SVG", "CANVAS", "INPUT", "TEXTAREA", "SUMMARY"].includes(el.tagName)) return false
@@ -173,6 +174,92 @@ async function readShell(page: PageContext): Promise<ShellFacts> {
   })()`)
 }
 
+async function readLayoutHygiene(page: PageContext): Promise<any> {
+  return await page.evaluate<any>(`(() => {
+    const detail = document.getElementById("focus-detail")
+    const css = (el) => getComputedStyle(el)
+    const visible = (el) => { const s = css(el); const r = el.getBoundingClientRect(); return s.display !== "none" && s.visibility !== "hidden" && r.width > 0 && r.height > 0 && el.getClientRects().length > 0 }
+    const rect = (el) => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right), bottom: Math.round(r.bottom) } }
+    const isCard = (el) => {
+      if (!visible(el)) return false
+      if (["BUTTON", "A", "INPUT", "TEXTAREA", "SELECT", "SUMMARY", "LABEL", "IMG", "SVG"].includes(el.tagName)) return false
+      if (String(el.className || "").match(/badge|chip|role|skeleton|worker-dot|c-btn|focus-deck-tab|focus-stage-seg/)) return false
+      const s = css(el); const r = el.getBoundingClientRect()
+      if (r.height < 20 || r.width < 20) return false
+      const rad = parseFloat(s.borderTopLeftRadius); const bw = parseFloat(s.borderTopWidth)
+      const opaque = s.backgroundColor !== "rgba(0, 0, 0, 0)" && s.backgroundColor !== "transparent"
+      return (bw > 0 && rad >= 6) || (opaque && rad >= 6)
+    }
+    const cards = [...detail.querySelectorAll("*")].filter(isCard)
+    const nested = cards.filter((el) => { let p = el.parentElement; while (p && p !== detail) { if (isCard(p)) return true; p = p.parentElement } return false }).map((el) => String(el.className || el.tagName))
+    const blank = cards.filter((el) => String(el.textContent || "").trim() === "").map((el) => String(el.className || el.tagName))
+    const underlines = [...detail.querySelectorAll("button")].filter(visible).filter((el) => el.classList.contains("c-btn") && css(el).textDecorationLine !== "none").map((el) => String(el.className))
+    const stats = [...detail.querySelectorAll(".fd-stat")].filter(visible).map((el) => ({ bg: css(el).backgroundColor, radius: css(el).borderTopLeftRadius, borderLeft: css(el).borderLeftWidth }))
+    const workers = detail.querySelector(".focus-detail-workers")
+    const slot = workers ? workers.closest(".fd-workers-slot") : null
+    const rows = [...detail.querySelectorAll(".focus-worker-row")].filter(visible).map((row) => ({
+      rect: rect(row), columns: css(row).gridTemplateColumns, align: css(row).alignItems, gap: css(row).columnGap,
+      kids: [...row.children].map((child) => ({ cls: String(child.className), rect: rect(child), line: css(child).lineHeight, font: css(child).fontSize, radius: css(child).borderTopLeftRadius })),
+    }))
+    const rowList = detail.querySelector(".focus-worker-rows")
+    const scroll = document.querySelector(".aside-scroll")
+    return {
+      nested, blank, underlines,
+      statsFlat: stats.every((s) => s.bg === "rgba(0, 0, 0, 0)" && s.radius === "0px"),
+      worker: workers && visible(workers) ? { border: css(workers).borderTopWidth, padding: css(workers).paddingTop, radius: css(workers).borderTopLeftRadius, slotBorder: slot ? css(slot).borderTopWidth : null, slotRadius: slot ? css(slot).borderTopLeftRadius : null, listRail: rowList ? css(rowList).borderLeftWidth : null } : null,
+      rows,
+      scrollbar: scroll ? css(scroll).scrollbarWidth : null,
+      detailPadBottom: parseFloat(css(detail).paddingBottom || "0"),
+    }
+  })()`)
+}
+
+function assertCardHygiene(clean: any, label: string): void {
+  assert.deepEqual(clean.nested, [], `${label} has no nested card frames: ${JSON.stringify(clean.nested)}`)
+  assert.deepEqual(clean.blank, [], `${label} has no blank frames: ${JSON.stringify(clean.blank)}`)
+  assert.deepEqual(clean.underlines, [], `${label} buttons have no legacy underlines: ${JSON.stringify(clean.underlines)}`)
+  assert.equal(clean.statsFlat, true, `${label} telemetry stats are a flat hairline grid`)
+  assert.ok(clean.detailPadBottom >= 16, `${label} detail keeps bottom safe breathing room`)
+}
+
+function assertWorkerAlignment(clean: any, label: string): void {
+  assert.ok(clean.worker, `${label} shows the worker panel`)
+  assert.equal(clean.worker.border, "0px", `${label} worker section has no nested border`)
+  assert.equal(clean.worker.padding, "0px", `${label} worker section has no nested padding`)
+  assert.equal(clean.worker.radius, "0px", `${label} worker section has no nested radius`)
+  assert.equal(clean.worker.slotBorder, "1px", `${label} worker slot keeps the single outer frame`)
+  assert.equal(clean.worker.slotRadius, "16px", `${label} worker slot keeps the 16px card radius`)
+  assert.equal(clean.worker.listRail, "0px", `${label} worker list has no vertical rail`)
+  assert.ok(clean.rows.length >= 4, `${label} renders seeded worker rows, got ${clean.rows.length}`)
+  const columns = clean.rows[0].columns
+  assert.ok(columns.startsWith("8px 48px 60px"), `${label} worker columns are fixed: ${columns}`)
+  const xs = { id: new Set<number>(), state: new Set<number>(), task: new Set<number>() }
+  let wrapped = false
+  for (const row of clean.rows) {
+    assert.equal(row.columns, columns, `${label} all worker rows share column widths`)
+    assert.equal(row.align, "start", `${label} worker row aligns children to the first line`)
+    assert.ok(row.rect.h >= 44, `${label} worker row reaches 44px`)
+    assert.equal(row.kids.length, 4, `${label} worker row has dot/id/state/task`)
+    const [dot, id, state, task] = row.kids
+    assert.ok(id.cls.includes("focus-worker-id") && state.cls.includes("focus-worker-state") && task.cls.includes("focus-worker-task"), `${label} worker child roles stay stable`)
+    for (const cell of [id, state, task]) {
+      assert.equal(cell.line, "20px", `${label} worker text shares a 20px line box`)
+      assert.ok(Math.abs(cell.rect.y - id.rect.y) <= 0.75, `${label} worker first lines share y (${JSON.stringify(cell.rect)} vs ${JSON.stringify(id.rect)})`)
+    }
+    assert.ok(Math.abs((dot.rect.y + dot.rect.h / 2) - (id.rect.y + 10)) <= 2.5, `${label} dot centers on the first text line`)
+    assert.ok(task.rect.h > 20, `${label} long worker task wraps to multiple lines`)
+    wrapped = true
+    xs.id.add(id.rect.x)
+    xs.state.add(state.rect.x)
+    xs.task.add(task.rect.x)
+    assert.ok(task.rect.right <= row.rect.right + 1, `${label} worker task stays inside the row`)
+  }
+  assert.ok(wrapped, `${label} worker rows include a wrapped long task`)
+  assert.equal(xs.id.size, 1, `${label} worker id x is identical across rows: ${[...xs.id]}`)
+  assert.equal(xs.state.size, 1, `${label} worker state x is identical across rows: ${[...xs.state]}`)
+  assert.equal(xs.task.size, 1, `${label} worker task x is identical across rows: ${[...xs.task]}`)
+}
+
 async function readContrast(page: PageContext): Promise<Array<{ label: string; ratio: number }>> {
   return await page.evaluate<Array<{ label: string; ratio: number }>>(`(() => {
     const parse = (value) => { const m = String(value).match(/[0-9.]+/g); return (m || []).map(Number) }
@@ -223,6 +310,9 @@ async function auditTabs(page: PageContext, label: string): Promise<void> {
     assert.ok(facts.primaries <= 1, `${label} ${tab} shows at most one primary action, got ${facts.primaries}`)
     assert.ok(facts.buttonRadii.every((value) => value === "8px"), `${label} ${tab} buttons share the 8px radius: ${JSON.stringify(facts.buttonRadii)}`)
     assert.ok(facts.buttonHeights.every((value) => value >= 44), `${label} ${tab} buttons meet 44px touch height: ${JSON.stringify(facts.buttonHeights)}`)
+    const clean = await readLayoutHygiene(page)
+    assertCardHygiene(clean, `${label} ${tab}`)
+    if (tab === "run" && clean.rows.length > 0) assertWorkerAlignment(clean, `${label} ${tab}`)
   }
 }
 
@@ -349,6 +439,9 @@ async function verifyPhone(devtools: Devtools, url: string, theme: "light" | "da
     const sticky = await readShell(page)
     assert.equal(sticky.topbarPinned, true, `${label} detail topbar stays pinned inside the shared sheet`)
     assert.equal(sticky.tabsBelowTopbar, true, `${label} tab strip stays below the pinned topbar`)
+    const clean = await readLayoutHygiene(page)
+    assert.equal(clean.scrollbar, "none", `${label} hides the mobile sheet scrollbar`)
+    assertCardHygiene(clean, `${label} run`)
     await page.evaluate(`(() => { const sc = document.querySelector(".aside-scroll"); sc.scrollTop = sc.scrollHeight; return true })()`)
     await sleep(260)
     const bottom = await readShell(page)
@@ -440,7 +533,7 @@ async function verifyDesktop(devtools: Devtools, url: string, theme: "light" | "
       const detail = q("#focus-detail")
       const visible = (el) => { const s = css(el); const b = el.getBoundingClientRect(); return s.display !== "none" && s.visibility !== "hidden" && b.width > 0 && b.height > 0 && el.getClientRects().length > 0 }
       const buttons = [...detail.querySelectorAll("button")].filter(visible)
-      const nonUnified = buttons.filter((el) => !el.classList.contains("focus-deck-tab") && !el.classList.contains("focus-stage-seg") && !el.classList.contains("c-btn")).map((el) => String(el.className))
+      const nonUnified = buttons.filter((el) => !el.classList.contains("focus-deck-tab") && !el.classList.contains("focus-stage-seg") && !el.classList.contains("focus-worker-row") && !el.classList.contains("c-btn")).map((el) => String(el.className))
       const cbtns = buttons.filter((el) => el.classList.contains("c-btn"))
       return {
         workHead: css(q(".work-head")).display,
@@ -480,6 +573,13 @@ async function verifyDesktop(devtools: Devtools, url: string, theme: "light" | "
     assert.equal(facts.overflow.detail, 0, `${label} detail does not overflow`)
     assert.equal(facts.titleClipped, false, `${label} long title is not clipped`)
     assert.ok(facts.detailWidth <= 440, `${label} keeps the shared work column width`)
+    await page.evaluate(`document.querySelector(".focus-deck-tab[data-tab='run']").click(); true`)
+    await sleep(220)
+    const runClean = await readLayoutHygiene(page)
+    assertCardHygiene(runClean, `${label} run`)
+    assertWorkerAlignment(runClean, `${label} run`)
+    await page.evaluate(`document.querySelector(".focus-deck-tab[data-tab='deliver']").click(); true`)
+    await sleep(160)
     await page.evaluate(`(() => { const b = [...document.querySelectorAll(".focus-deck-fields-open")].find((n) => n.getClientRects().length > 0); b.click(); return true })()`)
     await page.waitFor(`Boolean(document.querySelector(".fd-drawer"))`, 5_000)
     await sleep(240)
@@ -516,6 +616,27 @@ async function verifyDeepLink(devtools: Devtools, url: string): Promise<void> {
     assert.equal(facts.overflow.detail, 0, `${label} deep link does not overflow`)
   } finally {
     await page.close()
+  }
+}
+
+function seedWorkerJobs(agentHome: string, workspace: string): void {
+  const specs = [
+    ["20261220T020000Z-wk0001", "只读侦察：/root/code/ctrl-wt/foc-trigger-mvp/src/web/public/focus-deck.css 检查对齐与框线"],
+    ["20261220T020001Z-wk0002", "实现：/root/code/ctrl-wt/foc-trigger-mvp/src/server/focus-routes.ts 触发器运行接口"],
+    ["20261220T020002Z-wk0003", "实现：/root/code/ctrl-wt/foc-trigger-mvp/src/web/public/focus-deck.js 运行视图"],
+    ["20261220T020003Z-wk0004", "验收：/root/code/ctrl-wt/foc-trigger-mvp 四端亮暗截图与长路径换行"],
+  ] as const
+  for (const [id, task] of specs) {
+    writeJobMeta(agentHome, {
+      id,
+      task,
+      cwd: workspace,
+      model: "",
+      thinking: "",
+      startedAt: "2026-12-20T02:00:00.000Z",
+      pid: process.pid,
+      focusId: RUN_ID,
+    })
   }
 }
 
@@ -580,6 +701,7 @@ test("phone Focus detail reuses the shared sheet, unified buttons and safe-area 
     const db = running.ctx.memory.handle()
     assert.ok(db)
     seedFixtures(db, root, workspace)
+    seedWorkerJobs(running.ctx.agentHome, workspace)
     const devtools = await connect(await waitForSocket(port))
     const url = `http://127.0.0.1:${running.port}/`
     for (const theme of ["light", "dark"] as const) await verifyPhone(devtools, url, theme)
