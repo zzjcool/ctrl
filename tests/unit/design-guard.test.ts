@@ -308,7 +308,6 @@ export function undeclaredVariableViolations(css: string, file: string, pool = d
 }
 
 const SCOPED_TOKEN_RULE = "DESIGN.md §7: a custom property is declared once, in the :root token block"
-
 interface ScopedTokenExemption {
   file: string
   property: string
@@ -317,13 +316,7 @@ interface ScopedTokenExemption {
 }
 
 export const SCOPED_TOKEN_EXEMPTIONS: ScopedTokenExemption[] = [
-  {
-    file: "src/web/public/work-critical.css",
-    property: "--work",
-    limit: 2,
-    reason:
-      "DESIGN.md §1.7: the critical stylesheet reserves the work column before deferred work.css arrives so `.page.has-work` does not animate its grid columns after first paint; splitter.js writes the same property inline on `.page`",
-  },
+  { file: "src/web/public/work-critical.css", property: "--work", limit: 2, reason: "DESIGN.md §1.7: the critical stylesheet reserves the work column before deferred work.css arrives so `.page.has-work` does not animate its grid columns after first paint; splitter.js writes the same property inline on `.page`" },
   {
     file: "src/web/public/work.css",
     property: "--work",
