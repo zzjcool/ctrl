@@ -1,0 +1,9 @@
+.page.has-work {
+  --work: 440px;
+}
+
+@media (max-width: 919px) {
+  .page.has-work {
+    --work: 0px;
+  }
+}

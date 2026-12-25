@@ -44,6 +44,7 @@ test("build-web defers hidden-page CSS into deferred.css and keeps first-screen 
       ".load-state {",
       ".boot-skeleton",
       ".row-body {",
+      ".page.has-work {",
     ]
     for (const marker of criticalMarkers) {
       assert.ok(critical.includes(marker), `first-screen style ${marker} must stay in critical-css`)
