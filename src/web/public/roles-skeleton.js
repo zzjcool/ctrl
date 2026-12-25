@@ -5,6 +5,12 @@ const ROLE_SKELETON_ROWS = 3
 
 const ROLE_LOADING_LABEL = "正在读取角色"
 
+const ROLE_OPTION_GROUPS = [
+  { count: 0, empty: true },
+  { count: 0, empty: true },
+  { count: 0, empty: true },
+]
+
 function byId(id) {
   if (typeof document === "undefined" || typeof document.getElementById !== "function") return null
   return document.getElementById(id)
@@ -52,7 +58,7 @@ function roleDetailField(controlClass) {
   return field
 }
 
-function roleDetailGroup() {
+function roleDetailGroup(spec) {
   const group = el("section", "role-group")
   const head = el("div", "role-group-head")
   const title = el("h3", "role-group-title")
@@ -63,14 +69,21 @@ function roleDetailGroup() {
   meta.appendChild(count)
   head.append(title, meta)
   const body = el("div", "role-group-body")
-  for (let index = 0; index < 2; index += 1) {
+  if (spec.empty) {
+    const empty = el("p", "panel-empty role-group-empty")
+    empty.appendChild(skeletonLine())
+    body.appendChild(empty)
+  }
+  for (let index = 0; index < spec.count; index += 1) {
     const option = el("div", "role-option is-skeleton")
     const check = el("span", "role-check")
     check.appendChild(skeletonLine())
     const text = el("span", "role-option-text")
     const name = el("span", "role-option-name")
     name.appendChild(skeletonLine())
-    text.appendChild(name)
+    const desc = el("span", "role-option-desc")
+    desc.appendChild(skeletonLine())
+    text.append(name, desc)
     option.append(check, text)
     body.appendChild(option)
   }
@@ -78,22 +91,61 @@ function roleDetailGroup() {
   return group
 }
 
-function roleDetailSkeletonView() {
+function roleRecentSkeleton() {
+  const section = el("section", "role-recent")
+  const head = el("div", "role-recent-head")
+  const title = el("h3", "role-recent-title")
+  title.appendChild(skeletonLine())
+  const count = el("span", "role-recent-count")
+  count.appendChild(skeletonLine())
+  head.append(title, count)
+  const body = el("div", "role-recent-body")
+  const loading = el("div", "role-recent-loading")
+  for (let index = 0; index < 2; index += 1) {
+    const row = el("div", "role-recent-skeleton")
+    row.append(skeletonLine(), skeletonLine())
+    loading.appendChild(row)
+  }
+  body.appendChild(loading)
+  section.append(head, body)
+  return section
+}
+
+function roleFooterSkeleton() {
+  const foot = el("div", "role-foot")
+  const error = el("p", "role-form-error")
+  error.hidden = true
+  const actions = el("div", "role-actions")
+  const remove = el("span", "role-btn role-btn-delete is-skeleton")
+  remove.appendChild(skeletonLine())
+  const spacer = el("span", "role-actions-spacer")
+  const cancel = el("span", "role-btn role-btn-quiet is-skeleton")
+  cancel.appendChild(skeletonLine())
+  const save = el("span", "role-btn role-btn-primary is-skeleton")
+  save.appendChild(skeletonLine())
+  actions.append(remove, spacer, cancel, save)
+  foot.append(error, actions)
+  return foot
+}
+
+function roleDetailSkeletonView(options) {
+  const spec = options !== null && typeof options === "object" ? options : {}
   const form = el("form", "role-form role-form-skeleton")
   form.setAttribute("novalidate", "")
   const body = el("div", "role-form-body")
+  if (spec.recent !== false) body.appendChild(roleRecentSkeleton())
   body.append(roleDetailField(), roleDetailField(), roleDetailField(), roleDetailField("role-prompt-input"))
   const groups = el("div", "role-groups")
-  for (let index = 0; index < 3; index += 1) groups.appendChild(roleDetailGroup())
+  for (const group of ROLE_OPTION_GROUPS) groups.appendChild(roleDetailGroup(group))
   body.appendChild(groups)
-  form.appendChild(body)
+  form.append(body, roleFooterSkeleton())
   return form
 }
 
-function paintRoleDetailSkeleton(host) {
+function paintRoleDetailSkeleton(host, options) {
   const target = host || byId("roles-detail")
   if (!target) return false
-  fill(target, [roleDetailSkeletonView()])
+  fill(target, [roleDetailSkeletonView(options)])
   markLoading(target, ROLE_LOADING_LABEL)
   return true
 }

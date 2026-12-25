@@ -127,7 +127,7 @@ test("a media response carries the security baseline", async () => {
   const response = await get(`/media/${MEDIA_NAME}`)
   assert.equal(response.status, 200)
   assert.equal(response.headers.get("content-type"), "image/png")
-  assert.equal(response.headers.get("cache-control"), "max-age=31536000")
+  assert.equal(response.headers.get("cache-control"), "public, max-age=31536000, immutable")
   assertMediaSecurityHeaders(response, "media")
 })
 

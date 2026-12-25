@@ -96,8 +96,8 @@ test("a focused setting input is focused again after the rebuild", () => {
   settings.renderSettings()
   const after = rowFor("focusMaxConcurrent").querySelector(".setting-input")
   assert.ok(after, "the rebuilt row draws an input")
-  assert.notEqual(after, before, "the rebuild really replaced the node")
-  assert.equal(doc.activeElement, after, "focus follows the setting, not the old node")
+  assert.equal(after, before, "the unchanged row keeps its node")
+  assert.equal(doc.activeElement, after, "focus stays on the setting input")
 })
 
 test("a focused setting save button is focused again after the rebuild", () => {
@@ -110,8 +110,8 @@ test("a focused setting save button is focused again after the rebuild", () => {
   settings.renderSettings()
   const after = rowFor("focusMaxConcurrent").querySelector(".btn-setting-save")
   assert.ok(after, "the rebuilt row draws a save button")
-  assert.notEqual(after, before, "the rebuild really replaced the node")
-  assert.equal(doc.activeElement, after, "focus follows the button, not the old node")
+  assert.equal(after, before, "the unchanged row keeps its node")
+  assert.equal(doc.activeElement, after, "focus stays on the save button")
   state.settingsDrafts = {}
 })
 
@@ -122,8 +122,8 @@ test("a focused group fold is focused again after the rebuild", () => {
   focusOn(before as FakeElement)
   settings.renderSettings()
   const after = (body as FakeElement).querySelectorAll(".settings-group-fold")[0]
-  assert.notEqual(after, before, "the rebuild really replaced the node")
-  assert.equal(doc.activeElement, after, "focus follows the fold, not the old node")
+  assert.equal(after, before, "the unchanged group keeps its node")
+  assert.equal(doc.activeElement, after, "focus stays on the fold button")
 })
 
 test("focus outside the settings panel is not taken by the rebuild", () => {

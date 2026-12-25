@@ -477,6 +477,7 @@ test("a manual upward swipe drops the stick and later growth must not steal the 
 
   scroller.els.timeline.scrollTop = 4000
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, false, "scrolling up must drop the stick flag")
   assert.equal(scroller.state.lastTimelineScrollTop, 4000, "the last seen position must be recorded")
   assert.equal(scroller.observers[0].disconnected, false, "the observer must stay alive, the flag decides instead")
@@ -501,6 +502,7 @@ test("scrolling back to the bottom re-arms the stick", () => {
 
   scroller.els.timeline.scrollTop = 4359
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, true, "landing on the last pixel re-arms the stick")
 
   scroller.els.timeline.scrollHeight = 9000
@@ -518,6 +520,7 @@ test("a single 20px upward scroll stays inside the slack, so the stick survives 
 
   scroller.els.timeline.scrollTop = 8339
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, true, "a 20px gap is still inside STICK_SLACK_PX")
   assert.equal(scroller.state.lastTimelineScrollTop, 8339, "the new position becomes the next anchor")
 })
@@ -533,12 +536,14 @@ test("a slow 1px upward creep detaches exactly once the gap opens past the slack
   for (let step = 0; step < 24; step += 1) {
     timeline.scrollTop -= 1
     scroller.noteTimelineScroll()
+  scroller.flushFrames()
   }
   assert.equal(timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop, 24, "twenty-four 1px steps leave a 24px gap")
   assert.equal(scroller.state.stickToBottom, true, "a gap that has not passed STICK_SLACK_PX keeps following")
 
   timeline.scrollTop -= 1
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop, 25, "one more pixel opens the gap past the slack")
   assert.equal(scroller.state.stickToBottom, false, "a creep past STICK_SLACK_PX detaches the reader")
   assert.equal(scroller.state.lastTimelineScrollTop, 8334, "the new position becomes the next anchor")
@@ -554,6 +559,7 @@ test("a 75px gap left by four upward swipes is not re-armed by the next zero-del
   for (const step of [5, 10, 20, 40]) {
     scroller.els.timeline.scrollTop -= step
     scroller.noteTimelineScroll()
+  scroller.flushFrames()
   }
   const timeline = scroller.els.timeline
   assert.equal(timeline.scrollTop, 4884, "the four swipes add up to 75px")
@@ -561,6 +567,7 @@ test("a 75px gap left by four upward swipes is not re-armed by the next zero-del
   assert.equal(scroller.state.stickToBottom, false, "75px of history is not the bottom")
 
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, false, "a delta=0 scroll event must not re-arm the stick")
   scroller.flushFrames()
   assert.equal(timeline.scrollTop, 4884, "nothing may drag the reader back to the bottom")
@@ -575,18 +582,22 @@ test("scrolling down inside history only re-arms the stick on the very last pixe
 
   scroller.els.timeline.scrollTop = 4859
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, false, "100px up leaves the stick off")
 
   scroller.els.timeline.scrollTop = 4864
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, false, "a 5px downward nudge still leaves a 95px gap")
 
   scroller.els.timeline.scrollTop = 4954
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, false, "a 5px gap is still larger than RESTICK_GAP_PX")
 
   scroller.els.timeline.scrollTop = 4959
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, true, "a downward delta landing on gap 0 re-arms the stick")
 })
 
@@ -599,6 +610,7 @@ test("re-arming at the bottom clears the pending counter and starts following ag
 
   scroller.els.timeline.scrollTop = 4000
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, true, "gap 0 plus a downward delta re-arms the stick")
   assert.equal(scroller.state.pendingNewCount, 0, "re-arming hands the pending rows over")
   assert.equal(scroller.observers.length, 1, "re-arming re-subscribes to row growth")
@@ -624,6 +636,7 @@ test("rows that land while the reader is detached only bump the counter, never t
 
   timeline.scrollTop = 3000
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, false, "scrolling up detaches the reader")
   writes.length = 0
 
@@ -691,11 +704,13 @@ test("without ResizeObserver the fallback poll runs until the reader scrolls up,
 
   scroller.els.timeline.scrollTop = 4000
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, false)
   assert.equal(scroller.intervals.size, 0, "scrolling up must stop the fallback poll")
 
   scroller.els.timeline.scrollTop = 4969
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, true, "returning to the bottom must re-arm the flag")
   assert.equal(scroller.intervals.size, 1, "returning to the bottom must restart the fallback poll")
 })

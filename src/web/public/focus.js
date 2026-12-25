@@ -211,6 +211,7 @@ async function answerQuestion(id, text, button) {
   try {
     await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/answer`, { method: "POST", body: { text } })
     focusDrafts.delete(id)
+    if (state.focusRenderNodes instanceof Map) state.focusRenderNodes.clear()
     void refreshFocus()
   } catch (error) {
     toast(`回答提交失败：${messageOf(error)}`)
@@ -227,6 +228,7 @@ async function withdrawQuestion(id, button) {
   try {
     await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/withdraw`, { method: "POST", body: { reason: "在面板上关掉" } })
     focusDrafts.delete(id)
+    if (state.focusRenderNodes instanceof Map) state.focusRenderNodes.clear()
     void refreshFocus()
   } catch (error) {
     toast(`关闭问句失败：${messageOf(error)}`)
@@ -500,29 +502,26 @@ function readPreviousFocusCards() {
 }
 
 function renderFocus() {
-  const keepFocus = focusedDraftId()
-  const prevCards = readPreviousFocusCards()
+  const keepFocus = focusedDraftId(), prevCards = readPreviousFocusCards()
   const flipBefore = typeof captureFocusRects === "function" ? captureFocusRects(els) : null
   const prevOf = (item) => prevCards.get(String(item.id))
   const askRefs = (item) => (Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true && ref.kind === "user" && ref.question) : [])
+  const nodeCache = state.focusRenderNodes instanceof Map ? state.focusRenderNodes : (state.focusRenderNodes = new Map())
+  const usedNodes = new Set(), baseSigs = new Map()
+  const baseSig = (item) => { const id = String(item.id), hit = baseSigs.get(id); if (hit !== undefined) return hit; const workers = typeof focusWorkerNotes === "function" && typeof focusWorkerNotes.signature === "function" ? focusWorkerNotes.signature(item) : ""; const collapsed = state.focusCollapsed instanceof Set && state.focusCollapsed.has(id) ? "c" : "o"; const sig = `${JSON.stringify(item)}\u0001${workers}\u0001${collapsed}${expandedFocusJobs.has(id) ? "j" : ""}`; baseSigs.set(id, sig); return sig }
+  const cachedNode = (key, item, tail, build) => { const sig = `${baseSig(item)}\u0001${tail}`, hit = nodeCache.get(key), parent = hit && hit.node ? hit.node.parentElement : null; if (hit && hit.sig === sig && !usedNodes.has(hit.node) && parent !== null && parent !== undefined && parent.children && Array.from(parent.children).includes(hit.node)) { usedNodes.add(hit.node); return hit.node } const node = build(); nodeCache.set(key, { sig, node }); usedNodes.add(node); return node }
   const allLive = Array.isArray(state.focus) ? state.focus : []
-  const search = typeof focusSearchView === "function" ? focusSearchView(state) : null
-  const searching = search !== null
-  const allWaiting = allLive.filter((item) => item.state === "blocked" && askRefs(item).length > 0)
-  const allWaitingIds = new Set(allWaiting.map((item) => item.id))
+  const search = typeof focusSearchView === "function" ? focusSearchView(state) : null, searching = search !== null
+  const allWaiting = allLive.filter((item) => item.state === "blocked" && askRefs(item).length > 0), allWaitingIds = new Set(allWaiting.map((item) => item.id))
   const needsHuman = (item) => item.asking === true || ((item.state === "blocked" || item.state === "waiting_human" || item.state === "blocked_user") && Array.isArray(item.blockedBy) && item.blockedBy.some((ref) => ref !== null && typeof ref === "object" && ref.met !== true && ref.kind === "user"))
   const pending = allLive.filter(needsHuman).length
   for (const dot of [els.focusDot, els.panelDot]) if (dot) dot.hidden = pending === 0
   if (typeof paintPendingDot === "function") { paintPendingDot(els.focusDot, pending); paintPendingDot(els.panelDot, pending) }
-  if (els.panelToggle) els.panelToggle.classList.toggle("is-waiting", pending > 0)
-  if (els.panelToggle) els.panelToggle.setAttribute("aria-label", pending === 0 ? "导航" : `导航（${pending} 项待处理）`)
+  if (els.panelToggle) { els.panelToggle.classList.toggle("is-waiting", pending > 0); els.panelToggle.setAttribute("aria-label", pending === 0 ? "导航" : `导航（${pending} 项待处理）`) }
   const allUnread = allLive.filter((item) => item !== null && typeof item === "object" && item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed") && !allWaitingIds.has(item.id))
   allUnread.sort((left, right) => String(right.deliveredAt ?? "").localeCompare(String(left.deliveredAt ?? "")))
-  const live = searching ? search.live : allLive
-  const waiting = searching ? search.waiting : allWaiting
-  const waitingIds = new Set(waiting.map((item) => item.id))
-  const unread = searching ? search.unread : allUnread
-  const unreadIds = new Set(unread.map((item) => item.id))
+  const live = searching ? search.live : allLive, waiting = searching ? search.waiting : allWaiting, unread = searching ? search.unread : allUnread
+  const waitingIds = new Set(waiting.map((item) => item.id)), unreadIds = new Set(unread.map((item) => item.id))
   const queuedIds = new Set(live.filter((item) => item !== null && typeof item === "object" && item.state === "queued").map((item) => item.id))
   const runRoots = new Set(live.filter((item) => item.state === "doing" && !unreadIds.has(item.id)).map((item) => item.id))
   const reviewRoots = new Set(live.filter((item) => item.state === "review" && !unreadIds.has(item.id)).map((item) => item.id))
@@ -531,17 +530,14 @@ function renderFocus() {
   const activeIds = new Set(allLive.filter((item) => item !== null && typeof item === "object" && !isFocusFinished(item)).map((item) => item.id))
   const doneLoaded = (Array.isArray(state.focusDoneItems) ? state.focusDoneItems : []).filter((item) => item !== null && typeof item === "object" && !(item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) && !unreadIds.has(item.id) && !shownIds.has(item.id) && !activeIds.has(item.id))
   const doneCount = Number.isFinite(Number(state.focusDoneTotal)) ? Math.max(0, Math.trunc(Number(state.focusDoneTotal))) : 0
-  const searchFinished = searching ? search.finished : []
-  const searchArchived = searching ? search.archived : []
-  const totalMatches = searching ? search.total : 0
+  const searchFinished = searching ? search.finished : [], searchArchived = searching ? search.archived : [], totalMatches = searching ? search.total : 0
   const { waitRows, queuedRows, runRows, reviewRows, restRows } = focusBucketRows(rows, waitingIds, queuedIds, runRoots, reviewRoots)
   const limit = Number.isFinite(Number(state.workQueueLimit)) && Number(state.workQueueLimit) >= 1 ? Math.trunc(Number(state.workQueueLimit)) : FOCUS_MAX
   const shown = restRows.slice(0, limit)
-  const waitNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusWaitEl(entry.item, askRefs(entry.item), prevOf(entry.item), entry.depth))
-  const cardNode = (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusCardEl(entry.item, entry.depth, focusCardNotes, renderFocus, prevOf(entry.item)))
-  const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length
-  const queuedCount = queuedRows.filter((entry) => entry.more !== true && entry.item.state === "queued").length
-  const reviewCount = reviewRows.filter((entry) => entry.more !== true && entry.item.state === "review").length
+  const waitNode = (entry) => entry.more === true ? focusChainMoreEl(entry.depth) : cachedNode(`wait:${entry.item.id}`, entry.item, `wait:${entry.depth}:${askRefs(entry.item).length}`, () => focusWaitEl(entry.item, askRefs(entry.item), prevOf(entry.item), entry.depth))
+  const cardNode = (entry) => entry.more === true ? focusChainMoreEl(entry.depth) : cachedNode(`card:${entry.item.id}`, entry.item, `card:${entry.depth}`, () => focusCardEl(entry.item, entry.depth, focusCardNotes, renderFocus, prevOf(entry.item)))
+  const restNode = (entry) => entry.more === true ? focusChainMoreEl(entry.depth) : cachedNode(`card:${entry.item.id}`, entry.item, `card:${entry.depth}`, () => focusItemEl(entry.item, entry.depth))
+  const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length, queuedCount = queuedRows.filter((entry) => entry.more !== true && entry.item.state === "queued").length, reviewCount = reviewRows.filter((entry) => entry.more !== true && entry.item.state === "review").length
   const loading = !state.focusLoaded && !state.focusError; if (typeof markLoading === "function" && typeof clearLoading === "function") { if (loading) markLoading(els.focusPanel, "正在读取 focus"); else clearLoading(els.focusPanel) }
   const skeletonNode = (index) => focusSkeletonCardEl(index)
   drawFocusGroup(els.focusWait, els.focusWaitHead, `等你处理 ${waiting.length}`, waitRows, waitNode)
@@ -549,31 +545,19 @@ function renderFocus() {
   drawFocusGroup(els.focusRun, els.focusRunHead, loading ? "在跑 —" : `在跑 ${running}`, loading ? FOCUS_SKELETON_RUN : runRows, loading ? skeletonNode : cardNode)
   drawFocusGroup(els.focusQueued, els.focusQueuedHead, loading ? "排队中 —" : `排队中 ${queuedCount}`, loading ? [] : queuedRows, cardNode)
   drawFocusGroup(els.focusReview, els.focusReviewHead, loading ? "待复核 —" : `待复核 ${reviewCount}`, loading ? FOCUS_SKELETON_REVIEW : reviewRows, loading ? skeletonNode : cardNode)
-  syncFocusList(els.focusList, shown.map((entry) => focusChainNode(entry)))
-  els.focusMore?.syncMore?.(restRows, shown.length)
-  els.focusMore.hidden = restRows.length <= shown.length
+  syncFocusList(els.focusList, shown.map((entry) => restNode(entry)))
+  els.focusMore?.syncMore?.(restRows, shown.length); els.focusMore.hidden = restRows.length <= shown.length
   els.focusMore.textContent = restRows.length > shown.length ? `还有 ${restRows.length - shown.length} 条被挤在下面（面板最多 ${limit} 条）` : ""
   if (els.focusUnreadTitle) els.focusUnreadTitle.textContent = `刚交付 · 未读 ${unread.length}`
   if (els.focusUnreadHead) els.focusUnreadHead.hidden = unread.length === 0
-  if (els.focusUnreadList) {
-    syncFocusList(els.focusUnreadList, unread.map((item) => deliveredCardEl(item, focusCardNotes, renderFocus, prevOf(item))), { hidden: unread.length === 0 })
-  }
-  if (searching) {
-    if (typeof hideFocusDoneControls === "function") hideFocusDoneControls()
-  } else {
-    renderFocusDoneControls(doneLoaded, doneCount, (item) => doneCardEl(item, focusCardNotes, renderFocus, prevOf(item)))
-  }
-  state.focusWaiting = pending
-  state.focusUnread = allUnread.length
+  if (els.focusUnreadList) syncFocusList(els.focusUnreadList, unread.map((item) => cachedNode(`unread:${item.id}`, item, "delivered", () => deliveredCardEl(item, focusCardNotes, renderFocus, prevOf(item)))), { hidden: unread.length === 0 })
+  if (searching) { if (typeof hideFocusDoneControls === "function") hideFocusDoneControls() } else { renderFocusDoneControls(doneLoaded, doneCount, (item) => doneCardEl(item, focusCardNotes, renderFocus, prevOf(item))) }
+  state.focusWaiting = pending; state.focusUnread = allUnread.length
   if (typeof state.onFocusTally === "function") state.onFocusTally()
   els.focusEmpty.hidden = shown.length + waitRows.length + queuedRows.length + runRows.length + reviewRows.length + unread.length + doneCount > 0 || state.focusError || !state.focusLoaded
-  if (typeof paintFocusSearch === "function") paintFocusSearch({ query: search ? search.query : "", total: totalMatches, finished: searchFinished, archived: searchArchived, loaded: state.focusLoaded, error: state.focusError, cardFor: (item, origin) => doneCardEl(item, focusCardNotes, renderFocus, prevOf(item)) })
+  if (typeof paintFocusSearch === "function") paintFocusSearch({ query: search ? search.query : "", total: totalMatches, finished: searchFinished, archived: searchArchived, loaded: state.focusLoaded, error: state.focusError, cardFor: (item, origin) => cachedNode(`search:${origin}:${item.id}`, item, `search:${origin}`, () => doneCardEl(item, focusCardNotes, renderFocus, prevOf(item))) })
   els.focusError.hidden = !state.focusError
-  if (state.focusError && els.focusError) {
-    focusRetryControl = focusRetryControl ?? retryButton(focusRetryAsk)
-    const message = el("span", "focus-error-text", state.focusErrorText || "focus 列表加载失败，请稍后重试。")
-    els.focusError.replaceChildren(message, focusRetryControl)
-  }
+  if (state.focusError && els.focusError) { focusRetryControl = focusRetryControl ?? retryButton(focusRetryAsk); const message = el("span", "focus-error-text", state.focusErrorText || "focus 列表加载失败，请稍后重试。"); els.focusError.replaceChildren(message, focusRetryControl) }
   const liveSet = new Set(allLive.map((entry) => String(entry.id)))
   for (const id of expandedFocusJobs) if (!liveSet.has(id)) expandedFocusJobs.delete(id)
   if (typeof renderAnswered === "function") renderAnswered(state.answered)
@@ -582,14 +566,15 @@ function renderFocus() {
 
 let focusBusy = false, focusPending = false
 
-async function refreshFocus() {
+async function refreshFocus(options) {
   if (focusBusy) {
     focusPending = true
     return false
   }
   focusBusy = true
   try {
-    void refreshAnswered()
+    const skipAnswered = options !== null && typeof options === "object" && options.answered === false
+    if (!skipAnswered) void refreshAnswered()
     const requestedAt = Date.now()
     const data = await request(`${FOCUS_API}?view=panel&finished=0`)
     const parsed = readFocus(data)
@@ -597,9 +582,15 @@ async function refreshFocus() {
     if (!items) {
       state.focusError = true
       state.focusErrorText = "focus 列表加载失败：返回的数据格式不正确，请稍后重试。"
+      state.focusPayloadSig = ""
       renderFocus()
       return false
     }
+    const payloadSig = `${JSON.stringify(items)}\u0001${String(data && data.unreadCount)}\u0001${String(data && data.finishedTotal)}\u0001${String(data && data.workQueueLimit)}`
+    const lists = [els.focusWait, els.focusRun, els.focusQueued, els.focusReview, els.focusList, els.focusUnreadList, els.focusDoneList, els.focusSearchDoneList, els.focusSearchArchiveList]
+    const emptyDom = items.length > 0 && lists.every((list) => !list || !list.children || list.children.length === 0)
+    const staleRoll = lists.some((list) => list && list.children && Array.from(list.children).some((node) => node && node.dataset && node.dataset.roll !== undefined))
+    const unchanged = state.focusLoaded === true && state.focusError !== true && state.focusPayloadSig === payloadSig && !emptyDom && !staleRoll
     state.focus = items
     const counted = numberOf(data && data.unreadCount)
     if (counted !== null) state.focusUnread = Math.max(0, Math.trunc(counted))
@@ -609,7 +600,8 @@ async function refreshFocus() {
     state.focusLoaded = true
     state.focusError = false
     state.focusErrorText = ""
-    renderFocus()
+    state.focusPayloadSig = payloadSig
+    if (!unchanged) renderFocus()
     try {
       focusListRefreshHook()
     } catch {}
@@ -619,6 +611,7 @@ async function refreshFocus() {
   } catch (error) {
     state.focusError = true
     state.focusErrorText = focusLoadErrorText(error)
+    state.focusPayloadSig = ""
     renderFocus()
     return false
   } finally {

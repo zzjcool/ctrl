@@ -5,9 +5,13 @@ import { readFocus } from "./focus-read.js"
 import { FOCUS_STATE_LABEL } from "./focus-status.js"
 import { syncFocusList } from "./focus-sync.js"
 
-const FOCUS_SEARCH_DEBOUNCE_MS = 180
-const FOCUS_SEARCH_HISTORY_LIMIT = 999
-const FOCUS_SEARCH_HISTORY_PAGES = 8
+const FOCUS_SEARCH_DEBOUNCE_MS = 280
+const FOCUS_SEARCH_HISTORY_LIMIT = 200
+const FOCUS_SEARCH_HISTORY_INITIAL_PAGES = 2
+const FOCUS_SEARCH_HISTORY_ARCHIVED_MAX = 999
+const FOCUS_SEARCH_RENDER_WINDOW = 24
+const FOCUS_SEARCH_RENDER_STEP = 24
+const FOCUS_SEARCH_ROW_CACHE_LIMIT = 240
 const FOCUS_SEARCH_STATE_WORDS = {
   open: "待做 open",
   queued: "排队 queued",
@@ -26,7 +30,16 @@ let searchTimer = null
 let pendingInput = ""
 let composing = false
 let wired = false
-
+let historyAbort = null
+let historyGeneration = 0
+let finishedCursor = null
+let finishedTotal = 0
+let archivedHasMore = false
+let renderWindow = FOCUS_SEARCH_RENDER_WINDOW
+let lastPaintQuery = ""
+let lastLoadedMatches = 0
+let moreButton = null
+const searchRowCache = new Map()
 export function normalizeFocusSearchText(value) {
   const raw = value === null || value === undefined ? "" : String(value)
   try {
@@ -35,13 +48,11 @@ export function normalizeFocusSearchText(value) {
     return raw.toLowerCase()
   }
 }
-
 export function focusSearchTokens(query) {
   const normalized = normalizeFocusSearchText(query).trim()
   if (normalized === "") return []
   return normalized.split(/\s+/u).filter((token) => token !== "")
 }
-
 function pushParts(parts, value) {
   if (value === null || value === undefined) return
   if (Array.isArray(value)) {
@@ -55,7 +66,6 @@ function pushParts(parts, value) {
   const text = String(value).trim()
   if (text !== "") parts.push(text)
 }
-
 function readFocusTextHaystack(value) {
   if (typeof value === "string") return value
   if (!Array.isArray(value)) return ""
@@ -63,7 +73,6 @@ function readFocusTextHaystack(value) {
   pushParts(parts, value)
   return parts.join(" ")
 }
-
 function focusStateWords(stateName) {
   const key = typeof stateName === "string" ? stateName.trim().toLowerCase() : ""
   if (key === "") return ""
@@ -71,7 +80,6 @@ function focusStateWords(stateName) {
   const label = FOCUS_STATE_LABEL[key] ?? ""
   return `${key} ${words} ${label}`.trim()
 }
-
 export function focusSearchText(item) {
   if (!item || typeof item !== "object") return ""
   const parts = []
@@ -125,7 +133,6 @@ export function focusSearchText(item) {
   pushParts(parts, stateText)
   return normalizeFocusSearchText(parts.join("\n"))
 }
-
 export function focusMatchesTokens(item, tokens) {
   if (!Array.isArray(tokens) || tokens.length === 0) return true
   const haystack = focusSearchText(item)
@@ -134,13 +141,11 @@ export function focusMatchesTokens(item, tokens) {
   }
   return true
 }
-
 export function focusMatchesQuery(item, query) {
   const tokens = focusSearchTokens(query)
   if (tokens.length === 0) return true
   return focusMatchesTokens(item, tokens)
 }
-
 export function createFocusSearchContext(query) {
   const tokens = focusSearchTokens(query)
   const cache = new WeakMap()
@@ -206,6 +211,99 @@ export function hideFocusDoneControls() {
   if (els.focusDoneSentinel) els.focusDoneSentinel.hidden = true
 }
 
+function historyHasMore() {
+  return finishedCursor !== null || archivedHasMore === true
+}
+
+function removeMoreButton() {
+  if (moreButton !== null && typeof moreButton.remove === "function") moreButton.remove()
+}
+
+function searchRowSignature(item, origin) {
+  let serialized = ""
+  try {
+    serialized = JSON.stringify(item)
+  } catch {
+    serialized = String(item)
+  }
+  return `${origin}\u0001${serialized}`
+}
+
+function searchRowFor(list, item, origin, cardFor) {
+  if (!item || typeof item !== "object") return item
+  const id = item.id === undefined || item.id === null ? "" : String(item.id)
+  const key = id === "" ? "" : `${origin}:${id}`
+  const signature = searchRowSignature(item, origin)
+  const cached = key === "" ? null : searchRowCache.get(key)
+  if (cached !== null && cached !== undefined && cached.signature === signature) {
+    const node = cached.node
+    const parent = node && node.parentElement
+    if (node && (parent === null || parent === undefined || parent === list)) {
+      node.dataset.origin = origin
+      searchRowCache.delete(key)
+      searchRowCache.set(key, cached)
+      return node
+    }
+  }
+  const row = cardFor(item, origin)
+  if (!row) return item
+  row.dataset.origin = origin
+  if (key !== "") {
+    searchRowCache.delete(key)
+    searchRowCache.set(key, { signature, node: row })
+    if (searchRowCache.size > FOCUS_SEARCH_ROW_CACHE_LIMIT) {
+      const oldest = searchRowCache.keys().next().value
+      if (oldest !== undefined) searchRowCache.delete(oldest)
+    }
+  }
+  return row
+}
+
+function windowCounts(finishedCount, archivedCount, limit) {
+  const counts = { finished: 0, archived: 0 }
+  let remaining = Math.max(0, limit)
+  while (remaining > 0 && (counts.finished < finishedCount || counts.archived < archivedCount)) {
+    if (counts.finished < finishedCount) {
+      counts.finished += 1
+      remaining -= 1
+    }
+    if (remaining > 0 && counts.archived < archivedCount) {
+      counts.archived += 1
+      remaining -= 1
+    }
+  }
+  return counts
+}
+
+function moreButtonEl() {
+  if (moreButton !== null) return moreButton
+  if (typeof document === "undefined" || typeof document.createElement !== "function") return null
+  const button = document.createElement("button")
+  button.type = "button"
+  button.className = "focus-search-more"
+  button.textContent = "加载更多"
+  button.addEventListener("click", onSearchMoreClick)
+  moreButton = button
+  return button
+}
+
+function syncMoreButton(host, visible) {
+  if (!host) return
+  if (!visible) {
+    if (moreButton !== null && moreButton.parentElement) removeMoreButton()
+    return
+  }
+  const button = moreButtonEl()
+  if (!button) return
+  if (button.parentElement !== host) host.appendChild(button)
+}
+
+function onSearchMoreClick() {
+  renderWindow += FOCUS_SEARCH_RENDER_STEP
+  if (renderWindow > lastLoadedMatches && historyHasMore()) void loadMoreFocusSearchHistory()
+  renderFocusHook()
+}
+
 export function paintFocusSearch(options) {
   const source = options && typeof options === "object" ? options : {}
   const query = typeof source.query === "string" ? source.query.trim() : ""
@@ -217,36 +315,70 @@ export function paintFocusSearch(options) {
   const put = (list, items, origin) => {
     if (!list) return
     if (!searching) {
-      syncFocusList(list, [], { hidden: items.length === 0 })
+      syncFocusList(list, [], { hidden: true, skipExit: true })
       return
     }
-    syncFocusList(list, items.map((item) => {
-      const row = cardFor(item, origin)
-      if (!row) return item
-      row.dataset.origin = origin
-      return row
-    }), { hidden: items.length === 0 })
+    syncFocusList(list, items.map((item) => searchRowFor(list, item, origin, cardFor)), { hidden: items.length === 0 })
   }
+  if (!searching) {
+    lastPaintQuery = ""
+    renderWindow = FOCUS_SEARCH_RENDER_WINDOW
+    lastLoadedMatches = 0
+    syncMoreButton(els.focusSearchHistory, false)
+    if (els.focusSearchDoneHead) {
+      els.focusSearchDoneHead.hidden = true
+      els.focusSearchDoneHead.textContent = ""
+    }
+    put(els.focusSearchDoneList, [], "finished")
+    if (els.focusSearchArchiveHead) {
+      els.focusSearchArchiveHead.hidden = true
+      els.focusSearchArchiveHead.textContent = ""
+    }
+    put(els.focusSearchArchiveList, [], "archive")
+    if (els.focusSearchHistory) els.focusSearchHistory.hidden = true
+    if (els.focusSearchSummary) {
+      els.focusSearchSummary.hidden = true
+      els.focusSearchSummary.textContent = ""
+    }
+    if (els.focusSearchEmpty) {
+      els.focusSearchEmpty.hidden = true
+      if (els.focusSearchEmptyText) els.focusSearchEmptyText.textContent = ""
+    }
+    return
+  }
+  if (query !== lastPaintQuery) {
+    lastPaintQuery = query
+    renderWindow = FOCUS_SEARCH_RENDER_WINDOW
+  }
+  const loadedMatches = finished.length + archived.length
+  lastLoadedMatches = loadedMatches
+  const counts = windowCounts(finished.length, archived.length, renderWindow)
+  const finishedShown = finished.slice(0, counts.finished)
+  const archivedShown = archived.slice(0, counts.archived)
+  const rendered = finishedShown.length + archivedShown.length
+  const incompleteHistory = historyHasMore()
+  const showMore = rendered < loadedMatches || incompleteHistory
   if (els.focusSearchDoneHead) {
     els.focusSearchDoneHead.hidden = finished.length === 0
     els.focusSearchDoneHead.textContent = finished.length === 0 ? "" : `已完成 · 匹配 ${finished.length}`
   }
-  put(els.focusSearchDoneList, finished, "finished")
+  put(els.focusSearchDoneList, finishedShown, "finished")
   if (els.focusSearchArchiveHead) {
     els.focusSearchArchiveHead.hidden = archived.length === 0
     els.focusSearchArchiveHead.textContent = archived.length === 0 ? "" : `已归档 · 匹配 ${archived.length}`
   }
-  put(els.focusSearchArchiveList, archived, "archive")
-  if (els.focusSearchHistory) els.focusSearchHistory.hidden = !searching || (finished.length === 0 && archived.length === 0)
+  put(els.focusSearchArchiveList, archivedShown, "archive")
+  if (els.focusSearchHistory) els.focusSearchHistory.hidden = finished.length === 0 && archived.length === 0 && !showMore
+  syncMoreButton(els.focusSearchHistory, showMore)
   if (els.focusSearchSummary) {
     const historyLoading = searching && state.focusSearchHistoryLoading === true && state.focusSearchHistoryLoaded !== true
-    els.focusSearchSummary.hidden = !searching
-    els.focusSearchSummary.textContent = searching ? (historyLoading ? `匹配 ${total} 条 · 正在读取历史…` : `匹配 ${total} 条`) : ""
+    els.focusSearchSummary.hidden = false
+    els.focusSearchSummary.textContent = historyLoading ? `匹配 ${total} 条 · 正在读取历史…` : `匹配 ${total} 条`
   }
-  if (searching && els.focusEmpty) els.focusEmpty.hidden = true
+  if (els.focusEmpty) els.focusEmpty.hidden = true
   if (els.focusSearchEmpty) {
     const historyLoading = searching && state.focusSearchHistoryLoading === true && state.focusSearchHistoryLoaded !== true
-    const noMatch = searching && source.loaded === true && source.error !== true && !historyLoading && total === 0
+    const noMatch = source.loaded === true && source.error !== true && !historyLoading && total === 0 && !historyHasMore()
     els.focusSearchEmpty.hidden = !noMatch
     if (noMatch && els.focusSearchEmptyText) els.focusSearchEmptyText.textContent = `没有匹配“${query}”的 Focus`
   }
@@ -292,25 +424,85 @@ function syncFocusSearchUrl(query) {
   }
 }
 
-async function fetchFinishedFocus() {
-  const out = []
-  let cursor = null
-  for (let page = 0; page < FOCUS_SEARCH_HISTORY_PAGES; page += 1) {
-    const base = `${FOCUS_API}?view=finished&limit=${FOCUS_SEARCH_HISTORY_LIMIT}`
-    const url = cursor === null ? base : `${base}&cursor=${encodeURIComponent(cursor)}`
-    const data = await request(url)
-    const items = readFocus(data)
-    if (items === null) throw new Error("bad finished focus page")
-    out.push(...items)
-    const next = data && typeof data.nextCursor === "string" && data.nextCursor !== "" ? data.nextCursor : null
-    if (next === null) break
-    cursor = next
-  }
-  return out
+function resetHistoryPagination() {
+  finishedCursor = null
+  finishedTotal = 0
+  archivedHasMore = false
+  state.focusSearchFinishedTotal = 0
+  state.focusSearchFinishedCursor = null
 }
 
-async function fetchArchivedFocus() {
-  const data = await request(`${FOCUS_API}?archived=1&limit=${FOCUS_SEARCH_HISTORY_LIMIT}`)
+function cancelHistoryRequests() {
+  historyGeneration += 1
+  if (historyAbort !== null) {
+    const controller = historyAbort
+    historyAbort = null
+    try {
+      controller.abort()
+    } catch {}
+  }
+}
+
+function beginHistoryRequest() {
+  if (historyAbort !== null) {
+    const previous = historyAbort
+    historyAbort = null
+    try {
+      previous.abort()
+    } catch {}
+  }
+  const controller = new AbortController()
+  historyAbort = controller
+  historyGeneration += 1
+  return { controller, generation: historyGeneration }
+}
+
+function historyStaleError() {
+  const error = new Error("stale focus search request")
+  error.name = "AbortError"
+  return error
+}
+
+function assertHistoryCurrent(generation, signal) {
+  if (generation !== historyGeneration || (signal && signal.aborted === true)) throw historyStaleError()
+}
+
+function finishedPageUrl(cursor) {
+  const base = `${FOCUS_API}?view=finished&limit=${FOCUS_SEARCH_HISTORY_LIMIT}`
+  return cursor === null ? base : `${base}&cursor=${encodeURIComponent(cursor)}`
+}
+
+async function fetchFinishedPage(cursor, signal, generation) {
+  const data = await request(finishedPageUrl(cursor), { signal })
+  assertHistoryCurrent(generation, signal)
+  const items = readFocus(data)
+  if (items === null) throw new Error("bad finished focus page")
+  const total = data && Number.isFinite(Number(data.total)) ? Math.max(0, Math.trunc(Number(data.total))) : items.length
+  const next = data && typeof data.nextCursor === "string" && data.nextCursor !== "" ? data.nextCursor : null
+  return { items, total, nextCursor: next }
+}
+
+async function fetchFinishedInitial(signal, generation) {
+  const items = []
+  let cursor = null
+  let total = 0
+  let nextCursor = null
+  let pages = 0
+  while (pages < FOCUS_SEARCH_HISTORY_INITIAL_PAGES) {
+    const page = await fetchFinishedPage(cursor, signal, generation)
+    items.push(...page.items)
+    total = page.total
+    nextCursor = page.nextCursor
+    pages += 1
+    if (nextCursor === null) break
+    cursor = nextCursor
+  }
+  return { items, total, nextCursor, pages }
+}
+
+async function fetchArchivedFocus(signal, generation, limit = FOCUS_SEARCH_HISTORY_LIMIT) {
+  const data = await request(`${FOCUS_API}?archived=1&limit=${limit}`, { signal })
+  assertHistoryCurrent(generation, signal)
   const items = readFocus(data)
   if (items === null) throw new Error("bad archived focus page")
   return items
@@ -320,25 +512,106 @@ export function startFocusSearchHistory() {
   if (state.focusSearchHistoryLoading === true) return Promise.resolve(false)
   if (state.focusSearchHistoryLoaded === true) return Promise.resolve(true)
   if (String(state.focusQuery ?? "").trim() === "") return Promise.resolve(false)
+  resetHistoryPagination()
+  const { controller, generation } = beginHistoryRequest()
   state.focusSearchHistoryLoading = true
   state.focusSearchHistoryError = false
-  return Promise.allSettled([fetchFinishedFocus(), fetchArchivedFocus()])
+  return Promise.allSettled([
+    fetchFinishedInitial(controller.signal, generation),
+    fetchArchivedFocus(controller.signal, generation),
+  ])
     .then((results) => {
-      const finished = results[0].status === "fulfilled" ? results[0].value : []
-      const archived = results[1].status === "fulfilled" ? results[1].value : []
+      if (generation !== historyGeneration || controller.signal.aborted) return false
+      const finishedResult = results[0].status === "fulfilled" ? results[0].value : null
+      const archivedResult = results[1].status === "fulfilled" ? results[1].value : null
+      const finished = finishedResult ? finishedResult.items : []
+      const archived = archivedResult === null ? [] : archivedResult
       state.focusSearchFinished = uniqueFocusItems(finished)
       state.focusSearchArchived = uniqueFocusItems(archived).map((item) => ({ ...item, archived: true }))
+      finishedCursor = finishedResult ? finishedResult.nextCursor : null
+      finishedTotal = finishedResult ? finishedResult.total : 0
+      archivedHasMore = archivedResult !== null && archived.length >= FOCUS_SEARCH_HISTORY_LIMIT
+      state.focusSearchFinishedTotal = finishedTotal
+      state.focusSearchFinishedCursor = finishedCursor
       state.focusSearchHistoryError = results.some((entry) => entry.status === "rejected")
       state.focusSearchHistoryLoaded = true
       return state.focusSearchHistoryError !== true
     })
     .catch(() => {
+      if (generation !== historyGeneration || controller.signal.aborted) return false
       state.focusSearchHistoryError = true
       state.focusSearchHistoryLoaded = true
       return false
     })
     .finally(() => {
+      if (generation !== historyGeneration) return
       state.focusSearchHistoryLoading = false
+      if (historyAbort === controller) historyAbort = null
+      renderFocusHook()
+    })
+}
+
+export function loadMoreFocusSearchHistory() {
+  const query = String(state.focusQuery ?? "").trim()
+  if (query === "") return Promise.resolve(false)
+  if (state.focusSearchHistoryLoading === true) return Promise.resolve(false)
+  if (state.focusSearchHistoryLoaded !== true) return Promise.resolve(false)
+  const needFinished = finishedCursor !== null
+  const needArchived = archivedHasMore === true
+  if (!needFinished && !needArchived) return Promise.resolve(false)
+  const { controller, generation } = beginHistoryRequest()
+  state.focusSearchHistoryLoading = true
+  const tasks = []
+  if (needFinished) tasks.push(fetchFinishedPage(finishedCursor, controller.signal, generation))
+  if (needArchived) tasks.push(fetchArchivedFocus(controller.signal, generation, FOCUS_SEARCH_HISTORY_ARCHIVED_MAX))
+  return Promise.allSettled(tasks)
+    .then((results) => {
+      if (generation !== historyGeneration || controller.signal.aborted) return false
+      let changed = false
+      let failed = false
+      let index = 0
+      if (needFinished) {
+        const result = results[index]
+        index += 1
+        if (result.status === "fulfilled") {
+          const page = result.value
+          const previous = Array.isArray(state.focusSearchFinished) ? state.focusSearchFinished : []
+          const merged = uniqueFocusItems([...previous, ...page.items])
+          if (merged.length !== previous.length) changed = true
+          state.focusSearchFinished = merged
+          finishedCursor = page.nextCursor
+          finishedTotal = page.total
+          state.focusSearchFinishedTotal = finishedTotal
+          state.focusSearchFinishedCursor = finishedCursor
+        } else {
+          failed = true
+        }
+      }
+      if (needArchived) {
+        const result = results[index]
+        if (result.status === "fulfilled") {
+          const items = result.value
+          const previous = Array.isArray(state.focusSearchArchived) ? state.focusSearchArchived : []
+          const merged = uniqueFocusItems([...previous, ...items]).map((item) => ({ ...item, archived: true }))
+          if (merged.length !== previous.length) changed = true
+          state.focusSearchArchived = merged
+          archivedHasMore = false
+        } else {
+          failed = true
+        }
+      }
+      if (failed) state.focusSearchHistoryError = true
+      return changed && !failed
+    })
+    .catch(() => {
+      if (generation !== historyGeneration || controller.signal.aborted) return false
+      state.focusSearchHistoryError = true
+      return false
+    })
+    .finally(() => {
+      if (generation !== historyGeneration) return
+      state.focusSearchHistoryLoading = false
+      if (historyAbort === controller) historyAbort = null
       renderFocusHook()
     })
 }
@@ -367,18 +640,35 @@ function queueFocusSearch(value) {
 export function applyFocusQuery(value) {
   const raw = value === null || value === undefined ? "" : String(value)
   const trimmed = raw.trim()
+  const previousQuery = String(state.focusQuery ?? "").trim()
   clearSearchTimer()
   pendingInput = ""
   if (els.focusSearchInput && els.focusSearchInput.value !== raw) els.focusSearchInput.value = raw
   if (els.focusSearchClear) els.focusSearchClear.hidden = raw === ""
-  state.focusQuery = trimmed
-  state.focusSearchContext = trimmed === "" ? null : createFocusSearchContext(trimmed)
   if (trimmed === "") {
+    cancelHistoryRequests()
     state.focusSearchFinished = []
     state.focusSearchArchived = []
     state.focusSearchHistoryLoaded = false
+    state.focusSearchHistoryLoading = false
     state.focusSearchHistoryError = false
+    resetHistoryPagination()
+    renderWindow = FOCUS_SEARCH_RENDER_WINDOW
+    lastPaintQuery = ""
+    lastLoadedMatches = 0
+    removeMoreButton()
+  } else {
+    if (state.focusSearchHistoryLoading === true) {
+      cancelHistoryRequests()
+      state.focusSearchHistoryLoading = false
+    }
+    if (trimmed !== previousQuery) {
+      renderWindow = FOCUS_SEARCH_RENDER_WINDOW
+      lastPaintQuery = ""
+    }
   }
+  state.focusQuery = trimmed
+  state.focusSearchContext = trimmed === "" ? null : createFocusSearchContext(trimmed)
   syncFocusSearchUrl(trimmed)
   if (trimmed !== "") void startFocusSearchHistory()
   renderFocusHook()
@@ -506,3 +796,5 @@ export function wireFocusSearch(deps) {
     state.focusSearchContext = createFocusSearchContext(state.focusQuery)
   }
 }
+
+export { FOCUS_SEARCH_DEBOUNCE_MS, FOCUS_SEARCH_HISTORY_LIMIT, FOCUS_SEARCH_HISTORY_INITIAL_PAGES, FOCUS_SEARCH_RENDER_WINDOW, FOCUS_SEARCH_RENDER_STEP }

@@ -269,4 +269,17 @@ function focusWorkersEl(item, rerender, prev) {
   return wrap
 }
 
-export { shortJobId, shortTask, jobElapsed, startedAtOf, focusWorkerJobs, focusWorkersEl, focusWorkerListEl, resetWorkerFolds, WORKER_DOT_LIMIT, WORKER_ROW_LIMIT }
+function focusWorkersSignature(item) {
+  const focusId = item && item.id !== undefined && item.id !== null ? String(item.id).trim() : ""
+  const jobs = sortWorkerJobs(focusWorkerJobs(item)).map((job) => [job.id, job.state, job.code ?? "", job.task ?? ""])
+  return JSON.stringify([
+    jobs,
+    closedWorkerStrips.has(focusId),
+    openWorkerStrips.has(focusId),
+    openWorkerRowsAll.has(focusId),
+  ])
+}
+
+focusWorkersEl.signature = focusWorkersSignature
+
+export { shortJobId, shortTask, jobElapsed, startedAtOf, focusWorkerJobs, focusWorkersEl, focusWorkerListEl, focusWorkersSignature, resetWorkerFolds, WORKER_DOT_LIMIT, WORKER_ROW_LIMIT }

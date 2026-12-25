@@ -166,6 +166,8 @@ const pollExtracts = [
   functionBody(webUtilsJs, "function oneLine"),
   functionBody(webUtilsJs, "function retryButton"),
   functionBody(jobsJs, "function readJobs"),
+  functionBody(jobsJs, "function workerCardSignature"),
+  lineSource(jobsJs, "let lastWorkerCardSig"),
   functionBody(jobsJs, "function applyJobs"),
   functionBody(jobsJs, "function noteJobsFailure"),
   functionBody(pollingJs, "export async function pollOnce()"),

@@ -50,6 +50,14 @@ function readJobs(data) {
   return jobs
 }
 
+function workerCardSignature(jobs, focusActors) {
+  const workers = jobs.map((job) => [job.id, job.focusId, job.state, job.code, job.task])
+  const actors = focusActors.map((actor) => [actor.focusId, actor.status, actor.title, actor.stageSummary, actor.updatedAt])
+  return JSON.stringify([workers, actors])
+}
+
+let lastWorkerCardSig = ""
+
 function applyJobs(data) {
   const jobs = readJobs(data)
   if (!jobs) return false
@@ -83,7 +91,11 @@ function applyJobs(data) {
   state.jobsError = false
 
   state.workerJobs = jobs
-  renderFocusCards()
+  const cardSig = workerCardSignature(jobs, focusActors)
+  if (cardSig !== lastWorkerCardSig) {
+    lastWorkerCardSig = cardSig
+    renderFocusCards()
+  }
   updateHead()
   scheduleStickToBottom()
   return true

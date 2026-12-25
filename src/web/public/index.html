@@ -42,6 +42,7 @@
     <link rel="stylesheet" href="/rail.css" />
     <link rel="stylesheet" href="/revamp.css" />
     <link rel="stylesheet" href="/focus-deck.css" />
+    <link rel="stylesheet" href="/focus-skeleton.css" />
     <link rel="stylesheet" href="/sheet.css" />
     <link rel="stylesheet" href="/role-focuses.css" />
     <link rel="stylesheet" href="/speed.css" />
@@ -1070,6 +1071,10 @@
       </form>
     </dialog>
     <div class="rail-tip" id="rail-tip" role="tooltip" hidden></div>
+    <script>
+      if (/^#\/(?:focus|job|memory|observe|roles|capabilities|triggers|settings)(?:\/|$)/.test(location.hash)) document.getElementById("page")?.classList.add("has-work")
+    </script>
+    </div>
     <script type="module" src="/app.js"></script>
     <script type="module" src="/revamp.js"></script>
   </body>

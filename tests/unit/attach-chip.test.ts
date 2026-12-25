@@ -7,9 +7,11 @@ import {
   ATTACHMENT_ACCEPT,
   attachmentBytes,
   attachmentKind,
+  attachmentMeta,
   bareExtension,
   fileKind,
   rememberAttachment,
+  rememberAttachmentMeta,
   splitImageMarkers,
 } from "../../src/web/public/images.js"
 import { byteText, percentText, progressText, uploadAttachment } from "../../src/web/public/upload.js"
@@ -144,6 +146,18 @@ test("the page keeps the size it was told so the settled chip can name it", () =
   assert.equal(attachmentBytes("/m/aaaa.md"), 4096)
   rememberAttachment("/m/aaaa.md", 0)
   assert.equal(attachmentBytes("/m/aaaa.md"), 4096, "a meaningless size never overwrites a real one")
+})
+
+test("attachment dimensions are remembered by path and by media name", () => {
+  const path = "/root/.ctrl/agents/main/media/20260101T000000Z-aaaaaa.png"
+  assert.equal(attachmentMeta(path), undefined)
+  rememberAttachmentMeta(path, { width: 320, height: 200 })
+  assert.deepEqual(attachmentMeta(path), { width: 320, height: 200 })
+  assert.deepEqual(attachmentMeta("20260101T000000Z-aaaaaa.png"), { width: 320, height: 200 })
+  rememberAttachmentMeta(path, { width: 0, height: 0 })
+  assert.deepEqual(attachmentMeta(path), { width: 320, height: 200 }, "a meaningless pair never overwrites a real one")
+  rememberAttachmentMeta({ "/root/.ctrl/agents/main/media/20260101T000000Z-bbbbbb.png": { width: 64, height: 48 } })
+  assert.deepEqual(attachmentMeta("/root/.ctrl/agents/main/media/20260101T000000Z-bbbbbb.png"), { width: 64, height: 48 })
 })
 
 test("the uploader reports the bytes it has sent, through xhr because fetch has no upload event", () => {

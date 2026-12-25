@@ -10,6 +10,7 @@ function renderProse(container, rawText) {
   const html = renderMarkdown(String(rawText ?? ""))
   if (prosePatch(container, html)) return
   container.innerHTML = renderMarkdown(String(rawText ?? ""))
+  if ((container.classList && typeof container.classList.contains === "function" && container.classList.contains("focus-md")) || (typeof container.closest === "function" && container.closest("#focus-detail, .work-detail, .job-detail"))) for (const img of container.querySelectorAll('img[loading="lazy"]')) img.setAttribute("loading", "eager")
   proseCache.set(container, proseSplit(html))
   for (const host of container.querySelectorAll("[data-card-src]")) cardPaint(host)
   for (const host of container.querySelectorAll("[data-html-src]")) htmlPaint(host)
@@ -281,6 +282,7 @@ function prosePatch(container, html) {
   proseCache.set(container, blocks)
   proseArrive(fresh.slice(Math.max(cached.length - keep, 0)))
   prosePaint(fresh)
+  if ((container.classList && typeof container.classList.contains === "function" && container.classList.contains("focus-md")) || (typeof container.closest === "function" && container.closest("#focus-detail, .work-detail, .job-detail"))) for (const img of container.querySelectorAll('img[loading="lazy"]')) img.setAttribute("loading", "eager")
   return true
 }
 

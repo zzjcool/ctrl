@@ -110,7 +110,12 @@ function pageContext(devtools: Devtools, sessionId: string): PageContext {
   const waitFor = async (expression: string, timeoutMs = 15_000): Promise<void> => {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
-      if (await evaluate<boolean>(`Boolean(${expression})`)) return
+      try {
+        if (await evaluate<boolean>(`Boolean(${expression})`)) return
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (!/navigated or closed|Execution context was destroyed|Cannot find context/i.test(message)) throw error
+      }
       await sleep(100)
     }
     throw new Error(`page never satisfied ${expression}`)
@@ -421,6 +426,141 @@ async function verifyViewport(devtools: Devtools, url: string, width: number, he
   }
 }
 
+async function installLargeDatasetFetch(context: PageContext): Promise<void> {
+  await context.evaluate(`(() => {
+    const originalFetch = window.fetch.bind(window)
+    const finished = Array.from({ length: 1200 }, (_, index) => ({
+      id: 'foc-e2e-bulk-fin-' + index,
+      title: 'BULK 历史任务 ' + index,
+      text: 'BULK 批量正文 ' + index,
+      state: 'done',
+      unread: false,
+      updatedAt: '2026-12-19T08:00:00.000Z',
+      parent: null,
+      children: [],
+      jobs: [],
+      blockedBy: [],
+    }))
+    const archived = Array.from({ length: 600 }, (_, index) => ({
+      id: 'foc-e2e-bulk-arc-' + index,
+      title: 'BULK 归档任务 ' + index,
+      text: 'BULK 归档正文 ' + index,
+      state: 'done',
+      unread: false,
+      archived: true,
+      updatedAt: '2026-11-19T08:00:00.000Z',
+      parent: null,
+      children: [],
+      jobs: [],
+      blockedBy: [],
+    }))
+    window.fetch = (input, init) => {
+      const raw = typeof input === 'string' ? input : input.url
+      if (raw.startsWith('/api/v1/focus?view=finished')) {
+        const parsed = new URL(raw, location.origin)
+        const limit = Number(parsed.searchParams.get('limit') || 20)
+        const cursor = parsed.searchParams.get('cursor')
+        const offset = cursor === null || cursor === '' ? 0 : Number(cursor)
+        const items = finished.slice(offset, offset + limit)
+        const nextCursor = offset + items.length < finished.length ? String(offset + items.length) : null
+        return Promise.resolve(new Response(JSON.stringify({ items, total: finished.length, nextCursor }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      }
+      if (raw.startsWith('/api/v1/focus?archived=1')) {
+        const parsed = new URL(raw, location.origin)
+        const limit = Number(parsed.searchParams.get('limit') || 50)
+        return Promise.resolve(new Response(JSON.stringify({ items: archived.slice(0, limit) }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      }
+      return originalFetch(input, init)
+    }
+    window.__focusLongTasks = []
+    try {
+      const observer = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) window.__focusLongTasks.push(entry.duration)
+      })
+      observer.observe({ entryTypes: ['longtask'] })
+      window.__focusLongTaskObserver = observer
+    } catch {}
+    return true
+  })()`)
+}
+
+async function verifyLargeDataset(devtools: Devtools, url: string): Promise<void> {
+  const from = devtools.events.length
+  const session = await openPage(devtools, `${url}#/focus`, 1280, 900, false)
+  const { sessionId, context } = session
+  try {
+    await context.waitFor(`document.getElementById('focus-search-input') && document.getElementById('focus-search-input').getBoundingClientRect().width > 0`)
+    await context.waitFor(`document.querySelector('.focus-item[data-focus-id="${OPEN_ID}"]')`)
+    await installLargeDatasetFetch(context)
+    const elapsed = await context.evaluate<number>(`new Promise((resolve) => {
+      const input = document.getElementById('focus-search-input')
+      const started = performance.now()
+      input.focus()
+      input.value = 'BULK'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      const check = () => {
+        const summary = document.getElementById('focus-search-summary')?.textContent || ''
+        const done = document.querySelectorAll('#focus-search-done-list .focus-item').length
+        if (summary.includes('匹配') && !summary.includes('正在读取历史') && done > 0) resolve(performance.now() - started)
+        else requestAnimationFrame(check)
+      }
+      requestAnimationFrame(check)
+    })`)
+    await sleep(150)
+    const metrics = await context.evaluate<Record<string, any>>(`(() => {
+      const done = document.querySelectorAll('#focus-search-done-list .focus-item').length
+      const archive = document.querySelectorAll('#focus-search-archive-list .focus-item').length
+      const more = document.querySelector('#focus-search-history .focus-search-more')
+      const longTasks = Array.isArray(window.__focusLongTasks) ? window.__focusLongTasks : []
+      return {
+        done,
+        archive,
+        dom: document.querySelectorAll('*').length,
+        summary: document.getElementById('focus-search-summary')?.textContent || '',
+        moreText: more ? more.textContent : '',
+        longTasks,
+        maxLongTask: longTasks.length > 0 ? Math.max(...longTasks) : 0,
+      }
+    })()`)
+    assert.equal(metrics.done + metrics.archive, 24, "the first screen stays inside the 24 row window")
+    assert.ok(metrics.done > 0 && metrics.archive > 0, "both history groups stay visible inside the window")
+    assert.equal(metrics.summary, "匹配 600 条")
+    assert.equal(metrics.moreText, "加载更多")
+    assert.ok(metrics.dom < 5000, `search DOM stays under 5000 nodes: ${metrics.dom}`)
+    assert.ok(elapsed < 1500, `typing completes inside 1500ms including the 280ms debounce: ${elapsed}`)
+    assert.ok(metrics.maxLongTask < 500, `longest long task stays under 500ms: ${metrics.maxLongTask}`)
+    await context.evaluate(`document.querySelector('#focus-search-history .focus-search-more').click()`)
+    await context.waitFor(`document.querySelectorAll('#focus-search-done-list .focus-item').length + document.querySelectorAll('#focus-search-archive-list .focus-item').length === 48`)
+    const afterMore = await context.evaluate<number>(`document.querySelectorAll('*').length`)
+    assert.ok(afterMore < 5000, `load more keeps DOM under 5000 nodes: ${afterMore}`)
+    await context.evaluate(`document.getElementById('focus-search-clear').click()`)
+    await context.waitFor(`document.getElementById('focus-search-input').value === '' && Boolean(document.querySelector('.focus-item[data-focus-id="${OPEN_ID}"]'))`)
+    const cleared = await context.evaluate<Record<string, any>>(`({
+      searchRows: document.querySelectorAll('#focus-search-done-list .focus-item, #focus-search-archive-list .focus-item').length,
+      more: Boolean(document.querySelector('#focus-search-history .focus-search-more')),
+      dom: document.querySelectorAll('*').length,
+    })`)
+    assert.equal(cleared.searchRows, 0, "clearing leaves no stale search rows")
+    assert.equal(cleared.more, false)
+    assert.ok(cleared.dom < 5000, `clearing keeps DOM under 5000 nodes: ${cleared.dom}`)
+    console.log("FOCUS_SEARCH_PERF", JSON.stringify({
+      dom: metrics.dom,
+      done: metrics.done,
+      archive: metrics.archive,
+      rows: metrics.done + metrics.archive,
+      elapsedMs: Number(elapsed.toFixed(1)),
+      maxLongTaskMs: Number(Number(metrics.maxLongTask).toFixed(1)),
+      longTasks: metrics.longTasks.map((value: number) => Number(value.toFixed(1))),
+      domAfterMore: afterMore,
+      domAfterClear: cleared.dom,
+      summary: metrics.summary,
+    }))
+    assert.deepEqual(consoleErrors(devtools.events, from), [], "large dataset search logs no console errors")
+  } finally {
+    await devtools.send("Target.closeTarget", { targetId: session.targetId })
+  }
+}
+
 function seedFocus(db: NonNullable<ReturnType<RunningServer["ctx"]["memory"]["handle"]>>, workspace: string, root: string): void {
   const now = new Date()
   const old = new Date(now.getTime() - 40 * 24 * 60 * 60_000)
@@ -536,6 +676,7 @@ test("focus search filters every group, reaches finished and archived history, a
         await verifyViewport(devtools, url, width, height, mobile, theme)
       }
     }
+    await verifyLargeDataset(devtools, url)
   } finally {
     chrome.kill("SIGTERM")
     await Promise.race([new Promise((resolve) => chrome.once("exit", () => resolve(true))), sleep(5_000)])

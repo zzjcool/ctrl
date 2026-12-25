@@ -2,7 +2,7 @@ import { el, oneLine } from "./web-utils.js"
 import { state } from "./store.js"
 import { iconMarkup } from "./icons.js"
 import { toDate, numberOf } from "./time-format.js"
-import { imageName, mediaUrl } from "./images.js"
+import { attachmentMeta, imageName, mediaUrl } from "./images.js"
 import { previewParse } from "./markdown.js"
 import { openPreview } from "./preview.js"
 import { createToolDuration, formatToolDuration } from "./tool-duration.js"
@@ -713,7 +713,7 @@ function invalidAttachmentChip(raw) {
   return chip
 }
 
-function imageThumb(file, bytes) {
+function imageThumb(file, bytes, options) {
   const raw = String(file ?? "")
   if (raw.startsWith("[image:") || raw.startsWith("[file:")) return invalidAttachmentChip(raw)
   if (!imageName(file)) return fileChip(file, bytes)
@@ -725,7 +725,24 @@ function imageThumb(file, bytes) {
   link.setAttribute("aria-label", fileLabel(file))
   const img = document.createElement("img")
   img.alt = "图片"
+  const lazy = Boolean(options && options.lazy === true)
+  img.loading = lazy ? "lazy" : "eager"
+  img.setAttribute("loading", lazy ? "lazy" : "eager")
   img.decoding = "async"
+  img.setAttribute("decoding", "async")
+  const meta = typeof attachmentMeta === "function" ? attachmentMeta(file) : undefined
+  if (meta && meta.width > 0 && meta.height > 0) {
+    img.width = meta.width
+    img.height = meta.height
+    img.setAttribute("width", String(meta.width))
+    img.setAttribute("height", String(meta.height))
+    const srcset = `${link.href}?w=386 386w, ${link.href}?w=772 772w`
+    const sizes = "(max-width: 919px) calc(100vw - 48px), 320px"
+    img.srcset = srcset
+    img.setAttribute("srcset", srcset)
+    img.sizes = sizes
+    img.setAttribute("sizes", sizes)
+  }
   img.addEventListener("load", () => link.classList.add("is-loaded"), { once: true })
   img.addEventListener("error", () => link.replaceWith(fileChip(file, bytes)), { once: true })
   img.src = link.href

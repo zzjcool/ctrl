@@ -121,6 +121,25 @@
 .focus-search-history .focus-run-head {
   margin-top: 0;
 }
+.focus-search-more {
+  justify-self: start;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--accent);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+.focus-search-more:hover {
+  color: var(--fg);
+}
+.focus-search-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 @media (max-width: 900px) {
   .focus-search-clear {
     right: 0;

@@ -101,8 +101,10 @@ function upload(bytes: Buffer, contentType: string): Promise<Reply> {
 test("an uploaded screenshot is stored under the agent home and served back byte for byte", async () => {
   const reply = await upload(PNG_1X1, "image/png")
   assert.equal(reply.status, 200, reply.text)
-  const saved = reply.json as { id: string; path: string; bytes: number }
+  const saved = reply.json as { id: string; path: string; bytes: number; width: number; height: number }
   assert.equal(saved.bytes, PNG_1X1.byteLength)
+  assert.equal(saved.width, 1)
+  assert.equal(saved.height, 1)
   assert.equal(path.isAbsolute(saved.path), true)
   assert.equal(path.dirname(saved.path), path.join(fixture.agentHome, "media"))
   assert.match(path.basename(saved.path), /^\d{8}T\d{6}Z-[0-9a-f]{6}\.png$/)
@@ -113,7 +115,7 @@ test("an uploaded screenshot is stored under the agent home and served back byte
   const served = await send("GET", `/media/${encodeURIComponent(path.basename(saved.path))}`)
   assert.equal(served.status, 200, served.text)
   assert.equal(served.headers["content-type"], "image/png")
-  assert.equal(served.headers["cache-control"], "max-age=31536000")
+  assert.equal(served.headers["cache-control"], "public, max-age=31536000, immutable")
   assert.deepEqual(served.body, PNG_1X1)
 
   const head = await send("HEAD", `/media/${path.basename(saved.path)}`)
@@ -145,6 +147,19 @@ test("an uploaded html file is stored as text and served as a safe attachment, n
   assert.equal(served.headers["x-content-type-options"], "nosniff")
   assert.match(String(served.headers["content-security-policy"]), /sandbox/)
   assert.deepEqual(served.body, body)
+})
+
+test("an image uploaded through the files endpoint answers its dimensions", async () => {
+  const reply = await send("POST", "/api/v1/agent/files", PNG_1X1, {
+    "content-type": "application/octet-stream",
+    "x-file-name": encodeURIComponent("shot.png"),
+  })
+  assert.equal(reply.status, 200, reply.text)
+  const saved = reply.json as { kind: string; width: number; height: number; path: string }
+  assert.equal(saved.kind, "image")
+  assert.equal(saved.width, 1)
+  assert.equal(saved.height, 1)
+  assert.match(path.basename(saved.path), /^\d{8}T\d{6}Z-[0-9a-f]{6}\.png$/)
 })
 
 test("a body that is not png, jpeg or webp is refused before it is written", async () => {

@@ -477,73 +477,120 @@ function observeStageSeg(seg) {
   if (tip !== null && tip !== seg) stageResizeObserver.observe(tip)
 }
 
-function bindStageSeg(seg) {
-  seg.addEventListener("keydown", (event) => {
-    if (!event || event.key !== "Escape") return
-    if (typeof event.stopPropagation === "function") event.stopPropagation()
-    if (typeof event.preventDefault === "function") event.preventDefault()
-    closeStageTipsForInteraction()
-  })
-  seg.addEventListener("click", (event) => {
-    if (event && typeof event.stopPropagation === "function") event.stopPropagation()
-    const autoActive = stageAuto.active !== null && stageAuto.active.seg === seg
-    if (autoActive) {
-      promoteStageAutoTip(seg)
+function stageSegHandlers(seg) {
+  return {
+    keydown(event) {
+      if (!event || event.key !== "Escape") return
+      if (typeof event.stopPropagation === "function") event.stopPropagation()
+      if (typeof event.preventDefault === "function") event.preventDefault()
+      closeStageTipsForInteraction()
+    },
+    click(event) {
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation()
+      const autoActive = stageAuto.active !== null && stageAuto.active.seg === seg
+      if (autoActive) {
+        promoteStageAutoTip(seg)
+        if (typeof seg.focus === "function") seg.focus()
+        positionStageTip(seg)
+        scheduleStagePosition(seg)
+        return
+      }
+      const wasTip = seg.classList && typeof seg.classList.contains === "function" ? seg.classList.contains("is-tip") : false
+      closeStageTipsForInteraction()
+      if (wasTip) {
+        if (seg.classList) seg.classList.add("is-tip-off")
+        return
+      }
+      if (seg.classList) {
+        seg.classList.remove("is-tip-off")
+        seg.classList.remove("is-auto-out")
+        seg.classList.add("is-tip")
+      }
+      openStageTip = seg
+      wireStageTips()
       if (typeof seg.focus === "function") seg.focus()
       positionStageTip(seg)
       scheduleStagePosition(seg)
-      return
-    }
-    const wasTip = seg.classList && typeof seg.classList.contains === "function" ? seg.classList.contains("is-tip") : false
-    closeStageTipsForInteraction()
-    if (wasTip) {
-      if (seg.classList) seg.classList.add("is-tip-off")
-      return
-    }
-    if (seg.classList) {
-      seg.classList.remove("is-tip-off")
-      seg.classList.remove("is-auto-out")
-      seg.classList.add("is-tip")
-    }
-    openStageTip = seg
-    wireStageTips()
-    if (typeof seg.focus === "function") seg.focus()
-    positionStageTip(seg)
-    scheduleStagePosition(seg)
-  })
+    },
+    pointerover(event) {
+      const touchPointer = event && event.pointerType === "touch"
+      if (!touchPointer && stageAuto.active !== null) {
+        if (stageAuto.active.seg === seg) cancelStageAutoActive(false)
+        else cancelStageAutoActive(true)
+        clearStageAutoQueue()
+      }
+      if (seg.classList) seg.classList.remove("is-tip-off")
+      if (!seg.classList || !seg.classList.contains("is-tip")) closeStageTips()
+      positionStageTip(seg)
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(() => positionStageTip(seg))
+      }
+    },
+    pointerout() {
+      if (seg.classList) seg.classList.remove("is-tip-off")
+      scheduleStageAutoPump()
+    },
+    blur() {
+      scheduleStageAutoPump()
+    },
+    focus() {
+      if (stageAuto.active !== null) {
+        if (stageAuto.active.seg === seg) cancelStageAutoActive(false)
+        else cancelStageAutoActive(true)
+        clearStageAutoQueue()
+      }
+      positionStageTip(seg)
+    },
+  }
+}
+
+const stageSegListeners = new WeakMap()
+const stageDelegatedEvents = [
+  ["keydown", "keydown"],
+  ["click", "click"],
+  ["pointerover", "pointerover"],
+  ["pointerout", "pointerout"],
+  ["focusin", "focus"],
+  ["focusout", "blur"],
+]
+let stageDelegationWired = false
+
+function stageSegTarget(event) {
+  const target = event && event.target
+  if (!target || typeof target.closest !== "function") return null
+  return target.closest(".focus-stage-seg")
+}
+
+function wireStageDelegation() {
+  if (stageDelegationWired || typeof document === "undefined" || typeof document.addEventListener !== "function") return
+  stageDelegationWired = true
+  for (const [domType, handlerName] of stageDelegatedEvents) {
+    document.addEventListener(domType, (event) => {
+      const seg = stageSegTarget(event)
+      if (seg === null) return
+      if (domType === "pointerout" || domType === "focusout") {
+        const related = event && event.relatedTarget
+        if (related && typeof seg.contains === "function" && seg.contains(related)) return
+      }
+      const handlers = stageSegListeners.get(seg)
+      if (!handlers) return
+      handlers[handlerName](event)
+    }, true)
+  }
 }
 
 function wireStageSeg(seg) {
-  seg.addEventListener("pointerenter", (event) => {
-    const touchPointer = event && event.pointerType === "touch"
-    if (!touchPointer && stageAuto.active !== null) {
-      if (stageAuto.active.seg === seg) cancelStageAutoActive(false)
-      else cancelStageAutoActive(true)
-      clearStageAutoQueue()
-    }
-    if (seg.classList) seg.classList.remove("is-tip-off")
-    if (!seg.classList || !seg.classList.contains("is-tip")) closeStageTips()
-    positionStageTip(seg)
-    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-      window.requestAnimationFrame(() => positionStageTip(seg))
-    }
-  })
-  seg.addEventListener("pointerleave", () => {
-    if (seg.classList) seg.classList.remove("is-tip-off")
-    scheduleStageAutoPump()
-  })
-  seg.addEventListener("blur", () => {
-    scheduleStageAutoPump()
-  })
-  seg.addEventListener("focus", () => {
-    if (stageAuto.active !== null) {
-      if (stageAuto.active.seg === seg) cancelStageAutoActive(false)
-      else cancelStageAutoActive(true)
-      clearStageAutoQueue()
-    }
-    positionStageTip(seg)
-  })
-  bindStageSeg(seg)
+  wireStageDelegation()
+  const handlers = stageSegHandlers(seg)
+  stageSegListeners.set(seg, handlers)
+  if (typeof seg.isConnected !== "boolean") {
+    seg.addEventListener("keydown", handlers.keydown)
+    seg.addEventListener("click", handlers.click)
+    seg.addEventListener("pointerenter", handlers.pointerover)
+    seg.addEventListener("pointerleave", handlers.pointerout)
+    seg.addEventListener("blur", handlers.blur)
+    seg.addEventListener("focus", handlers.focus)
+  }
   observeStageSeg(seg)
 }
 

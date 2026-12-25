@@ -57,7 +57,7 @@ test("nested lists keep their indentation as nesting", () => {
 })
 
 test("an image renders as an img and its url is held to the same http(s) rule", () => {
-  assert.equal(renderMarkdown("![图](https://a.dev/x.png)"), '<p class="prose"><img src="https://a.dev/x.png" alt="图"></p>')
+  assert.equal(renderMarkdown("![图](https://a.dev/x.png)"), '<p class="prose"><img src="https://a.dev/x.png" alt="图" loading="lazy" decoding="async"></p>')
   const unsafe = renderMarkdown("![x](javascript:alert(1))")
   assert.ok(!unsafe.includes("<img"))
   assert.ok(!unsafe.includes("href="))

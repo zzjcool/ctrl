@@ -120,9 +120,89 @@ function emitNotice(parts: WiringParts, ctx: AppContext | undefined, notice: Foc
   }
 }
 
-function emitEvent(eventBus: EventBus | undefined, event: FocusActorEvent): void {
-  eventBus?.publish("focus.actor.event", event)
-  eventBus?.publish("focus.update", { id: event.focusId, actorEvent: event.kind })
+export const FOCUS_EVENT_COALESCE_MS = 250
+
+const FOCUS_EVENT_FAST_KINDS = new Set(["turn_end", "error", "hibernated", "woken"])
+
+const FOCUS_UPDATE_SKIP_KINDS = new Set(["tool_delta", "text", "thinking", "usage"])
+
+interface FocusEventPublisher {
+  event(event: FocusActorEvent): void
+}
+
+function focusUpdateSignature(db: MemoryDb, focusId: string): string {
+  const record = getActorFocus(db, focusId)
+  if (record === undefined) return ""
+  const item = record as unknown as Record<string, unknown>
+  return [
+    String(item.state ?? ""),
+    String(item.actorState ?? ""),
+    String(item.actorStatus ?? ""),
+    String(item.stage ?? ""),
+    String(item.stageCurrent ?? ""),
+    String(item.stageSummary ?? ""),
+    String(item.updatedAt ?? ""),
+  ].join("\u0001")
+}
+
+function createFocusEventPublisher(eventBus: EventBus | undefined, db: MemoryDb): FocusEventPublisher {
+  const lastSentAt = new Map<string, number>()
+  const pending = new Map<string, FocusActorEvent>()
+  const timers = new Map<string, NodeJS.Timeout>()
+  const lastUpdate = new Map<string, string>()
+
+  const send = (event: FocusActorEvent): void => {
+    lastSentAt.set(event.focusId, Date.now())
+    eventBus?.publish("focus.actor.event", event)
+  }
+
+  const flushPending = (focusId: string): void => {
+    const timer = timers.get(focusId)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timers.delete(focusId)
+    }
+    const queued = pending.get(focusId)
+    if (queued === undefined) return
+    pending.delete(focusId)
+    send(queued)
+  }
+
+  const maybeUpdate = (event: FocusActorEvent): void => {
+    if (FOCUS_UPDATE_SKIP_KINDS.has(event.kind)) return
+    const signature = focusUpdateSignature(db, event.focusId)
+    if (lastUpdate.get(event.focusId) === signature) return
+    lastUpdate.set(event.focusId, signature)
+    eventBus?.publish("focus.update", { id: event.focusId, actorEvent: event.kind })
+  }
+
+  return {
+    event(event) {
+      const focusId = event.focusId
+      maybeUpdate(event)
+      if (eventBus === undefined) return
+      const milestone =
+        FOCUS_EVENT_FAST_KINDS.has(event.kind) ||
+        (event.kind === "text" && event.data !== undefined && typeof event.data.messageId === "string" && event.data.delta === undefined)
+      if (milestone) {
+        flushPending(focusId)
+        send(event)
+        return
+      }
+      const now = Date.now()
+      const elapsed = now - (lastSentAt.get(focusId) ?? 0)
+      if (elapsed >= FOCUS_EVENT_COALESCE_MS) {
+        flushPending(focusId)
+        send(event)
+        return
+      }
+      pending.set(focusId, event)
+      if (timers.has(focusId)) return
+      const timer = setTimeout(() => flushPending(focusId), FOCUS_EVENT_COALESCE_MS - elapsed)
+      timer.unref?.()
+      timers.set(focusId, timer)
+    },
+  }
 }
 
 function subagentOutput(agentHome: string, jobId: string): string {
@@ -307,6 +387,7 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
   releaseOnExit(parts.jobs, parts.guardrails)
   const autoSettleOnIdle = input.autoSettleOnIdle ?? defaultAutoSettle(parts.runtime)
   const workers = inProcessWorkersFor(parts)
+  const publisher = createFocusEventPublisher(parts.eventBus, parts.db)
   const service = createFocusActorService({
     db: parts.db,
     agentHome: parts.agentHome,
@@ -333,7 +414,7 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
       input.onNotice?.(notice)
     },
     onEvent: (event) => {
-      emitEvent(parts.eventBus, event)
+      publisher.event(event)
       input.onEvent?.(event)
     },
     ...(input.now === undefined ? {} : { now: input.now }),

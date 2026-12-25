@@ -4,7 +4,7 @@ import { messageOf, request } from "./api.js"
 import { state, els } from "./store.js"
 import { createSettingRows } from "./settings-rows.js"
 import { clearLoading, markLoading } from "./skeleton.js"
-import { settingsSkeletonGroups } from "./settings-skeleton.js"
+import { fillProvidersSkeleton, settingsSkeletonGroups } from "./settings-skeleton.js"
 
 const SETTING_BLOCKS = [
   { id: "model", label: "模型与推理" },
@@ -23,7 +23,6 @@ function byId(id) {
   if (typeof document === "undefined" || typeof document.getElementById !== "function") return null
   return document.getElementById(id)
 }
-
 function readSetting(raw) {
   const setting = {
     key: String(raw && raw.key !== undefined ? raw.key : ""),
@@ -45,25 +44,20 @@ function readSetting(raw) {
   if (raw && typeof raw.unit === "string" && raw.unit !== "") setting.unit = raw.unit
   return setting
 }
-
 function settingOf(key) {
   return state.settings.find((setting) => setting.key === key) || null
 }
-
 function settingText(value) {
   if (value === null || value === undefined) return "—"
   return String(value)
 }
-
 function settingDraft(setting) {
   const raw = state.settingsDrafts[setting.key]
   return raw === undefined ? settingText(setting.value) : raw
 }
-
 function settingDirty(setting) {
   return settingDraft(setting) !== settingText(setting.value)
 }
-
 function settingPatch(setting, raw) {
   if (setting.kind !== "int") return raw
   if (String(raw).trim() === "") return null
@@ -71,14 +65,12 @@ function settingPatch(setting, raw) {
   if (!Number.isFinite(parsed)) return null
   return Math.trunc(parsed)
 }
-
 function settingBlockOf(setting) {
   for (const block of SETTING_BLOCKS) {
     if (block.id === setting.block) return block
   }
   return SETTING_BLOCK_OTHER
 }
-
 function settingSearchText(setting) {
   const block = settingBlockOf(setting)
   const options = Array.isArray(setting.options) ? setting.options.join(" ") : ""
@@ -93,44 +85,34 @@ function settingSearchText(setting) {
     setting.unit || "",
   ].join(" ").toLowerCase()
 }
-
 const settingsAppliedHooks = []
-
 function onSettingsApplied(hook) {
   settingsAppliedHooks.push(hook)
 }
-
 function notifySettingsApplied() {
   for (const hook of settingsAppliedHooks) hook(state.settings)
 }
-
 function applySettingsPayload(data) {
   if (data && Array.isArray(data.settings)) state.settings = data.settings.map(readSetting)
   if (data && Array.isArray(data.clamped)) state.settingsClamped = data.clamped
   notifySettingsApplied()
 }
-
 function settingsClampText(clamp) {
   const setting = settingOf(clamp.key)
   const name = setting && setting.label ? setting.label : String(clamp.key)
   return `${name} 超出范围，已调整为 ${clamp.applied}`
 }
-
 let settingsErrorText = null
-
 let settingsRetryControl = null
-
 function settingsRetryAsk() {
   state.settingsError = ""
   renderSettings()
   void loadSettings()
 }
-
 function settingsRetryEl() {
   if (settingsRetryControl === null) settingsRetryControl = retryButton(settingsRetryAsk)
   return settingsRetryControl
 }
-
 function renderSettingsFeedback() {
   if (!els.settingsError || !els.settingsClamped) return
   if (settingsErrorText === null) settingsErrorText = el("span", "settings-error-text")
@@ -140,16 +122,12 @@ function renderSettingsFeedback() {
   els.settingsClamped.hidden = state.settingsClamped.length === 0
   els.settingsClamped.textContent = state.settingsClamped.map(settingsClampText).join("；")
 }
-
 let settingsHelpEntries = []
-
 let settingsHelpBound = false
-
 function settingsHelpAllClose() {
   state.settingsNotesOpen = {}
   for (const entry of settingsHelpEntries) entry.sync()
 }
-
 function settingsHelpDismiss(event) {
   const target = event ? event.target : null
   if (target && typeof target.closest === "function" && target.closest(".setting-row")) return
@@ -378,6 +356,7 @@ function settingsApplyTier() {
   if (body) {
     for (const section of body.querySelectorAll(".settings-group")) {
       if (section.dataset.block === undefined) continue
+      if (section.classList && section.classList.contains("is-skeleton")) continue
       const rows = section.querySelectorAll(".setting-row")
       const groupBody = section.querySelector(".settings-group-body")
       const details = section.querySelector(".settings-adv")
@@ -530,34 +509,133 @@ function settingsFocusRestore(key) {
 
 const SETTINGS_LOADING_LABEL = "正在读取设置"
 
+function settingsInside(node, root) {
+  let current = node
+  while (current) {
+    if (current === root) return true
+    current = current.parentElement
+  }
+  return false
+}
+
+function settingsBodyClear(body) {
+  for (const child of Array.from(body.children)) child.remove()
+}
+
+function settingsSkeletonReady(body, groups) {
+  const current = body.querySelectorAll(".settings-group")
+  if (current.length !== groups.length) return false
+  for (let index = 0; index < groups.length; index += 1) {
+    if (current[index].dataset.block !== groups[index].dataset.block) return false
+    if (!current[index].classList.contains("is-skeleton")) return false
+  }
+  return true
+}
+
+function settingsRowsOrder(body, desired) {
+  for (let index = 0; index < desired.length; index += 1) {
+    const node = desired[index]
+    const current = body.children[index]
+    if (current === node) continue
+    if (node.parentElement === body) node.remove()
+    body.insertBefore(node, current || null)
+  }
+}
+
+function settingsRowsCleanup(body) {
+  settingsHelpEntries = settingsHelpEntries.filter((entry) => entry.row !== null && settingsInside(entry.row, body))
+  const active = new Set()
+  for (const row of body.querySelectorAll(".setting-row")) {
+    if (row.classList.contains("is-skeleton")) continue
+    active.add(row.dataset.key)
+  }
+  for (const key of Array.from(settingsRowRegistry.keys())) {
+    if (!active.has(key)) settingsRowRegistry.delete(key)
+  }
+}
+
+function settingsFocusDrop(focused, inside, body) {
+  if (!inside || !focused || settingsInside(focused, body)) return
+  if (typeof focused.blur === "function") focused.blur()
+}
+
 function renderSettings() {
   renderSettingsFeedback()
   const body = els.settingsBody
   if (!body) return
+  const focusedBefore = typeof document === "undefined" ? null : document.activeElement
+  const focusedInside = Boolean(focusedBefore && settingsInside(focusedBefore, body))
   const anchors = settingsScrollAnchors()
   const focusKey = settingsFocusKey()
   const tools = els.settingsTools ?? body
-  settingsHelpEntries = []
-  settingsRowRegistry = new Map()
   settingsHelpBind(body)
-  body.replaceChildren()
-  tools.replaceChildren(settingsAdvancedEl())
+  const advancedControl = settingsAdvancedEl()
+  if (tools !== body && (tools.children.length !== 1 || tools.children[0] !== advancedControl)) {
+    tools.replaceChildren(advancedControl)
+  }
+  if (!state.settingsLoaded && state.settingsError === "") {
+    const groups = settingsSkeletonGroups()
+    if (!settingsSkeletonReady(body, groups)) {
+      settingsBodyClear(body)
+      for (const group of groups) body.append(group)
+    }
+    markLoading(body, SETTINGS_LOADING_LABEL)
+    fillProvidersSkeleton()
+    settingsRowsCleanup(body)
+    settingsApplyTier()
+    settingsScrollRestore(anchors)
+    settingsFocusDrop(focusedBefore, focusedInside, body)
+    settingsFocusRestore(focusKey)
+    return
+  }
+  clearLoading(body)
+  if (state.settingsLoaded && state.settings.length === 0) {
+    settingsBodyClear(body)
+    body.append(el("p", "panel-empty", "没有可调的设置。"))
+    settingsRowsCleanup(body)
+    settingsApplyTier()
+    settingsScrollRestore(anchors)
+    settingsFocusDrop(focusedBefore, focusedInside, body)
+    settingsFocusRestore(focusKey)
+    return
+  }
+  const existing = new Map()
+  for (const section of body.querySelectorAll(".settings-group")) {
+    if (section.dataset.block !== undefined) existing.set(section.dataset.block, section)
+  }
+  const desired = []
   for (const block of [...SETTING_BLOCKS, SETTING_BLOCK_OTHER]) {
     const items = state.settings.filter((setting) => settingBlockOf(setting).id === block.id)
     if (items.length === 0) continue
-    body.append(settingsRows.group(block, items))
+    const current = existing.get(block.id)
+    let section
+    if (current && current.classList.contains("is-skeleton")) {
+      section = settingsRows.group(block, items)
+      if (current.parentElement === body) {
+        body.insertBefore(section, current)
+        current.remove()
+      } else {
+        body.append(section)
+      }
+    } else if (current) {
+      section = settingsRows.group(block, items, current)
+    } else {
+      section = settingsRows.group(block, items)
+      body.append(section)
+    }
+    desired.push(section)
+    existing.delete(block.id)
   }
-  if (!state.settingsLoaded && state.settingsError === "") {
-    body.append(...settingsSkeletonGroups())
-    markLoading(body, SETTINGS_LOADING_LABEL)
-  } else if (state.settingsLoaded && state.settings.length === 0) {
-    clearLoading(body)
-    body.append(el("p", "panel-empty", "没有可调的设置。"))
-  } else {
-    clearLoading(body)
+  for (const child of Array.from(body.children)) {
+    if (child.classList && child.classList.contains("settings-group") && !desired.includes(child)) child.remove()
+    if (child.classList && child.classList.contains("panel-empty")) child.remove()
   }
+  settingsRowsOrder(body, desired)
+  settingsRowsCleanup(body)
+  for (const sync of settingsRowRegistry.values()) sync()
   settingsApplyTier()
   settingsScrollRestore(anchors)
+  settingsFocusDrop(focusedBefore, focusedInside, body)
   settingsFocusRestore(focusKey)
 }
 

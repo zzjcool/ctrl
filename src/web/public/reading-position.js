@@ -19,7 +19,6 @@ const RESTORE_KEEPER_MS = 2600
 const PROGRAMMATIC_GUARD_MS = 160
 const MAX_ORIGIN_CHARS = 64
 const NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "])
-
 let wired = false
 let prepared = false
 let initialPromise = null
@@ -52,18 +51,19 @@ let lastBroadcastAt = 0
 let broadcastBridge = null
 let followTimer = 0
 let resyncPromise = null
-
+let scrollFrame = 0
+let pendingScrollEvent = null
+let pendingScrollTrusted = false
+let pendingScrollUntrusted = false
 function nowMs() {
   return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()
 }
-
 function randomId() {
   try {
     if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID()
   } catch {}
   return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
 }
-
 function storageOf(kind) {
   try {
     if (typeof window === "undefined") return null
@@ -72,7 +72,6 @@ function storageOf(kind) {
     return null
   }
 }
-
 function storageGet(kind, key) {
   try {
     const store = storageOf(kind)
@@ -81,14 +80,12 @@ function storageGet(kind, key) {
     return null
   }
 }
-
 function storageSet(kind, key, value) {
   try {
     const store = storageOf(kind)
     if (store) store.setItem(key, value)
   } catch {}
 }
-
 function ensureOrigin() {
   if (selfOrigin.deviceId !== "") return selfOrigin
   let device = storageGet("local", DEVICE_KEY)
@@ -104,7 +101,6 @@ function ensureOrigin() {
   selfOrigin = { deviceId: String(device).slice(0, MAX_ORIGIN_CHARS), tabId: String(tab).slice(0, MAX_ORIGIN_CHARS) }
   return selfOrigin
 }
-
 function readCache() {
   const raw = storageGet("local", POSITION_CACHE_KEY)
   if (!raw) return null
@@ -117,7 +113,6 @@ function readCache() {
     return null
   }
 }
-
 function writeCache(position, pending) {
   if (!position) return
   const record = {
@@ -132,37 +127,34 @@ function writeCache(position, pending) {
   }
   storageSet("local", POSITION_CACHE_KEY, JSON.stringify(record))
 }
-
 function rectTop(node) {
   if (!node || typeof node.getBoundingClientRect !== "function") return null
   const rect = node.getBoundingClientRect()
   if (!rect || !Number.isFinite(rect.top) || !Number.isFinite(rect.height)) return null
   return rect
 }
-
 function markProgrammatic() {
   programmaticUntil = nowMs() + PROGRAMMATIC_GUARD_MS
-  if (typeof window !== "undefined" && window && typeof window.__ctrlReadingProgrammatic === "function") {
-    window.__ctrlReadingProgrammatic()
-  }
 }
-
-export function noteProgrammaticScroll() {
+export function noteProgrammaticScroll(top) {
   programmaticUntil = nowMs() + PROGRAMMATIC_GUARD_MS
+  if (typeof top === "number" && Number.isFinite(top)) {
+    programmaticTop = top
+    return
+  }
   if (els.timeline && typeof els.timeline.scrollTop === "number") programmaticTop = els.timeline.scrollTop
 }
-
 function setTimelineTop(timeline, value) {
   if (!timeline || !Number.isFinite(value)) return
   const style = timeline.style
   const previous = style && typeof style.scrollBehavior === "string" ? style.scrollBehavior : ""
   if (style && typeof style === "object") style.scrollBehavior = "auto"
   markProgrammatic()
-  timeline.scrollTop = Math.max(0, value)
+  const next = Math.max(0, value)
+  timeline.scrollTop = next
   if (style && typeof style === "object") style.scrollBehavior = previous
-  state.lastTimelineScrollTop = programmaticTop = timeline.scrollTop
+  state.lastTimelineScrollTop = programmaticTop = next
 }
-
 function stopRestoreLoop() {
   if (restoreRaf && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(restoreRaf)
   restoreRaf = 0
@@ -172,12 +164,10 @@ function stopRestoreLoop() {
   restoreLoadHandler = null
   restoreKeeper = null
 }
-
 function finishRestore() {
   restoring = false
   stopRestoreLoop()
 }
-
 function alignKeeper() {
   if (!restoreKeeper || !restoring) return
   const timeline = els.timeline
@@ -199,9 +189,7 @@ function alignKeeper() {
   const delta = rect.top - box.top + restoreKeeper.offsetRatio * rect.height
   if (!Number.isFinite(delta) || Math.abs(delta) < 0.25) return
   setTimelineTop(timeline, Number(timeline.scrollTop) + delta)
-  state.lastTimelineScrollTop = timeline.scrollTop
 }
-
 function restoreTick() {
   restoreRaf = 0
   if (!restoring || !restoreKeeper) return
@@ -212,7 +200,6 @@ function restoreTick() {
   alignKeeper()
   if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") restoreRaf = window.requestAnimationFrame(restoreTick)
 }
-
 function startRestoreKeeper(target) {
   restoreKeeper = { node: target.node, seq: target.seq, offsetRatio: target.offsetRatio, deadline: nowMs() + RESTORE_KEEPER_MS }
   if (typeof ResizeObserver === "function") {
@@ -229,7 +216,6 @@ function startRestoreKeeper(target) {
   }
   if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") restoreRaf = window.requestAnimationFrame(restoreTick)
 }
-
 function applyPositionToTimeline(position, options) {
   const timeline = els.timeline
   const rows = els.rows
@@ -263,13 +249,11 @@ function applyPositionToTimeline(position, options) {
     return true
   }
   setTimelineTop(timeline, target.scrollTop)
-  state.lastTimelineScrollTop = timeline.scrollTop
   appliedKey = positionKey(position)
   if (target.kind === "anchor" && keep) startRestoreKeeper(target)
   else restoring = false
   return true
 }
-
 function readPositionForApply(position) {
   if (!position) return
   current = position
@@ -277,7 +261,6 @@ function readPositionForApply(position) {
   baselineKey = positionKey(position)
   appliedKey = baselineKey
 }
-
 export function prepareReadingPosition() {
   if (initialPromise) return initialPromise
   ensureOrigin()
@@ -314,7 +297,6 @@ export function prepareReadingPosition() {
   })()
   return initialPromise
 }
-
 export function applyInitialReadingPosition() {
   if (!prepared || !initialPosition) return false
   const position = initialPosition
@@ -324,12 +306,10 @@ export function applyInitialReadingPosition() {
   if (pendingRemote) flushRemote()
   return applied
 }
-
 function editingTarget(target) {
   if (!target || typeof target.closest !== "function") return false
   return Boolean(target.closest("input, textarea, [contenteditable]"))
 }
-
 function selectionActive() {
   try {
     if (typeof window === "undefined" || typeof window.getSelection !== "function") return false
@@ -363,7 +343,7 @@ function followStateNow() {
     locked: Boolean(state.auth && state.auth.locked === true),
     hidden,
     hasTimeline: Boolean(els.timeline && els.rows),
-    localOverride: localHold,
+    localOverride: localHold || pendingScrollUntrusted,
     restoring,
     desired: Boolean(desired),
     sendInFlight,
@@ -466,7 +446,8 @@ function markInput(event, schedule) {
   if (schedule) scheduleReport()
 }
 
-function onTimelineScroll(event) {
+function processTimelineScroll(event) {
+  pendingScrollUntrusted = false
   if (restoring) return
   if (!userIntent) {
     const top = els.timeline ? Number(els.timeline.scrollTop) : 0
@@ -479,6 +460,27 @@ function onTimelineScroll(event) {
   if (pointerDown) pointerMoved = true
   leaderUntil = extendLeaderUntil(nowMs(), leaderUntil)
   scheduleReport()
+}
+
+function onTimelineScroll(event) {
+  if (restoring) return
+  const trusted = Boolean(event && event.isTrusted === true)
+  if (!trusted) pendingScrollUntrusted = true
+  pendingScrollTrusted = pendingScrollEvent === null ? trusted : pendingScrollTrusted && trusted
+  pendingScrollEvent = event
+  if (scrollFrame) return
+  if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+    const trustedNow = pendingScrollTrusted
+    pendingScrollEvent = null
+    processTimelineScroll({ isTrusted: trustedNow })
+    return
+  }
+  scrollFrame = window.requestAnimationFrame(() => {
+    scrollFrame = 0
+    const trustedNow = pendingScrollTrusted
+    pendingScrollEvent = null
+    processTimelineScroll({ isTrusted: trustedNow })
+  })
 }
 
 function onTimelineInput(event) {
@@ -655,14 +657,12 @@ export function noteReadingSnapshot(position) {
   if (!position) return
   handleRemotePosition(position, { source: "snapshot" })
 }
-
 export function noteReadingStreamLive() {
   if (!prepared) return false
   if (typeof document !== "undefined" && document.hidden === true) return false
   void resyncReadingPosition({ force: false })
   return true
 }
-
 export async function resyncReadingPosition(options = {}) {
   const force = options && options.force === true
   if (!prepared || !state.loaded || (state.auth && state.auth.locked === true)) return false
@@ -716,11 +716,9 @@ export async function resyncReadingPosition(options = {}) {
     resyncPromise = null
   }
 }
-
 export async function restoreReadingPositionOnReturn() {
   return await resyncReadingPosition({ force: true })
 }
-
 export function wireReadingPosition() {
   if (wired) return
   wired = true

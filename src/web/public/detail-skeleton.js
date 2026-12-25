@@ -156,26 +156,6 @@ function focusDetailHeadmetaSkeleton() {
     valueClass: "focus-deck-meta-value focus-detail-skeleton-meta-value",
     valueWidth: "sk-48",
   }))
-  strip.appendChild(skeletonFieldRow({
-    rowTag: "span",
-    rowClass: "focus-deck-meta-item focus-detail-skeleton-meta-item",
-    keyTag: "span",
-    keyClass: "focus-deck-meta-key focus-detail-skeleton-meta-key",
-    keyWidth: "sk-32",
-    valueTag: "span",
-    valueClass: "focus-deck-meta-value focus-detail-skeleton-meta-value",
-    valueWidth: "sk-64",
-  }))
-  strip.appendChild(skeletonFieldRow({
-    rowTag: "span",
-    rowClass: "focus-deck-meta-item focus-detail-skeleton-meta-item",
-    keyTag: "span",
-    keyClass: "focus-deck-meta-key focus-detail-skeleton-meta-key",
-    keyWidth: "sk-40",
-    valueTag: "span",
-    valueClass: "focus-deck-meta-value focus-detail-skeleton-meta-value",
-    valueWidth: "sk-72",
-  }))
   return strip
 }
 
@@ -329,12 +309,13 @@ function focusDetailEvidenceSectionSkeleton() {
   const heading = el("h2", "focus-detail-heading")
   heading.appendChild(skeletonLine("sk-24"))
   const list = el("div", "focus-detail-list focus-detail-skeleton-list")
-  for (let index = 0; index < 2; index += 1) {
-    const row = el("div", "focus-detail-evidence focus-detail-skeleton-list-row")
-    row.appendChild(skeletonLines("focus-detail-skeleton-list-lines", index === 0 ? ["sk-100", "sk-64"] : ["sk-80"]))
-    list.appendChild(row)
-  }
+  const row = el("div", "focus-detail-evidence focus-detail-skeleton-list-row")
+  row.appendChild(skeletonLines("focus-detail-skeleton-list-lines", ["sk-100", "sk-64"]))
+  list.appendChild(row)
   section.append(heading, list)
+  const copy = el("span", "fd-copy fd-section-copy focus-detail-skeleton-copy")
+  copy.appendChild(skeletonLine())
+  section.appendChild(copy)
   return section
 }
 

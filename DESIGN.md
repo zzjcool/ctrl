@@ -263,6 +263,18 @@ render the same in a user's message and in the assistant's reply: the thumbnail 
 the text around them, which keeps its own presentation, and the link is named by the basename.
 Inside a fenced code block or an inline code span both markers stay exactly as written.
 
+Historical message and attachment pictures carry `loading="lazy"` and `decoding="async"`; a live
+message keeps `loading="eager"` and `decoding="async"`. A thumbnail whose dimensions are known carries
+`width` and `height` plus `srcset`/`sizes` on the thumbnail route `/media/<name>?w=386|772`, while the
+opening link stays the original `/media/<name>`. The media route streams its bytes, answers `HEAD` and
+`If-None-Match`/`If-Modified-Since` with `304`, carries `ETag`, `Last-Modified` and
+`Cache-Control: public, max-age=31536000, immutable`, and keeps `nosniff`, the media CSP and the
+content disposition; a `?w=386|772` thumbnail is generated as WebP on demand under
+`<agentHome>/media-thumbs` and falls back to the original `200` when the tool is unavailable, fails or
+the picture is animated. `GET /api/v1/agent/events` carries a `media` map of `{width, height}` for the
+`/media` images that page references, cached by path, mtime and size; uploads answer `width` and
+`height` too. Markdown pictures carry `loading="lazy"` and `decoding="async"`.
+
 A marker is read in prose, and the composer's field never shows one. The composer holds a
 `.composer-attach` strip above the field, one `.user-file` chip per attachment, and the marker is
 written into the message only at send time, from that strip, ahead of the words, in the protocol it

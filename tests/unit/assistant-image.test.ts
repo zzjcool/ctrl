@@ -4,7 +4,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
-import { attachmentBytes, imageName, mediaName, mediaUrl, splitImageMarkers } from "../../src/web/public/images.js"
+import { attachmentBytes, attachmentMeta, imageName, mediaName, mediaUrl, rememberAttachmentMeta, splitImageMarkers } from "../../src/web/public/images.js"
 import { moduleText } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -49,6 +49,10 @@ interface FakeNode {
   rel: string
   loading: string
   decoding: string
+  width: number
+  height: number
+  srcset: string
+  sizes: string
   attributes: Map<string, string>
   children: FakeNode[]
   parentElement: FakeNode | null
@@ -74,6 +78,10 @@ function fake(tag: string): FakeNode {
     rel: "",
     loading: "",
     decoding: "",
+    width: 0,
+    height: 0,
+    srcset: "",
+    sizes: "",
     attributes: new Map<string, string>(),
     children: [] as FakeNode[],
     parentElement: null as FakeNode | null,
@@ -115,8 +123,8 @@ function fake(tag: string): FakeNode {
 interface Harness {
   el: (tag: string, className?: string, text?: string) => FakeNode
   userLine: (body: FakeNode, prose: string) => void
-  paintMessage: (body: FakeNode, text: unknown, paintText: (body: FakeNode, prose: string) => void) => boolean
-  imageThumb: (file: unknown) => FakeNode
+  paintMessage: (body: FakeNode, text: unknown, paintText: (body: FakeNode, prose: string) => void, options?: unknown) => boolean
+  imageThumb: (file: unknown, bytes?: number, options?: unknown) => FakeNode
 }
 
 function harness(): Harness {
@@ -138,6 +146,7 @@ function harness(): Harness {
     "imageName",
     "attachmentBytes",
     "appendTextWithJobLinks",
+    "attachmentMeta",
     source,
   ) as (
     document: unknown,
@@ -147,8 +156,9 @@ function harness(): Harness {
     image: unknown,
     bytes: unknown,
     links: unknown,
+    meta: unknown,
   ) => Harness
-  return build(document, splitImageMarkers, mediaName, mediaUrl, imageName, attachmentBytes, appendTextWithJobLinks)
+  return build(document, splitImageMarkers, mediaName, mediaUrl, imageName, attachmentBytes, appendTextWithJobLinks, attachmentMeta)
 }
 
 const MEDIA = "/root/.ctrl/agents/main/media/20240304T050607Z-abcdef.png"
@@ -224,18 +234,39 @@ test("a thumbnail that fails to load shows the file name instead of a broken ico
   assert.equal(api.imageThumb("/tmp/shot.png").textContent, "shot.png")
 })
 
-test("a thumbnail asks for its picture as soon as it is built, not when a row scrolls into view", () => {
+test("a live thumbnail stays eager while a historical one is lazy, and metadata drives width height and srcset", () => {
   const api = harness()
   const link = api.imageThumb(MEDIA)
   const img = link.children[0]
   assert.ok(img, "the link wraps the picture")
-  assert.notEqual(img.loading, "lazy", "a lazily loaded picture never arrives while its row is offscreen")
+  assert.equal(img.loading, "eager", "a live message asks for its picture immediately")
   assert.equal(img.decoding, "async", "decoding still runs off the main thread")
-  assert.equal(
-    functionSource(cardsJs, "imageThumb").includes("loading"),
-    false,
-    "the builder leaves the loading mode at the browser default",
-  )
+  const shot = "/root/.ctrl/agents/main/media/20240304T050608Z-abcdef.png"
+  rememberAttachmentMeta(shot, { width: 1170, height: 2532 })
+  assert.deepEqual(attachmentMeta(shot), { width: 1170, height: 2532 })
+  const historical = api.imageThumb(shot, undefined, { lazy: true })
+  const pic = historical.children[0]
+  assert.ok(pic)
+  assert.equal(pic.loading, "lazy")
+  assert.equal(pic.decoding, "async")
+  assert.equal(pic.width, 1170)
+  assert.equal(pic.height, 2532)
+  assert.equal(pic.getAttribute("width"), "1170")
+  assert.equal(pic.getAttribute("height"), "2532")
+  assert.equal(historical.href, "/media/20240304T050608Z-abcdef.png", "the original link stays unchanged")
+  assert.equal(pic.src, historical.href, "the original stays the fallback source")
+  const srcset = pic.getAttribute("srcset") ?? pic.srcset
+  assert.match(srcset, /\/media\/20240304T050608Z-abcdef\.png\?w=386 386w/)
+  assert.match(srcset, /\/media\/20240304T050608Z-abcdef\.png\?w=772 772w/)
+  assert.match(pic.getAttribute("sizes") ?? "", /320px/)
+
+  const historyBody = fake("div")
+  api.paintMessage(historyBody, `[image:${shot}]`, () => {}, { history: true })
+  const historyImg = firstChild(historyBody, "user-images").children[0]?.children[0]
+  assert.equal(historyImg?.loading, "lazy", "a historical row asks for the image lazily")
+  const liveBody = fake("div")
+  api.paintMessage(liveBody, `[image:${shot}]`, () => {})
+  assert.equal(firstChild(liveBody, "user-images").children[0]?.children[0]?.loading, "eager")
 })
 
 test("timeline.js paints both message branches through one function, and §11 states the rule", () => {
@@ -247,12 +278,12 @@ test("timeline.js paints both message branches through one function, and §11 st
   )
   assert.equal(messageRows.includes("imageThumb("), true, "the shared path spends the one thumbnail builder")
   const userCase = timelineJs.slice(timelineJs.indexOf("case \"user_message\""), timelineJs.indexOf("case \"assistant_message\""))
-  assert.equal(userCase.includes("buildUserRow(row, body, data)"), true, userCase)
+  assert.equal(userCase.includes("buildUserRow(row, body, data, options)"), true, userCase)
   const userRow = functionSource(timelineJs, "buildUserRow")
-  assert.equal(userRow.includes("paintMessage(body, text, userLine)"), true, userRow)
-  assert.equal(userRow.includes("paintViewImage(body, text)"), true, "a view_image note rides its own builder, off the user row")
+  assert.equal(userRow.includes("paintMessage(body, text, userLine, options)"), true, userRow)
+  assert.equal(userRow.includes("paintViewImage(body, text, options)"), true, "a view_image note rides its own builder, off the user row")
   const agentCase = timelineJs.slice(timelineJs.indexOf("case \"assistant_message\""), timelineJs.indexOf("case \"tool_call\""))
-  assert.equal(agentCase.includes("paintMessage(body, text, renderProse)"), true, agentCase)
+  assert.equal(agentCase.includes("paintMessage(body, text, renderProse, options)"), true, agentCase)
   assert.equal(agentCase.includes("imageThumb("), false, "the reply must not grow a second image path")
 
   const design = readFileSync(path.join(repoRoot, "DESIGN.md"), "utf8")
@@ -265,4 +296,5 @@ test("timeline.js paints both message branches through one function, and §11 st
     true,
     "§11 says the marker renders the same in both",
   )
+  assert.equal(section.includes("loading=\"lazy\""), true, "§11 states the lazy historical rule")
 })

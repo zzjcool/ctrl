@@ -68,7 +68,7 @@ function revealImages(node, files) {
   }
   if (node.imageKey === key) return
   node.imageKey = key
-  strip.replaceChildren(...files.map(imageThumb))
+  strip.replaceChildren(...files.map((file) => imageThumb(file)))
   if (key === "") {
     strip.remove()
     return

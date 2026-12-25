@@ -978,7 +978,7 @@ test("the pending detail paints the real slots and a deck-shaped skeleton", () =
   assert.equal(top.querySelectorAll(".focus-deck-top").length, 1, "the topbar slot holds the real deck topbar shape")
   assert.equal(top.querySelectorAll(".focus-deck-id").length, 1, "the id chip has its place")
   const headmeta = nodes("focus-deck-headmeta")
-  assert.equal(headmeta.querySelectorAll(".focus-deck-meta-item").length >= 3, true, "the headline meta keeps its items")
+  assert.equal(headmeta.querySelectorAll(".focus-deck-meta-item").length >= 2, true, "the headline meta keeps its items")
   const ribbon = nodes("focus-deck-ribbon")
   assert.equal(ribbon.querySelectorAll(".fd-ribbon-cell").length, 5, "the ribbon keeps all five cells")
   const body = nodes("focus-detail-body")

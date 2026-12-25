@@ -759,9 +759,9 @@ test("search filters by every field, auto-opens matching advanced details and re
 test("loading shows the shaped skeleton, failures retry into a fresh request and empty lists explain themselves", async () => {
   const loading = await openSettingsPage({ beforeOpen: (target) => setPlan(target, { getMode: "hold", payload: fixture.payload }) })
   try {
-    await loading.waitFor(`document.querySelectorAll(".settings-group.is-skeleton").length === 2`)
+    await loading.waitFor(`document.querySelectorAll(".settings-group.is-skeleton").length === 6`)
     const waiting = await loading.evaluate<any>(`(() => ({ groups: __t.qa(".settings-group.is-skeleton").length, rows: __t.qa(".setting-row.is-skeleton").length, lines: __t.qa("#settings-body .skeleton-line").length, label: __t.q("#settings-body .skeleton-label").textContent, realRows: __t.qa(".setting-row:not(.is-skeleton)").length, count: __t.q("#settings-count").textContent, errorHidden: __t.q("#settings-error").hidden }))()`)
-    assert.deepEqual([waiting.groups, waiting.rows, waiting.realRows, waiting.count, waiting.errorHidden], [2, 8, 0, "— 项", true])
+    assert.deepEqual([waiting.groups, waiting.rows, waiting.realRows, waiting.count, waiting.errorHidden], [6, 43, 0, "— 项", true])
     assert.ok(waiting.lines >= 8)
     assert.match(waiting.label, /正在读取设置/)
     await loading.evaluate(`(() => { window.__settingsPlan.getMode = "pass"; window.__settingsRelease(); return true })()`)
@@ -780,9 +780,9 @@ test("loading shows the shaped skeleton, failures retry into a fresh request and
     assert.ok(failed.calls >= 1)
     await setPlan(failure, { getMode: "hold", payload: fixture.payload })
     await clickSelector(failure, "#settings-error .ui-retry")
-    await failure.waitFor(`__t.q("#settings-error").hidden && __t.qa(".settings-group.is-skeleton").length === 2`)
+    await failure.waitFor(`__t.q("#settings-error").hidden && __t.qa(".settings-group.is-skeleton").length === 6`)
     const retrying = await failure.evaluate<any>(`(() => ({ errorHidden: __t.q("#settings-error").hidden, skeletons: __t.qa(".settings-group.is-skeleton").length, skeletonRows: __t.qa(".setting-row.is-skeleton").length, calls: window.__settingsCalls.filter((call) => call.method === "GET").length }))()`)
-    assert.deepEqual([retrying.errorHidden, retrying.skeletons, retrying.skeletonRows], [true, 2, 8])
+    assert.deepEqual([retrying.errorHidden, retrying.skeletons, retrying.skeletonRows], [true, 6, 43])
     assert.ok(retrying.calls > failed.calls)
     await failure.evaluate(`(() => { window.__settingsPlan.getMode = "pass"; window.__settingsRelease(); return true })()`)
     await failure.waitFor(`document.querySelectorAll(".setting-row:not(.is-skeleton)").length === 43 && __t.q("#settings-error").hidden`)

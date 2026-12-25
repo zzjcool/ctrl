@@ -6,6 +6,8 @@ import { runTurnAgent } from "./turn-engine.ts"
 import type { EventsReadKind } from "../engine/durable.ts"
 import { readJobMeta } from "../jobs/store.ts"
 import { attachmentSink } from "../media/attachments.ts"
+import { probeImageDimensions } from "../media/image-probe.ts"
+import type { ImageDimensions } from "../media/image-probe.ts"
 import { MAX_IMAGE_BYTES, imageType, saveImage } from "../media/images.ts"
 import { fileKindFor, fileMaxBytes, saveFile } from "../media/files.ts"
 import type { UsageKind } from "../memory/usage.ts"
@@ -48,6 +50,7 @@ import { createAbortableLlm } from "./turns.ts"
 import { turnView } from "./ui-projection.ts"
 import type { TurnAbortReason, TurnPhase } from "./turns.ts"
 import type { AgentSnapshot } from "./agent-snapshot.ts"
+import { mediaMetadataForEvents } from "./agent-media.ts"
 import { dropPendingTurn, enqueueInterruptedTurn, enqueuePendingTurn, noteAbortedTurn, SHUTDOWN_TURN_ERROR } from "./pending-turns.ts"
 import { readSidecar } from "./sidecar.ts"
 import { beginSlow } from "../shared/slow-op.ts"
@@ -175,11 +178,18 @@ function sendAgentEvents(response: ServerResponse, ctx: AppContext, url: URL, me
     methodNotAllowed(response, method)
     return
   }
-  const { page, events, cards, read } = agentEvents(ctx.agentHome, url)
-  sendJson(response, 200, { ...page, events, cards, turn: turnView(ctx.turns.state(LOG_ID)), read })
+  const { page, events, cards, read, media } = agentEvents(ctx.agentHome, url)
+  sendJson(response, 200, { ...page, events, cards, turn: turnView(ctx.turns.state(LOG_ID)), read, media })
 }
 
-interface AgentEventsResult { page: EventPage; events: SessionEvent[]; read: EventsReadKind; cards?: Card[] }
+interface AgentEventsResult {
+  page: EventPage
+  events: SessionEvent[]
+  read: EventsReadKind
+  cards?: Card[]
+  media: Record<string, ImageDimensions>
+}
+
 
 export function agentEvents(home: string, url: URL): AgentEventsResult {
   const log = openSessionCached(home, LOG_ID)
@@ -194,7 +204,8 @@ export function agentEvents(home: string, url: URL): AgentEventsResult {
   const conversation = conversationEvents(events)
   const narrowed = url.searchParams.get("view") === "conversation"
   const cards = url.searchParams.get("view") === "cards" ? projectCards(conversation) : undefined
-  return { page, events: narrowed || cards !== undefined ? conversation : events, cards, read }
+  const visible = narrowed || cards !== undefined ? conversation : events
+  return { page, events: visible, cards, read, media: mediaMetadataForEvents(home, visible) }
 }
 
 function agentEventPage(log: Session, query: EventQuery): { page: EventPage; read: EventsReadKind } {
@@ -273,7 +284,8 @@ async function acceptImage(
   const bytes = await readBody(request, { maxBytes: MAX_IMAGE_BYTES })
   if (bytes.byteLength === 0) throw new HttpError(400, "image body is empty")
   const saved = saveImage({ agentHome: ctx.agentHome, contentType, bytes })
-  sendJson(response, 200, saved)
+  const dimensions = probeImageDimensions(bytes)
+  sendJson(response, 200, dimensions === undefined ? saved : { ...saved, ...dimensions })
 }
 
 async function acceptFile(
@@ -297,7 +309,8 @@ async function acceptFile(
   const bytes = await readBody(request, { maxBytes: fileMaxBytes(kind) })
   if (bytes.byteLength === 0) throw new HttpError(400, "file body is empty")
   const saved = saveFile({ agentHome: ctx.agentHome, name, bytes })
-  sendJson(response, 200, saved)
+  const dimensions = kind === "image" ? probeImageDimensions(bytes) : undefined
+  sendJson(response, 200, dimensions === undefined ? saved : { ...saved, ...dimensions })
 }
 
 function sendAbort(response: ServerResponse, ctx: AppContext, method: string): void {

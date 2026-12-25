@@ -1,6 +1,8 @@
 import { el } from "./web-utils.js"
 import { iconMarkup } from "./icons.js"
 
+const rowSignatures = new WeakMap()
+
 const THEME_OPTIONS = [
   { value: "auto", label: "跟随系统" },
   { value: "light", label: "浅色" },
@@ -233,6 +235,7 @@ function settingRowLine(api, state, setting, descId, labelId) {
 function settingRowEntry(api, state, setting, desc, label, more) {
   const entry = {
     key: setting.key,
+    row: null,
     sync: () => {
       const open = state.settingsNotesOpen[setting.key] === true
       desc.hidden = !open
@@ -319,60 +322,108 @@ function settingRowEl(api, state, setting) {
   const sync = () => settingRowSync(api, state, setting, parts)
   Object.assign(parts, settingRowControl(api, state, setting, labelId, descId, sync))
   row.append(parts.line, settingMetaEl(setting), desc, parts.control)
+  rowSignatures.set(row, JSON.stringify(setting))
+  entry.row = row
   api.registerRow(setting.key, sync)
   sync()
   entry.sync()
   return row
 }
 
-function settingGroupEl(api, block, items) {
+function settingRowNode(node) {
+  return node !== null && node !== undefined && node.classList && node.classList.contains("setting-row") && !node.classList.contains("is-skeleton")
+}
+
+function settingRowListSync(api, state, container, items, keep) {
+  const wanted = items.map((setting) => {
+    const signature = JSON.stringify(setting)
+    for (const child of Array.from(container.children)) {
+      if (!settingRowNode(child)) continue
+      if (child.dataset.key !== setting.key) continue
+      if (rowSignatures.get(child) === signature) return child
+      break
+    }
+    return settingRowEl(api, state, setting)
+  })
+  for (const child of Array.from(container.children)) {
+    if (settingRowNode(child) && !wanted.includes(child)) child.remove()
+  }
+  const desired = wanted.concat(keep)
+  for (let index = 0; index < desired.length; index += 1) {
+    const node = desired[index]
+    const current = container.children[index]
+    if (current === node) continue
+    if (node.parentElement === container) node.remove()
+    container.insertBefore(node, current || null)
+  }
+}
+
+function settingGroupEl(api, block, items, existing) {
   const state = api.state
-  const section = el("section", "settings-group")
-  section.dataset.block = block.id
-  const body = el("div", "settings-group-body")
-  body.id = `settings-group-${block.id}`
-  body.setAttribute("id", body.id)
-  const head = el("div", "settings-group-head")
-  const title = el("h3", "settings-group-title")
-  title.append(el("span", "settings-group-name", block.label))
-  const count = el("span", "settings-group-count", String(items.length))
-  count.dataset.count = "1"
-  title.append(count)
-  const fold = el("button", "settings-group-fold")
-  fold.type = "button"
-  fold.dataset.toggle = "1"
-  fold.setAttribute("aria-controls", body.id)
-  const foldText = el("span", "settings-group-fold-text", "收起")
-  const chev = el("span", "icon settings-fold-chev")
-  chev.setAttribute("aria-hidden", "true")
-  chev.innerHTML = iconMarkup("chevron-down")
-  fold.append(foldText, chev)
-  fold.addEventListener("click", () => api.onFold(block.id))
-  head.append(title, fold)
-  section.append(head, body)
+  const section = existing && existing.classList && existing.classList.contains("settings-group") && !existing.classList.contains("is-skeleton")
+    ? existing
+    : el("section", "settings-group")
+  const isNew = section !== existing
+  let body
+  if (isNew) {
+    section.dataset.block = block.id
+    body = el("div", "settings-group-body")
+    body.id = `settings-group-${block.id}`
+    body.setAttribute("id", body.id)
+    const head = el("div", "settings-group-head")
+    const title = el("h3", "settings-group-title")
+    title.append(el("span", "settings-group-name", block.label))
+    const count = el("span", "settings-group-count", String(items.length))
+    count.dataset.count = "1"
+    title.append(count)
+    const fold = el("button", "settings-group-fold")
+    fold.type = "button"
+    fold.dataset.toggle = "1"
+    fold.setAttribute("aria-controls", body.id)
+    const foldText = el("span", "settings-group-fold-text", "收起")
+    const chev = el("span", "icon settings-fold-chev")
+    chev.setAttribute("aria-hidden", "true")
+    chev.innerHTML = iconMarkup("chevron-down")
+    fold.append(foldText, chev)
+    fold.addEventListener("click", () => api.onFold(block.id))
+    head.append(title, fold)
+    section.append(head, body)
+  } else {
+    body = section.querySelector(".settings-group-body")
+    const count = section.querySelector(".settings-group-count")
+    if (count) count.textContent = String(items.length)
+  }
   const basic = items.filter((setting) => setting.tier !== "advanced")
   const advanced = items.filter((setting) => setting.tier === "advanced")
-  for (const setting of basic) body.append(settingRowEl(api, state, setting))
+  let details = body.querySelector(".settings-adv")
   if (advanced.length > 0) {
-    const details = el("details", "settings-adv")
-    const summary = el("summary", "settings-adv-summary")
-    summary.append(el("span", "settings-adv-text", `高级配置 ${advanced.length} 项`))
-    const advChev = el("span", "icon settings-adv-chev")
-    advChev.setAttribute("aria-hidden", "true")
-    advChev.innerHTML = iconMarkup("chevron-down")
-    summary.append(advChev)
-    details.append(summary)
-    details.open = state.settingsAdvanced === true
-    const advBody = el("div", "settings-adv-body")
-    for (const setting of advanced) advBody.append(settingRowEl(api, state, setting))
-    details.append(advBody)
-    body.append(details)
+    if (!details) {
+      details = el("details", "settings-adv")
+      const summary = el("summary", "settings-adv-summary")
+      summary.append(el("span", "settings-adv-text", `高级配置 ${advanced.length} 项`))
+      const advChev = el("span", "icon settings-adv-chev")
+      advChev.setAttribute("aria-hidden", "true")
+      advChev.innerHTML = iconMarkup("chevron-down")
+      summary.append(advChev)
+      details.append(summary)
+      details.open = state.settingsAdvanced === true
+      details.append(el("div", "settings-adv-body"))
+    } else {
+      const summaryText = details.querySelector(".settings-adv-text")
+      if (summaryText) summaryText.textContent = `高级配置 ${advanced.length} 项`
+    }
+    const advBody = details.querySelector(".settings-adv-body")
+    settingRowListSync(api, state, advBody, advanced, [])
+  } else if (details) {
+    details.remove()
+    details = null
   }
+  settingRowListSync(api, state, body, basic, details ? [details] : [])
   return section
 }
 
 export function createSettingRows(api) {
   return {
-    group: (block, items) => settingGroupEl(api, block, items),
+    group: (block, items, existing) => settingGroupEl(api, block, items, existing),
   }
 }

@@ -16,6 +16,8 @@ export function fileKind(file: { name?: string; type?: string } | null | undefin
 export function attachmentMaxBytes(kind: unknown): number
 export function rememberAttachment(path: unknown, bytes: unknown): void
 export function attachmentBytes(path: unknown): number | undefined
+export function rememberAttachmentMeta(path: unknown, meta?: unknown, height?: unknown): void
+export function attachmentMeta(path: unknown): { width: number; height: number } | undefined
 export function mediaName(file: unknown): string
 export function mediaUrl(file: unknown): string
 export function imageName(file: unknown): string

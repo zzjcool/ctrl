@@ -68,6 +68,8 @@ export const ATTACHMENT_ACCEPT = [
 
 const attachmentSizes = new Map()
 
+const attachmentMetas = new Map()
+
 export function rememberAttachment(path, bytes) {
   const size = Number(bytes)
   if (typeof path !== "string" || !(size > 0)) return
@@ -76,6 +78,29 @@ export function rememberAttachment(path, bytes) {
 
 export function attachmentBytes(path) {
   return attachmentSizes.get(String(path))
+}
+
+export function rememberAttachmentMeta(path, meta, height) {
+  if (path && typeof path === "object" && !Array.isArray(path)) {
+    for (const [key, value] of Object.entries(path)) rememberAttachmentMeta(key, value)
+    return
+  }
+  const widthValue = meta && typeof meta === "object" ? Number(meta.width) : Number(meta)
+  const heightValue = meta && typeof meta === "object" ? Number(meta.height) : Number(height)
+  if (typeof path !== "string" || path === "" || !Number.isFinite(widthValue) || !Number.isFinite(heightValue)) return
+  if (!(widthValue > 0) || !(heightValue > 0)) return
+  const dimensions = { width: Math.round(widthValue), height: Math.round(heightValue) }
+  attachmentMetas.set(path, dimensions)
+  const name = mediaName(path)
+  if (name !== "" && name !== path) attachmentMetas.set(name, dimensions)
+}
+
+export function attachmentMeta(path) {
+  if (typeof path !== "string" || path === "") return undefined
+  const exact = attachmentMetas.get(path)
+  if (exact !== undefined) return exact
+  const name = mediaName(path)
+  return name === "" ? undefined : attachmentMetas.get(name)
 }
 
 export const MEDIA_NAME = new RegExp(`^\\d{8}T\\d{6}Z-[0-9a-f]{6}\\.(${SERVABLE_EXTENSIONS.join("|")})$`)

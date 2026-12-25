@@ -349,6 +349,10 @@ export function closeJobDetail() {
 }
 
 function settingsPageOpen() {
+  window.setTimeout(() => {
+    if (workPage() !== "settings") return
+    void import("./update.js").then((mod) => mod.loadUpdateStatus()).catch(() => undefined)
+  }, 2500)
   const mod = loadedView("settings")
   if (mod) {
     hideWorkLoading("settings")

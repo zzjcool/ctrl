@@ -1885,3 +1885,40 @@
   outline-offset: -2px;
 }
 
+
+.roles-detail .role-recent-body {
+  min-height: 104px;
+}
+
+.roles-detail .role-form-skeleton .role-label,
+.roles-detail .role-form-skeleton .role-group-title,
+.roles-detail .role-form-skeleton .role-recent-title {
+  min-height: calc(var(--text-small) * 1.4);
+}
+
+.roles-detail .role-form-skeleton .role-recent-head,
+.roles-detail .role-form-skeleton .role-group-head {
+  align-items: center;
+}
+
+.roles-detail .role-form-skeleton .role-recent-count {
+  min-height: calc(var(--text-micro) * 1.6);
+}
+
+.roles-detail .role-form-skeleton .roles-input.is-skeleton {
+  min-height: calc(var(--text-body) * 1.5 + var(--space-5) + 2px);
+}
+
+.roles-detail .role-form-skeleton .role-prompt-input.is-skeleton {
+  min-height: calc(var(--text-body) * 13.2 + var(--space-5) + 2px);
+}
+
+.roles-detail .role-form-skeleton .role-group-empty .skeleton-line {
+  width: var(--space-8);
+}
+
+.roles-detail .role-form-skeleton .role-btn .skeleton-line {
+  width: var(--space-6);
+  height: var(--space-2);
+}
+

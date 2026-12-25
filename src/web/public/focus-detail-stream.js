@@ -20,6 +20,20 @@ function eventSourceCtor() {
   return null
 }
 
+const DETAIL_ACTOR_SKIP_KINDS = new Set(["tool_delta", "text", "thinking", "usage", "progress"])
+
+function actorEventKind(event) {
+  try {
+    const raw = JSON.parse(String(event && event.data ? event.data : ""))
+    if (typeof raw !== "object" || raw === null) return ""
+    if (typeof raw.kind === "string") return raw.kind
+    if (raw.data && typeof raw.data === "object" && typeof raw.data.kind === "string") return raw.data.kind
+    return ""
+  } catch {
+    return ""
+  }
+}
+
 function frameFocusId(event) {
   try {
     const raw = JSON.parse(String(event && event.data ? event.data : ""))
@@ -124,21 +138,30 @@ export function createDetailViewStream(id, onView) {
     if (Source === null) return
     try {
       const source = new Source(focusDetailStreamPath(id))
-      const onFrame = (event) => {
+      const onFrame = (topic) => (event) => {
         if (stream.disposed) return
         const focusId = frameFocusId(event)
         if (focusId === null || (focusId !== "" && focusId !== id)) return
+        if (topic === "focus.actor.event" && DETAIL_ACTOR_SKIP_KINDS.has(actorEventKind(event))) return
         loadSoon()
       }
-      source.addEventListener("focus.actor.event", onFrame)
-      source.addEventListener("focus.update", onFrame)
+      source.addEventListener("focus.actor.event", onFrame("focus.actor.event"))
+      source.addEventListener("focus.update", onFrame("focus.update"))
+      source.onopen = () => {
+        if (stream.disposed) return
+        stream.sseLive = true
+        if (stream.pollTimer !== null) {
+          detailStreamHost().clearTimeout(stream.pollTimer)
+          stream.pollTimer = null
+          schedule()
+        }
+      }
       source.addEventListener("error", () => {
         if (stream.disposed) return
         stream.sseLive = false
         if (stream.pollTimer === null) schedule()
       })
       stream.source = source
-      stream.sseLive = true
     } catch {
       stream.source = null
     }

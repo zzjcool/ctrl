@@ -35,7 +35,6 @@ import { syncDocumentTitle, wireUnreadNotify } from "./unread-notify.js"
 import { mountRailMarks } from "./rail-marks.js"
 import { openFocusDetail } from "./lazy-views.js"
 import { OBSERVE_API, OBSERVE_POLL_MS, observeView, observeModules, readObserve, renderObserve, refreshObserve, startObserve, stopObserve, HOST_API, HOST_POLL_MS, hostView, readHost, renderHost, refreshHost, startHostLive, stopHostLive } from "./lazy-views.js"
-import { loadUpdateStatus, installUpdate } from "./update.js"
 import { buildThinking, discardThinking, setThinkingOpen, syncThinking, wireThinking } from "./thinking.js"
 import { applyJobToCard, applyToolExecutionFrame, cardOf, createCard, createJobCard, fillJobCall, registerJob, scheduleTaskMeasure, toggleJobTask, wireCards } from "./cards.js"
 import { badgeText, scheduleJobRefresh, refreshJobs, wireJobs } from "./jobs.js"
@@ -46,7 +45,6 @@ import { attachRollingText } from "./rolling-text.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
 import { __resetMemoryDrawerForTests, applyPinnedMemory, memoryItemEl, memoryStateText, refreshMemoryWrites, renderMemories, renderMemoryWrites, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin } from "./lazy-views.js"
 import "./iui-send.js"
-import { loadSettings } from "./lazy-views.js"
 import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
 import "./splitter.js"
 import { applyToolStreamFrame, resumeToolStreams, sealToolStreamStep, settleToolStreams } from "./tool-stream.js"
@@ -66,9 +64,10 @@ wireComposerQueue({
 })
 connectAuthLock({ lockForAuth, unlockForAuth })
 connectConnection(handleConnectionState)
-wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer), onLoadedRetry: () => schedulePoll(0) })
+wireBootSkeleton({ stopStream: () => stopStream(), clearPoll: () => window.clearTimeout(pollTimer), onLoadedRetry: () => schedulePoll(0, true) })
 window.addEventListener("online", () => setLoadOnline(true)); window.addEventListener("offline", () => setLoadOnline(false)); setLoadOnline(typeof navigator === "undefined" || navigator.onLine !== false)
 wireThinking({ invalidatePillAnchor, scheduleStickToBottom, onRowToggle })
+els.timeline.addEventListener("scroll", noteTimelineScroll, { passive: true })
 wireTimeline({ updateHead, showProblem: showTimelineProblem, clearProblem: clearTimelineProblem, revealStatus: revealTimelineStatus, openFocus: openFocusDeepLink })
 wireFocusWorkerNotes(focusWorkersEl)
 wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
@@ -723,8 +722,6 @@ function wireTimelineEvents() {
     jumpToLatest()
   })
 
-  els.timeline.addEventListener("scroll", noteTimelineScroll, { passive: true })
-
   els.jumpPill.addEventListener("click", jumpToLatest)
 
   els.rows.addEventListener("toggle", onRowToggle, true)
@@ -771,7 +768,7 @@ function wireShellEvents() {
   })
 
   els.updateInstall?.addEventListener("click", () => {
-    void installUpdate()
+    void import("./update.js").then((mod) => mod.installUpdate())
   })
 }
 
@@ -841,17 +838,13 @@ async function boot() {
   if (state.stickToBottom) scrollToBottom()
   revealTimeline()
   revealSealBoot()
-  window.setTimeout(() => {
-    void loadSettings()
-    void loadUpdateStatus()
-  }, 2000)
   schedulePoll(state.turn && state.turn.running ? POLL_RUNNING_MS : POLL_IDLE_MS)
 }
 
 void boot()
 mountRailMarks(document, window)
 
-wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }), applyToolStream: applyToolStreamFrame, applyToolExecution: applyToolExecutionFrame, completePartial: completePartialReveal, sealToolStreams: sealToolStreamStep, freezePartial: freezePartialRow, applyReadingPosition: noteReadingStream, applyReadingSnapshot: noteReadingSnapshot, onStreamLive: noteReadingStreamLive })
+wireStream({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, refreshFocus: () => refreshFocus({ answered: false }), refreshCounts: () => countsRail.refreshCounts(), applySpeed: (payload) => applyTokenSpeed(payload, { item: els.speedItem, value: els.speed }), applyToolStream: applyToolStreamFrame, applyToolExecution: applyToolExecutionFrame, completePartial: completePartialReveal, sealToolStreams: sealToolStreamStep, freezePartial: freezePartialRow, applyReadingPosition: noteReadingStream, applyReadingSnapshot: noteReadingSnapshot, onStreamLive: noteReadingStreamLive })
 
 function backToFocus() {
   const pill = document.getElementById("job-detail-focus")

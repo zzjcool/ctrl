@@ -980,6 +980,106 @@
   height: 16px;
 }
 
+.provider-item-skeleton .provider-row-name,
+.provider-item-skeleton .provider-row-state {
+  display: inline-flex;
+  align-items: center;
+}
+
+.provider-item-skeleton .provider-row-name {
+  min-height: calc(var(--text-small) * 1.4);
+}
+
+.provider-item-skeleton .provider-row-state {
+  min-height: calc(var(--text-micro) * 1.45);
+}
+
+.provider-item-skeleton .provider-row-name .skeleton-line {
+  width: var(--space-6);
+}
+
+.provider-item-skeleton .provider-row-state .skeleton-line {
+  width: var(--space-7);
+}
+
+.provider-item-skeleton .provider-row-endpoint {
+  display: flex;
+  align-items: center;
+  min-height: calc(var(--text-micro) * 1.5);
+}
+
+.provider-item-skeleton .provider-row-meta {
+  display: flex;
+  align-items: center;
+  min-height: calc(var(--text-micro) * 1.6);
+}
+
+.provider-editor-skeleton .provider-input.is-skeleton,
+.provider-editor-skeleton .provider-select.is-skeleton,
+.provider-editor-skeleton .provider-textarea.is-skeleton {
+  display: flex;
+  align-items: center;
+}
+
+.provider-editor-skeleton .provider-input.is-skeleton .skeleton-line,
+.provider-editor-skeleton .provider-select.is-skeleton .skeleton-line,
+.provider-editor-skeleton .provider-textarea.is-skeleton .skeleton-line {
+  display: block;
+}
+
+.provider-editor-skeleton .provider-select.is-skeleton .skeleton-line {
+  width: var(--space-6);
+}
+
+.provider-editor-skeleton .provider-field-label {
+  display: block;
+}
+
+.provider-item-skeleton .provider-empty-models .skeleton-line {
+  width: var(--space-6);
+}
+
+.provider-item-skeleton .provider-model-refresh .skeleton-line {
+  width: var(--space-6);
+}
+
+.provider-item-skeleton .provider-key-status .skeleton-line {
+  width: var(--space-7);
+}
+
+.provider-item-skeleton .provider-btn {
+  align-items: center;
+  justify-content: center;
+  width: 88px;
+}
+
+.provider-item-skeleton .provider-btn .skeleton-line {
+  display: block;
+  width: var(--space-6);
+}
+
+.provider-item-skeleton .provider-link {
+  align-items: center;
+  justify-content: center;
+}
+
+.provider-item-skeleton .provider-link .skeleton-line {
+  display: block;
+  width: var(--space-5);
+}
+
+.provider-item-skeleton .provider-custom-summary .skeleton-line {
+  width: var(--space-6);
+}
+
+.provider-editor-skeleton .provider-editor-head {
+  min-height: calc(var(--text-body) * 1.4);
+}
+
+.provider-editor-skeleton .provider-status-text .skeleton-line {
+  width: var(--space-5);
+}
+
 @media (max-width: 900px) {
   .provider-item {
     min-height: 44px;

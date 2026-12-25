@@ -10,6 +10,9 @@ const STICK_SLACK_PX = 24
 let stickObserver = null
 let stickPoll = 0
 let stickFrame = 0
+let scrollFrame = 0
+let scrollEpoch = 0
+let viewportFrame = 0
 let booting = true
 
 function timelineGap() {
@@ -98,10 +101,14 @@ function scheduleJumpPill() {
 }
 
 function onViewportResize() {
-  if (state.jobCards.length) scheduleTaskMeasure()
   invalidatePillAnchor()
-  scheduleJumpPill()
-  if (typeof settingsNotesFit === "function") settingsNotesFit()
+  if (viewportFrame) return
+  viewportFrame = window.requestAnimationFrame(() => {
+    viewportFrame = 0
+    if (state.jobCards.length) scheduleTaskMeasure()
+    updateJumpPill()
+    if (typeof settingsNotesFit === "function") settingsNotesFit()
+  })
 }
 
 function watchViewportSize() {
@@ -115,10 +122,14 @@ function scrollToBottom() {
     window.cancelAnimationFrame(stickFrame)
     stickFrame = 0
   }
-  if (typeof window.__ctrlReadingProgrammatic === "function") window.__ctrlReadingProgrammatic()
-  els.timeline.scrollTop = els.timeline.scrollHeight
-  if (typeof window.__ctrlReadingProgrammatic === "function") window.__ctrlReadingProgrammatic()
-  state.lastTimelineScrollTop = els.timeline.scrollTop
+  const timeline = els.timeline
+  if (!timeline) return
+  const target = timeline.scrollHeight
+  const bottom = Math.max(0, (Number(target) || 0) - (Number(timeline.clientHeight) || 0))
+  if (typeof window.__ctrlReadingProgrammatic === "function") window.__ctrlReadingProgrammatic(bottom)
+  timeline.scrollTop = target
+  state.lastTimelineScrollTop = target
+  state.lastScrollActual = bottom
 }
 
 function stopStickToBottom() {
@@ -130,6 +141,10 @@ function stopStickToBottom() {
   if (stickFrame) {
     window.cancelAnimationFrame(stickFrame)
     stickFrame = 0
+  }
+  if (scrollFrame) {
+    window.cancelAnimationFrame(scrollFrame)
+    scrollFrame = 0
   }
   updateJumpPill()
 }
@@ -149,15 +164,39 @@ function stickOnce() {
 
 function scheduleStickToBottom() {
   if (booting || !state.stickToBottom || stickFrame) return
+  const epoch = scrollEpoch
   stickFrame = window.requestAnimationFrame(() => {
     stickFrame = 0
+    if (epoch !== scrollEpoch) {
+      scheduleStickToBottom()
+      return
+    }
     stickOnce()
   })
 }
 
 function noteTimelineScroll() {
-  const top = els.timeline.scrollTop
-  const delta = top - state.lastTimelineScrollTop
+  scrollEpoch += 1
+  if (typeof document !== "undefined" && document.hidden === true) {
+    if (scrollFrame) {
+      window.cancelAnimationFrame(scrollFrame)
+      scrollFrame = 0
+    }
+    processTimelineScroll()
+    return
+  }
+  if (scrollFrame) return
+  scrollFrame = window.requestAnimationFrame(processTimelineScroll)
+}
+
+function processTimelineScroll() {
+  scrollFrame = 0
+  const timeline = els.timeline
+  if (!timeline) return
+  const top = timeline.scrollTop
+  const anchor = typeof state.lastScrollActual === "number" ? state.lastScrollActual : state.lastTimelineScrollTop
+  const delta = top - anchor
+  delete state.lastScrollActual
   const gap = timelineGap()
   if (delta < 0 && gap > STICK_SLACK_PX) {
     stopStickToBottom()
@@ -219,4 +258,12 @@ function setBooting(value) {
 export function wireScroll(deps) {
   ({ settingsNotesFit, scheduleTaskMeasure } = deps)
   watchTimelineFrame()
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden !== true || !scrollFrame) return
+      window.cancelAnimationFrame(scrollFrame)
+      scrollFrame = 0
+      processTimelineScroll()
+    })
+  }
 }

@@ -65,7 +65,7 @@ test("multiple focus.update frames coalesce into one catch-up poll after the deb
     assert.deepEqual(polls, [], "focus.update is debounced instead of polling immediately")
     const focusTimers = timers.filter((entry) => !entry.cleared)
     assert.equal(focusTimers.length, 1, "all frames in the window share one timer")
-    assert.equal(focusTimers[0]?.wait, 300)
+    assert.equal(focusTimers[0]?.wait, 600)
     focusTimers[0]?.run()
     assert.deepEqual(polls, [{ delay: POLL_CATCHUP_MS, urgent: true }], "three frames produce one catch-up poll that also refreshes counts and the open detail")
     source.emit("focus.update", JSON.stringify({ id: "foc-4" }))
@@ -109,6 +109,55 @@ test("focus.update without window timers still schedules one catch-up poll witho
   } finally {
     fresh.stopStream()
     scope.setTimeout = previousSetTimeout
+    if (previousWindow === undefined) delete scope.window
+    else scope.window = previousWindow
+    if (previousDocument === undefined) delete scope.document
+    else scope.document = previousDocument
+  }
+})
+
+
+test("focus.update with a focus refresher reloads the panel without a full catch-up poll", async () => {
+  const fresh = (await import(new URL("../../src/web/public/stream.js?focus-light", import.meta.url).href)) as Record<string, any>
+  const scope = globalThis as unknown as Record<string, unknown>
+  const previousWindow = scope.window
+  const previousDocument = scope.document
+  const polls: unknown[] = []
+  const refreshes: number[] = []
+  const timers: Array<{ id: number; wait: number; run: () => void; cleared: boolean }> = []
+  let nextId = 1
+  const fakeDocument = { readyState: "complete", visibilityState: "visible", addEventListener: () => undefined }
+  const fakeWindow = {
+    EventSource: FakeEventSource,
+    setTimeout: (run: () => void, wait: number) => {
+      const entry = { id: nextId, wait, run, cleared: false }
+      nextId += 1
+      timers.push(entry)
+      return entry.id
+    },
+    clearTimeout: (id: number) => {
+      const found = timers.find((entry) => entry.id === id)
+      if (found) found.cleared = true
+    },
+  }
+  FakeEventSource.open = []
+  scope.window = fakeWindow
+  scope.document = fakeDocument
+  try {
+    fresh.wireStream({ state: { streamLive: false, turn: null, errors: 0 }, setConnected: () => undefined, schedulePoll: (delay: number) => polls.push(delay), refreshFocus: () => refreshes.push(1), refreshCounts: () => undefined })
+    assert.notEqual(fresh.startStream(), null)
+    const source = FakeEventSource.open[0]
+    assert.ok(source)
+    source.onopen?.()
+    polls.length = 0
+    source.emit("focus.update", JSON.stringify({ id: "foc-light" }))
+    const timer = timers.filter((entry) => !entry.cleared).at(-1)
+    assert.equal(timer?.wait, 600)
+    timer?.run()
+    assert.equal(refreshes.length, 1)
+    assert.deepEqual(polls, [], "a state change refreshes the focus panel instead of the whole poll group")
+  } finally {
+    fresh.stopStream()
     if (previousWindow === undefined) delete scope.window
     else scope.window = previousWindow
     if (previousDocument === undefined) delete scope.document

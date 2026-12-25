@@ -96,7 +96,7 @@ const proseParser = new Marked({
     image(token) {
       const src = String(token.href ?? "")
       if (!isSafeUrl(src)) return escapeHtml(String(token.raw ?? ""))
-      return `<img src="${escapeHtml(src)}" alt="${escapeHtml(String(token.text ?? ""))}">`
+      return `<img src="${escapeHtml(src)}" alt="${escapeHtml(String(token.text ?? ""))}" loading="lazy" decoding="async">`
     },
     html(token) {
       const text = escapeHtml(String(token.text ?? ""))

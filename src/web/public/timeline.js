@@ -4,7 +4,7 @@ import { TAIL } from "./constants.js"
 import { state, els } from "./store.js"
 import { invalidatePillAnchor, scheduleStickToBottom, scrollToBottom, stopStickToBottom, updateJumpPill } from "./scroll.js"
 import { el } from "./web-utils.js"
-import { attachmentBytes, splitImageMarkers } from "./images.js"
+import { attachmentBytes, rememberAttachmentMeta, splitImageMarkers } from "./images.js"
 import { appendTextWithJobLinks, callInto, createCardFor, imageThumb, measureJobTasks, resultInto, scheduleTaskMeasure } from "./cards.js"
 import { renderProse } from "./prose.js"
 import { THINKING_LABEL_SETTLED, claimLiveThinking, rememberSettledThinking, thinkingBlock } from "./thinking.js"
@@ -21,33 +21,28 @@ import { attachEventQuote, refreshEventQuote } from "./row-quote.js"
 import { orderAnchorBefore, orderClaim, orderDropNode, orderSeq } from "./timeline-order.js"
 import { cancelEarlier, scheduleEarlierCheck, wireEarlier } from "./timeline-earlier.js"
 import { captureTimelineAnchor, restoreTimelineAnchor } from "./timeline-anchor.js"
-
+import { appendDeferredBatch } from "./timeline-batch.js"
 let updateHead = () => {}
-
 const VIEW_IMAGE_NOTE = "助手自己用 view_image 读取的图片 · 不是你发送的"
-
 let showProblem = () => {}
-
 let clearProblem = () => {}
-
 let revealTimelineStatus = () => {}
-
 let initialAround = null
 export function setInitialTimelineAround(seq) {
   const n = Number(seq)
   initialAround = seq === null || seq === undefined || !Number.isFinite(n) ? null : Math.max(0, Math.trunc(n))
 }
-
 async function loadTail({ scroll = true } = {}) {
   cancelEarlier()
   try {
     const around = typeof initialAround === "number" ? initialAround : null
     if (around !== null) initialAround = null
     const data = await api(around === null ? `/events?tail=${TAIL}&view=conversation` : `/events?around=${around}&tail=${TAIL}&view=conversation`)
+    if (data && data.media && typeof data.media === "object" && typeof rememberAttachmentMeta === "function") for (const [path, meta] of Object.entries(data.media)) rememberAttachmentMeta(path, meta)
     const total = numberOf(data && data.total)
     if (total !== null) state.eventCount = Math.max(state.eventCount, total)
     const events = Array.isArray(data && data.events) ? data.events : []
-    appendEvents(events, { history: true })
+    await appendEvents(events, { history: true })
     clearProblem()
     if (scroll && state.stickToBottom) scrollToBottom()
     return true
@@ -87,22 +82,23 @@ export function userLine(body, prose) {
   }
   if (tokens.length === 0 && split.quotes !== "" && typeof paintQuoteBlock === "function") body.appendChild(paintQuoteBlock(split.quotes))
 }
-export function paintMessage(body, text, paintText) {
+export function paintMessage(body, text, paintText, options) {
   const parsed = splitImageMarkers(text)
   if (parsed.text) paintText(body, parsed.text)
   if (parsed.images.length > 0) {
     const strip = el("div", "user-images")
-    for (const file of parsed.images) strip.appendChild(imageThumb(file, attachmentBytes(file)))
+    const lazy = Boolean(options && (options.historical === true || options.history === true))
+    for (const file of parsed.images) strip.appendChild(imageThumb(file, attachmentBytes(file), { lazy }))
     body.appendChild(strip)
   }
   return Boolean(parsed.text) || parsed.images.length > 0
 }
-function buildUserRow(row, body, data) {
+function buildUserRow(row, body, data, options) {
   if (data.kind === "job") return false
   const text = String(data.text ?? "")
   if (!text.trim()) return false
   if (data.kind === "view_image") {
-    if (!paintViewImage(body, text)) return false
+    if (!paintViewImage(body, text, options)) return false
     row.classList.add("row-tool", "row-view-image")
     return true
   }
@@ -115,10 +111,9 @@ function buildUserRow(row, body, data) {
     return true
   }
   row.classList.add("row-user")
-  return paintMessage(body, text, userLine)
+  return paintMessage(body, text, userLine, options)
 }
-
-function paintViewImage(body, text) {
+function paintViewImage(body, text, options) {
   const parsed = splitImageMarkers(text)
   if (parsed.images.length === 0) return false
   const block = el("details", "view-image-block")
@@ -127,12 +122,12 @@ function paintViewImage(body, text) {
   summary.appendChild(el("span", "view-image-note", VIEW_IMAGE_NOTE))
   block.appendChild(summary)
   const strip = el("div", "view-image-images")
-  for (const file of parsed.images) strip.appendChild(imageThumb(file, attachmentBytes(file)))
+  const lazy = Boolean(options && (options.historical === true || options.history === true))
+  for (const file of parsed.images) strip.appendChild(imageThumb(file, attachmentBytes(file), { lazy }))
   block.appendChild(strip)
   body.appendChild(block)
   return true
 }
-
 function liveText(node, fallback) {
   return node && node.text && typeof node.text.textContent === "string" ? node.text.textContent : fallback
 }
@@ -155,7 +150,7 @@ export function buildRow(event, options) {
 
   switch (type) {
     case "user_message": {
-      if (!buildUserRow(row, body, data)) return null
+      if (!buildUserRow(row, body, data, options)) return null
       break
     }
     case "assistant_message": {
@@ -164,7 +159,7 @@ export function buildRow(event, options) {
       if (parts.claimed && typeof retireClaimedThinking === "function") retireClaimedThinking(parts.claimed)
       if (!text.trim() && parts.thinking === "") return null
       row.classList.add("row-agent")
-      paintMessage(body, text, renderProse)
+      paintMessage(body, text, renderProse, options)
       paintAssistantThinking(body, parts, event)
       break
     }
@@ -366,6 +361,10 @@ export function appendEvents(events, options) {
     return a - b
   })
   const anchor = state.stickToBottom || typeof captureTimelineAnchor !== "function" ? null : captureTimelineAnchor(els.timeline, els.rows)
+    if (options && options.history === true && options.defer !== false && ordered.length > 40 && typeof window !== "undefined") {
+    noteCursors(ordered)
+    return appendDeferredBatch(ordered, options, anchor, { recordOf, timelineSeqOf, placeTimelineRow, insertTimelineRow, lastTimelineDay, reconcileLive })
+  }
   const records = []
   const frozenTexts = []
   const settledTexts = []
@@ -696,6 +695,7 @@ function markLocated(node) {
 async function fetchWindowBefore(seq) {
   try {
     const data = await api(`/events?before=${seq + 1}&tail=${TAIL}&view=conversation`)
+    if (data && data.media && typeof data.media === "object" && typeof rememberAttachmentMeta === "function") for (const [path, meta] of Object.entries(data.media)) rememberAttachmentMeta(path, meta)
     const events = Array.isArray(data && data.events) ? data.events : []
     if (!events.length) return false
     const total = numberOf(data && data.total)

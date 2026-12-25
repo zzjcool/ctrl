@@ -139,6 +139,7 @@ export async function pollOnce() {
   polling = true
   const cycle = ++pollCycle
   pollingSince = Date.now()
+  startStream()
   const since = state.since
   const wasRunning = Boolean(state.turn && state.turn.running)
   let next = POLL_IDLE_MS
@@ -155,7 +156,6 @@ export async function pollOnce() {
     ])
     state.errors = 0
     setConnected(true)
-    startStream()
 
     if (data && data.turn !== undefined) applyTurn(data.turn)
     const events = Array.isArray(data && data.events) ? data.events : []

@@ -36,6 +36,11 @@ const DEFERRED_CSS = new Set([
   "observe-cost.css",
   "observe-refresh.css",
   "build-notice.css",
+  "settings.css",
+  "model-providers.css",
+  "triggers.css",
+  "focus-deck.css",
+  "focus-skeleton.css",
 ])
 
 const INLINE_SCRIPTS = ["theme.js", "rail.js", "splitter-track.js", "widths.js"]

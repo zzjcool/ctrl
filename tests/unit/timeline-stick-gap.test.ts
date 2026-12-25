@@ -168,6 +168,7 @@ test("trimming the oldest rows above a stuck reader keeps the stick and the next
   scroller.els.timeline.scrollHeight = 8700
   scroller.els.timeline.scrollTop = 8059
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, true, "a 300px shrink that leaves the reader at the bottom must not detach them")
   assert.equal(scroller.els.timeline.scrollHeight - scroller.els.timeline.clientHeight - scroller.els.timeline.scrollTop, 0)
 
@@ -185,6 +186,7 @@ test("clearing a pending row below the fold keeps the stick", () => {
   scroller.els.timeline.scrollHeight = 8880
   scroller.els.timeline.scrollTop = 8239
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, true, "the browser clamping scrollTop down must not be read as a swipe up")
 })
 
@@ -196,10 +198,12 @@ test("new rows landing below the fold open the gap without detaching the reader"
 
   scroller.els.timeline.scrollHeight = 9600
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, true, "a gap opened by our own rows is not a reader who left the bottom")
 
   scroller.els.timeline.scrollTop = 8369
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, true, "a downward nudge inside the streamed tail keeps the stick")
 
   scroller.grow(10200)
@@ -216,11 +220,13 @@ test("a reader up the log stays detached through every non-user shrink and is ne
   scroller.els.timeline.scrollTop = 700
   scroller.els.timeline.scrollHeight = 8700
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, false, "an anchored trim keeps the reader detached")
 
   scroller.els.timeline.scrollTop = 640
   scroller.els.timeline.scrollHeight = 8300
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, false, "a second trim must not sneak the latch back on")
 
   scroller.grow(9600)
@@ -231,9 +237,11 @@ test("a reader up the log stays detached through every non-user shrink and is ne
 
   scroller.els.timeline.scrollTop = 940
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, false, "a downward nudge with a 7099px gap is nowhere near the bottom")
 
   scroller.els.timeline.scrollTop = 9659
   scroller.noteTimelineScroll()
+  scroller.flushFrames()
   assert.equal(scroller.state.stickToBottom, true, "landing on the very bottom is the only way back in")
 })

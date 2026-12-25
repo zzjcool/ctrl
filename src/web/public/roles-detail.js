@@ -99,8 +99,8 @@ function createState(key, mode, role) {
   }
 }
 
-function loadingView(host) {
-  return paintRoleDetailSkeleton(host)
+function loadingView(host, options) {
+  return paintRoleDetailSkeleton(host, options)
 }
 
 function renderStateError(host, message, onRetry) {
@@ -138,7 +138,7 @@ export async function openRoleDetail(id) {
   detail = state
   const host = byId("roles-detail")
   if (host === null) return true
-  loadingView(host)
+  loadingView(host, { recent: !isNew })
   const optionsTask = ensureRoleOptions()
     .then((options) => ({ options, error: "" }))
     .catch((error) => ({ options: null, error: messageOf(error) }))

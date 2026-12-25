@@ -2,6 +2,7 @@ import { api } from "./api.js"
 import { NEAR_TOP_PX, TAIL } from "./constants.js"
 import { numberOf } from "./time-format.js"
 import { state, els } from "./store.js"
+import { rememberAttachmentMeta } from "./images.js"
 
 const RETRY_BASE_MS = 800
 const RETRY_MAX_MS = 8000
@@ -214,6 +215,13 @@ function scheduleRetry() {
 function scheduleEarlierCheck() {
   if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return
   if (checkFrame) return
+  if (typeof document !== "undefined" && document.hidden === true) {
+    checkFrame = window.setTimeout(() => {
+      checkFrame = 0
+      maybeLoadEarlier()
+    }, 0)
+    return
+  }
   checkFrame = window.requestAnimationFrame(() => {
     checkFrame = 0
     maybeLoadEarlier()
@@ -356,8 +364,7 @@ function onEarlierScroll(event) {
 }
 
 function onVisibilityChange() {
-  if (typeof document !== "undefined" && document.hidden === true) return
-  scheduleMaintain()
+  if (typeof document === "undefined" || document.hidden !== true) scheduleMaintain()
   scheduleEarlierCheck()
 }
 
@@ -387,6 +394,9 @@ async function loadEarlier() {
   let inserted = 0
   try {
     const data = await api(`/events?before=${before}&tail=${TAIL}&view=conversation`, { signal: controller.signal, timeoutMs: EARLIER_TIMEOUT_MS })
+    if (data && data.media && typeof data.media === "object" && typeof rememberAttachmentMeta === "function") {
+      for (const [path, meta] of Object.entries(data.media)) rememberAttachmentMeta(path, meta)
+    }
     if (gen !== generation || controller.signal.aborted || state.oldest !== before) return false
     const page = normalizePage(data, before)
     if (page.kind === "invalid" || page.kind === "duplicate") {

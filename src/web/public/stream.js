@@ -243,6 +243,10 @@ let applyReadingSnapshot = () => {}
 
 let onStreamLive = () => {}
 
+let refreshFocus = null
+
+let refreshCounts = null
+
 
 function resetSpeed() {
   if (typeof applySpeed === "function") applySpeed({ tps: 0, reset: true })
@@ -251,12 +255,17 @@ function resetSpeed() {
 let streamClient = null
 
 const STREAM_SAFETY_MS = 15_000
-const FOCUS_REFRESH_DEBOUNCE_MS = 300
+const FOCUS_REFRESH_DEBOUNCE_MS = 600
 let focusRefreshPending = false
 let focusRefreshTimer = null
 let focusRefreshHost = null
 
 function runFocusPoll() {
+  if (typeof refreshFocus === "function") {
+    void refreshFocus()
+    if (typeof refreshCounts === "function") void refreshCounts()
+    return
+  }
   schedulePoll(POLL_CATCHUP_MS, true)
 }
 
@@ -490,5 +499,9 @@ export { STREAM_SAFETY_MS, streamLive, startStream, stopStream }
 
 export function wireStream(deps) {
   cancelFocusRefresh()
-  ;({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed, applyToolStream = () => {}, applyToolExecution = () => {}, completePartial = () => false, sealToolStreams = () => {}, freezePartial = () => false, applyReadingPosition = () => {}, applyReadingSnapshot = () => {}, onStreamLive = () => {} } = deps)
+  let nextFocusRefresh = null
+  let nextRefreshCounts = null
+  ;({ state, setConnected, syncRunPanel, openPreview, partialHold, syncPartial, syncThinking, discardThinking, updateHead, updateComposer, applyTurn, refreshInbox, clearPartial, schedulePoll, applySpeed, applyToolStream = () => {}, applyToolExecution = () => {}, completePartial = () => false, sealToolStreams = () => {}, freezePartial = () => false, applyReadingPosition = () => {}, applyReadingSnapshot = () => {}, onStreamLive = () => {}, refreshFocus: nextFocusRefresh = null, refreshCounts: nextRefreshCounts = null } = deps)
+  refreshFocus = typeof nextFocusRefresh === "function" ? nextFocusRefresh : null
+  refreshCounts = typeof nextRefreshCounts === "function" ? nextRefreshCounts : null
 }

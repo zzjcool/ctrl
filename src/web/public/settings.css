@@ -691,6 +691,20 @@
   cursor: default;
 }
 
+.settings-adv.is-skeleton .settings-adv-summary {
+  cursor: default;
+}
+
+.settings-adv.is-skeleton .settings-adv-text .skeleton-line {
+  display: block;
+  width: var(--space-8);
+}
+
+.settings-adv.is-skeleton .settings-adv-chev .skeleton-line {
+  display: block;
+  width: var(--space-4);
+}
+
 .setting-input:hover,
 .setting-select:hover {
   border-color: var(--fg-faint);
@@ -1186,4 +1200,9 @@
   .setting-segment-text {
     transition: none;
   }
+}
+
+.work-page[hidden] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 480px;
 }

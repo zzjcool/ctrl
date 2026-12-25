@@ -19,7 +19,7 @@ export const MEDIA_DIR = "media"
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
-export const IMAGE_CACHE_CONTROL = "max-age=31536000"
+export const IMAGE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 const MIME_BY_EXTENSION: Record<string, string> = {
   ".png": "image/png",
