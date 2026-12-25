@@ -260,6 +260,225 @@ function assertWorkerAlignment(clean: any, label: string): void {
   assert.equal(xs.task.size, 1, `${label} worker task x is identical across rows: ${[...xs.task]}`)
 }
 
+function spreadOf(values: number[]): number {
+  if (values.length < 2) return 0
+  return Math.max(...values) - Math.min(...values)
+}
+
+async function readAlignment(page: PageContext): Promise<any> {
+  return await page.evaluate<any>(`(() => {
+    const vis = (el) => { if (!el) return false; const s = getComputedStyle(el); const r = el.getBoundingClientRect(); return s.display !== "none" && s.visibility !== "hidden" && r.width > 0 && r.height > 0 && el.getClientRects().length > 0 }
+    const spreadOf = (values) => values.length < 2 ? 0 : Math.max(...values) - Math.min(...values)
+    const q = (s) => document.querySelector(s)
+    const qa = (s) => [...document.querySelectorAll(s)].filter(vis)
+    const box = (el) => { const r = el.getBoundingClientRect(); return { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.width.toFixed(2), h: +r.height.toFixed(2), cy: +(r.y + r.height / 2).toFixed(2) } }
+    const textCenters = (el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); const out = []
+      while (walker.nextNode()) {
+        const node = walker.currentNode; if (!String(node.textContent || "").trim()) continue
+        const range = document.createRange(); range.selectNodeContents(node)
+        for (const r of range.getClientRects()) if (r.width > 0.5 && r.height > 0.5) out.push({ y: +r.y.toFixed(2), h: +r.height.toFixed(2), cy: +(r.y + r.height / 2).toFixed(2) })
+      }
+      return out
+    }
+    const firstCy = (tr) => { if (!tr.length) return null; const top = Math.min(...tr.map((r) => r.y)); const line = tr.filter((r) => r.y <= top + 2); return +(line.reduce((s, r) => s + r.cy, 0) / line.length).toFixed(2) }
+    const item = (el) => {
+      if (!el || !vis(el)) return null
+      const s = getComputedStyle(el); const tr = textCenters(el); const icon = [...el.querySelectorAll("svg, .icon")].find(vis)
+      return { cls: String(el.className || el.tagName), text: String(el.textContent || "").trim().slice(0, 28), ...box(el), fontSize: s.fontSize, lineHeight: s.lineHeight, padding: s.padding, borderRadius: s.borderTopLeftRadius, alignSelf: s.alignSelf, textCy: tr.length ? +(tr.reduce((sum, r) => sum + r.cy, 0) / tr.length).toFixed(2) : null, firstTextCy: firstCy(tr), textLineSpread: tr.length ? spreadOf(tr.map((r) => r.cy)) : 0, iconCy: icon ? box(icon).cy : null }
+    }
+    const row = (sel) => { const el = q(sel); if (!el || !vis(el)) return null; const s = getComputedStyle(el); return { cls: String(el.className || el.tagName), ...box(el), align: s.alignItems, gap: s.columnGap, rowGap: s.rowGap, items: [...el.children].filter(vis).map(item).filter(Boolean) } }
+    const rows = (sel) => qa(sel).map((el) => { const s = getComputedStyle(el); return { cls: String(el.className || el.tagName), ...box(el), align: s.alignItems, items: [...el.children].filter(vis).map(item).filter(Boolean) } })
+    const linkEl = q(".focus-detail-agent-link"); const linkBefore = linkEl && vis(linkEl) ? getComputedStyle(linkEl, "::before") : null
+    const detail = q("#focus-detail"); const tab = detail ? detail.dataset.tab : ""
+    const topButton = (sel) => qa(sel).map(item).filter(Boolean)
+    return {
+      tab,
+      workHeadVisible: Boolean(q(".work-head") && vis(q(".work-head"))),
+      workHeadItems: [...document.querySelectorAll(".work-head .work-back, .work-head .work-name, .side-head #side-close")].filter(vis).map(item).filter(Boolean),
+      topbar: { row: row(".focus-deck-top"), buttons: topButton(".focus-deck-top .c-btn"), tools: row(".focus-deck-tools") },
+      head: { row: row(".focus-detail-head"), badge: item(q("#focus-detail-badge")), role: item(q(".focus-detail-role")), agent: row("#focus-detail-agent"), link: item(linkEl), linkBefore: linkBefore ? { height: linkBefore.height, borderWidth: linkBefore.borderTopWidth, borderRadius: linkBefore.borderTopLeftRadius } : null },
+      meta: row(".focus-deck-meta"),
+      ribbonStage: row(".fd-ribbon-cell:nth-child(2)"),
+      tabs: { row: row(".focus-deck-tabs"), items: topButton(".focus-deck-tab") },
+      workersBar: row(".focus-detail-workers-bar"),
+      stageSummary: row(".focus-detail-stage-status .focus-stage-summary"),
+      stageSegs: qa(".focus-stage-seg").map((el) => ({ ...item(el), children: [...el.children].filter(vis).map(item).filter(Boolean) })),
+      jobButtons: topButton(".focus-detail-job-open"),
+      jobSummaries: topButton(".focus-detail-job-full > summary"),
+      jobTask: item(q(".focus-detail-job-task")),
+      actions: { buttons: topButton(".focus-deck-actions .c-btn"), gap: q(".focus-deck-actions") ? getComputedStyle(q(".focus-deck-actions")).columnGap : null, rowGap: q(".focus-deck-actions") ? getComputedStyle(q(".focus-deck-actions")).rowGap : null },
+      talkHead: row(".fd-talk-head"),
+      msgMetas: rows(".fd-msg-meta"),
+      activityRows: rows(".fd-activity-row"),
+      receiptLine: row(".fd-receipt-line"),
+      receiptButtons: topButton(".fd-receipt-actions .c-btn"),
+      empties: qa("#focus-detail .fd-empty, .fd-drawer .fd-empty").map(item).filter(Boolean),
+    }
+  })()`)
+}
+
+async function readDrawerAlignment(page: PageContext): Promise<any> {
+  return await page.evaluate<any>(`(() => {
+    const d = document.querySelector(".fd-drawer"); if (!d) return null
+    const vis = (el) => { if (!el) return false; const s = getComputedStyle(el); const r = el.getBoundingClientRect(); return s.display !== "none" && s.visibility !== "hidden" && r.width > 0 && r.height > 0 && el.getClientRects().length > 0 }
+    const box = (el) => { const r = el.getBoundingClientRect(); return { x: +r.x.toFixed(2), y: +r.y.toFixed(2), w: +r.width.toFixed(2), h: +r.height.toFixed(2), cy: +(r.y + r.height / 2).toFixed(2) } }
+    const textCy = (el) => { const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let sum = 0; let count = 0; while (walker.nextNode()) { const node = walker.currentNode; if (!String(node.textContent || "").trim()) continue; const range = document.createRange(); range.selectNodeContents(node); for (const r of range.getClientRects()) if (r.width > 0.5 && r.height > 0.5) { sum += r.y + r.height / 2; count += 1 } } return count ? +(sum / count).toFixed(2) : null }
+    const item = (el) => { if (!el || !vis(el)) return null; const s = getComputedStyle(el); return { cls: String(el.className || el.tagName), ...box(el), textCy: textCy(el), fontSize: s.fontSize, lineHeight: s.lineHeight } }
+    const heads = [...d.querySelectorAll(".fd-field-head")].filter(vis)
+    const rows = heads.map((h) => { const key = item(h.querySelector(".fd-key")); const copy = item(h.querySelector(".fd-copy")); if (!key || !copy) return null; return { spread: +Math.abs(key.cy - copy.cy).toFixed(2), keyDiff: +(key.textCy === null ? 0 : Math.abs(key.cy - key.textCy)).toFixed(2), key, copy } }).filter(Boolean)
+    const headRow = d.querySelector(".fd-drawer-head"); const bar = d.querySelector(".fd-bar")
+    const rowOf = (el) => el ? { ...box(el), align: getComputedStyle(el).alignItems, items: [...el.children].filter(vis).map(item).filter(Boolean) } : null
+    return {
+      headRow: rowOf(headRow), bar: rowOf(bar), title: item(d.querySelector(".fd-drawer-title")), close: item(d.querySelector(".fd-drawer-close")),
+      input: item(d.querySelector(".fd-search-input")), count: item(d.querySelector(".fd-count")), groupTitle: item(d.querySelector(".fd-group-title")), value: item(d.querySelector(".fd-value")),
+      fieldCount: rows.length, maxFieldSpread: rows.length ? Math.max(...rows.map((r) => r.spread)) : 0, maxKeyDiff: rows.length ? Math.max(...rows.map((r) => r.keyDiff)) : 0,
+      keyLine: rows.length ? rows[0].key.lineHeight : null, copyHeight: rows.length ? rows[0].copy.h : 0,
+    }
+  })()`)
+}
+
+function assertCentered(items: any[], label: string, max = 1): any[] {
+  const list = items.filter(Boolean)
+  assert.ok(list.length >= 1, `${label} has visible items`)
+  assert.ok(spreadOf(list.map((item) => item.cy)) <= max, `${label} centers differ: ${JSON.stringify(list.map((item) => [item.cls, item.cy]))}`)
+  const withText = list.filter((item) => typeof item.textCy === "number")
+  if (withText.length > 1) assert.ok(spreadOf(withText.map((item) => item.textCy)) <= max, `${label} text centers differ: ${JSON.stringify(withText.map((item) => [item.cls, item.textCy]))}`)
+  for (const item of withText) assert.ok(Math.abs(item.cy - item.textCy) <= max, `${label} ${item.cls} text center drifts ${item.cy.toFixed(2)} vs ${item.textCy.toFixed(2)}`)
+  return list
+}
+
+function assertHeaderAlignment(facts: any, label: string, mobile: boolean): void {
+  if (facts.workHeadVisible) {
+    const work = assertCentered(facts.workHeadItems, `${label} work head`)
+    assert.ok(work.length >= 2, `${label} work head shows back and title`)
+  }
+  const top = assertCentered(facts.topbar.buttons, `${label} topbar`)
+  assert.ok(top.length >= 2, `${label} topbar shows id and actions`)
+  assert.ok(spreadOf(top.map((item) => item.h)) <= 0.5, `${label} topbar controls share height: ${JSON.stringify(top.map((item) => [item.cls, item.h]))}`)
+  assert.ok(Math.abs(facts.topbar.row.cy - top[0].cy) <= 1, `${label} topbar controls center on the row`)
+  for (const button of top) {
+    assert.equal(button.fontSize, "14px", `${label} ${button.cls} font size`)
+    assert.equal(button.lineHeight, "20px", `${label} ${button.cls} line height`)
+    assert.equal(button.borderRadius, "8px", `${label} ${button.cls} radius`)
+    assert.ok(button.textLineSpread <= 1, `${label} ${button.cls} text stays on one line center: ${button.textLineSpread}`)
+  }
+  const heads = [facts.head.badge, facts.head.role, facts.head.link].filter(Boolean)
+  assert.ok(heads.length >= 2, `${label} head shows status and agent link`)
+  const head = assertCentered(heads, `${label} head`)
+  assert.ok(Math.abs(facts.head.row.cy - head[0].cy) <= 1, `${label} head items center on the row`)
+  assert.ok(Math.abs(facts.head.agent.cy - head[0].cy) <= 1, `${label} agent group centers on the head row`)
+  assert.equal(facts.head.row.gap, "8px", `${label} head group uses one column token`)
+  assert.equal(facts.head.row.rowGap, "8px", `${label} wrapped head rows keep the same group gap`)
+  assert.equal(facts.head.agent.gap, "8px", `${label} agent chips use one column token`)
+  assert.equal(facts.head.agent.rowGap, "8px", `${label} wrapped agent chips keep the same group gap`)
+  for (const chip of [facts.head.badge, facts.head.role].filter(Boolean)) {
+    assert.equal(Math.round(chip.h), 24, `${label} ${chip.cls} uses the 24px chip height`)
+    assert.equal(chip.lineHeight, "16px", `${label} ${chip.cls} line height`)
+    assert.equal(chip.fontSize, "12px", `${label} ${chip.cls} font size`)
+    assert.equal(chip.padding, "0px 8px", `${label} ${chip.cls} padding`)
+    assert.equal(chip.borderRadius, "8px", `${label} ${chip.cls} radius`)
+  }
+  const link = facts.head.link
+  assert.ok(link.h >= 43.5, `${label} agent link keeps a 44px tap target`)
+  assert.equal(link.fontSize, "12px", `${label} agent link matches chip font size`)
+  assert.equal(link.lineHeight, "16px", `${label} agent link matches chip line height`)
+  assert.equal(link.padding, "0px 8px", `${label} agent link matches chip padding`)
+  assert.equal(facts.head.linkBefore.height, "24px", `${label} agent link draws a 24px chip face`)
+  assert.equal(facts.head.linkBefore.borderWidth, "1px", `${label} agent link draws a hairline border`)
+  assert.equal(facts.head.linkBefore.borderRadius, "8px", `${label} agent link matches chip radius`)
+  assert.equal(facts.tabs.items.length, 4, `${label} keeps four tabs`)
+  for (const tab of assertCentered(facts.tabs.items, `${label} tabs`)) {
+    assert.equal(tab.lineHeight, "20px", `${label} tab line height`)
+    assert.equal(Math.round(tab.h), 44, `${label} tab keeps a 44px row`)
+    assert.ok(tab.textLineSpread <= 1, `${label} tab text shares its row center`)
+  }
+  if (facts.ribbonStage) {
+    const stage = assertCentered(facts.ribbonStage.items, `${label} ribbon stage`)
+    assert.deepEqual(stage.map((cell) => cell.lineHeight), ["16px", "20px", "16px"], `${label} ribbon stage line heights`)
+  }
+  if (facts.meta) for (const item of assertCentered(facts.meta.items, `${label} meta`)) assert.equal(item.lineHeight, "16px", `${label} meta line height`)
+}
+
+function assertBodyAlignment(facts: any, label: string, mobile: boolean): void {
+  if (facts.workersBar) {
+    const bar = assertCentered(facts.workersBar.items, `${label} workers bar`)
+    const heading = bar.find((item) => item.cls.includes("focus-detail-heading"))
+    const toggle = bar.find((item) => item.cls.includes("focus-detail-workers-toggle"))
+    if (heading) assert.equal(heading.lineHeight, "16px", `${label} workers heading line height`)
+    if (toggle && toggle.iconCy !== null) assert.ok(Math.abs(toggle.iconCy - toggle.cy) <= 1, `${label} workers toggle icon centers`)
+  }
+  if (facts.stageSummary) {
+    const summary = assertCentered(facts.stageSummary.items, `${label} stage summary`)
+    for (const item of summary) assert.ok(["20px", "16px"].includes(item.lineHeight), `${label} stage summary line height ${item.lineHeight}`)
+  }
+  for (const seg of facts.stageSegs) {
+    const kids = assertCentered(seg.children, `${label} stage segment`)
+    const flag = kids.find((item) => item.cls.includes("focus-seg-label"))
+    if (flag) assert.equal(flag.lineHeight, "20px", `${label} stage label line height`)
+  }
+  for (const button of facts.jobButtons) {
+    assert.equal(button.lineHeight, "20px", `${label} job button line height`)
+    assertCentered([button], `${label} job button`)
+  }
+  for (const summary of facts.jobSummaries) {
+    assert.equal(summary.lineHeight, "16px", `${label} job summary line height`)
+    assert.ok(summary.h >= (mobile ? 43.5 : 35.5), `${label} job summary tap height ${summary.h}`)
+    assertCentered([summary], `${label} job summary`)
+  }
+  if (facts.jobTask) assert.equal(facts.jobTask.lineHeight, "20px", `${label} job task line height`)
+  const actions = facts.actions.buttons
+  if (actions.length > 0) {
+    assert.equal(facts.actions.gap, "8px", `${label} action column gap`)
+    assert.equal(facts.actions.rowGap, "8px", `${label} action row gap`)
+    const groups: any[][] = []
+    for (const action of actions) {
+      assert.equal(action.lineHeight, "20px", `${label} action line height`)
+      assert.ok(action.textLineSpread <= 1, `${label} action text center`)
+      const group = groups.find((row) => Math.abs(row[0].cy - action.cy) <= 1)
+      if (group) group.push(action)
+      else groups.push([action])
+    }
+    for (const group of groups) assertCentered(group, `${label} action row`)
+  }
+  if (facts.talkHead) for (const item of assertCentered(facts.talkHead.items, `${label} talk head`)) {
+    if (item.cls.includes("fd-talk-link")) assert.equal(item.lineHeight, "20px", `${label} talk link line height`)
+  }
+  for (const row of facts.msgMetas) for (const item of assertCentered(row.items, `${label} message meta`)) assert.equal(item.lineHeight, "16px", `${label} message meta line height`)
+  for (const row of facts.activityRows) {
+    const first = row.items.map((item: any) => item.firstTextCy).filter((value: any) => typeof value === "number")
+    assert.ok(spreadOf(first) <= 1, `${label} activity first line centers differ: ${JSON.stringify(row.items.map((item: any) => [item.cls, item.firstTextCy]))}`)
+    for (const item of row.items) assert.equal(item.lineHeight, "16px", `${label} activity line height`)
+  }
+  if (facts.receiptLine) assertCentered(facts.receiptLine.items, `${label} receipt line`)
+  for (const button of facts.receiptButtons) {
+    assert.equal(button.lineHeight, "20px", `${label} receipt button line height`)
+    assertCentered([button], `${label} receipt button`)
+  }
+  for (const empty of facts.empties) {
+    assert.equal(empty.lineHeight, "16px", `${label} empty state line height`)
+    if (typeof empty.textCy === "number") assert.ok(Math.abs(empty.cy - empty.textCy) <= 1, `${label} empty state center`)
+  }
+}
+
+function assertDrawerAlignment(drawer: any, label: string, mobile: boolean): void {
+  assert.ok(drawer, `${label} drawer alignment facts`)
+  assertCentered([drawer.title, drawer.close], `${label} drawer head`)
+  assert.equal(drawer.title.lineHeight, "20px", `${label} drawer title line height`)
+  assert.equal(Math.round(drawer.close.h), mobile ? 44 : 36, `${label} drawer close height`)
+  assert.ok(Math.abs(drawer.headRow.cy - drawer.title.cy) <= 1, `${label} drawer head center`)
+  assert.ok(Math.abs(drawer.input.cy - drawer.count.cy) <= 1, `${label} search row centers`)
+  assert.equal(drawer.input.lineHeight, "24px", `${label} search input line height`)
+  assert.equal(drawer.count.lineHeight, "16px", `${label} search count line height`)
+  assert.ok(drawer.fieldCount >= 60, `${label} fields drawer renders rows: ${drawer.fieldCount}`)
+  assert.ok(drawer.maxFieldSpread <= 1, `${label} field labels center with copy buttons: ${drawer.maxFieldSpread}`)
+  assert.ok(drawer.maxKeyDiff <= 1, `${label} field keys center in their line: ${drawer.maxKeyDiff}`)
+  assert.equal(drawer.keyLine, "16px", `${label} field key line height`)
+  assert.equal(drawer.value.lineHeight, "20px", `${label} field value line height`)
+  assert.equal(drawer.groupTitle.lineHeight, "16px", `${label} field group title line height`)
+  assert.ok(Math.abs(drawer.copyHeight - (mobile ? 44 : 32)) <= 0.5, `${label} copy button height ${drawer.copyHeight}`)
+}
+
 async function readContrast(page: PageContext): Promise<Array<{ label: string; ratio: number }>> {
   return await page.evaluate<Array<{ label: string; ratio: number }>>(`(() => {
     const parse = (value) => { const m = String(value).match(/[0-9.]+/g); return (m || []).map(Number) }
@@ -313,6 +532,9 @@ async function auditTabs(page: PageContext, label: string): Promise<void> {
     const clean = await readLayoutHygiene(page)
     assertCardHygiene(clean, `${label} ${tab}`)
     if (tab === "run" && clean.rows.length > 0) assertWorkerAlignment(clean, `${label} ${tab}`)
+    const alignment = await readAlignment(page)
+    assertHeaderAlignment(alignment, `${label} ${tab}`, true)
+    assertBodyAlignment(alignment, `${label} ${tab}`, true)
   }
 }
 
@@ -386,6 +608,7 @@ async function verifyPhoneDrawer(devtools: Devtools, page: PageContext, label: s
   await page.waitFor(`Boolean(document.querySelector(".fd-drawer"))`, 5_000)
   await sleep(260)
   const drawer = await phoneDrawerFacts(page)
+  assertDrawerAlignment(await readDrawerAlignment(page), `${label} fields`, true)
   assert.equal(drawer.role, "dialog", `${label} fields drawer is a dialog`)
   assert.equal(drawer.modal, "true", `${label} fields drawer is modal`)
   assert.equal(drawer.titleExists, true, `${label} fields drawer has a label`)
@@ -442,6 +665,10 @@ async function verifyPhone(devtools: Devtools, url: string, theme: "light" | "da
     const clean = await readLayoutHygiene(page)
     assert.equal(clean.scrollbar, "none", `${label} hides the mobile sheet scrollbar`)
     assertCardHygiene(clean, `${label} run`)
+    const runAlignment = await readAlignment(page)
+    assertHeaderAlignment(runAlignment, `${label} run`, true)
+    assertBodyAlignment(runAlignment, `${label} run`, true)
+    assert.ok(runAlignment.jobButtons.length > 0, `${label} run shows job rows`)
     await page.evaluate(`(() => { const sc = document.querySelector(".aside-scroll"); sc.scrollTop = sc.scrollHeight; return true })()`)
     await sleep(260)
     const bottom = await readShell(page)
@@ -520,6 +747,21 @@ async function verifyListRestore(devtools: Devtools, url: string): Promise<void>
   }
 }
 
+async function verifyDesktopDrawer(page: PageContext, label: string): Promise<void> {
+  await page.evaluate(`(() => { const b = [...document.querySelectorAll(".focus-deck-fields-open")].find((n) => n.getClientRects().length > 0); b.click(); return true })()`)
+  await page.waitFor(`Boolean(document.querySelector(".fd-drawer"))`, 5_000)
+  await sleep(240)
+  assertDrawerAlignment(await readDrawerAlignment(page), `${label} fields`, false)
+  const drawer = await page.evaluate<any>(`(() => { const d = document.querySelector(".fd-drawer"); const b = d.getBoundingClientRect(); const close = d.querySelector(".fd-drawer-close"); return { x: Math.round(b.x), w: Math.round(b.width), h: Math.round(b.height), fields: d.querySelectorAll(".fd-field[data-field]").length, extras: d.querySelectorAll(".fd-field").length - d.querySelectorAll(".fd-field[data-field]").length, closeH: Math.round(close.getBoundingClientRect().height), inert: document.getElementById("page").inert } })()`)
+  assert.equal(drawer.w, 760, `${label} desktop fields drawer uses 760px`)
+  assert.equal(drawer.h, 900, `${label} desktop fields drawer fills height`)
+  assert.equal(drawer.x, 520, `${label} desktop fields drawer docks right`)
+  assert.equal(drawer.fields, 60, `${label} desktop drawer keeps 60 canonical fields`)
+  assert.equal(drawer.extras, 10, `${label} desktop drawer keeps the extra rows`)
+  assert.equal(drawer.closeH, 36, `${label} desktop drawer close uses the 36px size`)
+  assert.equal(drawer.inert, true, `${label} desktop drawer marks the page inert`)
+}
+
 async function verifyDesktop(devtools: Devtools, url: string, theme: "light" | "dark"): Promise<void> {
   const label = `desktop ${theme}`
   const from = devtools.events.length
@@ -573,24 +815,21 @@ async function verifyDesktop(devtools: Devtools, url: string, theme: "light" | "
     assert.equal(facts.overflow.detail, 0, `${label} detail does not overflow`)
     assert.equal(facts.titleClipped, false, `${label} long title is not clipped`)
     assert.ok(facts.detailWidth <= 440, `${label} keeps the shared work column width`)
+    const deliverAlignment = await readAlignment(page)
+    assertHeaderAlignment(deliverAlignment, `${label} deliver`, false)
+    assertBodyAlignment(deliverAlignment, `${label} deliver`, false)
     await page.evaluate(`document.querySelector(".focus-deck-tab[data-tab='run']").click(); true`)
     await sleep(220)
     const runClean = await readLayoutHygiene(page)
     assertCardHygiene(runClean, `${label} run`)
     assertWorkerAlignment(runClean, `${label} run`)
+    const runAlignment = await readAlignment(page)
+    assertHeaderAlignment(runAlignment, `${label} run`, false)
+    assertBodyAlignment(runAlignment, `${label} run`, false)
+    assert.ok(runAlignment.jobButtons.length > 0, `${label} run shows job rows`)
     await page.evaluate(`document.querySelector(".focus-deck-tab[data-tab='deliver']").click(); true`)
     await sleep(160)
-    await page.evaluate(`(() => { const b = [...document.querySelectorAll(".focus-deck-fields-open")].find((n) => n.getClientRects().length > 0); b.click(); return true })()`)
-    await page.waitFor(`Boolean(document.querySelector(".fd-drawer"))`, 5_000)
-    await sleep(240)
-    const drawer = await page.evaluate<any>(`(() => { const d = document.querySelector(".fd-drawer"); const b = d.getBoundingClientRect(); const close = d.querySelector(".fd-drawer-close"); return { x: Math.round(b.x), w: Math.round(b.width), h: Math.round(b.height), fields: d.querySelectorAll(".fd-field[data-field]").length, extras: d.querySelectorAll(".fd-field").length - d.querySelectorAll(".fd-field[data-field]").length, closeH: Math.round(close.getBoundingClientRect().height), inert: document.getElementById("page").inert } })()`)
-    assert.equal(drawer.w, 760, `${label} desktop fields drawer uses 760px`)
-    assert.equal(drawer.h, 900, `${label} desktop fields drawer fills height`)
-    assert.equal(drawer.x, 520, `${label} desktop fields drawer docks right`)
-    assert.equal(drawer.fields, 60, `${label} desktop drawer keeps 60 canonical fields`)
-    assert.equal(drawer.extras, 10, `${label} desktop drawer keeps the extra rows`)
-    assert.equal(drawer.closeH, 36, `${label} desktop drawer close uses the 36px size`)
-    assert.equal(drawer.inert, true, `${label} desktop drawer marks the page inert`)
+    await verifyDesktopDrawer(page, label)
     await pressEscape(page)
     await page.waitFor(`!document.querySelector(".fd-drawer")`, 5_000)
     assert.deepEqual(consoleErrors(devtools.events, from), [], `${label} console has no errors`)
