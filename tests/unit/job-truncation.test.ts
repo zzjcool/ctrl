@@ -259,5 +259,5 @@ test("measureJobTask has no side effects and the card keeps its fixed 120px box"
   const css = readFileSync(path.join(repoRoot, "src/web/public/tool-stream.css"), "utf8")
   const tool = /\.tool \{([^}]*)\}/.exec(css)
   assert.ok(tool !== null)
-  assert.match(String(tool[1]), /height:\s*120px;/)
+  assert.match(String(tool[1]), /height:\s*var\(--space-tool-card-height\);/)
 })

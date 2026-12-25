@@ -2,10 +2,10 @@
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 24px 44px 20px;
-  row-gap: var(--space-2);
-  height: 120px;
-  padding: var(--space-2) var(--space-4);
+  grid-template-rows: var(--space-tool-head-height) var(--space-tool-body-height) var(--space-tool-foot-height);
+  row-gap: var(--space-tool-gap);
+  height: var(--space-tool-card-height);
+  padding: var(--space-tool-pad-top) var(--space-tool-pad-x) var(--space-tool-pad-bottom);
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--card-bg);
@@ -27,7 +27,7 @@
   flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-2);
-  height: 24px;
+  height: var(--space-tool-head-height);
   padding: 0;
   min-width: 0;
 }
@@ -127,8 +127,8 @@
 .tool > .tool-body {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr);
-  grid-template-rows: 20px 20px;
-  row-gap: var(--space-1);
+  grid-template-rows: var(--space-tool-row-height) var(--space-tool-row-height);
+  row-gap: var(--space-tool-row-gap);
   column-gap: var(--space-3);
   align-items: center;
   min-width: 0;
@@ -138,28 +138,28 @@
   align-self: center;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
-  line-height: 20px;
+  line-height: var(--space-tool-row-height);
   color: var(--fg-faint);
   white-space: nowrap;
 }
 
 .tool-row-label-out {
   border-top: 1px solid var(--line);
-  line-height: 19px;
+  line-height: calc(var(--space-tool-row-height) - 1px);
 }
 
 .tool-args-line {
   position: relative;
-  height: 20px;
-  line-height: 20px;
+  height: var(--space-tool-row-height);
+  line-height: var(--space-tool-row-height);
   min-width: 0;
   overflow: hidden;
 }
 
 .tool-args-value {
   display: block;
-  height: 20px;
-  line-height: 20px;
+  height: var(--space-tool-row-height);
+  line-height: var(--space-tool-row-height);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -174,8 +174,8 @@
   position: relative;
   overflow: hidden;
   width: 100%;
-  height: 20px;
-  line-height: 20px;
+  height: var(--space-tool-row-height);
+  line-height: var(--space-tool-row-height);
   margin: 0;
   padding: 0;
   font-family: var(--font-mono);
@@ -196,8 +196,8 @@
   position: absolute;
   left: 0;
   top: 0;
-  height: 20px;
-  line-height: 20px;
+  height: var(--space-tool-row-height);
+  line-height: var(--space-tool-row-height);
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   color: var(--fg-dim);
@@ -207,8 +207,8 @@
 
 .tool .tchar {
   display: inline-block;
-  height: 20px;
-  line-height: 20px;
+  height: var(--space-tool-row-height);
+  line-height: var(--space-tool-row-height);
   vertical-align: top;
   white-space: pre;
 }
@@ -217,8 +217,8 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  height: 20px;
-  line-height: 20px;
+  height: var(--space-tool-row-height);
+  line-height: var(--space-tool-row-height);
   border-top: 1px solid var(--line);
   overflow: hidden;
   font-family: var(--font-mono);
@@ -232,7 +232,7 @@
   display: none;
   align-items: center;
   height: auto;
-  line-height: 19px;
+  line-height: calc(var(--space-tool-row-height) - 1px);
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
@@ -299,7 +299,7 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  height: 20px;
+  height: var(--space-tool-foot-height);
 }
 
 .tool-meta {
@@ -347,7 +347,7 @@
 
 .tool-act {
   position: relative;
-  height: 24px;
+  height: var(--space-tool-action-height);
   padding: 0 var(--space-1);
   border: 0;
   border-radius: var(--radius-xs);
@@ -430,7 +430,7 @@
   white-space: nowrap;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
-  line-height: 20px;
+  line-height: var(--space-tool-row-height);
   color: var(--fg-dim);
 }
 
@@ -627,7 +627,7 @@
 
 @media (max-width: 620px) {
   .tool {
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-tool-pad-top) var(--space-tool-pad-x-narrow) var(--space-tool-pad-bottom);
   }
 
   .tool > .tool-body {

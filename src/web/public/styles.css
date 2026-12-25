@@ -61,6 +61,18 @@
   --space-6: 32px;
   --space-7: 48px;
   --space-8: 64px;
+  --space-tool-pad-top: var(--space-2);
+  --space-tool-pad-bottom: var(--space-1);
+  --space-tool-pad-x: var(--space-4);
+  --space-tool-pad-x-narrow: var(--space-3);
+  --space-tool-head-height: 24px;
+  --space-tool-row-height: 20px;
+  --space-tool-row-gap: var(--space-2);
+  --space-tool-gap: var(--space-2);
+  --space-tool-body-height: calc(var(--space-tool-row-height) * 2 + var(--space-tool-row-gap));
+  --space-tool-foot-height: 20px;
+  --space-tool-action-height: 20px;
+  --space-tool-card-height: 120px;
 
   --dot-size: 6px;
   --radius-xs: 8px;

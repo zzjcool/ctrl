@@ -48,8 +48,8 @@ function toolCard(name: string, args: unknown): Record<string, any> {
 test("the output row is one flat fixed-height line with single-line ellipsis", () => {
   const outRow = ruleBody(toolCss, ".tool-out-row")
   assert.ok(has(outRow, "display", "flex"), `output row display got ${outRow}`)
-  assert.ok(has(outRow, "height", "20px"), `output row height got ${outRow}`)
-  assert.ok(has(outRow, "line-height", "20px"), `output row line-height got ${outRow}`)
+  assert.ok(has(outRow, "height", "var(--space-tool-row-height)"), `output row height got ${outRow}`)
+  assert.ok(has(outRow, "line-height", "var(--space-tool-row-height)"), `output row line-height got ${outRow}`)
   assert.ok(has(outRow, "border-top", "1px solid var(--line)"), `output row hairline got ${outRow}`)
   assert.ok(has(outRow, "overflow", "hidden"), `output row clip got ${outRow}`)
   assert.ok(has(outRow, "font-family", "var(--font-mono)"), `output row font got ${outRow}`)
