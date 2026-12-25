@@ -66,7 +66,7 @@ export function connect(socketUrl: string): Promise<Devtools> {
   return new Promise((resolve, reject) => {
     const events: DevtoolsEvent[] = []
     let nextId = 0
-    const pending = new Map<number, { resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }>()
+    const pending = new Map<number, { method: string; resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void }>()
     const socket = new WebSocket(socketUrl)
     socket.addEventListener("error", () => reject(new Error("devtools socket failed")), { once: true })
     socket.addEventListener("message", (event: MessageEvent) => {
@@ -86,14 +86,14 @@ export function connect(socketUrl: string): Promise<Devtools> {
       const entry = pending.get(message.id)
       if (entry === undefined) return
       pending.delete(message.id)
-      if (message.error !== undefined) entry.reject(new Error(`${method}: ${String(message.error.message ?? "devtools rejected")}`))
+      if (message.error !== undefined) entry.reject(new Error(`${entry.method}: ${String(message.error.message ?? "devtools rejected")}`))
       else entry.resolve(message.result ?? {})
     })
     socket.addEventListener("open", () => {
       const send = async (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown>> => {
         const id = (nextId += 1)
         return await new Promise((resolveCommand, rejectCommand) => {
-          pending.set(id, { resolve: resolveCommand, reject: rejectCommand })
+          pending.set(id, { method, resolve: resolveCommand, reject: rejectCommand })
           socket.send(JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }))
           setTimeout(() => {
             if (!pending.has(id)) return
