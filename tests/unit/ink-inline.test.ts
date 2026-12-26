@@ -219,7 +219,7 @@ test("streaming autolinks handle angle, bare, www, punctuation, and emphasis clo
   feed(harness, ["自动链接 <https://example.com/au"])
   assert.equal(harness.block.host.textContent, "自动链接 https://example.com/au")
   feed(harness, ["to>、裸链 https://example.com/bare. 与 www.example.com) 和 **粗 https://example.com/x**"])
-  const links = []
+  const links: FakeNode[] = []
   const collect = (node: FakeNode): void => {
     if (node.tagName === "a") links.push(node)
     for (const child of node.childNodes) collect(child)
