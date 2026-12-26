@@ -15,7 +15,7 @@ import { makeUserMessage, readSessionEvents, resolvePaths } from "../log.ts"
 import type { EventDraft, Session } from "../log.ts"
 import type { EventOf, MemoryEntry, RememberInput, SessionEvent } from "../types.ts"
 import { DURABLE_USER_KIND, adoptedSources, entryText, loggedSource, openDurableHost, outcomeOf } from "./host.ts"
-import { phaseGateOf, turnHooks } from "./phase.ts"
+import { phaseGateOf, turnHooks, withToolRuntime } from "./phase.ts"
 import type { PhaseGate, TurnCounters } from "./phase.ts"
 import type { DurableEntryDraft, DurableHost, DurableRunOutcome } from "./host.ts"
 import { importEvents } from "./import.ts"
@@ -26,15 +26,11 @@ import { importedSource, isProjectedId, projectEntries, readProjectionState } fr
 import { createCtrlRegistry } from "./registry.ts"
 import type { CtrlSectionText } from "./registry.ts"
 import type { CtrlModelHooks, CtrlTurnNotes } from "./model.ts"
-
+import type { EagerToolRuntime } from "./eager-tools.ts"
 const ENGINE_STATE_VERSION = 1
-
 export const DURABLE_STORE_VERSION = 1
-
 const DURABLE_RESUME_TIMEOUT_SETTING = "durableResumeTimeoutMs"
-
 const DURABLE_MAX_TOKENS = 32_768
-
 export const DURABLE_COMPACTION_THRESHOLD_RATIO = 0.35
 
 export function compactionPolicyFor(contextWindow: number): CompactionSettings {
@@ -48,7 +44,6 @@ export function compactionPolicyFor(contextWindow: number): CompactionSettings {
 }
 
 const ASSISTANT_KIND = "pi.assistant"
-
 const TOOL_RESULT_KIND = "pi.tool-result"
 
 const COMPACTION_KIND = "pi.compaction"
@@ -107,14 +102,19 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
   const meter = createTurnMeter()
   const counters: TurnCounters = { steps: 0, emitted: false }
   const gate = phaseGateOf(opts)
-  const hooks = turnHooks(opts, counters, gate, usage, meter)
+  let toolRuntime: EagerToolRuntime | undefined
   const registry = createCtrlRegistry({
     tools: opts.tools,
     ...(opts.sections === undefined ? {} : { sections: opts.sections }),
     toolContext: toolContextOf(opts, pendingWrites),
-    onTool: (name) => gate.emit("tool", name),
-    ...(opts.onToolExecution === undefined ? {} : { onToolExecution: opts.onToolExecution }),
+    onTool: (name) => gate.toolStarted(name),
+    onToolExecution: (event) => {
+      if (event.phase === "end") gate.toolEnded(event.name)
+      opts.onToolExecution?.(event)
+    },
+    onRuntime: (runtime) => { toolRuntime = runtime },
   })
+  const hooks = withToolRuntime(turnHooks(opts, counters, gate, usage, meter), () => toolRuntime)
 
   const turnFrom = lastEventSeq(sink.events())
   const asked = turnQuestion(opts, sink)
@@ -144,6 +144,7 @@ export async function runDurableAgent(options: DurableEngineOptions): Promise<Ag
       usage: { ...usage },
     }
   } finally {
+    toolRuntime?.dispose()
     await host.close()
   }
 }

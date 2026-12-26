@@ -9,7 +9,7 @@ import type {
 } from "./types.ts"
 import { parseStreamedToolCall } from "./tool-arguments.ts"
 export { parseToolArguments } from "./tool-arguments.ts"
-import { toolStreamCancel, toolStreamFinish, toolStreamFragment, type ToolCallAccumulator } from "./tool-stream.ts"
+import { mergeToolCallFragment, toolStreamCancel, toolStreamFinish, type ToolCallAccumulator, type ToolCallListeners } from "./tool-stream.ts"
 import { beginSlow, type SlowSpan } from "../shared/slow-op.ts"
 import { errorMessage, isRecord, oneLine, reasoningTextOf } from "../shared/strings.ts"
 import {
@@ -239,9 +239,13 @@ export function createChatCompletionsClient(
           } else {
             if (process.env.CTRL_LLM_TRACE === "1") process.stderr.write(`ctrl: llm.trace headers attempt=${attempt} bytes=${Buffer.byteLength(payload)} ms=${Math.round(hrNow() - started)} status=${response.status}\n`)
             try {
-              return await readStreamResponse(response, onDelta, trace, ttfb)
+              return await readStreamResponse(response, onDelta, trace, ttfb, req)
             } catch (error) {
-              if (req.signal?.aborted) throw new Error("LLM request aborted")
+              if (req.signal?.aborted) {
+                req.onToolCallsDiscard?.("cancelled")
+                throw new Error("LLM request aborted")
+              }
+              req.onToolCallsDiscard?.("error")
               lastError = error instanceof Error ? error : new Error(String(error))
               if (process.env.CTRL_LLM_TRACE === "1") process.stderr.write(`ctrl: llm.trace stream.fail attempt=${attempt} ms=${Math.round(hrNow() - started)} error=${clipSnippet(oneLine(errorDetail(lastError)), 300)}\n`)
             }
@@ -302,6 +306,7 @@ async function readStreamResponse(
   onDelta: LlmDelta,
   trace: ClientTrace,
   ttfb?: SlowSpan,
+  listeners?: ToolCallListeners,
 ): Promise<LlmResponse> {
   const contentType = response.headers.get("content-type") ?? ""
   if (!contentType.includes("text/event-stream")) return await readWholeResponse(response, onDelta, trace, ttfb)
@@ -340,7 +345,7 @@ async function readStreamResponse(
       while (cut >= 0) {
         const line = buffer.slice(0, cut)
         buffer = buffer.slice(cut + 1)
-        if (readStreamLine(line, state, onDelta, trace)) break
+        if (readStreamLine(line, state, onDelta, trace, listeners)) break
         cut = buffer.indexOf("\n")
       }
       const parseMs = hrNow() - parseStart
@@ -348,7 +353,7 @@ async function readStreamResponse(
       maxMs = Math.max(maxMs, parseMs)
       waitStart = hrNow()
     }
-    if (!state.done && buffer !== "") readStreamLine(buffer, state, onDelta, trace)
+    if (!state.done && buffer !== "") readStreamLine(buffer, state, onDelta, trace, listeners)
   } catch (error) {
     toolStreamCancel(onDelta, state.toolCalls)
     sse.end({ chunks, sumMs, maxMs, maxGapMs })
@@ -404,7 +409,7 @@ async function readWholeResponse(
   return parsed
 }
 
-function readStreamLine(raw: string, state: StreamState, onDelta: LlmDelta, trace: ClientTrace): boolean {
+function readStreamLine(raw: string, state: StreamState, onDelta: LlmDelta, trace: ClientTrace, listeners?: ToolCallListeners): boolean {
   const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw
   if (line === "" || line.startsWith(":")) return false
   if (!line.startsWith("data:")) return false
@@ -420,7 +425,7 @@ function readStreamLine(raw: string, state: StreamState, onDelta: LlmDelta, trac
   } catch {
     throw new Error(`Invalid LLM response: malformed JSON in stream chunk: ${clipBody(data)}`)
   }
-  applyStreamChunk(payload, state, onDelta, data, trace)
+  applyStreamChunk(payload, state, onDelta, data, trace, listeners)
   return false
 }
 
@@ -430,6 +435,7 @@ function applyStreamChunk(
   onDelta: LlmDelta,
   raw: string,
   trace: ClientTrace,
+  listeners?: ToolCallListeners,
 ): void {
   if (!isRecord(payload)) throw new Error(`Invalid LLM response: malformed chunk: ${clipBody(raw)}`)
   if (isRecord(payload.usage)) state.usage = parseUsage(payload.usage, trace.task)
@@ -450,32 +456,7 @@ function applyStreamChunk(
     onDelta(content)
   }
   if (!Array.isArray(choice.delta.tool_calls)) return
-  for (const fragment of choice.delta.tool_calls) mergeToolCallFragment(fragment, state, onDelta)
-}
-
-function mergeToolCallFragment(fragment: unknown, state: StreamState, onDelta: LlmDelta): void {
-  if (!isRecord(fragment)) return
-  const index = typeof fragment.index === "number" && Number.isFinite(fragment.index)
-    ? Math.floor(fragment.index)
-    : state.toolCalls.size
-  const call = state.toolCalls.get(index) ?? { id: "", name: "", arguments: "" }
-  const oldId = call.id
-  const oldName = call.name
-  const fn = isRecord(fragment.function) ? fragment.function : {}
-  call.id = mergeFragment(call.id, typeof fragment.id === "string" ? fragment.id : "")
-  call.name = mergeFragment(call.name, typeof fn.name === "string" ? fn.name : "")
-  const argsDelta = typeof fn.arguments === "string" ? fn.arguments : ""
-  call.arguments += argsDelta
-  state.toolCalls.set(index, call)
-  const changed = call.id !== oldId || call.name !== oldName
-  toolStreamFragment(onDelta, index, call, argsDelta, changed)
-}
-
-function mergeFragment(current: string, incoming: string): string {
-  if (incoming === "") return current
-  if (current === "") return incoming
-  if (current === incoming || current.endsWith(incoming)) return current
-  return current + incoming
+  for (const fragment of choice.delta.tool_calls) mergeToolCallFragment(fragment, state, onDelta, listeners)
 }
 
 function retryAfterDelay(error: Error | undefined): number | undefined {

@@ -1,4 +1,5 @@
-import type { LlmDelta, LlmToolStream } from "./types.ts"
+import { isRecord } from "../shared/strings.ts"
+import type { LlmDelta, LlmReadyToolCall, LlmToolCallStart, LlmToolStream } from "./types.ts"
 
 export interface ToolCallAccumulator {
   id: string
@@ -8,6 +9,17 @@ export interface ToolCallAccumulator {
   emitted?: boolean
   emittedAt?: number
   emittedChars?: number
+  startedNotified?: boolean
+  ready?: boolean
+}
+
+export interface ToolCallListeners {
+  onToolCallStart?: (call: LlmToolCallStart) => void
+  onToolCallReady?: (call: LlmReadyToolCall) => void
+}
+
+export interface ToolCallMapState {
+  toolCalls: Map<number, ToolCallAccumulator>
 }
 
 const TOOL_ARGS_TAIL_CHARS = 480
@@ -70,4 +82,56 @@ export function toolStreamCancel(onDelta: LlmDelta, calls: Map<number, ToolCallA
     if (call.emitted !== true) continue
     onDelta("", { kind: "tool", tool: toolPayload(index, call, "cancelled") })
   }
+}
+
+export function mergeToolCallFragment(
+  fragment: unknown,
+  state: ToolCallMapState,
+  onDelta: LlmDelta,
+  listeners?: ToolCallListeners,
+): void {
+  if (!isRecord(fragment)) return
+  const index = typeof fragment.index === "number" && Number.isFinite(fragment.index)
+    ? Math.floor(fragment.index)
+    : state.toolCalls.size
+  const call = state.toolCalls.get(index) ?? { id: "", name: "", arguments: "" }
+  const oldId = call.id
+  const oldName = call.name
+  const fn = isRecord(fragment.function) ? fragment.function : {}
+  call.id = mergeFragment(call.id, typeof fragment.id === "string" ? fragment.id : "")
+  call.name = mergeFragment(call.name, typeof fn.name === "string" ? fn.name : "")
+  const argsDelta = typeof fn.arguments === "string" ? fn.arguments : ""
+  call.arguments += argsDelta
+  state.toolCalls.set(index, call)
+  const changed = call.id !== oldId || call.name !== oldName
+  toolStreamFragment(onDelta, index, call, argsDelta, changed)
+  if (call.startedNotified !== true || changed) {
+    call.startedNotified = true
+    listeners?.onToolCallStart?.({ index, callId: call.id, name: call.name })
+  }
+  if (call.ready !== true && call.id !== "" && call.name !== "" && call.arguments.trim() !== "") {
+    const complete = completeToolArguments(call.arguments)
+    if (complete !== undefined) {
+      call.ready = true
+      listeners?.onToolCallReady?.({ index, callId: call.id, name: call.name, args: complete })
+    }
+  }
+}
+
+function completeToolArguments(raw: string): Record<string, unknown> | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith("{")) return undefined
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    return isRecord(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function mergeFragment(current: string, incoming: string): string {
+  if (incoming === "") return current
+  if (current === "") return incoming
+  if (current === incoming || current.endsWith(incoming)) return current
+  return current + incoming
 }

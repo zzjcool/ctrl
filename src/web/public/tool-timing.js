@@ -70,6 +70,31 @@ function finishToolExecution(data) {
   map.set(callId, { ...previous, endedAt: data.endedAt, durationMs: data.durationMs })
 }
 
+function settleToolExecution(data) {
+  finishToolExecution(data)
+  const callId = String(data?.callId ?? "")
+  if (callId === "") return
+  const card = state.tools instanceof Map ? state.tools.get(callId) : null
+  if (!card || card.kind !== "tool" || card.phase !== "execute" || !card.duration) return
+  const endedAt = parseTimeMs(data?.endedAt)
+  const startedAt = card.execStartedAt ?? parseTimeMs(data?.startedAt)
+  let ms = numberOf(data?.durationMs)
+  if (ms === null && startedAt !== null && endedAt !== null && endedAt >= startedAt) ms = endedAt - startedAt
+  if (ms === null || ms < 0) return
+  card.timerStarted = false
+  card.duration.finish(ms, { animate: false })
+}
+
+function runningToolName() {
+  const map = executionMap()
+  let name = ""
+  for (const info of map.values()) {
+    if (!info || info.endedAt !== undefined) continue
+    if (typeof info.name === "string" && info.name !== "") name = info.name
+  }
+  return name
+}
+
 function pendingToolExecution(callId) {
   if (!callId) return null
   return executionMap().get(String(callId)) ?? null
@@ -106,6 +131,8 @@ export {
   finalToolDurationMs,
   rememberToolExecution,
   finishToolExecution,
+  settleToolExecution,
+  runningToolName,
   pendingToolExecution,
   forgetToolExecution,
   applyExecution,

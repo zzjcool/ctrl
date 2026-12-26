@@ -15,10 +15,12 @@ import {
   detectUnfulfilledFocusPromise,
   isMainActionTool,
 } from "../../kernel/focus/action-promise.ts"
-import { beginSlow } from "../../shared/slow-op.ts"
+import { beginSlow, recordSlow } from "../../shared/slow-op.ts"
 import { STOPPED_TOOL_OUTPUT, executeTool, isDeclaredToModel } from "../tools.ts"
 import { createToolSlots } from "../tool-slots.ts"
 import type { ToolContext, ToolResult, ToolSpec } from "../types.ts"
+import { createEagerToolRuntime } from "./eager-tools.ts"
+import type { EagerTiming, EagerToolRuntime } from "./eager-tools.ts"
 
 const CTRL_EXTENSION_NAME = "ctrl"
 
@@ -70,6 +72,7 @@ interface CtrlRegistryOptions {
   toolContext?: Partial<ToolContext>
   onTool?: (name: string) => void
   onToolExecution?: (event: ToolExecutionTiming) => void
+  onRuntime?: (runtime: EagerToolRuntime) => void
 }
 
 interface ActionPromiseState {
@@ -82,6 +85,17 @@ export function createCtrlRegistry(options: CtrlRegistryOptions): Registry {
   const injected = options.toolContext ?? {}
   const slots = createToolSlots()
   const state: ActionPromiseState = { actionExecuted: false, promiseContinuations: 0 }
+  const runtime = createEagerToolRuntime({
+    tools: options.tools,
+    injected,
+    slots,
+    ...(options.onTool === undefined ? {} : { onTool: options.onTool }),
+    ...(options.onToolExecution === undefined ? {} : { onToolExecution: options.onToolExecution }),
+    onAction: (name) => {
+      if (isMainActionTool(name)) state.actionExecuted = true
+    },
+  })
+  options.onRuntime?.(runtime)
   const hasMainFocusRouter = options.tools.some((spec) => isDeclaredToModel(spec) && spec.name === "focus_open")
   const hooks = hasMainFocusRouter ? [actionPromiseHook(state)] : undefined
   registry.install(
@@ -89,7 +103,7 @@ export function createCtrlRegistry(options: CtrlRegistryOptions): Registry {
       name: CTRL_EXTENSION_NAME,
       tools: options.tools
         .filter(isDeclaredToModel)
-        .map((spec) => durableTool(spec, injected, options.onTool, options.onToolExecution, slots, state)),
+        .map((spec) => durableTool(spec, injected, options.onTool, options.onToolExecution, slots, state, runtime)),
       sections: ctrlSections(options.sections ?? {}),
       ...(hooks === undefined ? {} : { hooks }),
     }),
@@ -146,6 +160,7 @@ function durableTool(
   onToolExecution: ((event: ToolExecutionTiming) => void) | undefined,
   slots: ReturnType<typeof createToolSlots>,
   state: ActionPromiseState,
+  runtime: EagerToolRuntime,
 ): ToolRegistration {
   return defineTool({
     name: spec.name,
@@ -156,9 +171,18 @@ function durableTool(
     ...(MODEL_ONLY_TOOLS.includes(spec.name) ? { callers: ["model"] as const } : {}),
     async execute(args: unknown, api, context: Context) {
       if (isMainActionTool(spec.name)) state.actionExecuted = true
+      const callId = typeof api.callId === "string" ? api.callId : ""
+      const parsedArgs = argumentsOf(args)
+      const claim = runtime.claim(callId, spec.name, parsedArgs, context.abortSignal)
+      if (claim !== undefined) {
+        const result = await claim.result
+        emitDiagnostics(api, result)
+        const timing = claim.timing()
+        recordSlow("turn.tool", timing?.durationMs ?? 0, { tool: spec.name })
+        return toolResultPayload(result, timing)
+      }
       const span = beginSlow("turn.tool")
       onTool?.(spec.name)
-      const callId = typeof api.callId === "string" ? api.callId : ""
       const startedMs = Date.now()
       const startedAt = new Date(startedMs).toISOString()
       onToolExecution?.({ phase: "start", callId, name: spec.name, startedAt })
@@ -166,21 +190,13 @@ function durableTool(
         const ctx = await toolContext(api, context, injected)
         const result: ToolResult =
           spec.parallel === true
-            ? ((await slots.run(() => executeTool(spec, argumentsOf(args), ctx), ctx.signal)) ?? {
+            ? ((await slots.run(() => executeTool(spec, parsedArgs, ctx), ctx.signal)) ?? {
                 ok: false,
                 output: STOPPED_TOOL_OUTPUT,
               })
-            : await executeTool(spec, argumentsOf(args), ctx)
-        for (const warning of result.warnings ?? []) {
-          api.diagnostic({ severity: "warn", message: warning })
-        }
-        const details: JsonValue =
-          result.nested === undefined ? { ok: result.ok } : { ok: result.ok, nested: copyJson(result.nested) }
-        return {
-          output: [{ type: "text", text: result.output }],
-          isError: !result.ok,
-          details,
-        }
+            : await executeTool(spec, parsedArgs, ctx)
+        emitDiagnostics(api, result)
+        return toolResultPayload(result)
       } finally {
         const endedMs = Date.now()
         onToolExecution?.({
@@ -195,6 +211,29 @@ function durableTool(
       }
     },
   })
+}
+
+function emitDiagnostics(api: ToolExecutionApi, result: ToolResult): void {
+  for (const warning of result.warnings ?? []) {
+    api.diagnostic({ severity: "warn", message: warning })
+  }
+}
+
+function toolResultPayload(result: ToolResult, timing?: EagerTiming): {
+  output: { type: "text"; text: string }[]
+  isError: boolean
+  details: JsonValue
+} {
+  const details: JsonValue = {
+    ok: result.ok,
+    ...(result.nested === undefined ? {} : { nested: copyJson(result.nested) }),
+    ...(timing === undefined ? {} : { ctrlTiming: { ...timing } }),
+  }
+  return {
+    output: [{ type: "text", text: result.output }],
+    isError: !result.ok,
+    details,
+  }
 }
 
 async function toolContext(

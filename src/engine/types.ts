@@ -89,6 +89,9 @@ export interface LlmCompleteRequest {
   attempts?: number
   sessionId?: string
   promptCacheKey?: string
+  onToolCallStart?: (call: LlmToolCallStart) => void
+  onToolCallReady?: (call: LlmReadyToolCall) => void
+  onToolCallsDiscard?: (reason: "retry" | "error" | "cancelled") => void
 }
 
 export interface LlmToolStream {
@@ -101,6 +104,16 @@ export interface LlmToolStream {
   serverNow?: string
   done?: boolean
   cancelled?: boolean
+}
+
+export interface LlmToolCallStart {
+  index: number
+  callId: string
+  name: string
+}
+
+export interface LlmReadyToolCall extends LlmToolCallStart {
+  args: Record<string, unknown>
 }
 
 export interface LlmDeltaInfo {

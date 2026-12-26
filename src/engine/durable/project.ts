@@ -238,18 +238,26 @@ function assistantDrafts(entry: EntryRecord, id: string): Drafted[] {
 function toolResultDrafts(entry: EntryRecord, id: string): Drafted[] {
   const message = entry.model?.[0]
   if (message === undefined || message.role !== "toolResult") return []
+  const ctrlTiming = recordOf(recordOf((message as { details?: unknown }).details).ctrlTiming)
+  const timingDuration = optionalNumber(ctrlTiming.durationMs)
+  const timingStartedAt = stringOr(ctrlTiming.startedAt, "")
+  const timingEndedAt = stringOr(ctrlTiming.endedAt, "")
   const durationMs =
-    typeof message.durationMs === "number" && Number.isFinite(message.durationMs) && message.durationMs >= 0
+    timingDuration ?? (typeof message.durationMs === "number" && Number.isFinite(message.durationMs) && message.durationMs >= 0
       ? Math.round(message.durationMs)
-      : undefined
+      : undefined)
   const endedAt =
-    typeof message.timestamp === "number" && Number.isFinite(message.timestamp)
-      ? new Date(message.timestamp).toISOString()
-      : undefined
+    timingEndedAt !== ""
+      ? timingEndedAt
+      : typeof message.timestamp === "number" && Number.isFinite(message.timestamp)
+        ? new Date(message.timestamp).toISOString()
+        : undefined
   const startedAt =
-    durationMs !== undefined && endedAt !== undefined && typeof message.timestamp === "number"
-      ? new Date(message.timestamp - durationMs).toISOString()
-      : undefined
+    timingStartedAt !== ""
+      ? timingStartedAt
+      : durationMs !== undefined && endedAt !== undefined && typeof message.timestamp === "number"
+        ? new Date(message.timestamp - durationMs).toISOString()
+        : undefined
   return [
     {
       id,

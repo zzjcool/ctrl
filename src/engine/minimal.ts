@@ -10,8 +10,10 @@ import type {
   LlmCompleteRequest,
   LlmDeltaInfo,
   LlmMessage,
+  LlmReadyToolCall,
   LlmResponse,
   LlmToolCall,
+  LlmToolCallStart,
   LlmUsage,
   SessionEvent,
   ToolCall,
@@ -31,6 +33,238 @@ export const DEFAULT_REPEAT_CALL_LIMIT = 3
 export const EMPTY_RESPONSE_NOTE = "model returned an empty response after retries"
 
 export { STOPPED_TOOL_OUTPUT }
+
+interface MinimalToolTiming {
+  startedAt: string
+  endedAt: string
+  durationMs: number
+}
+
+interface MinimalEagerClaim {
+  result: Promise<ToolResult>
+  timing(): MinimalToolTiming | undefined
+}
+
+interface MinimalEagerEntry {
+  attempt: number
+  index: number
+  callId: string
+  name: string
+  spec: ToolSpec
+  args: Record<string, unknown>
+  status: "ready" | "running" | "done"
+  controller: AbortController
+  startedAt?: string
+  startedMs?: number
+  endedAt?: string
+  durationMs?: number
+  timing?: MinimalToolTiming
+  result?: ToolResult
+  promise?: Promise<ToolResult>
+  claimed?: boolean
+  discarded?: boolean
+  externalCleanup?: () => void
+}
+
+interface MinimalSeenCall {
+  index: number
+  callId: string
+  name: string
+}
+
+class MinimalEagerRuntime {
+  private readonly tools: Map<string, ToolSpec>
+  private readonly toolContext: ToolContext
+  private readonly onTool: (name: string) => void
+  private readonly onExecution: DurableAgentRunOptions["onToolExecution"]
+  private readonly slots = createToolSlots()
+  private readonly entries = new Map<string, MinimalEagerEntry>()
+  private readonly seen = new Map<number, MinimalSeenCall>()
+  private attempt = 0
+  private attemptController = new AbortController()
+
+  constructor(
+    tools: readonly ToolSpec[],
+    toolContext: ToolContext,
+    onTool: (name: string) => void,
+    onExecution?: DurableAgentRunOptions["onToolExecution"],
+  ) {
+    this.tools = new Map(tools.filter(isDeclaredToModel).map((spec) => [spec.name, spec]))
+    this.toolContext = toolContext
+    this.onTool = onTool
+    this.onExecution = onExecution
+  }
+
+  private abortEntry(entry: MinimalEagerEntry, reason: unknown): void {
+    if (!entry.controller.signal.aborted) entry.controller.abort(reason)
+  }
+
+  private cleanupEntry(entry: MinimalEagerEntry): void {
+    entry.externalCleanup?.()
+    entry.externalCleanup = undefined
+  }
+
+  private finishEntry(entry: MinimalEagerEntry, result: ToolResult): void {
+    entry.status = "done"
+    const endedMs = Date.now()
+    entry.endedAt = new Date(endedMs).toISOString()
+    entry.durationMs = Math.max(0, endedMs - (entry.startedMs ?? endedMs))
+    const startedAt = entry.startedAt ?? entry.endedAt
+    entry.timing = { startedAt, endedAt: entry.endedAt, durationMs: entry.durationMs }
+    this.onExecution?.({
+      phase: "end",
+      callId: entry.callId,
+      name: entry.name,
+      startedAt,
+      endedAt: entry.endedAt,
+      durationMs: entry.durationMs,
+    })
+    this.cleanupEntry(entry)
+    if (entry.discarded !== true && entry.result === undefined) {
+      entry.result = result
+      if (entry.attempt === this.attempt) this.trySchedule()
+    }
+  }
+
+  private startEntry(entry: MinimalEagerEntry): void {
+    if (entry.status !== "ready" || entry.discarded === true) return
+    entry.status = "running"
+    entry.startedMs = Date.now()
+    entry.startedAt = new Date(entry.startedMs).toISOString()
+    this.onTool(entry.name)
+    this.onExecution?.({ phase: "start", callId: entry.callId, name: entry.name, startedAt: entry.startedAt })
+    const signals = [this.toolContext.signal, this.attemptController.signal, entry.controller.signal]
+      .filter((signal): signal is AbortSignal => signal !== undefined)
+    const signal = signals.length === 0 ? undefined : signals.length === 1 ? signals[0] : AbortSignal.any(signals)
+    const ctx: ToolContext = { ...this.toolContext, ...(signal === undefined ? {} : { signal }) }
+    const run = (): Promise<ToolResult> => executeTool(entry.spec, entry.args, ctx)
+    const work = entry.spec.parallel === true
+      ? this.slots.run(run, ctx.signal).then((value) => value ?? { ok: false, output: STOPPED_TOOL_OUTPUT })
+      : run()
+    entry.promise = work
+      .catch((error: unknown): ToolResult => ({ ok: false, output: errorMessage(error) }))
+      .then((result) => {
+        this.finishEntry(entry, result)
+        return result
+      })
+  }
+
+  private earlierBlocks(entry: MinimalEagerEntry, seen: readonly MinimalSeenCall[], serialized: boolean): boolean {
+    for (const seenCall of seen) {
+      if (seenCall.index >= entry.index) continue
+      const other = this.entries.get(seenCall.callId)
+      if (other === undefined) {
+        const spec = this.tools.get(seenCall.name)
+        if (spec?.parallel === true && entry.spec.parallel === true && !serialized) continue
+        return true
+      }
+      if (other.attempt !== this.attempt) continue
+      if (other.spec.parallel === true && entry.spec.parallel === true && !serialized) continue
+      if (other.status === "done") continue
+      return true
+    }
+    return false
+  }
+
+  private trySchedule(): void {
+    const serialized = [...this.entries.values()].some((entry) => entry.attempt === this.attempt && entry.spec.parallel !== true)
+    const seen = [...this.seen.values()].sort((left, right) => left.index - right.index)
+    const ready = [...this.entries.values()]
+      .filter((entry) => entry.attempt === this.attempt && entry.status === "ready" && entry.discarded !== true && entry.claimed !== true)
+      .sort((left, right) => left.index - right.index)
+    for (const entry of ready) {
+      if (entry.status !== "ready" || entry.discarded === true) continue
+      if (entry.controller.signal.aborted || this.attemptController.signal.aborted) continue
+      if (this.earlierBlocks(entry, seen, serialized)) continue
+      if (serialized && [...this.entries.values()].some((other) => other.attempt === this.attempt && other.status === "running")) continue
+      this.startEntry(entry)
+    }
+  }
+
+  private discardEntry(entry: MinimalEagerEntry, abort: boolean): void {
+    entry.discarded = true
+    if (this.entries.get(entry.callId) === entry) this.entries.delete(entry.callId)
+    this.cleanupEntry(entry)
+    if (abort) this.abortEntry(entry, new Error("tool call discarded"))
+  }
+
+  private resetAttempt(reason: string, abort: boolean): void {
+    const previous = this.attempt
+    if (abort) this.attemptController.abort(new Error(reason))
+    for (const entry of [...this.entries.values()]) {
+      if (entry.attempt === previous) this.discardEntry(entry, abort)
+    }
+    this.seen.clear()
+    this.attempt += 1
+    this.attemptController = new AbortController()
+  }
+
+  beginRequest(): void {
+    this.resetAttempt("new request", true)
+  }
+
+  callStarted(call: LlmToolCallStart): void {
+    if (!Number.isFinite(call.index)) return
+    this.seen.set(call.index, { index: Math.floor(call.index), callId: call.callId, name: call.name })
+  }
+
+  callReady(call: LlmReadyToolCall): void {
+    if (call.callId === "" || call.name === "" || !Number.isFinite(call.index) || this.entries.has(call.callId)) return
+    const spec = this.tools.get(call.name)
+    if (spec === undefined) return
+    const entry: MinimalEagerEntry = {
+      attempt: this.attempt,
+      index: Math.floor(call.index),
+      callId: call.callId,
+      name: call.name,
+      spec,
+      args: call.args,
+      status: "ready",
+      controller: new AbortController(),
+    }
+    this.entries.set(call.callId, entry)
+    if (!this.seen.has(entry.index)) this.seen.set(entry.index, { index: entry.index, callId: call.callId, name: call.name })
+    this.trySchedule()
+  }
+
+  discard(reason: string): void {
+    this.resetAttempt(reason, true)
+  }
+
+  reconcile(calls: readonly LlmToolCall[], finishReason: string): void {
+    void finishReason
+    const kept = new Set(calls.map((call) => call.callId))
+    for (const entry of [...this.entries.values()]) {
+      if (entry.attempt === this.attempt && entry.claimed !== true && !kept.has(entry.callId)) this.discardEntry(entry, true)
+    }
+  }
+
+  claim(callId: string, name: string, args: Record<string, unknown>, externalSignal?: AbortSignal): MinimalEagerClaim | undefined {
+    void args
+    if (callId === "") return undefined
+    const entry = this.entries.get(callId)
+    if (entry === undefined || entry.name !== name || entry.discarded === true) return undefined
+    entry.claimed = true
+    if (entry.status === "ready") this.startEntry(entry)
+    if (externalSignal !== undefined && entry.status !== "done") {
+      const abort = (): void => this.abortEntry(entry, new Error("tool task aborted"))
+      if (externalSignal.aborted) abort()
+      else {
+        externalSignal.addEventListener("abort", abort, { once: true })
+        entry.externalCleanup = () => externalSignal.removeEventListener("abort", abort)
+      }
+    }
+    const result = entry.promise ?? Promise.resolve(entry.result ?? { ok: false, output: STOPPED_TOOL_OUTPUT })
+    return {
+      result,
+      timing: () => (entry.timing === undefined ? undefined : { ...entry.timing }),
+    }
+  }
+
+  dispose(): void {
+    this.resetAttempt("disposed", true)
+  }
+}
 
 type MinimalAgentRunOptions = DurableAgentRunOptions & {
   maxSteps?: number
@@ -99,6 +333,7 @@ interface RunState {
   lastText: string
   hasWrite: boolean
   repeat: RepeatCallTracker
+  runtime?: MinimalEagerRuntime
 }
 
 export async function runMinimalAgent(opts: MinimalAgentRunOptions): Promise<AgentRunResult> {
@@ -118,10 +353,19 @@ export async function runMinimalAgent(opts: MinimalAgentRunOptions): Promise<Age
     hasWrite: false,
     repeat: { count: 0 },
   }
+  const runtime = new MinimalEagerRuntime(
+    opts.tools,
+    run.toolContext,
+    (name) => opts.onPhase?.("tool", name),
+    opts.onToolExecution,
+  )
+  run.runtime = runtime
   try {
     await drive(run)
   } catch (error) {
     throw failTurn(run, error)
+  } finally {
+    runtime.dispose()
   }
   return {
     sessionId: opts.sessionId || session.sessionId,
@@ -179,9 +423,17 @@ async function answer(run: RunState): Promise<LlmResponse> {
 }
 
 async function ask(run: RunState, streamed: boolean): Promise<LlmResponse> {
+  run.runtime?.beginRequest()
   const request = buildRequest(run)
   run.opts.onPhase?.("waiting")
-  const response = streamed ? await callStream(run, request) : await run.opts.llm.complete(request)
+  let response: LlmResponse
+  try {
+    response = streamed ? await callStream(run, request) : await run.opts.llm.complete(request)
+  } catch (error) {
+    run.runtime?.discard("error")
+    throw error
+  }
+  run.runtime?.reconcile(response.toolCalls, response.finishReason)
   run.usage = addUsage(run.usage, response.usage)
   noteStep(run.meter, response.usage, run.opts.onTurnUsage)
   return response
@@ -235,20 +487,30 @@ async function runCalls(run: RunState, calls: readonly ToolCall[]): Promise<void
     return
   }
   for (const call of calls) announce(run, call)
+  const claims = calls.map((call) => claimOf(run, call))
   const slots = createToolSlots()
-  const pending = calls.map((call, index) => slots.run(() => callOf(run, call, tools[index]), run.opts.signal))
+  const pending = calls.map((call, index) =>
+    claims[index] === undefined
+      ? slots.run(() => callOf(run, call, tools[index]), run.opts.signal)
+      : claims[index]!.result,
+  )
   const settled = await Promise.allSettled(pending)
   for (let index = 0; index < calls.length; index += 1) {
-    appendToolResult(run, calls[index]!, outcomeOf(settled[index]))
+    appendToolResult(run, calls[index]!, outcomeOf(settled[index]), claims[index]?.timing())
   }
   run.opts.onPhase?.("waiting")
 }
 
 async function runTool(run: RunState, call: ToolCall): Promise<void> {
   announce(run, call)
-  const result = await callOf(run, call, findTool(run.opts.tools, call.name))
-  appendToolResult(run, call, result)
+  const claim = claimOf(run, call)
+  const result = claim !== undefined ? await claim.result : await callOf(run, call, findTool(run.opts.tools, call.name))
+  appendToolResult(run, call, result, claim?.timing())
   run.opts.onPhase?.("waiting")
+}
+
+function claimOf(run: RunState, call: ToolCall): MinimalEagerClaim | undefined {
+  return run.runtime?.claim(call.callId, call.name, call.args, run.opts.signal)
 }
 
 function outcomeOf(settled: PromiseSettledResult<ToolResult | undefined>): ToolResult {
@@ -267,13 +529,14 @@ function callOf(run: RunState, call: ToolCall, tool: ToolSpec | undefined): Prom
   return tool === undefined ? Promise.resolve(missingTool(call.name)) : callTool(run, tool, call)
 }
 
-function appendToolResult(run: RunState, call: ToolCall, result: ToolResult): void {
+function appendToolResult(run: RunState, call: ToolCall, result: ToolResult, timing?: MinimalToolTiming): void {
   if (result.ok && run.opts.isWriteTool?.(call.name) === true) run.hasWrite = true
   run.session.appendToolResult({
     callId: call.callId,
     name: call.name,
     ok: result.ok,
     output: toolTextForModel(result),
+    ...(timing === undefined ? {} : { durationMs: timing.durationMs, startedAt: timing.startedAt, endedAt: timing.endedAt }),
   })
   run.opts.onLogAppend?.()
 }
@@ -317,10 +580,18 @@ function missingTool(name: string): ToolResult {
 
 function buildRequest(run: RunState): LlmCompleteRequest {
   const messages = historyMessages(run, readEvents(run.session))
+  const runtime = run.runtime
   return {
     messages,
     tools: run.modelTools,
     ...(run.opts.signal === undefined ? {} : { signal: run.opts.signal }),
+    ...(runtime === undefined
+      ? {}
+      : {
+          onToolCallStart: (call) => runtime.callStarted(call),
+          onToolCallReady: (call) => runtime.callReady(call),
+          onToolCallsDiscard: (reason) => runtime.discard(reason),
+        }),
   }
 }
 

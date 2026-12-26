@@ -16,7 +16,7 @@ import {
   restartCardTimer,
   finalToolDurationMs,
   rememberToolExecution,
-  finishToolExecution,
+  settleToolExecution,
   pendingToolExecution,
   forgetToolExecution,
   applyExecution,
@@ -137,7 +137,7 @@ function applyToolExecutionFrame(data) {
   const callId = String(data.callId ?? "")
   if (callId === "") return
   if (data.phase === "end") {
-    finishToolExecution(data)
+    settleToolExecution(data)
     return
   }
   const info = { callId, name: String(data.name ?? ""), startedAt: data.startedAt, serverNow: data.serverNow }

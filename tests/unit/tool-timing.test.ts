@@ -10,6 +10,7 @@ import { clearToolStreams, noteToolExecution, noteToolStream, toolTimingSnapshot
 await loadApp()
 const cards = (await import(new URL("../../src/web/public/cards.js", import.meta.url).href)) as Record<string, any>
 const { state } = (await import(new URL("../../src/web/public/store.js", import.meta.url).href)) as Record<string, any>
+const { runningToolName } = (await import(new URL("../../src/web/public/tool-timing.js", import.meta.url).href)) as Record<string, any>
 
 function durationText(card: Record<string, any>): string {
   const el = card.durEl as FakeElement
@@ -59,6 +60,55 @@ test("two phase timer counts preparation, resets to zero on execution start and 
   assert.equal(card.durEl.textContent, "500ms")
   assert.equal(card.duration.running, false)
   assert.ok(card.prepMs >= 2300, `preparation time survives finish ${card.prepMs}`)
+})
+
+test("an eager execution end freezes its timer while a sibling card is still streaming", () => {
+  state.tools.clear()
+  state.toolExecutions = new Map()
+  const alpha = cards.createCard("eager_alpha") as Record<string, any>
+  const beta = cards.createCard("eager_beta") as Record<string, any>
+  state.tools.set("call-a", alpha)
+  state.tools.set("call-b", beta)
+  cards.fillCall(alpha, { callId: "call-a", name: "eager_alpha", args: { ms: 600 } }, "2026-01-01T00:00:01.000Z")
+  cards.fillCall(beta, { callId: "call-b", name: "eager_beta", args: { ms: 150 } }, "2026-01-01T00:00:01.000Z")
+  cards.setCardStreaming(beta, true, { startedAt: "2026-01-01T00:00:01.000Z", serverNow: "2026-01-01T00:00:01.400Z" })
+  cards.applyToolExecutionFrame({
+    phase: "start",
+    callId: "call-a",
+    name: "eager_alpha",
+    startedAt: "2026-01-01T00:00:02.000Z",
+    serverNow: "2026-01-01T00:00:02.000Z",
+  })
+  assert.equal(alpha.phase, "execute")
+  assert.equal(alpha.root.dataset.state, "running")
+  assert.equal(alpha.duration.running, true)
+  assert.equal(runningToolName(), "eager_alpha")
+  cards.applyToolExecutionFrame({
+    phase: "end",
+    callId: "call-a",
+    name: "eager_alpha",
+    startedAt: "2026-01-01T00:00:02.000Z",
+    endedAt: "2026-01-01T00:00:02.600Z",
+    durationMs: 600,
+    serverNow: "2026-01-01T00:00:02.650Z",
+  })
+  assert.equal(alpha.duration.running, false)
+  assert.equal(durationText(alpha), "600ms")
+  assert.equal(runningToolName(), "")
+  assert.equal(beta.phase, "streaming")
+  assert.equal(beta.stateEl.textContent, "生成中")
+  assert.equal(beta.duration.running, true)
+  cards.finishCard(alpha, {
+    callId: "call-a",
+    name: "eager_alpha",
+    ok: true,
+    output: "eager_alpha:600",
+    startedAt: "2026-01-01T00:00:02.000Z",
+    endedAt: "2026-01-01T00:00:02.600Z",
+    durationMs: 600,
+  }, "2026-01-01T00:00:03.000Z")
+  assert.equal(alpha.root.dataset.state, "ok")
+  assert.equal(durationText(alpha), "600ms")
 })
 
 test("historical cards freeze execution duration inside the card frame without running timers", () => {

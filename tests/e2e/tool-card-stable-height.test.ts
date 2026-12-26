@@ -379,6 +379,7 @@ const RECORDER = `(() => {
         inRowTop: rowRect ? round(rect.top - rowRect.top) : null,
         nextTop: next ? layoutTop(next) : null,
         state,
+        phase: card.dataset.phase || '',
         stream: card.dataset.streamState || '',
         durText: durEl ? durEl.textContent || '' : '',
         durAttr: durEl ? durEl.getAttribute('data-text') || '' : '',
@@ -614,7 +615,7 @@ function assertCardFrames(present: Array<Record<string, any>>, index: number, la
   }
   const parsed = cards.map((card) => durationMsOf(card.durAttr as string)).filter((value): value is number => value !== null)
   assert.ok(parsed.length >= 2 && parsed.some((value) => value > 0), `${label}: card ${index} duration advances`)
-  const streamingParsed = present.filter((entry) => entry.cards[index].stream === "streaming").map((entry) => durationMsOf(entry.cards[index].durAttr as string)).filter((value): value is number => value !== null)
+  const streamingParsed = present.filter((entry) => entry.cards[index].stream === "streaming" && entry.cards[index].phase !== "execute").map((entry) => durationMsOf(entry.cards[index].durAttr as string)).filter((value): value is number => value !== null)
   assert.ok(streamingParsed.every((value, position) => position === 0 || value >= streamingParsed[position - 1]!), `${label}: card ${index} streaming duration never runs backwards`)
 }
 function analyzePhaseOne(frames: Array<Record<string, any>>, label: string): void {

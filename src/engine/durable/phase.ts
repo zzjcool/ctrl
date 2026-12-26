@@ -3,6 +3,7 @@ import type { DurableAgentRunOptions } from "../agent-types.ts"
 import { EMPTY_RESPONSE_NOTE } from "../agent-types.ts"
 import type { createTurnMeter } from "../turn-usage.ts"
 import type { CtrlModelHooks } from "./model.ts"
+import type { EagerToolRuntime } from "./eager-tools.ts"
 import type { LlmUsage } from "../agent-types.ts"
 
 interface PhaseTarget {
@@ -12,6 +13,8 @@ interface PhaseTarget {
 
 export interface PhaseGate {
   emit(phase: TurnPhase, tool?: string): void
+  toolStarted(name: string): void
+  toolEnded(name: string): void
   compacting(active: boolean): void
   detail(text: string): void
 }
@@ -24,13 +27,38 @@ export interface TurnCounters {
 export function phaseGateOf(target: PhaseTarget): PhaseGate {
   let last: { phase: TurnPhase; tool?: string } | undefined
   let compacting = false
+  let streamingTool: string | undefined
+  const activeTools: string[] = []
+  const publish = (phase: TurnPhase, tool?: string): void => {
+    if (compacting) return
+    const normalized = phase === "tool" && typeof tool === "string" && tool !== "" ? tool : undefined
+    if (last !== undefined && last.phase === phase && last.tool === normalized) return
+    last = normalized === undefined ? { phase } : { phase, tool: normalized }
+    target.onPhase?.(phase, normalized)
+  }
+  const publishTool = (): void => {
+    const name = activeTools.length > 0 ? activeTools[activeTools.length - 1] : streamingTool
+    publish("tool", name)
+  }
   return {
     emit(phase, tool) {
       if (compacting) return
-      const normalized = phase === "tool" && typeof tool === "string" && tool !== "" ? tool : undefined
-      if (last !== undefined && last.phase === phase && last.tool === normalized) return
-      last = normalized === undefined ? { phase } : { phase, tool: normalized }
-      target.onPhase?.(phase, normalized)
+      if (phase === "tool") {
+        streamingTool = typeof tool === "string" && tool !== "" ? tool : undefined
+        if (activeTools.length === 0) publish("tool", streamingTool)
+        return
+      }
+      streamingTool = undefined
+      publish(phase, tool)
+    },
+    toolStarted(name) {
+      if (name !== "") activeTools.push(name)
+      publishTool()
+    },
+    toolEnded(name) {
+      const index = activeTools.lastIndexOf(name)
+      if (index >= 0) activeTools.splice(index, 1)
+      if (activeTools.length > 0 || streamingTool !== undefined) publishTool()
     },
     compacting(active) {
       if (active === compacting) return
@@ -105,4 +133,24 @@ function addUsage(target: LlmUsage, usage: LlmUsage): void {
   target.completionTokens += usage.completionTokens
   target.totalTokens += usage.totalTokens
   target.cacheReadTokens = (target.cacheReadTokens ?? 0) + (usage.cacheReadTokens ?? 0)
+}
+
+export function withToolRuntime(
+  hooks: CtrlModelHooks,
+  runtime: () => EagerToolRuntime | undefined,
+): CtrlModelHooks {
+  return {
+    ...hooks,
+    onRequestStart: () => {
+      runtime()?.beginRequest()
+      hooks.onRequestStart?.()
+    },
+    onResponse: (response) => {
+      runtime()?.reconcile(response.toolCalls, response.finishReason)
+      hooks.onResponse?.(response)
+    },
+    onToolCallStart: (call) => runtime()?.callStarted(call),
+    onToolCallReady: (call) => runtime()?.callReady(call),
+    onToolCallsDiscard: (reason) => runtime()?.discard(reason),
+  }
 }

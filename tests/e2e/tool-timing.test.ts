@@ -139,11 +139,12 @@ function delayedArgsHandler(ms: number, totalMs: number, phase: string): Handler
     })
     writer.mark(`${phase}:first`)
     const step = Math.floor(totalMs / 3)
+    const argsStep = Math.max(0, totalMs - step - 500)
     writer.later(step, () => {
       writer.write({ tool_calls: [{ index: 0, function: { arguments: full.slice(cuts[1], cuts[2]) } }] })
-      writer.later(step, () => {
+      writer.later(argsStep, () => {
         writer.write({ tool_calls: [{ index: 0, function: { arguments: full.slice(cuts[2], cuts[3]) } }] })
-        writer.later(step, () => {
+        writer.later(500, () => {
           writer.write({}, "tool_calls")
           writer.end(`${phase}:done`)
         })

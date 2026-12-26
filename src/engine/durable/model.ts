@@ -31,7 +31,16 @@ import {
   receiptImagePath,
   viewImageNote,
 } from "../../shared/media-markers.ts"
-import type { LlmClient, LlmCompleteRequest, LlmDelta, LlmMessage, LlmResponse, LlmToolSpec } from "../types.ts"
+import type {
+  LlmClient,
+  LlmCompleteRequest,
+  LlmDelta,
+  LlmMessage,
+  LlmReadyToolCall,
+  LlmResponse,
+  LlmToolCallStart,
+  LlmToolSpec,
+} from "../types.ts"
 
 export const CTRL_MODEL_REF: ModelRef = { provider: "ctrl", modelId: "ctrl" }
 
@@ -59,6 +68,9 @@ export interface CtrlModelHooks {
   onRequestStart?: () => void
   onResponse?: (response: LlmResponse) => void
   onEmptyAnswer?: () => void
+  onToolCallStart?: (call: LlmToolCallStart) => void
+  onToolCallReady?: (call: LlmReadyToolCall) => void
+  onToolCallsDiscard?: (reason: "retry" | "error" | "cancelled") => void
 }
 
 export function createCtrlModels(llm: LlmClient, options: CtrlModelOptions): Models {
@@ -159,6 +171,9 @@ async function complete(
     attempts: CLIENT_ATTEMPTS_PER_TRY,
     ...(maxTokens === undefined ? {} : { maxTokens }),
     ...(signal === undefined ? {} : { signal }),
+    ...(hooks?.onToolCallStart === undefined ? {} : { onToolCallStart: hooks.onToolCallStart }),
+    ...(hooks?.onToolCallReady === undefined ? {} : { onToolCallReady: hooks.onToolCallReady }),
+    ...(hooks?.onToolCallsDiscard === undefined ? {} : { onToolCallsDiscard: hooks.onToolCallsDiscard }),
   }
   const tools = toolsOf(context.messages)
   if (tools.length > 0) request.tools = tools

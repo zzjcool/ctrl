@@ -201,6 +201,24 @@ export class StreamClient {
 
 let state = { streamLive: false, turn: null, errors: 0 }
 
+const activeToolExecutions = new Map()
+
+function noteToolExecutionFrame(data) {
+  if (!data || typeof data !== "object") return
+  const callId = String(data.callId ?? "")
+  if (callId === "") return
+  if (data.phase === "end") activeToolExecutions.delete(callId)
+  else activeToolExecutions.set(callId, String(data.name ?? ""))
+}
+
+function activeExecutionToolName() {
+  let name = ""
+  for (const value of activeToolExecutions.values()) {
+    if (value !== "") name = value
+  }
+  return name
+}
+
 let partialHold = { hold: () => {}, release: () => true }
 
 let syncPartial = () => {}
@@ -323,8 +341,10 @@ function applyStreamDelta(data) {
     if (typeof applyToolStream === "function") applyToolStream(data)
     const tool = data.tool && typeof data.tool === "object" ? data.tool : null
     const name = tool && typeof tool.name === "string" ? tool.name : ""
+    const running = activeExecutionToolName()
+    const shown = running !== "" ? running : name
     if (!(tool && tool.cancelled === true)) {
-      state.turn = { ...base, ...nextRev, running: true, phase: "tool", ...(name ? { tool: name } : {}) }
+      state.turn = { ...base, ...nextRev, running: true, phase: "tool", ...(shown ? { tool: shown } : {}) }
     }
     syncRunPanel()
     updateHead()
@@ -409,6 +429,7 @@ function applyStreamFrame(frame) {
     return
   }
   if (frame.topic === "tool.execution") {
+    noteToolExecutionFrame(payload)
     if (typeof applyToolExecution === "function") applyToolExecution(payload)
     return
   }
@@ -435,8 +456,11 @@ function applyStreamFrame(frame) {
       if (typeof applyToolStream === "function") applyToolStream({ tool: { ...item, resumed: true, ...(snapshotNow ? { serverNow: snapshotNow } : {}) } })
     }
     const executions = payload && Array.isArray(payload.toolExecutions) ? payload.toolExecutions : []
+    activeToolExecutions.clear()
     for (const item of executions) {
-      if (typeof applyToolExecution === "function") applyToolExecution({ phase: "start", ...item, ...(snapshotNow ? { serverNow: snapshotNow } : {}) })
+      const event = { phase: "start", ...item, ...(snapshotNow ? { serverNow: snapshotNow } : {}) }
+      noteToolExecutionFrame(event)
+      if (typeof applyToolExecution === "function") applyToolExecution(event)
     }
     return
   }

@@ -545,7 +545,7 @@ async function checkRecorderTimeline(page: PageContext): Promise<void> {
   assert.ok(labels.includes("正在调用 search_context…"), "known tool placeholder was painted")
   const args = Array.from(new Set(events.map((event) => String(event.argText || "")).filter((text) => text && text !== "…")))
   assert.ok(args.length >= 2, `expected partial argument previews to grow, got ${JSON.stringify(args)}`)
-  assert.ok(events.some((event) => event.note === "参数已生成，等待执行…"), "done note painted before official event")
+  assert.ok(events.some((event) => event.note === "参数已生成，等待执行…" || event.note === "正在执行…"), "done or eager execution note painted before official event")
   assert.ok(events.some((event) => event.placeholderCount === 0 && event.officialCount === 1), "official card replaced placeholder")
   assert.equal(events.every((event) => event.oldPanels === 0), true, "no legacy stream panel appeared in the recorder")
   assert.equal(events.some((event) => event.streaming && event.nameDisplay === "none" && event.labelDisplay === "inline-block" && Math.abs(Number(event.height) - 120) < 0.05 && event.trackCount === 1 && event.tcharCount > 0), true, "new streaming DOM sampled while live")
