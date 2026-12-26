@@ -100,7 +100,7 @@ function measureTextWidth(text, font) {
 }
 
 function resolveFont(node) {
-  if (!node || typeof window === "undefined" || !window || typeof window.getComputedStyle !== "function") {
+  if (!node || node.isConnected === false || typeof window === "undefined" || !window || typeof window.getComputedStyle !== "function") {
     return FALLBACK_FONT
   }
   try {

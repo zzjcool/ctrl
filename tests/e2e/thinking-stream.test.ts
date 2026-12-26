@@ -31,6 +31,7 @@ interface Plan {
   reasoning: string[]
   content: string[]
   delayMs: number
+  pauseAfterThinkingMs?: number
   toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown> }>
 }
 
@@ -88,10 +89,11 @@ function writePlan(response: ServerResponse, plan: Plan, id: number, timers: Set
     else Object.assign(delta, { tool_calls: step.calls })
     response.write(frame(id, delta))
     index += 1
+    const pause = step.kind === "thinking" && index === plan.reasoning.length && (plan.content.length > 0 || (plan.toolCalls?.length ?? 0) > 0) ? plan.pauseAfterThinkingMs : undefined
     const timer = setTimeout(() => {
       timers.delete(timer)
       next()
-    }, plan.delayMs)
+    }, pause === undefined ? plan.delayMs : pause)
     timers.add(timer)
   }
   next()
@@ -372,6 +374,174 @@ async function runDuplicateReasoningCase(devtools: Devtools, running: RunningSer
   await page.close()
   await waitForStream(running, 0)
 }
+
+async function runLeftEdgeCase(devtools: Devtools, running: RunningServer, llm: PlanLlm, viewport: Viewport, scheme: "light" | "dark", errorsFrom: number): Promise<void> {
+  const think = "build also update memory? Need to verify the latest thinking block fade and make the left edge blend naturally into the background."
+  const reasoning = [think.slice(0, 28), think.slice(28, 58), think.slice(58, 90), think.slice(90)]
+  const marker = "平滑淡出已经恢复"
+  const plan: Plan = { reasoning, content: [marker], delayMs: 40, pauseAfterThinkingMs: 1_600 }
+  const page = await openPage(devtools, running.url, viewport, scheme)
+  await page.waitFor(`Boolean(document.getElementById('composer') && document.getElementById('input'))`, 15_000)
+  await waitForStream(running, 1)
+  llm.push(plan)
+  await sendTurn(running, `请验证左缘淡出 ${viewport.mobile ? "移动" : "桌面"}`)
+  const expected = think.replace(/\s+/g, " ").length
+  await page.waitFor(`(() => {
+    const block = document.querySelector('.row-thinking .thinking')
+    if (!block || block.getAttribute('data-thinking-phase') !== 'thinking') return false
+    const viewport = block.querySelector('.thinking-viewport')
+    const track = block.querySelector('.thinking-track')
+    if (!viewport || !track) return false
+    const vr = viewport.getBoundingClientRect()
+    const tr = track.getBoundingClientRect()
+    return track.querySelectorAll('.tchar').length >= ${expected} && tr.width > vr.width + 32 && tr.left < vr.left - 32
+  })()`, 20_000)
+  await sleep(350)
+  const probe = await page.evaluate<Record<string, any>>(`(() => {
+    const block = document.querySelector('.row-thinking .thinking')
+    const viewport = block.querySelector('.thinking-viewport')
+    const track = block.querySelector('.thinking-track')
+    const staticLine = block.querySelector('.thinking-static')
+    const vr = viewport.getBoundingClientRect()
+    const tr = track.getBoundingClientRect()
+    const style = (node) => {
+      const s = getComputedStyle(node)
+      return { borderLeftWidth: s.borderLeftWidth, borderLeftStyle: s.borderLeftStyle, backgroundImage: s.backgroundImage, maskImage: s.maskImage, webkitMaskImage: s.webkitMaskImage }
+    }
+    const chars = Array.from(track.querySelectorAll('.tchar')).map((node) => {
+      const rect = node.getBoundingClientRect()
+      const s = getComputedStyle(node)
+      return { left: rect.left - vr.left, right: rect.right - vr.left, opacity: Number(s.opacity), filter: s.filter }
+    })
+    const leading = chars.find((item) => item.right > 0.5)
+    const mid = chars.find((item) => item.left >= 24)
+    const later = chars.find((item) => item.left >= 64)
+    return {
+      phase: block.getAttribute('data-thinking-phase'),
+      styles: { block: style(block), live: style(block.querySelector('.thinking-live')), viewport: style(viewport), track: style(track), staticLine: style(staticLine), fold: style(block.querySelector('.thinking-fold')) },
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      viewportWidth: vr.width,
+      trackLeft: tr.left - vr.left,
+      trackRight: tr.right - vr.right,
+      leading,
+      mid,
+      later,
+      chars: chars.length,
+    }
+  })()`)
+  assert.equal(probe.phase, "thinking")
+  assert.ok(probe.chars >= expected)
+  assert.ok(probe.trackLeft < -32, `the live thought should scroll left, got ${probe.trackLeft}`)
+  assert.ok(Math.abs(probe.trackRight + 20) <= 3, `the newest characters should keep the 20px tail, got ${probe.trackRight}`)
+  for (const [name, style] of Object.entries(probe.styles as Record<string, Record<string, string>>)) {
+    assert.equal(style.borderLeftWidth, "0px", `${name} has no left border`)
+    assert.equal(style.borderLeftStyle, "none", `${name} has no left border style`)
+    assert.equal(style.backgroundImage, "none", `${name} paints no background gradient`)
+    assert.equal(style.maskImage, "none", `${name} paints no mask gradient`)
+    assert.equal(style.webkitMaskImage, "none", `${name} paints no webkit mask gradient`)
+  }
+  assert.ok(probe.leading, "a leading character sits at the viewport edge")
+  assert.ok(probe.leading.opacity < 0.08, `the left edge must fade to transparent, got opacity ${probe.leading.opacity}`)
+  assert.match(probe.leading.filter, /^blur\(/)
+  assert.ok(Number.parseFloat(probe.leading.filter.slice(5)) > 1, "the leading character keeps the blurred layer")
+  assert.ok(probe.mid && probe.mid.opacity > probe.leading.opacity, "opacity rises away from the left edge")
+  assert.ok(probe.later && probe.later.opacity > probe.leading.opacity + 0.15, "the line reaches a readable weight away from the edge")
+  assert.equal(probe.overflow, 0)
+  await page.waitFor(`document.getElementById('run-panel').hidden === true && document.body.textContent.includes(${JSON.stringify(marker)})`, 20_000)
+  await page.waitFor(`Boolean(document.querySelector('.thinking[data-thinking-phase="settled"]')) || document.querySelector('.row-thinking') === null`, 10_000)
+  assert.equal(await noOverflow(page), true)
+  assert.deepEqual(consoleErrors(devtools.events, errorsFrom), [])
+  await page.close()
+  await waitForStream(running, 0)
+}
+
+async function runReducedMotionCase(devtools: Devtools, running: RunningServer, llm: PlanLlm, errorsFrom: number): Promise<void> {
+  const think = "静态思考内容不使用逐字滚动动画。"
+  const marker = "静态思考也完成"
+  const plan: Plan = { reasoning: [think], content: [marker], delayMs: 80, pauseAfterThinkingMs: 800 }
+  const page = await openPage(devtools, running.url, MOBILE, "dark")
+  await devtools.send("Emulation.setEmulatedMedia", { media: "", features: [{ name: "prefers-reduced-motion", value: "reduce" }, { name: "prefers-color-scheme", value: "dark" }, { name: "hover", value: "none" }, { name: "pointer", value: "coarse" }] }, page.sessionId)
+  await page.waitFor(`Boolean(document.getElementById('composer') && document.getElementById('input'))`, 15_000)
+  await waitForStream(running, 1)
+  llm.push(plan)
+  await sendTurn(running, "请验证静态思考")
+  await page.waitFor(`(() => {
+    const block = document.querySelector('.row-thinking .thinking')
+    const staticLine = block?.querySelector('.thinking-static')
+    return block && block.getAttribute('data-thinking-phase') === 'thinking' && staticLine && staticLine.hidden === false && staticLine.textContent === ${JSON.stringify(think)}
+  })()`, 15_000)
+  const probe = await page.evaluate<Record<string, any>>(`(() => {
+    const block = document.querySelector('.row-thinking .thinking')
+    const staticLine = block.querySelector('.thinking-static')
+    const track = block.querySelector('.thinking-track')
+    const s = getComputedStyle(staticLine)
+    return {
+      phase: block.getAttribute('data-thinking-phase'),
+      staticHidden: staticLine.hidden,
+      staticText: staticLine.textContent,
+      trackHidden: track.hidden,
+      trackChars: track.querySelectorAll('.tchar').length,
+      borderLeftWidth: s.borderLeftWidth,
+      borderLeftStyle: s.borderLeftStyle,
+      backgroundImage: s.backgroundImage,
+      maskImage: s.maskImage,
+      webkitMaskImage: s.webkitMaskImage,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }
+  })()`)
+  assert.equal(probe.phase, "thinking")
+  assert.equal(probe.staticHidden, false)
+  assert.equal(probe.staticText, think)
+  assert.equal(probe.trackHidden, true)
+  assert.equal(probe.trackChars, 0)
+  assert.equal(probe.borderLeftWidth, "0px")
+  assert.equal(probe.borderLeftStyle, "none")
+  assert.equal(probe.backgroundImage, "none")
+  assert.equal(probe.maskImage, "none")
+  assert.equal(probe.webkitMaskImage, "none")
+  assert.equal(probe.overflow, 0)
+  await page.waitFor(`document.getElementById('run-panel').hidden === true && document.body.textContent.includes(${JSON.stringify(marker)})`, 20_000)
+  await page.waitFor(`Boolean(document.querySelector('.thinking[data-thinking-phase="settled"]')) || document.querySelector('.row-thinking') === null`, 10_000)
+  assert.equal(await noOverflow(page), true)
+  assert.deepEqual(consoleErrors(devtools.events, errorsFrom), [])
+  await page.close()
+  await waitForStream(running, 0)
+}
+
+test("the live thinking line fades from the left edge on desktop light and mobile dark with a static reduced-motion line", { timeout: 90_000 }, async () => {
+  const llm = await startPlanLlm()
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-think-edge-root-"))
+  const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-think-edge-work-"))
+  const profile = await mkdtemp(path.join(tmpdir(), "ctrl-think-edge-chrome-"))
+  const running = await startServer({
+    root,
+    agent: "fade",
+    workspace,
+    port: 0,
+    host: "127.0.0.1",
+    dream: false,
+    scheduler: { enabled: false },
+    env: { ...process.env, PI_DURABLE_API_KEY: "test-key", PI_DURABLE_BASE_URL: llm.url, PI_DURABLE_MODEL: "fake-model" },
+  })
+  seedFakePiAuth(running.ctx.root, llm.url)
+  const port = await freePort()
+  const chrome = spawnChrome(profile, port)
+  const devtools: Devtools = await connect(await waitForSocket(port))
+  try {
+    const from = devtools.events.length
+    await runLeftEdgeCase(devtools, running, llm, DESKTOP, "light", from)
+    await runLeftEdgeCase(devtools, running, llm, MOBILE, "dark", devtools.events.length)
+    await runReducedMotionCase(devtools, running, llm, devtools.events.length)
+  } finally {
+    devtools.close()
+    await closeChrome(chrome)
+    await llm.close()
+    await running.close()
+    await rmTree(root)
+    await rmTree(workspace)
+    await rmTree(profile)
+  }
+})
 
 test("two steps with identical reasoning keep one block per step live and after reload", { timeout: 60_000 }, async () => {
   const llm = await startPlanLlm()

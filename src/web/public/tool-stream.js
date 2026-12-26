@@ -136,9 +136,9 @@ function createEntry(tool, callId, index) {
   card.root.__quoteRow = row
   applyFields(entry, tool)
   bindCallId(entry, callId)
-  syncCard(entry)
   placeQuoteClock(row, reserve, { role: "tool", getText: () => entryQuoteText(entry) })
   insertEntry(entry)
+  syncCard(entry)
   return entry
 }
 

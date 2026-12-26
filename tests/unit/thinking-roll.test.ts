@@ -4,6 +4,7 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
+import * as streamMetrics from "../../src/web/public/stream-metrics.js"
 import { webModuleSource } from "./app-source.ts"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
@@ -56,6 +57,7 @@ class FakeNode {
   attributes = new Map<string, string>()
   listeners = new Map<string, Array<(event?: unknown) => void>>()
   ownerDocument: FakeDocument
+  canvasContext: { font: string; measureText: (text: string) => { width: number } } | null = null
   private body = ""
 
   constructor(tagName: string, doc: FakeDocument) {
@@ -131,6 +133,22 @@ class FakeNode {
 
   getBoundingClientRect(): { height: number; width: number } {
     return { height: 0, width: 0 }
+  }
+
+  getContext(kind: string): { font: string; measureText: (text: string) => { width: number } } | null {
+    if (kind !== "2d") return null
+    if (this.canvasContext === null) {
+      this.canvasContext = {
+        font: "12px monospace",
+        measureText(text: string) {
+          const chars = Array.from(text)
+          const cjk = chars.some((ch) => (ch.codePointAt(0) || 0) > 0x2e7f)
+          const width = this.font.includes("14px") ? (cjk ? 11 : 6.5) : (cjk ? 14 : 8)
+          return { width: chars.length * width }
+        },
+      }
+    }
+    return this.canvasContext
   }
 }
 
@@ -277,6 +295,7 @@ function rollFactory(state: Record<string, unknown>, els: unknown, win: unknown,
     "invalidatePillAnchor",
     "scheduleStickToBottom",
     "placeQuoteClock",
+    "streamMetrics",
     `${arrivalSource}\n${webModuleSource("timeline-order.js")}\n${thinkingRevealSource}\n${thinkingSource}\nreturn { buildThinking, thinkingBlock, syncThinking, claimLiveThinking, updateLiveThinkingText, discardThinking }`,
   ) as (
     state: unknown,
@@ -292,6 +311,7 @@ function rollFactory(state: Record<string, unknown>, els: unknown, win: unknown,
     invalidatePillAnchor: () => void,
     scheduleStickToBottom: () => void,
     placeQuoteClock: unknown,
+    streamMetrics: unknown,
   ) => {
     buildThinking: () => ThinkingNode
     thinkingBlock: (text: string, label: string) => ThinkingNode
@@ -315,6 +335,7 @@ function rollFactory(state: Record<string, unknown>, els: unknown, win: unknown,
     () => {},
     () => {},
     (row: { appendChild: (node: unknown) => void }, time: unknown) => { row.appendChild(time); return time },
+    streamMetrics,
   )
 }
 
@@ -394,6 +415,19 @@ test("the single line thought keeps the 28px row and shares the motion tokens", 
   assert.match(thinkingModule, /matchMedia\("\(prefers-reduced-motion: reduce\)"\)/)
 })
 
+test("the live thinking line paints no border, fill, or gradient at its left edge", () => {
+  for (const selector of [".thinking", ".thinking-live", ".thinking-viewport", ".thinking-track", ".thinking-static"]) {
+    assert.deepEqual(declaredValue(selector, "border-left"), [])
+    assert.deepEqual(declaredValue(selector, "border"), [])
+    assert.deepEqual(declaredValue(selector, "background"), [])
+    assert.deepEqual(declaredValue(selector, "background-image"), [])
+    assert.deepEqual(declaredValue(selector, "mask-image"), [])
+    assert.deepEqual(declaredValue(selector, "-webkit-mask-image"), [])
+  }
+  assert.deepEqual(declaredValue(".thinking-fold", "border"), ["0"])
+  assert.deepEqual(declaredValue(".thinking-viewport", "overflow"), ["hidden"])
+})
+
 test("new text streams into one line and older characters fade left with blur", () => {
   const ui = rollHarness()
   ui.think("第一行\n第二行")
@@ -453,6 +487,40 @@ test("the left edge dissolves into the background instead of clipping a blurred 
   assert.ok(Number(first.el.style.opacity) < 0.06, "the clipped edge is almost transparent, not a saturated blur slab")
   assert.ok(Number(later.el.style.opacity) > Number(first.el.style.opacity), "opacity rises continuously away from the edge")
   assert.ok(Number(later.el.style.opacity) > 0.4, "the next characters read at a usable weight")
+})
+
+test("measured character widths follow the resolved thinking font and keep the edge fade aligned", () => {
+  const globals = globalThis as unknown as Record<string, unknown>
+  const previousWindow = globals.window
+  const previousDocument = globals.document
+  globals.window = { getComputedStyle: () => ({ fontStyle: "normal", fontWeight: "400", fontSize: "14px", fontFamily: "Test Sans", font: "400 14px Test Sans" }) }
+  globals.document = new FakeDocument()
+  try {
+    streamMetrics.resetTextMetricsCache()
+    const ui = rollHarness({ width: 298 })
+    ui.think("一二三四五六七八九十".repeat(8))
+    ui.sync()
+    const node = ui.node()
+    assert.ok(node)
+    node.viewport.clientWidth = 298
+    ui.runFrames(900)
+    assert.equal(node.chars.length, 80)
+    assert.equal(node.chars.every((item) => item.width === 11), true, "widths come from the resolved 14px track font, not the 12px monospace fallback")
+    assert.equal(streamMetrics.charWidthCacheSize("400 14px Test Sans"), 10, "repeated characters reuse the cached measurement")
+    assert.ok(node.trackX < -500)
+    const last = node.chars[node.chars.length - 1]
+    assert.ok(last)
+    assert.ok(Math.abs(last.right + node.trackX - (298 - 20)) < 0.5, "the tail aligns with the viewport instead of drifting by fallback widths")
+    const visible = node.chars.filter((item) => item.left + node.trackX + item.width > 0)
+    const first = visible[0]
+    assert.ok(first)
+    assert.ok(first.left + node.trackX < 24, "the leading character sits at the viewport boundary")
+    assert.ok(Number(first.el.style.opacity) < 0.06, "the clipped edge is almost transparent")
+  } finally {
+    globals.window = previousWindow
+    globals.document = previousDocument
+    streamMetrics.resetTextMetricsCache()
+  }
 })
 
 test("a long reasoning keeps only a bounded tail of character spans", () => {

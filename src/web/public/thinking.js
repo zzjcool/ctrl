@@ -85,6 +85,12 @@ function thinkingCharWidth(ch, font) {
   if (code === 32) return 4
   return code > 0x2e7f ? 14 : 8
 }
+function streamFontFor(node) {
+  if (!node) return undefined; if (node.font) return node.font
+  const target = node.track || node.viewport || null; const metrics = typeof streamMetrics !== "undefined" ? streamMetrics : null
+  if (!target || !metrics || typeof metrics.resolveFont !== "function") return undefined
+  const font = metrics.resolveFont(target); if (typeof font === "string" && font !== "" && font !== metrics.FALLBACK_FONT) node.font = font; return node.font
+}
 function setThinkingPhase(node, phase) {
   if (!node || !node.block) return
   node.phase = phase
@@ -162,16 +168,13 @@ function appendThinkingChars(node, piece) {
   const spans = []
   for (const ch of Array.from(piece)) spans.push({ el: el("span", "tchar", ch), ch })
   appendThinkingBatch(node.track, spans.map((entry) => entry.el))
-  let cursor = node.textWidth
+  const font = streamFontFor(node); let cursor = node.textWidth
   for (const entry of spans) {
-    const width = thinkingCharWidth(entry.ch, node.font)
-    const left = cursor
-    const item = { el: entry.el, ch: entry.ch, left, width, right: left + width, blur: 0, opacity: 1, filter: "", opacityStyle: "", dirty: true }
-    node.chars.push(item)
-    cursor = item.right
+    const width = thinkingCharWidth(entry.ch, font)
+    const item = { el: entry.el, ch: entry.ch, left: cursor, width, right: cursor + width, blur: 0, opacity: 1, filter: "", opacityStyle: "", dirty: true }
+    node.chars.push(item); cursor = item.right
   }
-  node.textWidth = cursor
-  pruneThinkingChars(node)
+  node.textWidth = cursor; pruneThinkingChars(node)
 }
 function applyThinkingChars(node, normalized) {
   if (node.display === normalized) return
@@ -229,7 +232,7 @@ function createStreamFade(viewport, options = {}) {
       if (fade.destroyed) return
       const normalized = thinkingDisplayText(text)
       if (fade.reduced) { renderReduced(normalized); return }
-      applyThinkingChars(fade, normalized)
+      streamFontFor(fade); applyThinkingChars(fade, normalized)
       updateThinkingGradient(fade)
       updateThinkingTransform(fade, fade.trackX)
       const width = thinkingViewportWidth(fade)
@@ -783,13 +786,10 @@ function syncThinking() {
   const live = thinkingLivePhase(turn) && streamingText() === ""
   const follow = grew && nearTimelineBottom()
   node.live = live
+  if (node.row.parentNode !== els.rows) { if (!node.row.__timelineKey) orderLiveNext(state, node.row, "thinking", "thinking"); orderPlaceRow(state, els.rows, node.row) }
   if (grew) applyThinkingText(node, text, live)
   if (live) resumeThinkingLive(node)
   else beginThinkingExit(node)
-  if (node.row.parentNode !== els.rows) {
-    if (!node.row.__timelineKey) orderLiveNext(state, node.row, "thinking", "thinking")
-    orderPlaceRow(state, els.rows, node.row)
-  }
   if (fresh) rememberLiveThinking(node, key)
   if (fresh) proseArrive([node.block])
   if (follow) scheduleStickToBottom()
