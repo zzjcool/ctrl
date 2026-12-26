@@ -58,9 +58,10 @@ CTRL_SERVICE_RESTART='ctrl-serve respawn' ctrl update --yes
 
 ## 容器（Docker / GHCR）
 
-镜像托管在 `ghcr.io/zzjcool/ctrl`，支持 `linux/amd64` 和 `linux/arm64`，提供 `latest` 与版本 tag（`vX.Y.Z`，以及对应的 semver 数字 tag）。
+镜像由 `.github/workflows/ghcr.yml` 构建并推送到 `ghcr.io/zzjcool/ctrl`，支持 `linux/amd64` 和 `linux/arm64`，提供 `latest`、版本 tag（`vX.Y.Z` 及对应的 semver 数字 tag）与 `sha-*` tag；首次发布后请在 GitHub package 设置里确认可见性为 Public，随后即可匿名拉取运行。
 
 ```bash
+docker pull ghcr.io/zzjcool/ctrl:latest
 docker run -d --name ctrl \
   -p 7333:7333 \
   -v ctrl-data:/data \
