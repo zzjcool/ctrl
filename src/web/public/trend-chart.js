@@ -1,8 +1,11 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { numberOf } from "./time-format.js"
 import { DASH, bytesText, stampText } from "./format.js"
 
-const CHART_TREND_EMPTY = "没有采样"
-const CHART_TREND_THIN = "只有一个采样点，曲线要两个点才成形"
+let CHART_TREND_EMPTY = t("charts.no-samples")
+onLocaleChange(() => { CHART_TREND_EMPTY = t("charts.no-samples") })
+let CHART_TREND_THIN = t("charts.only-one-data-point-a-line-needs-at-least-tw")
+onLocaleChange(() => { CHART_TREND_THIN = t("charts.only-one-data-point-a-line-needs-at-least-tw") })
 const CHART_TREND_DOT = 2
 const CHART_TREND_WIDTH = 1.5
 const CHART_TREND_SNAP = 4
@@ -111,7 +114,7 @@ function trendSpecOf(frame, _width, p, options) {
     line.pointHoverBackgroundColor = line.pointHoverBorderColor = line.borderColor
   }
   const now = latest.map((value) => (value === null ? DASH : tick(value))).join(" · ")
-  const label = empty ? `折线图：${frame.title}，${CHART_TREND_EMPTY}` : thin ? `折线图：${frame.title}，最近 ${now}，${CHART_TREND_THIN}` : `折线图：${frame.title}，最近 ${now}`
+  const label = empty ? t("charts.line-chart-0-1", [frame.title, CHART_TREND_EMPTY]) : thin ? t("charts.line-chart-0-latest-1-2", [frame.title, now, CHART_TREND_THIN]) : t("charts.line-chart-0-last-1", [frame.title, now])
   return {
     type: "line",
     size: "flat",

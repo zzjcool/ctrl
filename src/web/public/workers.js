@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { state } from "./store.js"
 import { el, oneLine } from "./web-utils.js"
 import { WORKER_TASK_CHARS } from "./constants.js"
@@ -7,7 +8,8 @@ import { iconMarkup } from "./icons.js"
 
 const WORKER_DOT_LIMIT = 5
 const WORKER_ROW_LIMIT = 5
-const WORKER_ROWS_ALL_LABEL = "收起"
+let WORKER_ROWS_ALL_LABEL = t("focus.collapse")
+onLocaleChange(() => { WORKER_ROWS_ALL_LABEL = t("focus.collapse") })
 const WORKER_ENDED_STATES = ["exited", "done", "killed", "lost"]
 const WORKER_STATE_RANK = { running: 0, queued: 1, failed: 2, lost: 2, exited: 3, done: 3, killed: 3 }
 const WORKER_DOT_STATE = { running: "running", queued: "queued", failed: "failed", lost: "failed" }
@@ -39,7 +41,7 @@ function shortTask(text) {
           !/^\[工作目录\]/.test(candidate) && !/^自动派单[:：]/.test(candidate) && !/^计划[:：]/.test(candidate),
       ) ?? ""
   }
-  if (line === "") return "（没写任务）"
+  if (line === "") return t("workers.no-task-provided")
   return line.length > WORKER_TASK_CHARS ? `${line.slice(0, WORKER_TASK_CHARS)}…` : line
 }
 
@@ -56,7 +58,7 @@ function jobElapsed(job, now = Date.now()) {
     const corrected = typeof drift === "number" && Number.isFinite(drift) ? Math.max(0, local - drift) : local
     span = formatDuration(corrected)
   }
-  if (String(job.state ?? "") === "queued") return span === "" ? "排队中" : `排队 ${span}`
+  if (String(job.state ?? "") === "queued") return span === "" ? t("tools.queued") : t("time.queued-0", [span])
   return span
 }
 
@@ -139,18 +141,18 @@ function workerAggregateText(sorted) {
     else counts.ended += 1
   }
   const parts = []
-  if (counts.running > 0) parts.push(`${counts.running} 在跑`)
-  if (counts.queued > 0) parts.push(`${counts.queued} 排队`)
-  if (counts.failed > 0) parts.push(`${counts.failed} 失败`)
-  if (counts.ended > 0) parts.push(`${counts.ended} 已结束`)
+  if (counts.running > 0) parts.push(t("workers.0-running", [counts.running]))
+  if (counts.queued > 0) parts.push(t("workers.0-queued", [counts.queued]))
+  if (counts.failed > 0) parts.push(t("workers.0-failed", [counts.failed]))
+  if (counts.ended > 0) parts.push(t("workers.0-ended", [counts.ended]))
   return parts.join(" · ")
 }
 
 function focusWorkersLabel(sorted) {
   const total = sorted.length
   const ended = total > 0 && sorted.every((job) => !liveJob(job))
-  const base = `${total} 个 worker agent`
-  return `${base} · ${ended ? "已结束" : "运行中"}`
+  const base = t("workers.0-worker-agents", [total])
+  return `${base} · ${ended ? t("focus.ended") : t("tools.running")}`
 }
 
 function workerDotEl(stateValue) {
@@ -217,7 +219,7 @@ function focusWorkersEl(item, rerender, prev) {
   strip.type = "button"
   strip.dataset.focusId = focusId
   strip.setAttribute("aria-expanded", open ? "true" : "false")
-  strip.setAttribute("aria-label", `${open ? "收起" : "展开"} ${full}`)
+  strip.setAttribute("aria-label", `${open ? t("focus.collapse") : t("focus.expand")} ${full}`)
   const dots = el("span", "focus-workers-dots")
   dots.setAttribute("aria-hidden", "true")
   for (const job of sorted.slice(0, WORKER_DOT_LIMIT)) dots.append(workerDotEl(job.state))
@@ -243,7 +245,7 @@ function focusWorkersEl(item, rerender, prev) {
     wrap.dataset.open = nextOpen ? "1" : "0"
     wrap.dataset.enter = nextOpen ? "1" : "0"
     strip.setAttribute("aria-expanded", nextOpen ? "true" : "false")
-    strip.setAttribute("aria-label", `${nextOpen ? "收起" : "展开"} ${full}`)
+    strip.setAttribute("aria-label", `${nextOpen ? t("focus.collapse") : t("focus.expand")} ${full}`)
   })
   wrap.append(strip)
   const panel = el("div", "focus-workers-panel")
@@ -257,7 +259,7 @@ function focusWorkersEl(item, rerender, prev) {
     more.type = "button"
     more.dataset.focusId = focusId
     more.setAttribute("aria-expanded", showAll ? "true" : "false")
-    more.textContent = showAll ? WORKER_ROWS_ALL_LABEL : `查看全部 ${sorted.length} 个`
+    more.textContent = showAll ? WORKER_ROWS_ALL_LABEL : t("workers.view-all-0", [sorted.length])
     more.addEventListener("click", (event) => {
       if (event && typeof event.stopPropagation === "function") event.stopPropagation()
       toggleWorkerRowsAll(focusId, rerender)

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import {
   IUI_ACTION_RATE_LIMIT,
   IUI_ACTION_RATE_WINDOW_MS,
@@ -176,7 +177,7 @@ function deliverAction(inst, payload) {
   const request = { ...payload, focusId, host: inst.host }
   if (focusId !== "" && focusSender !== null) return focusSender(request)
   if (mainSender !== null) return mainSender(request)
-  throw new Error("对话发送尚未就绪")
+  throw new Error(t("iui.chat-is-not-ready-to-send-yet"))
 }
 
 function normalizeActionText(text) {
@@ -188,33 +189,33 @@ function normalizeActionText(text) {
 async function sendNewTurn(inst, rawText) {
   const text = normalizeActionText(rawText)
   if (text === "") {
-    setStatus(inst, "消息为空", true)
+    setStatus(inst, t("focus.message-is-empty"), true)
     return
   }
   if (inst.sending) return
   if (text.length > IUI_ACTION_TEXT_LIMIT) {
-    setStatus(inst, `消息超过 ${IUI_ACTION_TEXT_LIMIT} 字符`, true)
+    setStatus(inst, t("iui.message-exceeds-0-characters", [IUI_ACTION_TEXT_LIMIT]), true)
     return
   }
   if (!rateAllowed(inst)) {
-    setStatus(inst, "操作太频繁，请稍候再试", true)
+    setStatus(inst, t("iui.too-many-operations-please-try-again-later"), true)
     return
   }
   const key = nextKey(inst, text)
   const focus = focusIdForHost(inst.host) !== ""
   inst.sending = true
-  setStatus(inst, "正在发送…", false)
+  setStatus(inst, t("iui.sending"), false)
   refreshInstance(inst)
   try {
     await deliverAction(inst, { text, idempotencyKey: key })
     inst.failedKey = ""
     inst.failedText = ""
-    setStatus(inst, focus ? "已发送给 agent" : "已发送给 main", false)
+    setStatus(inst, focus ? t("iui.sent-to-agent") : t("iui.sent-to-main"), false)
   } catch (error) {
     inst.failedKey = key
     inst.failedText = text
     const message = error instanceof Error ? error.message : String(error)
-    setStatus(inst, `发送失败：${message}（可重试）`, true)
+    setStatus(inst, t("iui.failed-to-send-0-can-retry", [message]), true)
   } finally {
     inst.sending = false
     refreshInstance(inst)
@@ -228,30 +229,30 @@ async function copyAction(inst, rawText) {
   const nav = view?.navigator ?? (typeof navigator !== "undefined" ? navigator : null)
   const clipboard = nav?.clipboard
   try {
-    if (!clipboard || typeof clipboard.writeText !== "function") throw new Error("剪贴板不可用")
+    if (!clipboard || typeof clipboard.writeText !== "function") throw new Error(t("iui.clipboard-is-unavailable"))
     await clipboard.writeText(text)
-    setStatus(inst, "已复制", false)
+    setStatus(inst, t("tools.copied"), false)
   } catch (error) {
-    setStatus(inst, `复制失败：${error instanceof Error ? error.message : String(error)}`, true)
+    setStatus(inst, t("iui.copy-failed-0", [error instanceof Error ? error.message : String(error)]), true)
   }
 }
 
 function openUrlAction(inst, rawUrl) {
   if (!iuiSafeUrl(rawUrl)) {
-    setStatus(inst, "链接被拒绝", true)
+    setStatus(inst, t("iui.link-rejected"), true)
     return
   }
   const view = viewOf(inst.doc)
   const open = view !== null && typeof view.open === "function" ? view.open : null
   if (open === null) {
-    setStatus(inst, "当前环境无法打开链接", true)
+    setStatus(inst, t("iui.links-cannot-be-opened-in-this-environment"), true)
     return
   }
   try {
     open.call(view, String(rawUrl).trim(), "_blank", "noopener,noreferrer")
-    setStatus(inst, "已在新标签页打开", false)
+    setStatus(inst, t("iui.opened-in-a-new-tab"), false)
   } catch {
-    setStatus(inst, "无法打开链接", true)
+    setStatus(inst, t("iui.unable-to-open-link"), true)
   }
 }
 
@@ -274,7 +275,7 @@ function callHandler(inst, handler, args) {
   try {
     iuiInvoke(handler, Array.isArray(args) ? args : [])
   } catch (error) {
-    setStatus(inst, `操作失败：${error instanceof Error ? error.message : String(error)}`, true)
+    setStatus(inst, t("capabilities.operation-failed-0", [error instanceof Error ? error.message : String(error)]), true)
   }
 }
 
@@ -329,7 +330,7 @@ function refreshInstance(inst) {
     inst.lastVnodes = vnodes
     renderIuiTree(inst, vnodes)
   } catch (error) {
-    if (inst.streaming !== true) degradeHost(inst, `界面渲染失败：${error instanceof Error ? error.message : String(error)}`, inst.source)
+    if (inst.streaming !== true) degradeHost(inst, t("iui.ui-render-failed-0", [error instanceof Error ? error.message : String(error)]), inst.source)
   }
   return inst
 }
@@ -363,11 +364,11 @@ export function iuiPaint(host) {
     return null
   }
   if (!streaming && parsed.recovery.length > 0) {
-    degradeHost(inst, "界面语法不完整，已按原文显示", source)
+    degradeHost(inst, t("iui.ui-syntax-is-incomplete-showing-raw-text"), source)
     return null
   }
   if (!streaming && parsed.nodes.length === 0) {
-    degradeHost(inst, "这个交互界面是空的，已按原文显示", source)
+    degradeHost(inst, t("iui.this-interactive-ui-is-empty-displaying-the"), source)
     return null
   }
   ensureMounted(inst)
@@ -394,7 +395,7 @@ export function iuiPaint(host) {
       showPlaceholder(inst, IUI_PENDING_TEXT)
       return inst
     }
-    degradeHost(inst, `界面渲染失败：${error instanceof Error ? error.message : String(error)}`, source)
+    degradeHost(inst, t("iui.ui-render-failed-0", [error instanceof Error ? error.message : String(error)]), source)
     return null
   }
 }

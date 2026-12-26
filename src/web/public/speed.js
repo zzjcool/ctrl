@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 export const SPEED_IDLE_MS = 1500
 
 const lifecycles = new WeakMap()
@@ -71,7 +72,7 @@ function paintTokenSpeed(tps, els) {
     item.hidden = false
     item.title = text
     setAttributeOf(item, "data-active", active ? "true" : "false")
-    setAttributeOf(item, "aria-label", `全站生成速度 ${text}`)
+    setAttributeOf(item, "aria-label", t("speed.site-wide-generation-speed-0", [text]))
   }
   if (value) value.textContent = text
   return active

@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
 import * as streamMetrics from "../../src/web/public/stream-metrics.js"
 import { webModuleSource } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const styles = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")

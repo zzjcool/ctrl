@@ -4,6 +4,8 @@ import path from "node:path"
 import { test } from "node:test"
 import { appSources, webDir, webModuleSource } from "./app-source.ts"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const appJs = appSources()
 const revealModule = readFileSync(path.join(webDir, "reveal.js"), "utf8")

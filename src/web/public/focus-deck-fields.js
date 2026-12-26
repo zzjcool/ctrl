@@ -1,22 +1,37 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { absoluteTime, formatDuration, toDate } from "./time-format.js"
 import { formatTokenCount } from "./focus-agent.js"
 
-const CANONICAL_GROUPS = [
-  ["身份", ["focusId", "title", "state", "unread", "roleId", "roleName", "source", "kind", "triggerName", "parent", "children", "originSeqs", "seq"]],
-  ["关联", ["jobId", "questionId", "proposalId"]],
-  ["任务与目标", ["goal", "text"]],
-  ["阶段与运行环境", ["stages", "stageCurrent", "stageSummary", "actorState", "actorStatus", "model", "repo", "cwd", "sessionDir", "activeSubagents"]],
-  ["交付与证据", ["deliverable", "evidence"]],
-  ["验收与部署", ["checks", "deployRequired"]],
-  ["问句与阻塞", ["questions", "blockedBy", "ready", "asking", "waitingOnFocus"]],
-  ["调度与依赖", ["jobs", "proposals", "limits", "tokenBudget", "maxSteps"]],
-  ["时间与回执", ["updatedAt", "deliveredAt", "ackedAt", "ackedBy", "noticeSeq", "noticeSummary", "lease", "relayCount", "watchdogRenewals", "nextCheckAt", "watchdogNote", "checkpoint"]],
-  ["原因与修订", ["why", "reason", "accept", "revisions"]],
-  ["用量与统计", ["usage", "stats"]],
+let CANONICAL_GROUPS = [
+  [t("focus.identity"), ["focusId", "title", "state", "unread", "roleId", "roleName", "source", "kind", "triggerName", "parent", "children", "originSeqs", "seq"]],
+  [t("focus.links"), ["jobId", "questionId", "proposalId"]],
+  [t("focus.task-and-goal"), ["goal", "text"]],
+  [t("focus.stages-runtime"), ["stages", "stageCurrent", "stageSummary", "actorState", "actorStatus", "model", "repo", "cwd", "sessionDir", "activeSubagents"]],
+  [t("focus.deliverables-and-evidence"), ["deliverable", "evidence"]],
+  [t("focus.verification-deployment"), ["checks", "deployRequired"]],
+  [t("focus.questions-and-blockers"), ["questions", "blockedBy", "ready", "asking", "waitingOnFocus"]],
+  [t("focus.scheduling-dependencies"), ["jobs", "proposals", "limits", "tokenBudget", "maxSteps"]],
+  [t("focus.time-receipts"), ["updatedAt", "deliveredAt", "ackedAt", "ackedBy", "noticeSeq", "noticeSummary", "lease", "relayCount", "watchdogRenewals", "nextCheckAt", "watchdogNote", "checkpoint"]],
+  [t("focus.reason-and-revisions"), ["why", "reason", "accept", "revisions"]],
+  [t("focus.usage-stats"), ["usage", "stats"]],
 ]
+onLocaleChange(() => { CANONICAL_GROUPS = [
+  [t("focus.identity"), ["focusId", "title", "state", "unread", "roleId", "roleName", "source", "kind", "triggerName", "parent", "children", "originSeqs", "seq"]],
+  [t("focus.links"), ["jobId", "questionId", "proposalId"]],
+  [t("focus.task-and-goal"), ["goal", "text"]],
+  [t("focus.stages-runtime"), ["stages", "stageCurrent", "stageSummary", "actorState", "actorStatus", "model", "repo", "cwd", "sessionDir", "activeSubagents"]],
+  [t("focus.deliverables-and-evidence"), ["deliverable", "evidence"]],
+  [t("focus.verification-deployment"), ["checks", "deployRequired"]],
+  [t("focus.questions-and-blockers"), ["questions", "blockedBy", "ready", "asking", "waitingOnFocus"]],
+  [t("focus.scheduling-dependencies"), ["jobs", "proposals", "limits", "tokenBudget", "maxSteps"]],
+  [t("focus.time-receipts"), ["updatedAt", "deliveredAt", "ackedAt", "ackedBy", "noticeSeq", "noticeSummary", "lease", "relayCount", "watchdogRenewals", "nextCheckAt", "watchdogNote", "checkpoint"]],
+  [t("focus.reason-and-revisions"), ["why", "reason", "accept", "revisions"]],
+  [t("focus.usage-stats"), ["usage", "stats"]],
+] })
 
-const EXTRA_GROUP = ["补充字段", ["key", "dependsOn", "waitingOn", "queuedAt", "queuePosition", "plan", "stage", "childProgress", "messages", "activity"]]
+let EXTRA_GROUP = [t("focus.additional-fields"), ["key", "dependsOn", "waitingOn", "queuedAt", "queuePosition", "plan", "stage", "childProgress", "messages", "activity"]]
+onLocaleChange(() => { EXTRA_GROUP = [t("focus.additional-fields"), ["key", "dependsOn", "waitingOn", "queuedAt", "queuePosition", "plan", "stage", "childProgress", "messages", "activity"]] })
 
 export const CANONICAL_FIELD_KEYS = CANONICAL_GROUPS.flatMap(([, keys]) => keys)
 
@@ -45,7 +60,7 @@ function usageText(usage) {
   if (usage === null || typeof usage !== "object") return ""
   const parts = []
   if (typeof usage.totalTokens === "number") parts.push(`${formatTokenCount(usage.totalTokens)} tokens`)
-  if (typeof usage.cacheRate === "number") parts.push(`缓存 ${Math.round(usage.cacheRate * 100)}%`)
+  if (typeof usage.cacheRate === "number") parts.push(t("focus.cache-0", [Math.round(usage.cacheRate * 100)]))
   if (typeof usage.calls === "number") parts.push(`${usage.calls} calls`)
   if (typeof usage.steps === "number") parts.push(`${usage.steps} steps`)
   if (typeof usage.durationMs === "number") parts.push(formatDuration(usage.durationMs))
@@ -56,8 +71,8 @@ function fieldValue(key, data, questions) {
   switch (key) {
     case "focusId": return data.id
     case "state": return stateText(data)
-    case "unread": return data.unread === true ? "未读" : "已读"
-    case "source": return data.source === "focus_actor" ? "focus_actor · 新 actor" : data.source
+    case "unread": return data.unread === true ? t("focus.unread") : t("focus.read")
+    case "source": return data.source === "focus_actor" ? t("focus.focus-actor-new-actor") : data.source
     case "kind": return data.kind ?? "focus"
     case "triggerName": return data.triggerName ?? data.triggerId
     case "parent": return data.parentId ?? data.parent
@@ -113,9 +128,9 @@ function fieldNode(group, row, onCopy) {
   else wrap.dataset.extra = row.key
   const head = el("div", "fd-field-head")
   const key = el("dt", "fd-key", row.key)
-  const copy = el("button", "c-btn is-quiet is-sm fd-copy", "复制")
+  const copy = el("button", "c-btn is-quiet is-sm fd-copy", t("tools.copy"))
   copy.type = "button"
-  copy.setAttribute("aria-label", `复制 ${row.key}`)
+  copy.setAttribute("aria-label", t("focus.copy-0", [row.key]))
   copy.addEventListener("click", () => {
     if (typeof onCopy === "function") onCopy(row.value, row.key)
   })
@@ -156,7 +171,7 @@ function filterPanel(root, countEl, query) {
     group.hidden = groupShown === 0
     if (heading) heading.dataset.shown = String(groupShown)
   }
-  if (countEl) countEl.textContent = needle === "" ? `${CANONICAL_FIELD_KEYS.length} / ${CANONICAL_FIELD_KEYS.length} 字段` : `${shown} / ${canonicalTotal} 字段`
+  if (countEl) countEl.textContent = needle === "" ? t("focus.0-1-fields", [CANONICAL_FIELD_KEYS.length, CANONICAL_FIELD_KEYS.length]) : t("focus.0-1-fields", [shown, canonicalTotal])
 }
 
 export function buildFieldsPanel(data, questions, options = {}) {
@@ -165,9 +180,9 @@ export function buildFieldsPanel(data, questions, options = {}) {
   const bar = el("div", "fd-bar")
   const search = el("input", "fd-search-input")
   search.type = "search"
-  search.placeholder = "过滤字段名或值…"
-  search.setAttribute("aria-label", "过滤字段")
-  const count = el("span", "fd-count", `${CANONICAL_FIELD_KEYS.length} / ${CANONICAL_FIELD_KEYS.length} 字段`)
+  search.placeholder = t("focus.filter-field-names-or-values")
+  search.setAttribute("aria-label", t("focus.filter-fields"))
+  const count = el("span", "fd-count", t("focus.0-1-fields", [CANONICAL_FIELD_KEYS.length, CANONICAL_FIELD_KEYS.length]))
   bar.append(search, count)
   const groupsEl = el("div", "fd-groups")
   for (const group of fieldRows(data, questions)) groupsEl.append(groupNode(group, opts.onCopy))

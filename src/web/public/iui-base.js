@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 export const IUI_FENCE_LANG = "intelligent-ui"
 export const IUI_SOURCE_LIMIT = 32 * 1024
 export const IUI_STATEMENT_LIMIT = 240
@@ -15,9 +16,12 @@ export const IUI_INPUT_LIMIT = 500
 export const IUI_ACTION_TEXT_LIMIT = 8000
 export const IUI_ACTION_RATE_WINDOW_MS = 10000
 export const IUI_ACTION_RATE_LIMIT = 6
-export const IUI_INVALID_NOTE = "这个交互界面没有渲染，已按原文显示"
-export const IUI_PENDING_TEXT = "正在生成交互界面…"
-export const IUI_STREAM_TEXT = "生成中…"
+export let IUI_INVALID_NOTE = t("iui.this-interactive-ui-could-not-be-rendered-sh")
+onLocaleChange(() => { IUI_INVALID_NOTE = t("iui.this-interactive-ui-could-not-be-rendered-sh") })
+export let IUI_PENDING_TEXT = t("iui.generating-interactive-ui")
+onLocaleChange(() => { IUI_PENDING_TEXT = t("iui.generating-interactive-ui") })
+export let IUI_STREAM_TEXT = t("iui.generating")
+onLocaleChange(() => { IUI_STREAM_TEXT = t("iui.generating") })
 export const IUI_DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype", "call", "apply", "bind"])
 
 export function iuiClip(value, limit) {

@@ -1,7 +1,8 @@
+import { t } from "./i18n.js"
 import { apiRoot, messageOf } from "./api.js"
 import { el, retryButton } from "./web-utils.js"
 import { iconMarkup } from "./icons.js"
-import { PROTOCOLS, ID_PATTERN, textOf, readProvider, protocolLabel, isHttpUrl } from "./provider-util.js"
+import { PROTOCOLS, ID_PATTERN, textOf, readProvider, protocolLabel, isHttpUrl, providerDisplayName } from "./provider-util.js"
 import { createProviderEditor } from "./provider-editor.js"
 
 const PROVIDERS_API = "/providers"
@@ -87,11 +88,11 @@ function selectedProvider() {
 
 function providerStatus(provider) {
   const health = providersState.health[provider.id]
-  if (!provider.enabled) return { tone: "off", text: "未启用" }
-  if (health && health.ok === true) return { tone: "ok", text: `已连接 · ${health.latencyMs}ms` }
-  if (health && health.ok === false) return { tone: "fail", text: "连接失败" }
-  if (!provider.apiKey.configured) return { tone: "warn", text: "密钥未配置" }
-  return { tone: "idle", text: "未测试" }
+  if (!provider.enabled) return { tone: "off", text: t("providers.not-enabled") }
+  if (health && health.ok === true) return { tone: "ok", text: t("providers.connected-0-ms", [health.latencyMs]) }
+  if (health && health.ok === false) return { tone: "fail", text: t("providers.connection-failed") }
+  if (!provider.apiKey.configured) return { tone: "warn", text: t("providers.api-key-not-configured") }
+  return { tone: "idle", text: t("providers.not-tested") }
 }
 
 function updateRowStatus(provider) {
@@ -103,10 +104,10 @@ function updateRowStatus(provider) {
 }
 
 function renderRowMeta(provider) {
-  const status = provider.enabled ? "已启用" : "未启用"
-  const keyText = provider.apiKey.configured ? `密钥 ${provider.apiKey.masked || "已配置"}` : "密钥未配置"
-  const override = provider.apiKey.envOverride ? " · 环境变量覆盖" : ""
-  return `${status} · ${protocolLabel(provider.protocol)} · ${keyText}${override} · ${provider.models.length} 个模型`
+  const status = provider.enabled ? t("providers.enabled") : t("providers.not-enabled")
+  const keyText = provider.apiKey.configured ? t("providers.api-key-0", [provider.apiKey.masked || t("providers.configured")]) : t("providers.api-key-not-configured")
+  const override = provider.apiKey.envOverride ? t("providers.overridden-by-environment-variable") : ""
+  return t("providers.0-1-2-3-4-models", [status, protocolLabel(provider.protocol), keyText, override, provider.models.length])
 }
 
 function providerRow(provider) {
@@ -116,20 +117,20 @@ function providerRow(provider) {
   row.setAttribute("aria-controls", "provider-editor")
   const open = providersState.editorOpen && providersState.selectedId === provider.id
   row.setAttribute("aria-expanded", open ? "true" : "false")
-  row.setAttribute("aria-label", `选择供应商 ${provider.name}`)
+  row.setAttribute("aria-label", t("providers.select-provider-0", [providerDisplayName(provider)]))
   const status = providerStatus(provider)
   const top = el("span", "provider-row-top")
   const dot = el("span", `provider-dot is-${status.tone}`)
   dot.setAttribute("aria-hidden", "true")
-  const name = el("span", "provider-row-name", provider.name)
-  const defaultTag = el("span", "provider-default-tag", "默认")
+  const name = el("span", "provider-row-name", providerDisplayName(provider))
+  const defaultTag = el("span", "provider-default-tag", t("providers.default"))
   defaultTag.hidden = !isDefaultOf(provider)
   const stateNode = el("span", "provider-row-state", status.text)
   const chev = el("span", "icon provider-row-chev")
   chev.setAttribute("aria-hidden", "true")
   chev.innerHTML = iconMarkup("chevron-down")
   top.append(dot, name, defaultTag, stateNode, chev)
-  const endpoint = el("span", "provider-row-endpoint", provider.baseUrl || "未设置")
+  const endpoint = el("span", "provider-row-endpoint", provider.baseUrl || t("providers.not-set"))
   const meta = el("span", "provider-row-meta", renderRowMeta(provider))
   row.append(top, endpoint, meta)
   row.addEventListener("click", () => selectProvider(provider.id))
@@ -139,9 +140,9 @@ function providerRow(provider) {
 
 function envNote() {
   const parts = []
-  if (providersState.envOverrides.baseUrl) parts.push("接入点地址")
+  if (providersState.envOverrides.baseUrl) parts.push(t("providers.endpoint-address"))
   if (providersState.envOverrides.apiKey) parts.push("API Key")
-  return el("p", "providers-env-note", `环境变量覆盖：${parts.join("、")}`)
+  return el("p", "providers-env-note", t("providers.overridden-by-environment-variables-0", [parts.join(t("format.listSeparator"))]))
 }
 
 function renderList() {
@@ -152,9 +153,9 @@ function renderList() {
   let editorPlaced = false
   if (providersState.envOverrides.baseUrl || providersState.envOverrides.apiKey) nodes.push(envNote())
   if (providersState.loading && !providersState.loaded) {
-    nodes.push(el("p", "panel-empty providers-empty", "正在加载接入点…"))
+    nodes.push(el("p", "panel-empty providers-empty", t("providers.loading-endpoints")))
   } else if (providersState.loaded && providersState.providers.length === 0) {
-    nodes.push(el("p", "panel-empty providers-empty", "还没有配置接入点，点击“添加供应商”开始配置。"))
+    nodes.push(el("p", "panel-empty providers-empty", t("providers.no-endpoints-configured-yet-click-add-provid")))
   } else {
     for (const provider of providersState.providers) {
       const item = el("div", "provider-item")
@@ -260,7 +261,7 @@ function openClearDialog(provider) {
   const dialog = byId("provider-clear-dialog")
   providersState.dialogProviderId = provider.id
   const target = byId("provider-clear-target")
-  if (target) target.textContent = `${provider.name} · ${provider.apiKey.masked || "未配置"}`
+  if (target) target.textContent = `${providerDisplayName(provider)} · ${provider.apiKey.masked || t("providers.not-configured")}`
   openDialog(dialog)
   const cancel = byId("provider-clear-cancel")
   if (cancel && typeof cancel.focus === "function") cancel.focus()
@@ -270,7 +271,7 @@ function openDeleteDialog(provider) {
   const dialog = byId("provider-delete-dialog")
   providersState.dialogProviderId = provider.id
   const target = byId("provider-delete-target")
-  if (target) target.textContent = provider.name
+  if (target) target.textContent = providerDisplayName(provider)
   openDialog(dialog)
   const cancel = byId("provider-delete-cancel")
   if (cancel && typeof cancel.focus === "function") cancel.focus()
@@ -301,7 +302,7 @@ async function loadProviders() {
   } catch (error) {
     providersState.loading = false
     renderAll()
-    showError(`加载接入点失败：${messageOf(error)}`, true)
+    showError(t("providers.failed-to-load-endpoints-0", [messageOf(error)]), true)
   }
 }
 
@@ -315,10 +316,10 @@ async function makeDefault(provider) {
     providersState.selectedId = provider.id
     providersState.editorOpen = true
     providersState.mode = "default"
-    providersState.feedback = "已设为默认接入点"
+    providersState.feedback = t("providers.set-as-default-endpoint")
     providersState.feedbackKind = "ok"
     renderAll()
-    setStatus(`已设为默认接入点：${provider.name}`)
+    setStatus(t("providers.set-as-default-endpoint-0", [providerDisplayName(provider)]))
   } catch (error) {
     editor.setFeedback(messageOf(error), "error")
     if (editor.hasRefs()) providersState.mode = "error"
@@ -359,7 +360,7 @@ async function toggleProvider(provider) {
     providersState.editorOpen = true
     providersState.mode = "default"
     renderAll()
-    setStatus(enabled ? `已启用接入点：${provider.name}` : `已停用接入点：${provider.name}`)
+    setStatus(enabled ? t("providers.enabled-endpoint-0", [providerDisplayName(provider)]) : t("providers.endpoint-disabled-0", [providerDisplayName(provider)]))
   } catch (error) {
     editor.setFeedback(messageOf(error), "error")
     if (editor.hasRefs()) providersState.mode = "error"
@@ -387,7 +388,7 @@ async function deleteProvider(provider) {
     }
     closeDialog(byId("provider-delete-dialog"))
     renderAll()
-    setStatus(`已删除接入点：${provider.name}`)
+    setStatus(t("providers.deleted-endpoint-0", [providerDisplayName(provider)]))
   } catch (error) {
     closeDialog(byId("provider-delete-dialog"))
     showError(messageOf(error))
@@ -408,11 +409,11 @@ async function clearProviderKey(provider) {
     providersState.editorOpen = true
     providersState.pendingClearKey = false
     providersState.mode = "default"
-    providersState.feedback = "密钥已清除"
+    providersState.feedback = t("providers.api-key-cleared")
     providersState.feedbackKind = "ok"
     closeDialog(byId("provider-clear-dialog"))
     renderAll()
-    setStatus(`已清除密钥：${provider.name}`)
+    setStatus(t("providers.api-key-cleared-0", [providerDisplayName(provider)]))
   } catch (error) {
     closeDialog(byId("provider-clear-dialog"))
     editor.setFeedback(messageOf(error), "error")
@@ -443,10 +444,10 @@ async function saveEditor(provider) {
     providersState.editorOpen = true
     providersState.pendingClearKey = false
     providersState.mode = "saved"
-    providersState.feedback = "已保存更改"
+    providersState.feedback = t("providers.changes-saved")
     providersState.feedbackKind = "ok"
     renderAll()
-    setStatus(`已保存接入点：${read.payload.name}`)
+    setStatus(t("providers.saved-endpoint-0", [read.payload.name]))
   } catch (error) {
     providersState.mode = "error"
     editor.setFeedback(messageOf(error), "error")
@@ -468,7 +469,7 @@ async function testConnection(provider) {
   hideError()
   providersState.busy = true
   providersState.mode = "testing"
-  editor.setFeedback("正在连接…", "testing")
+  editor.setFeedback(t("providers.connecting"), "testing")
   editor.updateChrome()
   const body = {
     id: provider.id,
@@ -484,7 +485,7 @@ async function testConnection(provider) {
     const modelCount = result && typeof result.modelCount === "number" ? result.modelCount : 0
     providersState.health[provider.id] = { ok: true, latencyMs, modelCount }
     providersState.mode = editor.dirty(provider) ? "editing" : "default"
-    providersState.feedback = `连接成功 · ${latencyMs} ms · ${modelCount} 个模型`
+    providersState.feedback = t("providers.connected-0-ms-1-models", [latencyMs, modelCount])
     providersState.feedbackKind = "ok"
   } catch (error) {
     providersState.health[provider.id] = { ok: false }
@@ -525,12 +526,12 @@ function openAddDialog() {
 
 function readAddFields() {
   const name = textOf(byId("provider-new-name") && byId("provider-new-name").value).trim()
-  if (name === "") return { error: "请填写供应商名称" }
+  if (name === "") return { error: t("providers.enter-a-provider-name") }
   const baseUrl = textOf(byId("provider-new-baseurl") && byId("provider-new-baseurl").value).trim()
-  if (baseUrl === "") return { error: "请填写接入点地址（baseUrl）" }
-  if (!isHttpUrl(baseUrl)) return { error: "接入点地址必须是 http 或 https URL" }
+  if (baseUrl === "") return { error: t("providers.enter-the-endpoint-address-baseurl") }
+  if (!isHttpUrl(baseUrl)) return { error: t("providers.endpoint-url-must-be-an-http-or-https-url") }
   const id = textOf(byId("provider-new-id") && byId("provider-new-id").value).trim()
-  if (id !== "" && !ID_PATTERN.test(id)) return { error: "ID 需以小写字母或数字开头，仅含小写字母、数字、下划线或连字符，最多 64 位" }
+  if (id !== "" && !ID_PATTERN.test(id)) return { error: t("providers.id-must-start-with-a-lowercase-letter-or-dig") }
   const protocolNode = byId("provider-new-protocol")
   const payload = {
     name,
@@ -573,7 +574,7 @@ async function submitAddDialog() {
     closeDialog(byId("provider-add-dialog"))
     resetAddDialog()
     renderAll()
-    setStatus(`已添加接入点：${read.name}`)
+    setStatus(t("providers.endpoint-added-0", [read.name]))
   } catch (error) {
     showAddError(messageOf(error))
   } finally {

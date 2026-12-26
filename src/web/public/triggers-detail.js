@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { messageOf, request, toast } from "./api.js"
 import { formatDuration } from "./time-format.js"
 import { clearLoading } from "./skeleton.js"
@@ -96,11 +97,11 @@ function renderDetailError(host, message, onRetry) {
 
 function effectiveTimezoneText(state) {
   const raw = state.form.timezone.trim()
-  if (raw !== "") return `有效时区：${raw}`
+  if (raw !== "") return t("triggers.effective-time-zone-0", [raw])
   const fromPreview = state.preview.timezone
-  if (fromPreview !== "") return `有效时区：${fromPreview}（继承全局）`
-  if (state.item && state.item.timezone) return `有效时区：${state.item.timezone}（继承全局）`
-  return "有效时区：继承全局设置"
+  if (fromPreview !== "") return t("triggers.effective-timezone-0-inherits-global", [fromPreview])
+  if (state.item && state.item.timezone) return t("triggers.effective-timezone-0-inherits-global", [state.item.timezone])
+  return t("triggers.effective-time-zone-inherit-global-settings")
 }
 
 function paintEffectiveTz(state) {
@@ -177,10 +178,10 @@ function setFormError(state, message) {
 
 function buildKindField(state) {
   const wrap = el("div", "trig-field")
-  wrap.append(el("span", "trig-label", "类型"))
+  wrap.append(el("span", "trig-label", t("capabilities.type")))
   const seg = el("div", "trig-seg")
   seg.setAttribute("role", "group")
-  seg.setAttribute("aria-label", "触发器类型")
+  seg.setAttribute("aria-label", t("triggers.trigger-type"))
   for (const spec of KIND_OPTIONS) {
     const active = spec.value === state.kind
     const button = el("button", active ? "trig-seg-btn trig-kind-btn is-active" : "trig-seg-btn trig-kind-btn", spec.label)
@@ -216,37 +217,37 @@ function buildExprField(state) {
     button.addEventListener("click", () => applyPreset(state, spec))
     presets.append(button)
   }
-  return fieldShell("表达式", [input, presets], option.hint)
+  return fieldShell(t("triggers.expression"), [input, presets], option.hint)
 }
 
 function buildTimezoneField(state) {
-  const input = createInput(state, "timezone", { placeholder: "留空继承全局，例如 Asia/Shanghai", onInput: () => { paintEffectiveTz(state); schedulePreview(state, false) } })
+  const input = createInput(state, "timezone", { placeholder: t("triggers.leave-blank-to-inherit-global-e-g-asia-shang"), onInput: () => { paintEffectiveTz(state); schedulePreview(state, false) } })
   const effective = el("span", "trig-tz")
   state.refs.tzEffective = effective
   effective.textContent = effectiveTimezoneText(state)
-  return fieldShell("时区", [input, effective], "留空使用全局时区设置；显式时区需为 IANA 名称")
+  return fieldShell(t("triggers.timezone"), [input, effective], t("triggers.leave-blank-to-use-the-global-timezone-setti"))
 }
 
 function buildBasicSection(state) {
   const section = el("section", "trig-section")
-  section.append(el("h3", "trig-section-title", "基本信息"))
-  section.append(fieldShell("名称", [createInput(state, "name", { placeholder: "例如：每日巡检", maxLength: 120 })]))
+  section.append(el("h3", "trig-section-title", t("triggers.basic-info")))
+  section.append(fieldShell(t("capabilities.name"), [createInput(state, "name", { placeholder: t("triggers.e-g-daily-check"), maxLength: 120 })]))
   section.append(buildKindField(state), buildExprField(state), buildTimezoneField(state))
   return section
 }
 
 function buildTemplateSection(state) {
   const section = el("section", "trig-section")
-  section.append(el("h3", "trig-section-title", "Focus 模板"))
+  section.append(el("h3", "trig-section-title", t("triggers.focus-template")))
   section.append(
-    fieldShell("标题", [createInput(state, "title", { placeholder: "Focus 标题" })]),
-    fieldShell("目标", [createInput(state, "goal", { multiline: true, rows: 4, placeholder: "Focus 要达成的目标与验收", className: "trig-textarea" })]),
-    fieldShell("阶段", [createInput(state, "stages", { placeholder: "检查, 汇总" })], "2–6 个阶段，用逗号分隔"),
-    fieldShell("角色", [createInput(state, "role", { placeholder: "可选，角色名或 ID" })]),
-    fieldShell("仓库", [createInput(state, "repo", { placeholder: "可选，仓库路径或 URL" })]),
-    fieldShell("工作目录", [createInput(state, "cwd", { placeholder: "可选，工作目录" })]),
-    fieldShell("token_budget", [createInput(state, "token_budget", { type: "number", min: 1, placeholder: "可选，正整数" })]),
-    fieldShell("max_steps", [createInput(state, "max_steps", { type: "number", min: 1, placeholder: "可选，正整数" })]),
+    fieldShell(t("iui.title"), [createInput(state, "title", { placeholder: t("triggers.focus-title") })]),
+    fieldShell(t("focus.goal"), [createInput(state, "goal", { multiline: true, rows: 4, placeholder: t("triggers.goal-and-acceptance-criteria-for-the-focus"), className: "trig-textarea" })]),
+    fieldShell(t("focus.stage"), [createInput(state, "stages", { placeholder: t("triggers.check-summarize") })], t("triggers.2-6-stages-separated-by-commas")),
+    fieldShell(t("focus.role"), [createInput(state, "role", { placeholder: t("triggers.optional-role-name-or-id") })]),
+    fieldShell(t("triggers.repository"), [createInput(state, "repo", { placeholder: t("triggers.optional-repository-path-or-url") })]),
+    fieldShell(t("capabilities.working-directory"), [createInput(state, "cwd", { placeholder: t("triggers.optional-working-directory") })]),
+    fieldShell("token_budget", [createInput(state, "token_budget", { type: "number", min: 1, placeholder: t("triggers.optional-positive-integer") })]),
+    fieldShell("max_steps", [createInput(state, "max_steps", { type: "number", min: 1, placeholder: t("triggers.optional-positive-integer") })]),
   )
   return section
 }
@@ -266,14 +267,14 @@ function strategyChanged(state) {
 
 function buildStrategySection(state) {
   const section = el("section", "trig-section")
-  section.append(el("h3", "trig-section-title", "运行策略"))
-  const overlap = createSelect(state, "overlap", [{ value: "skip", label: "跳过（默认）" }, { value: "allow", label: "允许并行" }])
-  const catchUp = createSelect(state, "catch_up", [{ value: "skip", label: "跳过（默认）" }, { value: "once_within", label: "宽限期内补一次" }], () => strategyChanged(state))
+  section.append(el("h3", "trig-section-title", t("triggers.run-policy")))
+  const overlap = createSelect(state, "overlap", [{ value: "skip", label: t("triggers.skip-default") }, { value: "allow", label: t("triggers.allow-parallel-runs") }])
+  const catchUp = createSelect(state, "catch_up", [{ value: "skip", label: t("triggers.skip-default") }, { value: "once_within", label: t("triggers.catch-up-once-within-grace-period") }], () => strategyChanged(state))
   section.append(
-    fieldShell("重叠运行", [overlap], "已有运行中的 Focus 时是否跳过"),
-    fieldShell("错过处理", [catchUp], "错过计划时间后的补跑策略"),
-    fieldShell("宽限期（毫秒）", [createInput(state, "grace_ms", { type: "number", min: 1, max: GRACE_MAX_MS, placeholder: "3600000" })], "仅 catch_up=once_within 生效，范围 1–604800000"),
-    fieldShell("每日上限", [createInput(state, "max_runs_per_day", { type: "number", min: 1, placeholder: "留空不限" })], "每天最多创建多少次 Focus"),
+    fieldShell(t("triggers.overlapping-runs"), [overlap], t("triggers.whether-to-skip-when-a-focus-is-already-runn")),
+    fieldShell(t("triggers.missed-run-policy"), [catchUp], t("triggers.catch-up-behavior-for-missed-scheduled-times")),
+    fieldShell(t("triggers.grace-period-ms"), [createInput(state, "grace_ms", { type: "number", min: 1, max: GRACE_MAX_MS, placeholder: "3600000" })], t("triggers.only-applies-when-catch-up-once-within-range")),
+    fieldShell(t("triggers.daily-limit"), [createInput(state, "max_runs_per_day", { type: "number", min: 1, placeholder: t("triggers.leave-blank-for-no-limit") })], t("triggers.maximum-focus-creations-per-day")),
   )
   const checkRow = el("label", "trig-check-row")
   const checkbox = el("input", "trig-check-input")
@@ -287,7 +288,7 @@ function buildStrategySection(state) {
   checkbox.addEventListener("change", sync)
   checkbox.addEventListener("input", sync)
   state.refs.notify_failures = checkbox
-  checkRow.append(checkbox, el("span", "trig-check-text", "失败时写通知"))
+  checkRow.append(checkbox, el("span", "trig-check-text", t("triggers.write-notification-on-failure")))
   const notifyField = el("div", "trig-field")
   notifyField.append(checkRow)
   section.append(notifyField)
@@ -295,12 +296,12 @@ function buildStrategySection(state) {
 }
 
 function previewNoteText(state) {
-  if (state.preview.loading) return "正在计算…"
+  if (state.preview.loading) return t("triggers.calculating")
   if (state.preview.error !== "") return ""
   if (state.preview.runs.length > 0) return ""
-  if (state.form.expr.trim() === "") return "填好表达式后显示未来 3 次运行"
+  if (state.form.expr.trim() === "") return t("triggers.fill-in-the-expression-to-see-the-next-3-run")
   if (!state.preview.loaded) return ""
-  return state.kind === "once" ? "该时间已过期，没有未来的运行时间" : "没有可预览的运行时间"
+  return state.kind === "once" ? t("triggers.this-time-has-passed-there-are-no-future-run") : t("triggers.no-upcoming-run-times-to-preview")
 }
 
 function previewItem(run, index, timeZone) {
@@ -314,7 +315,7 @@ function paintPreview(state) {
   if (!refs.previewList) return
   const preview = state.preview
   const timeZone = state.form.timezone.trim() || preview.timezone || (state.item ? state.item.timezone : "")
-  if (refs.previewTz) refs.previewTz.textContent = `时区：${timeZone || "继承全局"} · 未来 3 次`
+  if (refs.previewTz) refs.previewTz.textContent = t("triggers.time-zone-0-next-3-runs", [timeZone || t("triggers.inherit-global")])
   fill(refs.previewList, preview.runs.map((run, index) => previewItem(run, index, timeZone)))
   if (refs.previewNote) {
     const note = previewNoteText(state)
@@ -323,7 +324,7 @@ function paintPreview(state) {
   }
   if (refs.previewError) {
     refs.previewError.hidden = preview.error === ""
-    refs.previewError.textContent = preview.error === "" ? "" : `预览失败：${preview.error}`
+    refs.previewError.textContent = preview.error === "" ? "" : t("triggers.preview-failed-0", [preview.error])
   }
   if (refs.previewBtn) setBusy(refs.previewBtn, preview.loading === true)
   paintEffectiveTz(state)
@@ -374,10 +375,10 @@ function schedulePreview(state, immediate) {
 
 function buildPreview(state) {
   const box = el("section", "trig-preview")
-  box.setAttribute("aria-label", "未来运行预览")
+  box.setAttribute("aria-label", t("triggers.upcoming-runs-preview"))
   const head = el("div", "trig-preview-head")
-  head.append(el("h3", "trig-preview-title", "未来 3 次预览"))
-  const refresh = el("button", "trig-btn trig-preview-btn", "刷新预览")
+  head.append(el("h3", "trig-preview-title", t("triggers.preview-of-next-3-runs")))
+  const refresh = el("button", "trig-btn trig-preview-btn", t("triggers.refresh-preview"))
   refresh.type = "button"
   refresh.addEventListener("click", () => void runPreview(state))
   head.append(refresh)
@@ -403,14 +404,14 @@ function runRow(run, timeZone) {
   row.dataset.status = run.status
   const top = el("div", "trig-run-top")
   top.append(el("span", `trig-run-status is-${run.status}`, statusLabel(run.status)))
-  if (run.manual) top.append(el("span", "trig-run-manual", "手动"))
-  top.append(el("span", "trig-run-time", `计划 ${formatInZone(run.scheduledFor, timeZone) || "—"}`))
-  top.append(el("span", "trig-run-duration", `耗时 ${run.durationMs > 0 ? formatDuration(run.durationMs) : "—"}`))
+  if (run.manual) top.append(el("span", "trig-run-manual", t("triggers.manual")))
+  top.append(el("span", "trig-run-time", t("triggers.scheduled-0", [formatInZone(run.scheduledFor, timeZone) || "—"])))
+  top.append(el("span", "trig-run-duration", t("triggers.duration-0", [run.durationMs > 0 ? formatDuration(run.durationMs) : "—"])))
   const detailLine = el("div", "trig-run-extra")
-  if (run.focusId) detailLine.append(focusLinkEl(run.focusId, "查看 Focus"))
-  if (run.status === "skipped" || run.status === "missed") detailLine.append(el("span", "trig-run-reason", `跳过原因：${skipReasonText(run.skipReason || (run.status === "missed" ? "missed" : ""))}`))
-  if (run.error) detailLine.append(el("span", "trig-run-error", `错误：${run.error}`))
-  if (detailLine.childElementCount === 0) detailLine.append(el("span", "trig-run-reason", "无附加信息"))
+  if (run.focusId) detailLine.append(focusLinkEl(run.focusId, t("triggers.view-focus")))
+  if (run.status === "skipped" || run.status === "missed") detailLine.append(el("span", "trig-run-reason", t("triggers.skip-reason-0", [skipReasonText(run.skipReason || (run.status === "missed" ? "missed" : ""))])))
+  if (run.error) detailLine.append(el("span", "trig-run-error", t("triggers.error-0", [run.error])))
+  if (detailLine.childElementCount === 0) detailLine.append(el("span", "trig-run-reason", t("triggers.no-additional-info")))
   row.append(top, detailLine)
   return row
 }
@@ -424,7 +425,7 @@ function paintHistory(state) {
   fill(list, state.runs.map((run) => runRow(run, timeZone)))
   if (empty) empty.hidden = state.runs.length > 0
   if (error) {
-    error.hidden = state.error === "" || state.error.startsWith("运行历史") === false
+    error.hidden = state.error === "" || state.error.startsWith(t("triggers.run-history")) === false
     error.textContent = error.hidden ? "" : state.error
   }
 }
@@ -432,13 +433,13 @@ function paintHistory(state) {
 function buildHistory(state) {
   const section = el("section", "trig-history")
   const head = el("div", "trig-history-head")
-  head.append(el("h3", "trig-history-title", "运行历史"))
-  const refresh = el("button", "trig-btn trig-history-refresh", "刷新历史")
+  head.append(el("h3", "trig-history-title", t("triggers.run-history")))
+  const refresh = el("button", "trig-btn trig-history-refresh", t("triggers.refresh-history"))
   refresh.type = "button"
   refresh.addEventListener("click", () => void refreshHistory(state, refresh))
   head.append(refresh)
   const list = el("ul", "trig-history-list")
-  const empty = el("p", "trig-history-empty", "还没有运行历史")
+  const empty = el("p", "trig-history-empty", t("triggers.no-run-history-yet"))
   const error = el("p", "panel-note is-fail trig-history-error")
   error.setAttribute("role", "alert")
   error.hidden = true
@@ -455,7 +456,7 @@ async function refreshHistory(state, button) {
   if (state.historyLoading || !state.item) return
   state.historyLoading = true
   setBusy(button, true)
-  state.error = state.error.startsWith("运行历史") ? "" : state.error
+  state.error = state.error.startsWith(t("triggers.run-history")) ? "" : state.error
   paintHistory(state)
   try {
     const data = await request(`${TRIGGERS_API}/${encodeURIComponent(state.item.id)}/runs?limit=50`)
@@ -464,7 +465,7 @@ async function refreshHistory(state, button) {
     paintHistory(state)
   } catch (error) {
     if (detail === state) {
-      state.error = `运行历史加载失败：${messageOf(error)}`
+      state.error = t("triggers.failed-to-load-run-history-0", [messageOf(error)])
       paintHistory(state)
     }
   } finally {
@@ -495,17 +496,17 @@ function buildFoot(state) {
   result.hidden = true
   const confirm = el("div", "trig-confirm")
   confirm.hidden = true
-  const confirmCancel = actionButton("trig-btn trig-btn-quiet trig-confirm-cancel", "取消", () => {
+  const confirmCancel = actionButton("trig-btn trig-btn-quiet trig-confirm-cancel", t("capabilities.cancel"), () => {
     if (state.deleting) return
     state.confirming = false
     setFormError(state, "")
     paintConfirm(state)
   })
-  const confirmDelete = actionButton("trig-btn trig-btn-danger trig-confirm-delete", "确认删除", () => void deleteTrigger(state))
-  confirm.append(el("span", "trig-confirm-text", "删除这个触发器？将级联删除运行历史，已创建的 Focus 不会被取消。"), confirmCancel, confirmDelete)
+  const confirmDelete = actionButton("trig-btn trig-btn-danger trig-confirm-delete", t("capabilities.delete"), () => void deleteTrigger(state))
+  confirm.append(el("span", "trig-confirm-text", t("triggers.delete-this-trigger-this-will-also-delete-it")), confirmCancel, confirmDelete)
   const actions = el("div", "trig-actions")
   if (state.mode === "edit") {
-    const remove = actionButton("trig-btn trig-btn-delete trig-delete", "删除", () => {
+    const remove = actionButton("trig-btn trig-btn-delete trig-delete", t("capabilities.delete-2"), () => {
       if (state.saving || state.deleting) return
       state.confirming = true
       setFormError(state, "")
@@ -517,17 +518,17 @@ function buildFoot(state) {
   }
   actions.append(el("span", "trig-spacer"))
   if (state.mode === "edit") {
-    const toggle = actionButton("trig-btn trig-toggle-detail", state.item && state.item.enabled === false ? "启用" : "暂停", () => void toggleTriggerInDetail(state, toggle))
-    const run = actionButton("trig-btn trig-run-detail", "立即试跑", () => void runTriggerInDetail(state, run))
+    const toggle = actionButton("trig-btn trig-toggle-detail", state.item && state.item.enabled === false ? t("capabilities.enable") : t("triggers.pause"), () => void toggleTriggerInDetail(state, toggle))
+    const run = actionButton("trig-btn trig-run-detail", t("triggers.run-now"), () => void runTriggerInDetail(state, run))
     actions.append(toggle, run)
     state.refs.toggle = toggle
     state.refs.run = run
   }
-  const cancel = actionButton("trig-btn trig-btn-quiet trig-cancel", "取消", () => {
+  const cancel = actionButton("trig-btn trig-btn-quiet trig-cancel", t("capabilities.cancel"), () => {
     if (state.saving || state.deleting) return
     closeDetail()
   })
-  const save = actionButton("trig-btn trig-btn-primary trig-save", "保存", null, "submit")
+  const save = actionButton("trig-btn trig-btn-primary trig-save", t("capabilities.save"), null, "submit")
   actions.append(cancel, save)
   foot.append(error, result, confirm, actions)
   state.refs.error = error
@@ -583,7 +584,7 @@ export async function openTriggerDetail(id) {
   if (key === "") return false
   const isNew = key === "new"
   const cached = isNew ? null : hooks.triggerById(key)
-  const label = isNew ? "新建触发器" : cached ? cached.name : "触发器"
+  const label = isNew ? t("triggers.new-trigger") : cached ? cached.name : t("triggers.trigger")
   const opened = openDetail("triggers", key, () => {
     cancelPreview(detail)
     detail = null
@@ -598,7 +599,7 @@ export async function openTriggerDetail(id) {
     const result = await loadTrigger(key)
     if (detail !== state) return true
     if (result.item === null) {
-      const reason = result.error === "" ? "未找到该触发器" : `触发器加载失败：${result.error}`
+      const reason = result.error === "" ? t("triggers.trigger-not-found-2") : t("triggers.failed-to-load-trigger-0", [result.error])
       renderDetailError(host, reason, () => void openTriggerDetail(key))
       return true
     }
@@ -642,30 +643,30 @@ function formProblem(field, error) {
 export function validateForm(state) {
   const form = state.form
   const name = form.name.trim()
-  if (name === "") return formProblem("name", "名称不能为空")
-  if (Array.from(name).length > 120) return formProblem("name", "名称不能超过 120 个字符")
-  if (form.expr.trim() === "") return formProblem("expr", "表达式不能为空")
+  if (name === "") return formProblem("name", t("capabilities.name-cannot-be-empty"))
+  if (Array.from(name).length > 120) return formProblem("name", t("triggers.name-cannot-exceed-120-characters"))
+  if (form.expr.trim() === "") return formProblem("expr", t("triggers.expression-cannot-be-empty"))
   const timezone = form.timezone.trim()
-  if (timezone !== "" && !validTimeZone(timezone)) return formProblem("timezone", `无效时区：${timezone}`)
-  if (form.title.trim() === "") return formProblem("title", "Focus 标题不能为空")
-  if (form.goal.trim() === "") return formProblem("goal", "Focus 目标不能为空")
+  if (timezone !== "" && !validTimeZone(timezone)) return formProblem("timezone", t("triggers.invalid-time-zone-0", [timezone]))
+  if (form.title.trim() === "") return formProblem("title", t("triggers.focus-title-cannot-be-empty"))
+  if (form.goal.trim() === "") return formProblem("goal", t("triggers.focus-goal-cannot-be-empty"))
   const stages = parseStages(form.stages)
-  if (stages.length < 2 || stages.length > 6) return formProblem("stages", "阶段需要 2–6 个，用逗号分隔")
+  if (stages.length < 2 || stages.length > 6) return formProblem("stages", t("triggers.stages-must-have-2-6-items-separated-by-comm"))
   const tokenRaw = form.token_budget.trim()
   const tokenBudget = tokenRaw === "" ? null : positiveInt(tokenRaw)
-  if (tokenRaw !== "" && tokenBudget === null) return formProblem("token_budget", "token_budget 需要正整数")
+  if (tokenRaw !== "" && tokenBudget === null) return formProblem("token_budget", t("triggers.token-budget-must-be-a-positive-integer"))
   const stepsRaw = form.max_steps.trim()
   const maxSteps = stepsRaw === "" ? null : positiveInt(stepsRaw)
-  if (stepsRaw !== "" && maxSteps === null) return formProblem("max_steps", "max_steps 需要正整数")
+  if (stepsRaw !== "" && maxSteps === null) return formProblem("max_steps", t("triggers.max-steps-must-be-a-positive-integer"))
   let graceMs = null
   if (form.catch_up === "once_within") {
     const graceRaw = form.grace_ms.trim()
     graceMs = graceRaw === "" ? 3600000 : positiveInt(graceRaw)
-    if (graceMs === null || graceMs > GRACE_MAX_MS) return formProblem("grace_ms", "宽限期需为 1–604800000 毫秒的正整数")
+    if (graceMs === null || graceMs > GRACE_MAX_MS) return formProblem("grace_ms", t("triggers.grace-period-must-be-a-positive-integer-betw"))
   }
   const runsRaw = form.max_runs_per_day.trim()
   const maxRunsPerDay = runsRaw === "" ? null : positiveInt(runsRaw)
-  if (runsRaw !== "" && maxRunsPerDay === null) return formProblem("max_runs_per_day", "max_runs_per_day 需要正整数")
+  if (runsRaw !== "" && maxRunsPerDay === null) return formProblem("max_runs_per_day", t("triggers.max-runs-per-day-must-be-a-positive-integer"))
   return { ok: true, field: "", error: "", stages, tokenBudget, maxSteps, graceMs, maxRunsPerDay }
 }
 
@@ -719,10 +720,10 @@ async function saveTrigger(state) {
     const data = state.mode === "new" ? await request(TRIGGERS_API, { method: "POST", body: payload }) : await request(`${TRIGGERS_API}/${encodeURIComponent(state.item.id)}`, { method: "PATCH", body: payload })
     const item = normalizeTrigger(data && data.item ? data.item : { ...payload, id: state.item ? state.item.id : "" })
     hooks.applyTrigger(item)
-    toast(state.mode === "new" ? "触发器已创建" : "触发器已保存")
+    toast(state.mode === "new" ? t("triggers.trigger-created") : t("triggers.trigger-saved"))
     closeDetail()
   } catch (error) {
-    setFormError(state, `${state.mode === "new" ? "创建" : "保存"}失败：${messageOf(error)}`)
+    setFormError(state, t("memory.0-failed-1", [state.mode === "new" ? t("machines.create") : t("capabilities.save"), messageOf(error)]))
     if (state.refs.save) setBusy(state.refs.save, false)
   } finally {
     state.saving = false
@@ -736,12 +737,12 @@ async function deleteTrigger(state) {
   try {
     await request(`${TRIGGERS_API}/${encodeURIComponent(state.item.id)}`, { method: "DELETE" })
     hooks.removeTrigger(state.item.id)
-    toast("触发器已删除")
+    toast(t("triggers.trigger-deleted"))
     closeDetail()
   } catch (error) {
     state.deleting = false
     if (state.refs.confirmDelete) setBusy(state.refs.confirmDelete, false)
-    setFormError(state, `删除失败：${messageOf(error)}`)
+    setFormError(state, t("capabilities.delete-failed-0", [messageOf(error)]))
   }
 }
 
@@ -749,8 +750,8 @@ function updateDetailToggle(state) {
   const button = state.refs.toggle
   if (!button || !state.item) return
   const enabled = state.item.enabled !== false
-  button.textContent = enabled ? "暂停" : "启用"
-  button.setAttribute("aria-label", enabled ? "暂停触发器" : "启用触发器")
+  button.textContent = enabled ? t("triggers.pause") : t("capabilities.enable")
+  button.setAttribute("aria-label", enabled ? t("triggers.pause-trigger") : t("triggers.enable-trigger"))
 }
 
 async function toggleTriggerInDetail(state, button) {
@@ -763,9 +764,9 @@ async function toggleTriggerInDetail(state, button) {
     state.item = updated
     hooks.applyTrigger(updated)
     updateDetailToggle(state)
-    toast(updated.enabled ? "触发器已启用" : "触发器已暂停")
+    toast(updated.enabled ? t("triggers.trigger-enabled") : t("triggers.trigger-paused"))
   } catch (error) {
-    if (detail === state) toast(`操作失败：${messageOf(error)}`)
+    if (detail === state) toast(t("capabilities.operation-failed-0", [messageOf(error)]))
   } finally {
     state.toggling = false
     if (button && button.isConnected !== false) setBusy(button, false)
@@ -784,10 +785,10 @@ async function runTriggerInDetail(state, button) {
     if (result.run.id !== "") state.runs = [result.run, ...state.runs.filter((entry) => entry.id !== result.run.id)]
     paintHistory(state)
     showRunResult(state.refs.runResult, result.outcome, result.run, "")
-    toast(result.outcome === "created" ? "已创建 Focus" : "试跑已跳过")
+    toast(result.outcome === "created" ? t("triggers.focus-created") : t("triggers.test-run-skipped"))
   } catch (error) {
     if (detail === state) showRunResult(state.refs.runResult, "", null, messageOf(error))
-    toast(`试跑失败：${messageOf(error)}`)
+    toast(t("triggers.test-run-failed-0", [messageOf(error)]))
   } finally {
     state.running = false
     if (button && button.isConnected !== false) setBusy(button, false)

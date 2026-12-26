@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import { configuredText } from "./server-locale.ts"
 
 const NOTIFY_TITLE = "ctrl 有问题等你"
 
@@ -21,13 +22,14 @@ export const NOTIFY_SCRIPT = [
 
 export function questionNotification(text: string, extra?: string): { title: string; body: string } {
   const body = extra === undefined || extra.trim() === "" ? text : `${text}\n${extra}`
-  return { title: NOTIFY_TITLE, body: clip(body, 220) }
+  return { title: configuredText(NOTIFY_TITLE, "server.ctrl-has-an-issue-for-you"), body: clip(body, 220) }
 }
 
 export function deliveryNotification(title: string, summary: string): { title: string; body: string } {
-  const head = clip(title, 80) || DELIVERY_TITLE
+  const deliveryTitle = configuredText(DELIVERY_TITLE, "server.ctrl-is-done")
+  const head = clip(title, 80) || deliveryTitle
   const body = summary.trim() === "" ? head : `${head}\n${summary}`
-  return { title: DELIVERY_TITLE, body: clip(body, 220) }
+  return { title: deliveryTitle, body: clip(body, 220) }
 }
 
 export function notifyQuestion(

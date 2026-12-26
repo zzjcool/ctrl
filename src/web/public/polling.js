@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { AGENT_SNAPSHOT_MS, AUTONOMY_API, DEV_MODE_API, JOBS_API, MEMORIES_API, MEMORY_LIMIT, POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS, POLL_STUCK_MS, VERSION_API, VERSION_POLL_MS } from "./constants.js"
 import { api, messageOf, request, setConnected, toast } from "./api.js"
 import { applyVersion } from "./build-notice.js"
@@ -101,7 +102,7 @@ export async function refreshMemories() {
   if (state.memoryState) params.set("state", state.memoryState)
   try {
     const memories = readMemories(await request(`${MEMORIES_API}?${params}`))
-    if (!memories) throw new Error("响应数据格式不正确")
+    if (!memories) throw new Error(t("polling.invalid-response-format"))
     state.memories = memories
     state.memoriesLoaded = true
     state.memoriesLoading = false
@@ -110,7 +111,7 @@ export async function refreshMemories() {
     return true
   } catch (error) {
     state.memoriesLoading = false
-    state.memoriesError = `记忆列表加载失败：${messageOf(error)}`
+    state.memoriesError = t("polling.failed-to-load-memory-list-0", [messageOf(error)])
     renderMemories()
     return false
   } finally {
@@ -226,7 +227,7 @@ export async function pollOnce() {
     const turnError = state.turn && typeof state.turn.error === "string" ? state.turn.error : ""
     if (turnError && turnError !== surfacedTurnError) {
       surfacedTurnError = turnError
-      toast(`本轮执行失败：${turnError}`)
+      toast(t("polling.this-turn-failed-0", [turnError]))
     }
     const step = pollStep(events, running, settlePending)
     next = step.next

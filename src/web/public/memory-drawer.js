@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { MEMORIES_API, MEMORY_LIMIT, MEMORY_OPS_API } from "./constants.js"
 import { messageOf, request, toast } from "./api.js"
 import { state, els } from "./store.js"
@@ -8,15 +9,24 @@ import { memorySkeletonRows, memoryWriteSkeletonNodes } from "./memory-skeleton.
 
 const MEMORY_ACTIVE_STATES = new Set(["raw", "live"])
 
-const MEMORY_STATE_TEXT = {
-  raw: "未整理",
-  live: "已整理",
-  merged: "已合并",
-  superseded: "已被取代",
-  retired: "已退休",
-  deleted: "已删除",
-  pointer: "指针",
+let MEMORY_STATE_TEXT = {
+  raw: t("memory.raw"),
+  live: t("memory.consolidated"),
+  merged: t("memory.merged"),
+  superseded: t("memory.superseded"),
+  retired: t("memory.retired"),
+  deleted: t("memory.deleted"),
+  pointer: t("memory.pointer"),
 }
+onLocaleChange(() => { MEMORY_STATE_TEXT = {
+  raw: t("memory.raw"),
+  live: t("memory.consolidated"),
+  merged: t("memory.merged"),
+  superseded: t("memory.superseded"),
+  retired: t("memory.retired"),
+  deleted: t("memory.deleted"),
+  pointer: t("memory.pointer"),
+} })
 
 const opsFor = new Map()
 
@@ -73,10 +83,10 @@ function memoryStateChip(memory) {
 
 function memoryPinButton(memory) {
   const pinned = memory.pinned === true
-  const pin = el("button", "memory-pin", pinned ? "已标记" : "标记")
+  const pin = el("button", "memory-pin", pinned ? t("memory.pinned") : t("memory.pin"))
   pin.type = "button"
   pin.setAttribute("aria-pressed", pinned ? "true" : "false")
-  pin.title = pinned ? "取消标记：不再把它标为重要" : "标记为重要"
+  pin.title = pinned ? t("memory.unpin-no-longer-mark-as-important") : t("memory.mark-as-important")
   pin.addEventListener("click", () => {
     setBusy(pin, true)
     void toggleMemoryPin(memory).finally(() => setBusy(pin, false))
@@ -87,11 +97,11 @@ function memoryPinButton(memory) {
 function memoryDeleteButton(memory) {
   const purged = memory.state === "deleted"
   const armed = armedDelete === memory.id
-  const label = purged ? (armed ? "确认彻底删除" : "彻底删除") : armed ? "确认删除" : "删除"
+  const label = purged ? (armed ? t("memory.confirm-permanent-delete") : t("memory.delete-permanently")) : armed ? t("capabilities.delete") : t("capabilities.delete-2")
   const del = el("button", "memory-del", label)
   del.type = "button"
-  del.title = purged ? "从库里物理删掉这条墓碑，撤回不了" : "移入墓碑：原文还在，可以撤回"
-  del.setAttribute("aria-label", `${label}：${oneLine(memory.text).slice(0, 40)}`)
+  del.title = purged ? t("memory.permanently-delete-this-tombstone-from-the-s") : t("memory.move-to-tombstone-original-text-is-kept-and")
+  del.setAttribute("aria-label", t("format.colon", [label, oneLine(memory.text).slice(0, 40)]))
   return del
 }
 
@@ -101,7 +111,7 @@ function reasonText(reason) {
   const note = typeof reason.note === "string" ? reason.note : ""
   const evidence = Array.isArray(reason.evidence) ? reason.evidence.filter((id) => typeof id === "string") : []
   const head = [op, note].filter((part) => part !== "").join(" · ")
-  const tail = evidence.length === 0 ? "" : `（证据 ${evidence.join(", ")}）`
+  const tail = evidence.length === 0 ? "" : t("memory.evidence-0", [evidence.join(", ")])
   return `${head}${tail}`
 }
 
@@ -119,16 +129,16 @@ function memoryOpsEl(memory) {
   const list = el("ul", "memory-ops")
   const failure = opsError.get(memory.id)
   if (failure !== undefined) {
-    list.appendChild(el("li", "memory-op", `操作历史加载失败：${failure}`))
+    list.appendChild(el("li", "memory-op", t("memory.failed-to-load-operation-history-0", [failure])))
     return list
   }
   const ops = opsFor.get(memory.id)
   if (ops === undefined) {
-    list.appendChild(el("li", "memory-op", "正在读操作历史…"))
+    list.appendChild(el("li", "memory-op", t("memory.loading-operation-history")))
     return list
   }
   if (ops.length === 0) {
-    list.appendChild(el("li", "memory-op", "还没有操作碰过这条记忆"))
+    list.appendChild(el("li", "memory-op", t("memory.no-operations-have-touched-this-memory-yet")))
     return list
   }
   for (const op of ops) list.appendChild(memoryOpEl(op))
@@ -142,13 +152,13 @@ function memoryOpEl(op) {
   const head = el("div", "memory-op-head")
   head.appendChild(el("span", "memory-kind", op.op))
   head.appendChild(el("span", "memory-time", `${op.actor} · ${timeAgo(op.at)}`))
-  if (op.rolledBackAt !== null && op.rolledBackAt !== undefined) head.appendChild(el("span", "memory-flag", "已回滚"))
-  else if (op.accepted !== true) head.appendChild(el("span", "memory-flag", "被拒"))
+  if (op.rolledBackAt !== null && op.rolledBackAt !== undefined) head.appendChild(el("span", "memory-flag", t("memory.rolled-back")))
+  else if (op.accepted !== true) head.appendChild(el("span", "memory-flag", t("memory.rejected")))
   if (op.rollbackable === true) {
-    const undo = el("button", "memory-op-rollback", "回滚")
+    const undo = el("button", "memory-op-rollback", t("memory.roll-back"))
     undo.type = "button"
     undo.dataset.opId = op.id
-    undo.title = "把这一步留下的改动按 before 快照还原（人工操作，审计记 human）"
+    undo.title = t("memory.restore-this-step-s-changes-from-the-before")
     head.appendChild(undo)
   }
   item.appendChild(head)
@@ -201,10 +211,10 @@ export function memoryItemEl(memory) {
   if (memory.importance !== null) head.appendChild(el("span", "memory-imp", memory.importance.toFixed(2)))
   head.appendChild(memoryPinButton(memory))
 
-  const history = el("button", "memory-history", opsExpanded.has(memory.id) ? "收起" : "历史")
+  const history = el("button", "memory-history", opsExpanded.has(memory.id) ? t("focus.collapse") : t("memory.history"))
   history.type = "button"
   history.dataset.id = memory.id
-  history.setAttribute("aria-label", `看这条记忆的操作历史：${oneLine(memory.text).slice(0, 40)}`)
+  history.setAttribute("aria-label", t("memory.view-operation-history-for-this-memory-0", [oneLine(memory.text).slice(0, 40)]))
   head.appendChild(history)
 
   head.appendChild(memoryDeleteButton(memory))
@@ -229,7 +239,7 @@ export async function toggleMemoryPin(memory) {
     const data = await request(`${MEMORIES_API}/${encodeURIComponent(memory.id)}`, { method: "PATCH", body: { pinned } })
     applyPinnedMemory(memory, data, pinned)
   } catch (error) {
-    state.memoriesError = `置顶这条记忆失败：${messageOf(error)}`
+    state.memoriesError = t("memory.failed-to-pin-this-memory-0", [messageOf(error)])
   }
   renderMemories()
 }
@@ -246,9 +256,9 @@ function retryMemories() {
 }
 
 function memoryRetryButton() {
-  const retry = el("button", "ui-retry", "重试")
+  const retry = el("button", "ui-retry", t("boot.retry"))
   retry.type = "button"
-  retry.title = "再读一次记忆列表"
+  retry.title = t("memory.reload-memory-list")
   retry.addEventListener("click", retryMemories)
   return retry
 }
@@ -262,23 +272,23 @@ export function renderMemories() {
   const searching = state.memoriesLoading === true && state.memoriesLoaded && state.memoriesError === ""
   if (loading) {
     els.memoryList.append(...memorySkeletonRows())
-    markLoading(panel, "正在读记忆")
+    markLoading(panel, t("memory.loading-memory"))
   } else {
     for (const memory of list) els.memoryList.appendChild(memoryItemEl(memory))
     if (searching) {
       const rows = memorySkeletonRows()
       els.memoryList.append(...(list.length === 0 ? rows.slice(0, 3) : rows.slice(0, 1)))
-      markLoading(panel, oneLine(state.drawerQuery) === "" ? "正在读记忆" : "正在搜记忆")
+      markLoading(panel, oneLine(state.drawerQuery) === "" ? t("memory.loading-memory") : t("memory.searching-memory"))
     }
   }
 
   const active = list.filter((memory) => MEMORY_ACTIVE_STATES.has(memory.state)).length
   const parts = []
   if (state.memoriesLoaded) {
-    parts.push(active === list.length ? `${active} 条` : `${active} 条 · ${list.length - active} 条非活跃`)
-    if (list.length >= MEMORY_LIMIT) parts.push(`一次最多 ${MEMORY_LIMIT} 条，搜一下能找更多`)
+    parts.push(active === list.length ? t("focus.0-items-2", [active]) : t("memory.0-items-1-inactive", [active, list.length - active]))
+    if (list.length >= MEMORY_LIMIT) parts.push(t("memory.showing-up-to-0-search-to-find-more", [MEMORY_LIMIT]))
   }
-  if (searching) parts.push(oneLine(state.drawerQuery) === "" ? "正在读记忆…" : "正在搜记忆…")
+  if (searching) parts.push(oneLine(state.drawerQuery) === "" ? t("memory.loading-memory-2") : t("memory.searching-memory-2"))
   els.drawerSum.textContent = parts.join(" · ")
   els.memoryEmpty.hidden = !(state.memoriesLoaded && !state.memoriesError && state.memoriesLoading !== true && list.length === 0)
   els.memoryError.hidden = !state.memoriesError
@@ -295,10 +305,10 @@ async function deleteMemory(id) {
     renderMemories()
     toast(
       pointer
-        ? `再点一次删除指针「${preview}」`
+        ? t("memory.click-again-to-delete-pointer-0", [preview])
         : purged
-          ? `再点一次彻底删除「${preview}」：物理删掉，撤回不了`
-          : `再点一次删除「${preview}」：删成墓碑，之后可以撤回`,
+          ? t("memory.click-again-to-permanently-delete-0-physical", [preview])
+          : t("memory.click-again-to-delete-0-moves-it-to-tombston", [preview]),
     )
     return
   }
@@ -307,12 +317,12 @@ async function deleteMemory(id) {
     await request(`${MEMORIES_API}/${encodeURIComponent(id)}${purged ? "/purge" : ""}`, { method: "DELETE" })
     if (purged || pointer) state.memories = state.memories.filter((entry) => entry.id !== id)
     renderMemories()
-    toast(pointer ? `已删除指针「${preview}」` : purged ? `已彻底删除「${preview}」` : "已移入墓碑，可以撤回")
+    toast(pointer ? t("memory.deleted-pointer-0", [preview]) : purged ? t("memory.permanently-deleted-0", [preview]) : t("memory.moved-to-tombstones-can-be-undone"))
     void refreshers.refreshMemories()
     void refreshMemoryWrites()
     refreshers.refreshPanel(true)
   } catch (error) {
-    toast(`${purged ? "彻底删除" : "删除"}失败：${messageOf(error)}`)
+    toast(t("memory.0-failed-1", [purged ? t("memory.delete-permanently") : t("capabilities.delete-2"), messageOf(error)]))
   }
 }
 
@@ -339,13 +349,13 @@ export async function toggleMemoryOps(id) {
   await loadOps(id)
 }
 
-function rollbackToast(rollback, verb = "回滚") {
+function rollbackToast(rollback, verb = t("memory.roll-back")) {
   const replayed = rollback === null ? 0 : Number(rollback.replayed ?? 0)
   if (rollback !== null && rollback.ok === false) {
-    const reason = typeof rollback.reason === "string" && rollback.reason !== "" ? rollback.reason : "服务端没有给出原因"
-    return `${verb}只做了一半：${reason}`
+    const reason = typeof rollback.reason === "string" && rollback.reason !== "" ? rollback.reason : t("memory.no-reason-provided-by-the-server")
+    return t("memory.0-partially-completed-1", [verb, reason])
   }
-  return `${verb}完成：重放 ${replayed} 个操作`
+  return t("memory.0-complete-replayed-1-operations", [verb, replayed])
 }
 
 export async function rollbackMemoryOp(memoryId, opId) {
@@ -354,7 +364,7 @@ export async function rollbackMemoryOp(memoryId, opId) {
     const rollback = data && typeof data.rollback === "object" && data.rollback ? data.rollback : null
     toast(rollbackToast(rollback))
   } catch (error) {
-    toast(`回滚失败：${messageOf(error)}`)
+    toast(t("memory.rollback-failed-0", [messageOf(error)]))
   }
   opsFor.delete(memoryId)
   opsError.delete(memoryId)
@@ -393,8 +403,8 @@ function writeSummary(write) {
     parts.push(`+${added} −${removed}`)
   }
   parts.push(...writeStates(write))
-  if (write.isRollback === true) parts.push("撤回")
-  else if (typeof write.rolledBackAt === "string" && write.rolledBackAt !== "") parts.push("已撤回")
+  if (write.isRollback === true) parts.push(t("memory.undo"))
+  else if (typeof write.rolledBackAt === "string" && write.rolledBackAt !== "") parts.push(t("focus.withdrawn"))
   return parts.join(" · ")
 }
 
@@ -418,16 +428,16 @@ function writeHead(write) {
   head.appendChild(el("span", "memory-write-target", writeTarget(write)))
   const hasDiff = write.diff !== null && write.diff !== undefined
   if (hasDiff) {
-    const toggle = el("button", "memory-write-toggle", writesDiff.has(write.id) ? "收起 diff" : "看 diff")
+    const toggle = el("button", "memory-write-toggle", writesDiff.has(write.id) ? t("memory.hide-diff") : t("memory.view-diff"))
     toggle.type = "button"
     toggle.dataset.opId = write.id
     head.appendChild(toggle)
   }
   if (write.rollbackable === true && write.isRollback !== true) {
-    const undo = el("button", "memory-write-rollback", "撤回")
+    const undo = el("button", "memory-write-rollback", t("memory.undo"))
     undo.type = "button"
     undo.dataset.opId = write.id
-    undo.title = "按这条写入的 before 快照撤销它（人工操作，审计记 human）"
+    undo.title = t("memory.undo-this-write-using-its-before-snapshot-ma")
     head.appendChild(undo)
   }
   return head
@@ -451,24 +461,24 @@ export function renderMemoryWrites() {
   if (loading && writesView.list.length === 0) {
     host.append(...memoryWriteSkeletonNodes())
     host.hidden = false
-    markLoading(host, "正在读最近的写入")
+    markLoading(host, t("memory.reading-recent-writes"))
     return
   }
   const blocks = []
   if (writesView.error !== "") {
-    const line = el("p", "memory-note", `最近写入加载失败：${writesView.error}`)
+    const line = el("p", "memory-note", t("memory.failed-to-load-recent-writes-0", [writesView.error]))
     line.appendChild(retryButton(() => void refreshMemoryWrites()))
     blocks.push(line)
   }
   if (writesView.list.length > 0) {
-    blocks.push(el("p", "memory-writes-title", "最近的写入"))
+    blocks.push(el("p", "memory-writes-title", t("memory.recent-writes")))
     const list = el("ul", "memory-write-list")
     for (const write of writesView.list) list.appendChild(memoryWriteEl(write))
     blocks.push(list)
   }
   host.append(...blocks)
   host.hidden = writesView.error === "" && writesView.list.length === 0
-  if (loading) markLoading(host, "正在读最近的写入")
+  if (loading) markLoading(host, t("memory.reading-recent-writes"))
   else clearLoading(host)
 }
 
@@ -498,9 +508,9 @@ async function rollbackMemoryWrite(opId) {
   try {
     const data = await request(`${MEMORY_OPS_API}/${encodeURIComponent(opId)}/rollback`, { method: "POST", body: {} })
     const rollback = data && typeof data.rollback === "object" && data.rollback ? data.rollback : null
-    toast(rollbackToast(rollback, "撤回"))
+    toast(rollbackToast(rollback, t("memory.undo")))
   } catch (error) {
-    toast(`撤回失败：${messageOf(error)}`)
+    toast(t("memory.undo-failed-0", [messageOf(error)]))
   }
   await refreshMemoryWrites()
   void refreshers.refreshMemories()

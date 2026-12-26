@@ -12,6 +12,8 @@ import { handleMemoryRoutes } from "../../src/server/memory-routes.ts"
 import type { AppContext } from "../../src/server/routes.ts"
 import { appSources } from "./app-source.ts"
 import { rmTreeSync } from "../support/scratch.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const appJs = appSources()
 

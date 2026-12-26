@@ -1,3 +1,4 @@
+import { t, getLocale, hasTranslation, onLocaleChange } from "./i18n.js"
 import { API, API_ROOT, AUTH_STATUS_API, AUTH_LOGIN_API } from "./constants.js"
 import { createOverlay } from "./overlay.js"
 import { state, els } from "./store.js"
@@ -19,6 +20,16 @@ function connectAuthLock(wiring) {
 }
 
 function messageOf(error) {
+  const data = error && typeof error === "object" ? error.data : null
+  if (data && typeof data === "object" && typeof data.code === "string") {
+    const code = data.code
+    const key = hasTranslation(code) ? code : hasTranslation(`error.${code}`) ? `error.${code}` : ""
+    if (key !== "") {
+      const params = Array.isArray(data.params) ? data.params : data.params && typeof data.params === "object" ? data.params : undefined
+      const text = t(key, params)
+      if (text !== key) return text
+    }
+  }
   if (error && typeof error.message === "string" && error.message) return error.message
   return String(error)
 }
@@ -34,6 +45,10 @@ const getCache = new Map()
 function clearRequestCache() {
   getCache.clear()
 }
+
+onLocaleChange(() => {
+  clearRequestCache()
+})
 
 function cacheRead(key, touch) {
   const entry = getCache.get(key)
@@ -94,7 +109,7 @@ function timeoutOf(options) {
 }
 
 function timeoutError(ms) {
-  const error = new Error(`请求超时：${Math.max(1, Math.round(ms / 1000))} 秒内未收到响应`)
+  const error = new Error(t("api.request-timed-out-no-response-within-0-secon", [Math.max(1, Math.round(ms / 1000))]))
   error.code = "timeout"
   error.timeoutMs = ms
   return error
@@ -123,7 +138,7 @@ async function exchange(fullPath, method, isGet, cacheKey, hasBody, bodyText, de
   let retried = false
   while (true) {
     const cached = isGet ? cacheRead(cacheKey, false) : null
-    const headers = { accept: "application/json" }
+    const headers = { accept: "application/json", "accept-language": getLocale() }
     if (hasBody) headers["content-type"] = "application/json"
     if (cached !== null && cached.etag !== "") headers["if-none-match"] = cached.etag
     const init = { method, headers, ...(hasBody ? { body: bodyText } : {}), signal }
@@ -187,6 +202,7 @@ async function request(fullPath, options) {
     const error = new Error(serverMessage || `HTTP ${response.status}`)
     error.status = response.status
     error.data = data
+    if (data && typeof data === "object" && typeof data.code === "string") error.code = data.code
     throw error
   }
   const value = data ?? {}
@@ -259,7 +275,7 @@ async function submitAuth(event) {
   if (token === "") {
     if (els.authError) {
       els.authError.hidden = false
-      els.authError.textContent = "先填 token"
+      els.authError.textContent = t("api.fill-in-the-token-first")
     }
     return
   }
@@ -276,16 +292,21 @@ async function submitAuth(event) {
     renderAuth()
     if (els.authError) {
       els.authError.hidden = false
-      els.authError.textContent = error && error.status === 401 ? "token 不正确" : `解锁失败：${messageOf(error)}`
+      els.authError.textContent = error && error.status === 401 ? t("api.incorrect-token") : t("api.unlock-failed-0", [messageOf(error)])
     }
   }
 }
 
-const CONNECTION_STATES = {
-  live: { mode: "live", label: "已连接" },
-  polling: { mode: "polling", label: "轮询中" },
-  down: { mode: "down", label: "已断开" },
+let CONNECTION_STATES = {
+  live: { mode: "live", label: t("api.connected") },
+  polling: { mode: "polling", label: t("api.polling") },
+  down: { mode: "down", label: t("api.disconnected") },
 }
+onLocaleChange(() => { CONNECTION_STATES = {
+  live: { mode: "live", label: t("api.connected") },
+  polling: { mode: "polling", label: t("api.polling") },
+  down: { mode: "down", label: t("api.disconnected") },
+} })
 
 let connStreamLive = null
 
@@ -326,7 +347,7 @@ function setRecoveryMode(mode) {
 
 function paintRecovery() {
   if (!recoveryMode) return
-  const label = recoveryMode === "offline" ? "已离线" : recoveryMode === "retrying" ? "重连中" : "需要解锁"
+  const label = recoveryMode === "offline" ? t("api.offline") : recoveryMode === "retrying" ? t("api.reconnecting") : t("api.unlock-required")
   const mode = recoveryMode === "retrying" ? "polling" : "down"
   if (els.barConn) els.barConn.textContent = label
   for (const grip of document.querySelectorAll(".sheet-grip")) {
@@ -342,6 +363,31 @@ function paintRecovery() {
   document.body.classList.toggle("is-conn-ok", false)
   document.body.classList.toggle("is-conn-warn", mode === "polling")
   document.body.classList.toggle("is-conn-fail", mode === "down")
+}
+
+function repaintConnection() {
+  if (typeof document === "undefined") return
+  if (recoveryMode) {
+    paintRecovery()
+    return
+  }
+  const conn = connectionState(lastConnection.ok, lastConnection.live)
+  if (els.barConn) els.barConn.textContent = conn.label
+  for (const grip of document.querySelectorAll(".sheet-grip")) {
+    grip.setAttribute("title", conn.label)
+    grip.setAttribute("aria-label", conn.label)
+  }
+  for (const brand of document.querySelectorAll(".side-brand")) {
+    brand.setAttribute("title", conn.label)
+    brand.setAttribute("aria-label", `ctrl · ${conn.label}`)
+  }
+  if (document.body) {
+    document.body.setAttribute("data-conn", conn.mode)
+    document.body.dataset.conn = conn.mode
+    document.body.classList.toggle("is-conn-ok", conn.mode === "live")
+    document.body.classList.toggle("is-conn-warn", conn.mode === "polling")
+    document.body.classList.toggle("is-conn-fail", conn.mode === "down")
+  }
 }
 
 function setConnected(ok, live, error) {
@@ -433,4 +479,4 @@ function toast(message) {
   toastFill()
 }
 
-export { messageOf, request, api, apiRoot, clearRequestCache, GET_CACHE_LIMIT, REQUEST_TIMEOUT_MS, LONG_REQUEST_MS, TOAST_DWELL_MS, TOAST_FADE_MS, TOAST_VISIBLE, TOAST_CAP, renderAuth, refreshAuth, submitAuth, setConnected, setRecoveryMode, connectConnection, toast, connectAuthLock }
+export { messageOf, repaintConnection, request, api, apiRoot, clearRequestCache, GET_CACHE_LIMIT, REQUEST_TIMEOUT_MS, LONG_REQUEST_MS, TOAST_DWELL_MS, TOAST_FADE_MS, TOAST_VISIBLE, TOAST_CAP, renderAuth, refreshAuth, submitAuth, setConnected, setRecoveryMode, connectConnection, toast, connectAuthLock }

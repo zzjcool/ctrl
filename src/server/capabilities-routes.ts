@@ -4,6 +4,8 @@ import type { CapabilityService } from "../capabilities/service.ts"
 import { resolveFocusPiConfig } from "../runtime/pi-config.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { methodNotAllowed, notFound } from "./route-shared.ts"
+import { responseLocale } from "../shared/i18n.ts"
+import { localizeCapabilityPayload } from "./api-i18n.ts"
 import type { AppContext } from "./route-shared.ts"
 import { handleRolesRoutes, isRolesPath } from "./roles-routes.ts"
 
@@ -70,13 +72,13 @@ async function handleCollectionRoute(
   if (method === "GET") {
     const kind = url.searchParams.get("kind") ?? undefined
     const result = await withCapabilityErrors(() => service.listCapabilities(kind))
-    sendJson(response, 200, result)
+    sendJson(response, 200, localizeCapabilityPayload(result, responseLocale(response)))
     return
   }
   if (method === "POST") {
     const body = await readJson(request)
     const capability = await withCapabilityErrors(() => service.createCapability(body))
-    sendJson(response, 201, capability)
+    sendJson(response, 201, localizeCapabilityPayload(capability, responseLocale(response)))
     return
   }
   methodNotAllowed(response, method)
@@ -94,7 +96,7 @@ async function handleValidateDraftRoute(
   }
   const body = await readJson(request)
   const result = await withCapabilityErrors(() => service.validateDraft(body))
-  sendJson(response, 200, result)
+  sendJson(response, 200, localizeCapabilityPayload(result, responseLocale(response)))
 }
 
 async function handleCapabilityValidateRoute(
@@ -111,7 +113,7 @@ async function handleCapabilityValidateRoute(
   }
   const deep = url.searchParams.get("deep") === "1" || url.searchParams.get("deep") === "true"
   const validation = await withCapabilityErrors(() => service.validateCapability(id, deep))
-  sendJson(response, 200, validation)
+  sendJson(response, 200, localizeCapabilityPayload(validation, responseLocale(response)))
 }
 
 async function handleCapabilityRoute(
@@ -124,13 +126,13 @@ async function handleCapabilityRoute(
   if (method === "GET") {
     const capability = await withCapabilityErrors(() => service.getCapability(id))
     if (capability === undefined) throw new HttpError(404, `capability ${id} not found`)
-    sendJson(response, 200, capability)
+    sendJson(response, 200, localizeCapabilityPayload(capability, responseLocale(response)))
     return
   }
   if (method === "PATCH") {
     const body = await readJson(request)
     const capability = await withCapabilityErrors(() => service.updateCapability(id, body))
-    sendJson(response, 200, capability)
+    sendJson(response, 200, localizeCapabilityPayload(capability, responseLocale(response)))
     return
   }
   if (method === "DELETE") {

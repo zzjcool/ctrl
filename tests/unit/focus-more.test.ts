@@ -5,6 +5,8 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { moduleText } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const moduleSource = readFileSync(path.join(repoRoot, "src/web/public/focus-more.js"), "utf8")

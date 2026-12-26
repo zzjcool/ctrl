@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { syncedNow } from "./time-sync.js"
 
 function numberOf(value) {
@@ -21,8 +22,8 @@ function dayLabel(date) {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const day = new Date(date.getFullYear(), date.getMonth(), date.getDate())
   const gap = Math.round((today.getTime() - day.getTime()) / 86_400_000)
-  if (gap === 0) return "今天"
-  if (gap === 1) return "昨天"
+  if (gap === 0) return t("observe.today-2")
+  if (gap === 1) return t("observe.yesterday")
   if (date.getFullYear() === today.getFullYear()) return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
   return dayKey(date)
 }
@@ -39,10 +40,10 @@ function timeAgo(value) {
   if (!date) return ""
   const diff = (typeof syncedNow === "function" ? syncedNow() : Date.now()) - date.getTime()
   if (diff < 0) return timeLabel(date)
-  if (diff < 45_000) return "刚刚"
-  if (diff < 3_600_000) return `${Math.max(1, Math.floor(diff / 60_000))} 分钟前`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`
-  return `${Math.floor(diff / 86_400_000)} 天前`
+  if (diff < 45_000) return t("time.just-now")
+  if (diff < 3_600_000) return t("time.0-min-ago", [Math.max(1, Math.floor(diff / 60_000))])
+  if (diff < 86_400_000) return t("time.0-h-ago", [Math.floor(diff / 3_600_000)])
+  return t("time.0-days-ago", [Math.floor(diff / 86_400_000)])
 }
 
 function absoluteTime(value) {
@@ -67,15 +68,15 @@ function formatDuration(ms) {
 function formatQueueWait(ms) {
   if (!Number.isFinite(ms) || ms < 0) return ""
   const seconds = Math.round(ms / 1000)
-  if (seconds < 60) return `${Math.max(1, seconds)} 秒`
-  return `${Math.round(ms / 60_000)} 分钟`
+  if (seconds < 60) return t("time.0-s", [Math.max(1, seconds)])
+  return t("time.0-min", [Math.round(ms / 60_000)])
 }
 
 function queueWaitLabel(job) {
-  if (String(job.state || "") === "queued") return "排队中"
+  if (String(job.state || "") === "queued") return t("tools.queued")
   if (typeof job.queuedMs !== "number" || !Number.isFinite(job.queuedMs)) return "—"
   const label = formatQueueWait(job.queuedMs)
-  return label === "" ? "—" : `排队 ${label}`
+  return label === "" ? "—" : t("time.queued-0", [label])
 }
 
 export { numberOf, pad2, toDate, dayKey, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration, formatQueueWait, queueWaitLabel }

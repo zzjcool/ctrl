@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { el, oneLine } from "./web-utils.js"
 import { iconMarkup } from "./icons.js"
 import { numberOf } from "./time-format.js"
@@ -60,7 +61,7 @@ function toolCallText(data) {
 function toolOutputText(data) {
   const line = clipSummary(valueLine(data.output ?? data.text ?? data.message))
   if (line !== "") return line
-  return data.ok === false ? "失败" : "（无输出）"
+  return data.ok === false ? t("tools.failed") : t("tools.no-output")
 }
 
 export function quoteRoleForType(type) {
@@ -82,10 +83,10 @@ export function quoteTextForEvent(event, type) {
     const thinking = String(data.thinking ?? "").trim()
     if (thinking !== "") return clipSummary(thinking)
   }
-  if (type === "error") return clipSummary(String(data.message ?? "错误"))
+  if (type === "error") return clipSummary(String(data.message ?? t("quote.error")))
   if (type === "compaction") {
     const kept = numberOf(data.firstKeptSeq)
-    return kept === null ? "上下文已压缩" : `上下文已压缩 · 保留自 seq ${Math.trunc(kept)}`
+    return kept === null ? t("quote.context-compacted") : t("quote.context-compacted-kept-from-seq-0", [Math.trunc(kept)])
   }
   if (type === "focus_notice") {
     const parts = [data.title, data.summary].map((part) => String(part ?? "").trim()).filter((part) => part !== "")
@@ -195,8 +196,8 @@ export function quoteRefOfRow(row) {
 function createButton(row) {
   const button = el("button", "row-quote-btn")
   button.type = "button"
-  button.setAttribute("aria-label", "引用这条消息")
-  button.title = "引用"
+  button.setAttribute("aria-label", t("quote.quote-this-message"))
+  button.title = t("quote.quote")
   button.innerHTML = iconMarkup("quote", "row-quote-icon")
   button.addEventListener("click", (event) => {
     if (event) {
@@ -310,9 +311,9 @@ function createSwipeAction(row) {
   const action = el("button", "row-quote-action")
   action.type = "button"
   action.tabIndex = 0
-  action.setAttribute("aria-label", "引用这条消息")
-  action.title = "引用"
-  action.innerHTML = `<span class="row-quote-action-inner">${iconMarkup("quote", "row-quote-action-icon")}<span class="row-quote-action-label">引用</span></span>`
+  action.setAttribute("aria-label", t("quote.quote-this-message"))
+  action.title = t("quote.quote")
+  action.innerHTML = t("quote.span-class-row-quote-action-inner-0-span-cla", [iconMarkup("quote", "row-quote-action-icon")])
   action.addEventListener("click", (event) => {
     if (event) {
       if (typeof event.preventDefault === "function") event.preventDefault()

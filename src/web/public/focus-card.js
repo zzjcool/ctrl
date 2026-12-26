@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { el, oneLine } from "./web-utils.js"
 import { toDate, timeLabel } from "./time-format.js"
 import { createChip } from "./chip.js"
@@ -97,7 +98,7 @@ function focusCardChipEl(item, label, tone) {
   const triggerId = typeof item.triggerId === "string" ? item.triggerId.trim() : ""
   const triggerLabel = triggerName !== "" ? triggerName : triggerId
   if (triggerLabel !== "") {
-    const trigger = el("span", "focus-role focus-trigger", `触发器 ${triggerLabel}`)
+    const trigger = el("span", "focus-role focus-trigger", t("focus.trigger-0", [triggerLabel]))
     if (triggerId !== "") trigger.dataset.triggerId = triggerId
     tags.append(trigger)
   }
@@ -112,14 +113,14 @@ function focusCardChipEl(item, label, tone) {
   if (chip !== null) {
     chip.tabIndex = 0
     chip.setAttribute("role", "button")
-    chip.setAttribute("aria-label", `${text}：查看${running ? "实时数据" : "用量"}`)
+    chip.setAttribute("aria-label", t("focus.0-view-1", [text, running ? t("focus.live-data") : t("focus.usage")]))
     tags.append(chip)
   }
   return tags
 }
 
 function focusCardJumpEl(item) {
-  const jump = el("button", "focus-unread-jump", "看对话")
+  const jump = el("button", "focus-unread-jump", t("focus.view-chat"))
   jump.type = "button"
   jump.dataset.seq = String(item.noticeSeq)
   jump.addEventListener("click", (event) => {
@@ -145,7 +146,7 @@ function focusUnreadGoneMs(node) {
 }
 
 function focusCardAckEl(item) {
-  const ack = el("button", "focus-unread-ack", "知道了")
+  const ack = el("button", "focus-unread-ack", t("focus.got-it"))
   ack.type = "button"
   ack.dataset.focusId = item.id
   ack.addEventListener("click", (event) => {
@@ -171,7 +172,7 @@ function focusCardAckEl(item) {
 
 function focusCardActionsEl(item, mode) {
   const acts = el("span", "focus-actions")
-  const link = el("a", "focus-agent-link", "对话")
+  const link = el("a", "focus-agent-link", t("focus.chat"))
   link.href = `#/focus/${encodeURIComponent(item.id)}/agent`
   link.dataset.focusId = String(item.id)
   acts.append(link)
@@ -180,11 +181,11 @@ function focusCardActionsEl(item, mode) {
     if (typeof item.noticeSeq === "number") acts.append(focusCardJumpEl(item))
   } else if (mode === "done") {
     if (typeof item.noticeSeq === "number") acts.append(focusCardJumpEl(item))
-    const open = el("button", "focus-detail-open", "详情")
+    const open = el("button", "focus-detail-open", t("tools.details"))
     open.type = "button"
     acts.append(open)
   } else {
-    const open = el("button", "focus-detail-open", "详情")
+    const open = el("button", "focus-detail-open", t("tools.details"))
     open.type = "button"
     acts.append(open)
   }
@@ -195,30 +196,30 @@ function focusQueuedBlockedEl(item) {
   const bar = el("div", "focus-blocked-bar")
   const refs = Array.isArray(item.waitingOnFocus) ? item.waitingOnFocus.filter((ref) => ref !== null && typeof ref === "object" && typeof ref.id === "string" && ref.id !== "") : []
   if (refs.length === 0) {
-    bar.append(el("span", "focus-blocked-empty", "等待空位后启动"))
+    bar.append(el("span", "focus-blocked-empty", t("focus.starts-when-a-slot-opens")))
     return bar
   }
-  bar.append(el("span", "focus-blocked-label", "被"))
+  bar.append(el("span", "focus-blocked-label", t("focus.by")))
   const shown = refs.slice(0, 2)
   for (let index = 0; index < shown.length; index += 1) {
     const ref = shown[index]
-    if (index > 0) bar.append(el("span", "focus-blocked-sep", "、"))
+    if (index > 0) bar.append(el("span", "focus-blocked-sep", t("format.listSeparator")))
     const title = typeof ref.title === "string" && ref.title.trim() !== "" ? ref.title.trim() : ref.id
-    const name = el("button", "focus-blocked-name", `「${title}」`)
+    const name = el("button", "focus-blocked-name", t("format.quoteTitle", [title]))
     name.type = "button"
     name.dataset.blockerId = ref.id
     const stateLabel = FOCUS_STATE_LABEL[ref.state] || (typeof ref.state === "string" ? ref.state : "")
     bar.append(name)
-    if (stateLabel !== "") bar.append(el("span", "focus-blocked-state", `（${stateLabel}）`))
+    if (stateLabel !== "") bar.append(el("span", "focus-blocked-state", t("format.parentheticalState", [stateLabel])))
   }
   if (refs.length > shown.length) bar.append(el("span", "focus-blocked-more", `+${refs.length - shown.length}`))
-  bar.append(el("span", "focus-blocked-tail", "阻塞"))
+  bar.append(el("span", "focus-blocked-tail", t("focus.blocked")))
   return bar
 }
 
 function focusCardBandEl(item, prev, mode) {
   const band = el("div", "focus-band")
-  if (item !== null && typeof item === "object" && item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) band.append(el("span", "focus-unread-flag", "未读"))
+  if (item !== null && typeof item === "object" && item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) band.append(el("span", "focus-unread-flag", t("focus.unread")))
   const info = item.state === "queued" ? null : focusCardStageInfo(item)
   const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
   if (info !== null) {
@@ -283,7 +284,7 @@ function focusAnsweredRowEl(entry, focusId) {
   const chev = el("span", "focus-card-answered-chev")
   chev.setAttribute("aria-hidden", "true")
   chev.innerHTML = iconMarkup("chevron-down")
-  toggle.append(el("span", "focus-card-answered-label", "已回答"), question, chev)
+  toggle.append(el("span", "focus-card-answered-label", t("focus.answered")), question, chev)
   const detail = el("div", "focus-card-answered-detail")
   detail.hidden = !open
   detail.className = open ? "focus-card-answered-detail is-open" : "focus-card-answered-detail"
@@ -292,10 +293,10 @@ function focusAnsweredRowEl(entry, focusId) {
   const inner = el("div", "focus-card-answered-detail-inner")
   const full = el("div", "focus-card-answered-full focus-md")
   full.textContent = entry.text
-  const said = entry.answer === "" ? "（没有回答内容）" : entry.answer
+  const said = entry.answer === "" ? t("focus.no-answer") : entry.answer
   const answer = el("div", "focus-card-answered-answer")
   answer.textContent = said
-  inner.append(full, el("span", "focus-card-answered-answer-label", "回答"), answer)
+  inner.append(full, el("span", "focus-card-answered-answer-label", t("focus.answer")), answer)
   clip.append(inner)
   detail.append(clip)
   let closeTimer = 0
@@ -383,7 +384,7 @@ function focusAnsweredBlockEl(item) {
 
 function focusCardEl(item, depth, notes, rerender, prev, between) {
   const level = Number.isFinite(depth) && depth > 0 ? Math.trunc(depth) : 1
-  const finishedLabel = item.state === "done" ? "已完成" : item.state === "dropped" ? "已放弃" : item.state === "failed" ? "已失败" : ""
+  const finishedLabel = item.state === "done" ? t("tools.done") : item.state === "dropped" ? t("focus.dropped") : item.state === "failed" ? t("focus.failed") : ""
   const finished = finishedLabel !== ""
   const classes = level > 1 ? "focus-item is-chain-child" : "focus-item"
   const row = el("li", finished ? `${classes} is-finished` : classes)
@@ -393,7 +394,7 @@ function focusCardEl(item, depth, notes, rerender, prev, between) {
   row.dataset.chainDepth = String(level)
   row.dataset.card = "large"
   row.tabIndex = 0
-  if (finished) row.setAttribute("aria-label", `${item.text}（${finishedLabel}）`)
+  if (finished) row.setAttribute("aria-label", t("format.parenthetical", [item.text, finishedLabel]))
   focusCardDecorate(row, item, prev)
   const text = focusCardText(item)
   const head = el("div", "focus-head")
@@ -433,7 +434,7 @@ function deliveredCardEl(item, notes, rerender, prev) {
   row.tabIndex = 0
   focusCardDecorate(row, item, prev)
   const text = focusCardText(item)
-  row.setAttribute("aria-label", `${text.heading}（${kind}）`)
+  row.setAttribute("aria-label", t("format.parenthetical", [text.heading, kind]))
   const head = el("div", "focus-head")
   const name = paintMarkdownInline(el("h2", "focus-title"), text.heading)
   name.tabIndex = 0
@@ -467,7 +468,7 @@ function doneCardEl(item, notes, rerender, prev) {
   row.tabIndex = 0
   focusCardDecorate(row, item, prev)
   const text = focusCardText(item)
-  row.setAttribute("aria-label", `${text.heading}（${kind}）`)
+  row.setAttribute("aria-label", t("format.parenthetical", [text.heading, kind]))
   const head = el("div", "focus-head")
   const name = paintMarkdownInline(el("h2", "focus-title"), text.heading)
   name.tabIndex = 0
@@ -494,7 +495,7 @@ function answeredRowEl(item) {
   if (item.focusId !== "") row.dataset.focusId = item.focusId
   row.dataset.state = item.status
   row.tabIndex = 0
-  row.setAttribute("aria-label", `${oneLine(item.text)}（已回答）`)
+  row.setAttribute("aria-label", t("focus.0-answered", [oneLine(item.text)]))
   const head = el("div", "focus-orphan-head")
   const ask = el("span", "focus-orphan-question")
   const askText = item.title === "" ? item.text : item.title
@@ -504,9 +505,9 @@ function answeredRowEl(item) {
   head.append(ask, stamp)
   const foot = el("div", "focus-orphan-foot")
   const reply = el("span", "focus-orphan-answer")
-  const said = item.answer === "" ? "（没有回答内容）" : item.answer
+  const said = item.answer === "" ? t("focus.no-answer") : item.answer
   paintMarkdownInline(reply, oneLine(said))
-  const open = el("button", "focus-orphan-open", "详情")
+  const open = el("button", "focus-orphan-open", t("tools.details"))
   open.type = "button"
   foot.append(reply, open)
   row.append(head, foot)

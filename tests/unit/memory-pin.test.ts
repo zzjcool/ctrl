@@ -208,6 +208,6 @@ test("the pin copy says what the mark does, never that a compaction pass will ac
   ] as const) {
     assert.equal(PROMISES_COMPACTION.test(copy), false, `${where} promises what nothing implements yet: ${copy}`)
   }
-  assert.ok(ui.includes("标记"), ui)
+  assert.ok(ui.includes("memory.mark-as-important") && ui.includes("memory.unpin-no-longer-mark-as-important"), ui)
   assert.match(tool, /important/)
 })

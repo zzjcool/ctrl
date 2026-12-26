@@ -54,6 +54,6 @@ test("the fetched document is measured by the file ceiling and not by markdown.j
   assert.equal(previewSource.includes("HTML_SOURCE_LIMIT"), false, "the file path reads no embed limit")
   assert.match(previewSource, /import \{ previewParse \} from "\.\/markdown\.js"/, "only the fence parser crosses over")
   assert.match(previewSource, /if \(previewSourceTooLarge\(source\)\) \{/, "previewLoad guards with the file ceiling")
-  assert.match(previewSource, /文件超过 \$\{PREVIEW_FILE_CEILING\}/, "the line names the real ceiling it hit")
+  assert.match(previewSource, /t\("preview\.file-exceeds-0-1-bytes-server-preview-limit", \[PREVIEW_FILE_CEILING/, "the line names the real ceiling it hit")
   assert.equal(previewSource.includes("右栏放不下"), false, "the refusal no longer blames the column width")
 })

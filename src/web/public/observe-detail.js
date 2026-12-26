@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { els } from "./store.js"
 import { el, fill } from "./web-utils.js"
 import { numberOf } from "./time-format.js"
@@ -9,9 +10,12 @@ import { sayLine } from "./observe-memory.js"
 const OBSERVE_SLOW_LIMIT = 8
 const OBSERVE_DEFAULT_LAG_THRESHOLD = 500
 const OBSERVE_DEFAULT_WORKTREE_THRESHOLD = 10
-const READ_NAMES = { hit: "缓存命中", full: "全量重读", incr: "增量补读", window: "按窗口读" }
-const OP_NAMES = { "turn.total": "整轮", "turn.ttfb": "首字延迟", "turn.tool": "工具调用", "turn.sse": "流式传输", "turn.context": "组装上下文", "turn.request": "打包请求", "turn.append": "写入事件", "memories.search": "记忆检索", "memories.select": "记忆全表", "recall.select": "历史检索", "recall.scan": "历史扫描", "recall.hydrate": "历史补全", "focus.list": "聚焦项列表", "focus.schedulable": "可调度聚焦项", "focus.children": "聚焦项父子", "proposals.list": "提案列表", "snapshot.session": "会话快照", "snapshot.window": "窗口快照", "snapshot.resume": "续读位置", "session.meta": "会话元信息", "session.append": "会话写入" }
-const DISK_FIELDS = [["memory.db", "memoryDbBytes", true], ["store.sqlite", "storeSqliteBytes", true], ["events.jsonl", "eventsJsonlBytes", true], ["任务占用", "jobsBytes"], ["工作树占用", "worktreesBytes"]]
+let READ_NAMES = { hit: t("observe.cache-hit"), full: t("observe.full-reload"), incr: t("observe.incremental-read"), window: t("observe.windowed-read") }
+onLocaleChange(() => { READ_NAMES = { hit: t("observe.cache-hit"), full: t("observe.full-reload"), incr: t("observe.incremental-read"), window: t("observe.windowed-read") } })
+let OP_NAMES = { "turn.total": t("observe.full-turn"), "turn.ttfb": t("observe.time-to-first-token-2"), "turn.tool": t("observe.tool-call"), "turn.sse": t("observe.streaming"), "turn.context": t("observe.assemble-context"), "turn.request": t("observe.build-request"), "turn.append": t("observe.append-events"), "memories.search": t("observe.memory-retrieval"), "memories.select": t("observe.full-memory-table"), "recall.select": t("observe.history-search"), "recall.scan": t("observe.history-scan"), "recall.hydrate": t("observe.history-backfill"), "focus.list": t("observe.focus-item-list"), "focus.schedulable": t("observe.schedulable-focus-items"), "focus.children": t("observe.focus-parent-child"), "proposals.list": t("observe.proposal-list"), "snapshot.session": t("observe.session-snapshot"), "snapshot.window": t("observe.window-snapshot"), "snapshot.resume": t("observe.resume-position"), "session.meta": t("observe.session-metadata"), "session.append": t("observe.session-write") }
+onLocaleChange(() => { OP_NAMES = { "turn.total": t("observe.full-turn"), "turn.ttfb": t("observe.time-to-first-token-2"), "turn.tool": t("observe.tool-call"), "turn.sse": t("observe.streaming"), "turn.context": t("observe.assemble-context"), "turn.request": t("observe.build-request"), "turn.append": t("observe.append-events"), "memories.search": t("observe.memory-retrieval"), "memories.select": t("observe.full-memory-table"), "recall.select": t("observe.history-search"), "recall.scan": t("observe.history-scan"), "recall.hydrate": t("observe.history-backfill"), "focus.list": t("observe.focus-item-list"), "focus.schedulable": t("observe.schedulable-focus-items"), "focus.children": t("observe.focus-parent-child"), "proposals.list": t("observe.proposal-list"), "snapshot.session": t("observe.session-snapshot"), "snapshot.window": t("observe.window-snapshot"), "snapshot.resume": t("observe.resume-position"), "session.meta": t("observe.session-metadata"), "session.append": t("observe.session-write") } })
+let DISK_FIELDS = [["memory.db", "memoryDbBytes", true], ["store.sqlite", "storeSqliteBytes", true], ["events.jsonl", "eventsJsonlBytes", true], [t("observe.job-storage"), "jobsBytes"], [t("observe.worktree-usage"), "worktreesBytes"]]
+onLocaleChange(() => { DISK_FIELDS = [["memory.db", "memoryDbBytes", true], ["store.sqlite", "storeSqliteBytes", true], ["events.jsonl", "eventsJsonlBytes", true], [t("observe.job-storage"), "jobsBytes"], [t("observe.worktree-usage"), "worktreesBytes"]] })
 
 function opNameOf(op) {
   const name = OP_NAMES[op]
@@ -29,22 +33,22 @@ function lagParts(lag, threshold) {
   if (lag === null) return []
   const limit = numberOf(threshold) ?? OBSERVE_DEFAULT_LAG_THRESHOLD
   const meta = sayLine([
-    { label: "采样数", value: countText(lag.samples) },
-    { label: "200ms 以上", value: `${countText(lag.over200)} 条` },
-    { label: "阻塞", value: `${countText(lag.blockedCount)} 次` },
+    { label: t("observe.samples"), value: countText(lag.samples) },
+    { label: t("observe.over-200ms"), value: t("focus.0-items-2", [countText(lag.over200)]) },
+    { label: t("focus.blocked"), value: t("charts.0-calls", [countText(lag.blockedCount)]) },
   ])
   return [chartBlock(() => lagSpec(lag, limit)), meta]
 }
 
 function opRow(op) {
   const row = el("div", "observe-op")
-  row.append(el("span", "observe-op-name", opNameOf(op.op)), el("span", "observe-op-figures is-mono", `均 ${millisText(op.avgMs)} · 最大 ${millisText(op.maxMs)} · ${countText(op.count)} 次`))
+  row.append(el("span", "observe-op-name", opNameOf(op.op)), el("span", "observe-op-figures is-mono", t("observe.avg-0-max-1-2-calls", [millisText(op.avgMs), millisText(op.maxMs), countText(op.count)])))
   return row
 }
 
 function opDetail(slow) {
-  const lines = slow.ops.map((op) => `${opNameOf(op.op)}：最近 ${millisText(op.lastMs)} · ${stampText(op.lastAt)}`)
-  return lines.length === 0 ? [] : [fold({ label: "每项最近一次", lines })]
+  const lines = slow.ops.map((op) => t("observe.0-last-1-2", [opNameOf(op.op), millisText(op.lastMs), stampText(op.lastAt)]))
+  return lines.length === 0 ? [] : [fold({ label: t("observe.latest-per-item"), lines })]
 }
 
 function opParts(slow) {
@@ -54,8 +58,8 @@ function opParts(slow) {
     .sort((left, right) => (numberOf(right.avgMs) ?? 0) - (numberOf(left.avgMs) ?? 0))
     .slice(0, OBSERVE_SLOW_LIMIT)
   const meta = sayLine([
-    { label: "慢操作阈值", value: millisText(slow.thresholdMs) },
-    { label: "超阈值", value: `${countText(slow.total)} 次` },
+    { label: t("observe.slow-operation-threshold"), value: millisText(slow.thresholdMs) },
+    { label: t("observe.over-threshold"), value: t("charts.0-calls", [countText(slow.total)]) },
   ])
   return [meta, uiList({ rows: ops.map(opRow) }), ...opDetail(slow)]
 }
@@ -65,9 +69,9 @@ function readDetail(reads) {
   for (const name of Object.keys(READ_NAMES)) {
     const bucket = reads[name]
     if (bucket === null) continue
-    lines.push(`${READ_NAMES[name]}：${countText(bucket.reads)} 次 · ${countText(bucket.rows)} 行 · ${millisText(bucket.ms)} · SQL ${millisText(bucket.sqlMs)}`)
+    lines.push(t("observe.0-1-calls-2-rows-3-sql-4", [READ_NAMES[name], countText(bucket.reads), countText(bucket.rows), millisText(bucket.ms), millisText(bucket.sqlMs)]))
   }
-  return lines.length === 0 ? [] : [fold({ label: "原始计数", lines })]
+  return lines.length === 0 ? [] : [fold({ label: t("observe.raw-counts"), lines })]
 }
 
 function readParts(reads) {
@@ -83,12 +87,12 @@ function readParts(reads) {
   for (const entry of buckets) if (entry.each !== null && entry.each > peak) peak = entry.each
   const rows = buckets.map((entry) => {
     const bar = fillBar({ percent: entry.each === null ? 0 : Math.round(spanPercent(entry.each, peak)), size: "thin" })
-    const reads = entry.bucket === null ? "" : ` · ${countText(entry.bucket.reads)} 次`
-    return dataRow({ label: READ_NAMES[entry.name], value: entry.each === null ? DASH : `${millisText(entry.each)}/次${reads}`, visual: bar, focus: entry.name === "full" })
+    const reads = entry.bucket === null ? "" : t("observe.0-times", [countText(entry.bucket.reads)])
+    return dataRow({ label: READ_NAMES[entry.name], value: entry.each === null ? DASH : t("observe.0-call-1", [millisText(entry.each), reads]), visual: bar, focus: entry.name === "full" })
   })
   const meta = sayLine([
-    { label: "事件读取", value: reads.incremental ? "增量补读" : "全量重读" },
-    { label: "已运行", value: millisText(reads.uptimeMs) },
+    { label: t("observe.event-reads"), value: reads.incremental ? t("observe.incremental-read") : t("observe.full-reload") },
+    { label: t("observe.uptime"), value: millisText(reads.uptimeMs) },
   ])
   return [meta, uiList({ rows }), ...readDetail(reads)]
 }
@@ -109,23 +113,23 @@ function jobDirParts(dirs) {
   const recorded = known ? Math.max(0, total - unrecorded - preLedger) : null
   const bar = stackedBar({
     segments: [
-      { tone: "b", percent: sharePercent(preLedger, total), title: `表之前的历史 ${bytesText(preLedger)}` },
-      { tone: "d", percent: sharePercent(unrecorded, total), title: `表之后没记录 ${bytesText(unrecorded)}` },
-      { tone: "c", percent: sharePercent(recorded, total), title: `有记录 ${bytesText(recorded)}` },
+      { tone: "b", percent: sharePercent(preLedger, total), title: t("observe.pre-ledger-history-0", [bytesText(preLedger)]) },
+      { tone: "d", percent: sharePercent(unrecorded, total), title: t("observe.not-recorded-after-table-0", [bytesText(unrecorded)]) },
+      { tone: "c", percent: sharePercent(recorded, total), title: t("observe.recorded-0", [bytesText(recorded)]) },
     ],
   })
   const legend = legendOf([
-    { tone: "b", name: "表之前", value: bytesText(preLedger) },
-    { tone: "d", name: "没记录", value: bytesText(unrecorded) },
-    { tone: "c", name: "有记录", value: bytesText(recorded) },
+    { tone: "b", name: t("observe.before-table"), value: bytesText(preLedger) },
+    { tone: "d", name: t("observe.not-recorded"), value: bytesText(unrecorded) },
+    { tone: "c", name: t("observe.recorded"), value: bytesText(recorded) },
   ])
   const counts = sayLine([
-    { label: "历史", value: countText(dirs.preLedger) },
-    { label: "可疑", value: countText(dirs.unrecorded) },
-    { label: "共", value: `${countText(dirs.total)} 个` },
+    { label: t("memory.history"), value: countText(dirs.preLedger) },
+    { label: t("observe.suspicious"), value: countText(dirs.unrecorded) },
+    { label: t("observe.total"), value: t("observe.0", [countText(dirs.total)]) },
   ])
-  const parts = [dataRow({ label: "任务目录", value: `${bytesText(preLedger)} / ${bytesText(total)}`, visual: bar }), legend, counts]
-  if (dirs.ledgerStart !== null) parts.push(el("p", "observe-say", `表始于 ${stampText(dirs.ledgerStart)}`))
+  const parts = [dataRow({ label: t("observe.task-directory"), value: `${bytesText(preLedger)} / ${bytesText(total)}`, visual: bar }), legend, counts]
+  if (dirs.ledgerStart !== null) parts.push(el("p", "observe-say", t("observe.table-starts-at-0", [stampText(dirs.ledgerStart)])))
   return parts
 }
 
@@ -146,38 +150,38 @@ function workerParts(workers) {
   if (workers === null) return []
   const bar = stackedBar({
     segments: [
-      { tone: "a", percent: sharePercent(workers.succeeded, workers.total), title: `成功 ${countText(workers.succeeded)}` },
-      { tone: "b", percent: sharePercent(workers.failed, workers.total), title: `失败 ${countText(workers.failed)}` },
-      { tone: "c", percent: sharePercent(workers.timedOut, workers.total), title: `超时 ${countText(workers.timedOut)}` },
-      { tone: "d", percent: sharePercent(workers.killed, workers.total), title: `杀掉 ${countText(workers.killed)}` },
+      { tone: "a", percent: sharePercent(workers.succeeded, workers.total), title: t("observe.0-succeeded", [countText(workers.succeeded)]) },
+      { tone: "b", percent: sharePercent(workers.failed, workers.total), title: t("observe.failed-0", [countText(workers.failed)]) },
+      { tone: "c", percent: sharePercent(workers.timedOut, workers.total), title: t("observe.timed-out-0", [countText(workers.timedOut)]) },
+      { tone: "d", percent: sharePercent(workers.killed, workers.total), title: t("observe.killed-0", [countText(workers.killed)]) },
     ],
   })
   const legend = legendOf([
-    { tone: "a", name: "成功", value: countText(workers.succeeded) },
-    { tone: "b", name: "失败", value: countText(workers.failed) },
-    { tone: "c", name: "超时", value: countText(workers.timedOut) },
-    { tone: "d", name: "杀掉", value: countText(workers.killed) },
+    { tone: "a", name: t("machines.success"), value: countText(workers.succeeded) },
+    { tone: "b", name: t("tools.failed"), value: countText(workers.failed) },
+    { tone: "c", name: t("observe.timeouts"), value: countText(workers.timedOut) },
+    { tone: "d", name: t("observe.killed"), value: countText(workers.killed) },
   ])
   const numbers = sayLine([
-    { label: "在跑", value: countText(workers.running) },
-    { label: "排队", value: countText(workers.queued) },
-    { label: "成功率", value: ratioText(workers.successRate) },
-    { label: "超时率", value: ratioText(workers.timeoutRate) },
+    { label: t("focus.running"), value: countText(workers.running) },
+    { label: t("job.queue"), value: countText(workers.queued) },
+    { label: t("observe.success-rate"), value: ratioText(workers.successRate) },
+    { label: t("observe.timeout-rate"), value: ratioText(workers.timeoutRate) },
   ])
-  return [dataRow({ label: "子任务 worker", labelSize: "mid", value: countText(workers.total), visual: bar, title: "成功 / 失败 / 超时 / 杀掉" }), legend, numbers]
+  return [dataRow({ label: t("observe.subtask-worker"), labelSize: "mid", value: countText(workers.total), visual: bar, title: t("observe.succeeded-failed-timed-out-killed") }), legend, numbers]
 }
 
 function gitParts(git, threshold) {
   if (git === null) return []
   const limit = numberOf(threshold) ?? OBSERVE_DEFAULT_WORKTREE_THRESHOLD
-  const lines = [`自己的 ${countText(git.selfBranches)} 个 · worker 的 ${countText(git.workerBranches)} 个 · 未提交 ${countText(git.pendingEdits)} 处`]
+  const lines = [t("observe.own-0-worker-1-2-uncommitted", [countText(git.selfBranches), countText(git.workerBranches), countText(git.pendingEdits)])]
   return [
     dataRow({
-      label: "工作树",
+      label: t("observe.worktree"),
       value: `${countText(git.worktrees)} / ${countText(limit)}`,
       visual: meterBar({ percent: sharePercent(git.worktrees, limit) }),
     }),
-    fold({ label: "分支", lines }),
+    fold({ label: t("observe.branch"), lines }),
   ]
 }
 
@@ -186,7 +190,7 @@ function renderCache(queue) {
   if (queue === null) {
     els.observeCache.replaceChildren(el("span", "observe-cache-text is-mono", DASH))
   } else {
-    const state = queue.stale ? "缓存过期" : "缓存新鲜"
+    const state = queue.stale ? t("observe.cache-stale") : t("observe.cache-fresh")
     const age = agoText(queue.cachedAt)
     els.observeCache.replaceChildren(dotOf(queue.stale ? "warn" : "ok"), el("span", "observe-cache-text", age === DASH ? state : `${state} · ${age}`))
   }
@@ -196,7 +200,7 @@ function renderCache(queue) {
 function renderQueue(queue, verdict) {
   renderCache(queue)
   if (els.observeQueueError) {
-    els.observeQueueError.textContent = queue === null || queue.error === null ? "" : `队列数据读取失败：${queue.error}`
+    els.observeQueueError.textContent = queue === null || queue.error === null ? "" : t("observe.failed-to-load-queue-data-0", [queue.error])
     els.observeQueueError.hidden = queue === null || queue.error === null
   }
   fill(els.observeQueue, queue === null ? [] : jobDirParts(queue.jobsDirs))
@@ -213,7 +217,7 @@ function anomalyParts(anomalies) {
       note: agoText(entry.lastAt),
       muted: (numberOf(entry.count) ?? 0) <= 0,
       detail: entry.sample,
-      title: `${entry.label} ${countText(entry.count)} 次 · ${agoText(entry.lastAt)}`,
+      title: t("observe.0-1-calls-2", [entry.label, countText(entry.count), agoText(entry.lastAt)]),
     })),
   })
 }
@@ -223,8 +227,8 @@ function renderAnomalies(anomalies) {
     const truncated = anomalies !== null && anomalies.truncated
     els.observeWindow.hidden = !truncated
     if (truncated) {
-      const lines = [`自 ${stampText(anomalies.window.from)} 至 ${stampText(anomalies.window.to)}`]
-      els.observeWindow.replaceChildren(fold({ label: "窗口被截断", lines }))
+      const lines = [t("observe.from-0-to-1", [stampText(anomalies.window.from), stampText(anomalies.window.to)])]
+      els.observeWindow.replaceChildren(fold({ label: t("observe.window-truncated"), lines }))
     } else {
       els.observeWindow.replaceChildren()
     }

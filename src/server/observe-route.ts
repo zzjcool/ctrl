@@ -11,6 +11,8 @@ import { OBSERVE_COST_PATH, OBSERVE_PATH } from "./observe-types.ts"
 import { methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 import { usageTimeZone } from "./usage-zone.ts"
+import { responseLocale } from "../shared/i18n.ts"
+import { localizeMetricsPayload, localizeNotes, localizeObserveReport } from "./observe-i18n.ts"
 
 export { METRICS_SERIES_PATH, OBSERVE_COST_PATH, OBSERVE_PATH }
 
@@ -35,7 +37,7 @@ export async function handleObserveRoute(
   const report = sections === undefined
     ? await collectObserve(input)
     : await collectObserveSections(input, sections)
-  sendJson(response, 200, report)
+  sendJson(response, 200, localizeObserveReport(report, responseLocale(response)))
 }
 
 export async function handleObserveCostRoute(
@@ -56,7 +58,7 @@ export async function handleObserveCostRoute(
     now: new Date(),
     timeZone: usageTimeZone(),
   })
-  sendJson(response, 200, series)
+  sendJson(response, 200, localizeNotes(series, responseLocale(response)))
 }
 
 export async function handleMetricsSeriesRoute(
@@ -79,11 +81,13 @@ export async function handleMetricsSeriesRoute(
     ? await hostSeriesSnapshot(db, { range, now })
     : buildMetricsSeries(db, { range, breakdown, now })
   const includeHost = (url.searchParams.get("host") ?? "").trim() === "1" || (url.searchParams.get("include") ?? "").trim() === "host"
+  const locale = responseLocale(response)
+  const localized = localizeMetricsPayload(series, locale)
   if (!includeHost) {
-    sendJson(response, 200, series)
+    sendJson(response, 200, localized)
     return
   }
-  sendJson(response, 200, { ...series, host: await hostLivePayload(db, now) })
+  sendJson(response, 200, { ...localized, host: await hostLivePayload(db, now) })
 }
 
 async function hostLivePayload(db: DatabaseSync, now: Date) {

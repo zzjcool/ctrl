@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"]
 
 export const IMAGE_MAX_BYTES = 5 * 1024 * 1024
@@ -354,7 +355,7 @@ export function isVideoType(type) {
 }
 
 function videoSupportError(label) {
-  return `不支持的视频格式：${label}（支持 mp4、mov、m4v、webm、3gp、ogv）`
+  return t("images.unsupported-video-format-0-supported-mp4-mov", [label])
 }
 
 export function attachmentRejectReason(file) {

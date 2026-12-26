@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { FOCUS_API, FOCUS_MAX, QUESTIONS_API } from "./constants.js"
 import { state, els } from "./store.js"
 import { el, oneLine, setBusy, retryButton } from "./web-utils.js"
@@ -24,6 +25,7 @@ import { loadFocusMachines, wireFocusLocation } from "./focus-location.js"
 const FOCUS_NEXT = { open: "doing", queued: "open", waiting: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open", failed: "open" }
 const FOCUS_CHAIN_DEPTH = 3
 const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃", failed: "已失败" }
+onLocaleChange(() => { Object.assign(FOCUS_FINISHED, { done: t("tools.done"), dropped: t("focus.dropped"), failed: t("focus.failed") }) })
 const FOCUS_TITLE_CHARS = 60
 let answeredFold = null
 let focusListRefreshHook = () => {}
@@ -48,7 +50,7 @@ function focusJobsEl(item) {
   const jobs = Array.isArray(item.jobs) ? item.jobs : []
   if (jobs.length === 0) return wrap
   const key = item.id === undefined || item.id === null ? "" : String(item.id)
-  const toggle = el("button", "focus-jobs-count", `${jobs.length} 个 job`)
+  const toggle = el("button", "focus-jobs-count", t("focus.0-jobs", [jobs.length]))
   toggle.type = "button"
   const list = el("ul", "focus-job-list")
   for (const job of jobs) {
@@ -104,7 +106,7 @@ function focusGoalEl(item, rerender) {
     if (!(state.focusCollapsed instanceof Set)) state.focusCollapsed = new Set()
     const collapsed = state.focusCollapsed
     const open = !collapsed.has(item.id)
-    const toggle = el("button", "focus-chain-toggle", open ? "收起" : "展开")
+    const toggle = el("button", "focus-chain-toggle", open ? t("focus.collapse") : t("focus.expand"))
     toggle.type = "button"
     toggle.setAttribute("aria-expanded", open ? "true" : "false")
     toggle.addEventListener("click", (event) => {
@@ -122,22 +124,22 @@ function focusBlockedEl(item) {
   const refs = Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true) : []
   if (refs.length === 0) return null
   const labelOf = (ref) => {
-    if (ref.kind === "condition") return `条件 ${shortJobId(ref.id)}`
+    if (ref.kind === "condition") return t("focus.condition-0", [shortJobId(ref.id)])
     if (ref.kind === "signal") {
       const wait = /^in (\d+)ms$/u.exec(typeof ref.detail === "string" ? ref.detail : "")
       if (wait) {
         const ms = Number(wait[1])
-        if (ms < 3_600_000) return `${Math.max(1, Math.round(ms / 60_000))} 分钟后`
-        if (ms < 86_400_000) return `${Math.round(ms / 3_600_000)} 小时后`
-        return `${Math.round(ms / 86_400_000)} 天后`
+        if (ms < 3_600_000) return t("focus.in-0-min", [Math.max(1, Math.round(ms / 60_000))])
+        if (ms < 86_400_000) return t("focus.in-0-h", [Math.round(ms / 3_600_000)])
+        return t("focus.in-0-days", [Math.round(ms / 86_400_000)])
       }
       return shortJobId(ref.id)
     }
-    if (ref.kind === "user") return `你回答：${String(ref.note ?? ref.id ?? "").slice(0, 40)}`
+    if (ref.kind === "user") return t("focus.your-answer-0", [String(ref.note ?? ref.id ?? "").slice(0, 40)])
     return `${ref.kind} ${shortJobId(ref.id)}`
   }
   const waiting = refs.map((ref) => labelOf(ref)).join(" · ")
-  return el("div", "focus-blocked", `等 ${waiting}`)
+  return el("div", "focus-blocked", t("focus.waiting-on-0", [waiting]))
 }
 
 function focusNotesEl(item, rerender, withJobs = true, prev) {
@@ -215,7 +217,7 @@ async function answerQuestion(id, text, button) {
     if (state.focusRenderNodes instanceof Map) state.focusRenderNodes.clear()
     await refreshFocus({ answered: true })
   } catch (error) {
-    toast(`回答提交失败：${messageOf(error)}`)
+    toast(t("focus.failed-to-submit-answer-0", [messageOf(error)]))
   } finally {
     questionBusy.delete(id)
     setBusy(button, false)
@@ -227,12 +229,12 @@ async function withdrawQuestion(id, button) {
   questionBusy.add(id)
   setBusy(button, true)
   try {
-    await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/withdraw`, { method: "POST", body: { reason: "在面板上关掉" } })
+    await request(`${QUESTIONS_API}/${encodeURIComponent(id)}/withdraw`, { method: "POST", body: { reason: t("focus.closed-in-panel") } })
     focusDrafts.delete(id)
     if (state.focusRenderNodes instanceof Map) state.focusRenderNodes.clear()
     await refreshFocus({ answered: true })
   } catch (error) {
-    toast(`关闭问句失败：${messageOf(error)}`)
+    toast(t("focus.failed-to-close-question-0", [messageOf(error)]))
   } finally {
     questionBusy.delete(id)
     setBusy(button, false)
@@ -298,7 +300,7 @@ function renderAnswered(items) {
     if (typeof list.replaceChildren === "function") list.replaceChildren()
     else list.textContent = ""
   }
-  if (toggle) toggle.textContent = `未归属问句 ${orphans.length} 条`
+  if (toggle) toggle.textContent = t("focus.0-unassigned-questions", [orphans.length])
   if (fold !== null) {
     if (orphans.length === 0) fold.setOpen(false)
     else fold.sync()
@@ -344,17 +346,17 @@ function focusAnswerEl(ref) {
   input.className = "focus-reply-input"
   input.maxLength = 4000
   input.autocomplete = "off"
-  input.placeholder = options.length > 0 ? "或者自己写一句" : "写一句回答，Enter 回答"
+  input.placeholder = options.length > 0 ? t("focus.or-write-your-own-answer") : t("focus.type-an-answer-press-enter-to-submit")
   input.dataset.questionId = id
   for (const type of ["input", "keyup", "select"]) input.addEventListener(type, () => keepFocusDraft(input, id))
   restoreFocusDraft(input, id)
-  input.setAttribute("aria-label", "回答")
+  input.setAttribute("aria-label", t("focus.answer"))
   input.enterKeyHint = "done"
-  const send = el("button", "focus-reply-send", "回答")
+  const send = el("button", "focus-reply-send", t("focus.answer"))
   send.type = "submit"
-  const close = el("button", "focus-close", "不答，停掉")
+  const close = el("button", "focus-close", t("focus.don-t-answer-stop-it"))
   close.type = "button"
-  close.setAttribute("aria-label", "不答，停掉：关掉这条问句，并把等着它的事情停掉（dropped）")
+  close.setAttribute("aria-label", t("focus.don-t-answer-stop-close-this-question-and-dr"))
   form.append(input, send, close)
   form.addEventListener("submit", (event) => {
     event.preventDefault()
@@ -464,12 +466,12 @@ let focusRetryControl = null
 function focusLoadErrorText(error) {
   const status = error && typeof error === "object" ? Number(error.status) : NaN
   const code = error && typeof error === "object" && typeof error.code === "string" ? error.code : ""
-  if (code === "timeout") return "focus 列表加载失败：请求超时，请稍后重试。"
-  if (status === 401 || status === 403) return "focus 列表加载失败：登录已失效，请重新解锁后再试。"
-  if (status === 404) return "focus 列表加载失败：接口不存在（HTTP 404），请刷新页面或检查服务版本。"
-  if (Number.isFinite(status) && status >= 500) return `focus 列表加载失败：服务暂时异常（HTTP ${status}），请稍后重试。`
-  if (Number.isFinite(status) && status > 0) return `focus 列表加载失败：请求未完成（HTTP ${status}），请稍后重试。`
-  return "focus 列表加载失败：暂时无法连接服务，请检查网络后重试。"
+  if (code === "timeout") return t("focus.failed-to-load-focus-list-request-timed-out")
+  if (status === 401 || status === 403) return t("focus.failed-to-load-focus-list-session-expired-pl")
+  if (status === 404) return t("focus.failed-to-load-focus-list-endpoint-not-found")
+  if (Number.isFinite(status) && status >= 500) return t("focus.failed-to-load-focus-list-service-temporaril", [status])
+  if (Number.isFinite(status) && status > 0) return t("focus.failed-to-load-focus-list-request-incomplete", [status])
+  return t("focus.failed-to-load-focus-list-unable-to-reach-th")
 }
 
 function focusRetryAsk() {
@@ -526,7 +528,7 @@ function renderFocus() {
   const pending = allLive.filter(needsHuman).length
   for (const dot of [els.focusDot, els.panelDot]) if (dot) dot.hidden = pending === 0
   if (typeof paintPendingDot === "function") { paintPendingDot(els.focusDot, pending); paintPendingDot(els.panelDot, pending) }
-  if (els.panelToggle) { els.panelToggle.classList.toggle("is-waiting", pending > 0); els.panelToggle.setAttribute("aria-label", pending === 0 ? "导航" : `导航（${pending} 项待处理）`) }
+  if (els.panelToggle) { els.panelToggle.classList.toggle("is-waiting", pending > 0); els.panelToggle.setAttribute("aria-label", pending === 0 ? t("app.navigation") : t("focus.navigation-0-pending", [pending])) }
   const allUnread = allLive.filter((item) => item !== null && typeof item === "object" && item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed") && !allWaitingIds.has(item.id))
   allUnread.sort((left, right) => String(right.deliveredAt ?? "").localeCompare(String(left.deliveredAt ?? "")))
   const live = searching ? search.live : allLive, waiting = searching ? search.waiting : allWaiting, unread = searching ? search.unread : allUnread
@@ -547,17 +549,17 @@ function renderFocus() {
   const cardNode = (entry) => entry.more === true ? focusChainMoreEl(entry.depth) : cachedNode(`card:${entry.item.id}`, entry.item, `card:${entry.depth}`, () => focusCardEl(entry.item, entry.depth, focusCardNotes, renderFocus, prevOf(entry.item)))
   const restNode = (entry) => entry.more === true ? focusChainMoreEl(entry.depth) : cachedNode(`card:${entry.item.id}`, entry.item, `card:${entry.depth}`, () => focusItemEl(entry.item, entry.depth))
   const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length, queuedCount = queuedRows.filter((entry) => entry.more !== true && entry.item.state === "queued").length, reviewCount = reviewRows.filter((entry) => entry.more !== true && entry.item.state === "review").length
-  const loading = !state.focusLoaded && !state.focusError; if (typeof markLoading === "function" && typeof clearLoading === "function") { if (loading) markLoading(els.focusPanel, "正在读取 focus"); else clearLoading(els.focusPanel) }
+  const loading = !state.focusLoaded && !state.focusError; if (typeof markLoading === "function" && typeof clearLoading === "function") { if (loading) markLoading(els.focusPanel, t("detail-skeleton.loading-focus")); else clearLoading(els.focusPanel) }
   const skeletonNode = (index) => focusSkeletonCardEl(index)
-  drawFocusGroup(els.focusWait, els.focusWaitHead, `等你处理 ${waiting.length}`, waitRows, waitNode)
+  drawFocusGroup(els.focusWait, els.focusWaitHead, t("focus.waiting-for-you-0", [waiting.length]), waitRows, waitNode)
   if (els.focusWait) focusDraftInput(els.focusWait, keepFocus)
-  drawFocusGroup(els.focusRun, els.focusRunHead, loading ? "在跑 —" : `在跑 ${running}`, loading ? FOCUS_SKELETON_RUN : runRows, loading ? skeletonNode : cardNode)
-  drawFocusGroup(els.focusQueued, els.focusQueuedHead, loading ? "排队中 —" : `排队中 ${queuedCount}`, loading ? [] : queuedRows, cardNode)
-  drawFocusGroup(els.focusReview, els.focusReviewHead, loading ? "待复核 —" : `待复核 ${reviewCount}`, loading ? FOCUS_SKELETON_REVIEW : reviewRows, loading ? skeletonNode : cardNode)
+  drawFocusGroup(els.focusRun, els.focusRunHead, loading ? t("focus.running-2") : t("focus.running-0", [running]), loading ? FOCUS_SKELETON_RUN : runRows, loading ? skeletonNode : cardNode)
+  drawFocusGroup(els.focusQueued, els.focusQueuedHead, loading ? t("focus.queued-2") : t("focus.queued-0", [queuedCount]), loading ? [] : queuedRows, cardNode)
+  drawFocusGroup(els.focusReview, els.focusReviewHead, loading ? t("focus.needs-review-2") : t("focus.needs-review-0", [reviewCount]), loading ? FOCUS_SKELETON_REVIEW : reviewRows, loading ? skeletonNode : cardNode)
   syncFocusList(els.focusList, shown.map((entry) => restNode(entry)))
   els.focusMore?.syncMore?.(restRows, shown.length); els.focusMore.hidden = restRows.length <= shown.length
-  els.focusMore.textContent = restRows.length > shown.length ? `还有 ${restRows.length - shown.length} 条被挤在下面（面板最多 ${limit} 条）` : ""
-  if (els.focusUnreadTitle) els.focusUnreadTitle.textContent = `刚交付 · 未读 ${unread.length}`
+  els.focusMore.textContent = restRows.length > shown.length ? t("focus.0-more-hidden-below-panel-shows-up-to-1", [restRows.length - shown.length, limit]) : ""
+  if (els.focusUnreadTitle) els.focusUnreadTitle.textContent = t("focus.just-delivered-unread-0", [unread.length])
   if (els.focusUnreadHead) els.focusUnreadHead.hidden = unread.length === 0
   if (els.focusUnreadList) syncFocusList(els.focusUnreadList, unread.map((item) => cachedNode(`unread:${item.id}`, item, "delivered", () => deliveredCardEl(item, focusCardNotes, renderFocus, prevOf(item)))), { hidden: unread.length === 0 })
   if (searching) { if (typeof hideFocusDoneControls === "function") hideFocusDoneControls() } else { renderFocusDoneControls(doneLoaded, doneCount, (item) => doneCardEl(item, focusCardNotes, renderFocus, prevOf(item))) }
@@ -566,7 +568,7 @@ function renderFocus() {
   els.focusEmpty.hidden = shown.length + waitRows.length + queuedRows.length + runRows.length + reviewRows.length + unread.length + doneCount > 0 || state.focusError || !state.focusLoaded
   if (typeof paintFocusSearch === "function") paintFocusSearch({ query: search ? search.query : "", total: totalMatches, finished: searchFinished, archived: searchArchived, loaded: state.focusLoaded, error: state.focusError, cardFor: (item, origin) => cachedNode(`search:${origin}:${item.id}`, item, `search:${origin}`, () => doneCardEl(item, focusCardNotes, renderFocus, prevOf(item))) })
   els.focusError.hidden = !state.focusError
-  if (state.focusError && els.focusError) { focusRetryControl = focusRetryControl ?? retryButton(focusRetryAsk); const message = el("span", "focus-error-text", state.focusErrorText || "focus 列表加载失败，请稍后重试。"); els.focusError.replaceChildren(message, focusRetryControl) }
+  if (state.focusError && els.focusError) { focusRetryControl = focusRetryControl ?? retryButton(focusRetryAsk); const message = el("span", "focus-error-text", state.focusErrorText || t("focus.failed-to-load-focus-list-please-try-again-l")); els.focusError.replaceChildren(message, focusRetryControl) }
   const liveSet = new Set(allLive.map((entry) => String(entry.id)))
   for (const id of expandedFocusJobs) if (!liveSet.has(id)) expandedFocusJobs.delete(id)
   if (typeof renderAnswered === "function") renderAnswered(state.answered)
@@ -606,7 +608,7 @@ async function refreshFocus(options) {
     const items = parsed !== null && typeof reconcileFocusAcks === "function" ? reconcileFocusAcks(parsed, requestedAt) : parsed
     if (!items) {
       state.focusError = true
-      state.focusErrorText = "focus 列表加载失败：返回的数据格式不正确，请稍后重试。"
+      state.focusErrorText = t("focus.failed-to-load-focus-list-invalid-response-f")
       state.focusPayloadSig = ""
       renderFocus()
       return false
@@ -673,9 +675,9 @@ function parseFocusInput(raw, now) {
       date.setDate(1)
       if (wanted < base.getDate()) date.setMonth(date.getMonth() + 1)
       date.setDate(wanted)
-    } else if (text.startsWith("明天")) {
+    } else if (text.startsWith(t("focus.tomorrow"))) {
       date.setDate(date.getDate() + 1)
-    } else if (text.startsWith("后天")) {
+    } else if (text.startsWith(t("focus.day-after-tomorrow"))) {
       date.setDate(date.getDate() + 2)
     }
     date.setHours(Number(match[day ? 2 : 1] ?? 9), Number(match[day ? 3 : 2] ?? 0), 0, 0)
@@ -687,7 +689,7 @@ function parseFocusInput(raw, now) {
   const split = /^(.*?)(?:，|,|\s+)等到\s*(\S.*?)$/u.exec(clean)
   if (split) {
     const date = waitDate(split[2].trim(), now instanceof Date ? now : new Date())
-    if (!date) return { error: `无法识别时间「${split[2].trim()}」，请使用 3号、明天9点 或 18:30 这类写法。` }
+    if (!date) return { error: t("focus.couldn-t-parse-time-0-use-formats-like-the-3", [split[2].trim()]) }
     return {
       text: split[1].trim(),
       state: "blocked",
@@ -745,7 +747,7 @@ async function addFocus(text) {
     return
   }
   if (!parsed.text) {
-    toast("请先填写要做什么，并注明等到什么时候")
+    toast(t("focus.enter-what-to-do-and-when-to-wait-until-firs"))
     return
   }
   const body = { text: parsed.text, title: focusTitleFor(parsed.text) }
@@ -764,7 +766,7 @@ async function addFocus(text) {
     els.focusInput.value = ""
     await refreshFocus()
   } catch (error) {
-    toast(`新建 focus 失败：${messageOf(error)}`)
+    toast(t("focus.failed-to-create-focus-0", [messageOf(error)]))
   }
 }
 

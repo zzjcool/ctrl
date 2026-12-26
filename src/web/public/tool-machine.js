@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { fullArgText, argsLine } from "./tool-card-text.js"
 
@@ -13,7 +14,7 @@ function toolLocationOf(data) {
   const id = fieldText(source.machineId) || fieldText(nested.id)
   const name = fieldText(source.machineName) || fieldText(nested.name)
   const cwd = fieldText(source.cwd) || fieldText(nested.cwd)
-  if (id === "local" || name === "local" || name === "本机") return null
+  if (id === "local" || name === "local" || name === t("focus.local-machine")) return null
   if (id === "" && name === "" && cwd === "") return null
   const device = name !== "" ? name : id
   return { id, device, cwd }

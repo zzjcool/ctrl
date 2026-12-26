@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { state, els } from "./store.js"
 import { syncThinking } from "./thinking.js"
 
@@ -12,6 +13,7 @@ const TURN_PHASES = {
   retrying: { label: "重试中" },
   done: { label: "已完成" },
 }
+onLocaleChange(() => { Object.assign(TURN_PHASES.waiting, { label: t("run.waiting-for-model") }); Object.assign(TURN_PHASES.thinking, { label: t("run.thinking") }); Object.assign(TURN_PHASES.writing, { label: t("tools.generating") }); Object.assign(TURN_PHASES.tool, { label: t("run.calling-tool") }); Object.assign(TURN_PHASES.compacting, { label: t("run.compacting") }); Object.assign(TURN_PHASES.retrying, { label: t("run.retrying") }); Object.assign(TURN_PHASES.done, { label: t("tools.done") }) })
 
 let nowSource = () => Date.now()
 
@@ -46,7 +48,7 @@ function pendingLabelOf(phase, tool) {
   const entry = TURN_PHASES[phase]
   const name = typeof tool === "string" ? tool.trim() : ""
   if (phase !== "tool" || name === "") return entry.label
-  return `调用 ${name}`
+  return t("run.call-0", [name])
 }
 
 const PENDING_DETAIL_JOINER = " · "
@@ -61,11 +63,14 @@ const PENDING_LOST_ERRORS = 2
 
 const PENDING_STALE_PHASES = ["waiting", "thinking", "writing"]
 
-const PENDING_STALE_TITLE = "响应慢"
+let PENDING_STALE_TITLE = t("run.slow-response")
+onLocaleChange(() => { PENDING_STALE_TITLE = t("run.slow-response") })
 
-const PENDING_LOST_TITLE = "连接中断"
+let PENDING_LOST_TITLE = t("run.connection-lost")
+onLocaleChange(() => { PENDING_LOST_TITLE = t("run.connection-lost") })
 
-const PENDING_LOST_DETAIL = "重连中"
+let PENDING_LOST_DETAIL = t("api.reconnecting")
+onLocaleChange(() => { PENDING_LOST_DETAIL = t("api.reconnecting") })
 
 let lastTurnSignal = ""
 
@@ -109,19 +114,19 @@ function formatTokens(tokens) {
 function pendingContextOf(turn, lost) {
   if (lost) return ""
   const contextTokens = positiveIntegerOf(turn && turn.contextTokens)
-  return contextTokens > 0 ? `上下文 ${formatTokens(contextTokens)}` : ""
+  return contextTokens > 0 ? t("run.context-0", [formatTokens(contextTokens)]) : ""
 }
 
 function pendingDetailOf(turn, now, stale, lost) {
   if (lost) return PENDING_LOST_DETAIL
   const parts = []
   const step = positiveIntegerOf(turn && turn.step)
-  if (step > 0) parts.push(`第${step}步`)
+  if (step > 0) parts.push(t("run.step-0", [step]))
   const detail = turn && typeof turn.detail === "string" ? turn.detail.trim() : ""
-  if (stale > 0) parts.push(`${stale}秒无输出`)
+  if (stale > 0) parts.push(t("run.no-output-for-0-s", [stale]))
   else if (detail !== "") parts.push(detail)
   else if (turnPhaseOf(turn) === "waiting" && elapsedSecondsOf(turn && turn.requestStartedAt, now) >= PENDING_FIRST_TOKEN_WAIT_S) {
-    parts.push("等首字")
+    parts.push(t("run.waiting-for-first-token"))
   }
   return parts.join(PENDING_DETAIL_JOINER)
 }

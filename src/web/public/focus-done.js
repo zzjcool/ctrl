@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { FOCUS_API } from "./constants.js"
 import { state, els } from "./store.js"
 import { request } from "./api.js"
@@ -242,14 +243,14 @@ export function installFocusDone(deps) {
 
 export function renderFocusDoneControls(doneLoaded, doneCount, renderCard) {
   const doneOpen = state.focusDoneOpen === true
-  if (els.focusDoneTitle) els.focusDoneTitle.textContent = `已完成 ${doneCount}`
+  if (els.focusDoneTitle) els.focusDoneTitle.textContent = t("focus.done-0", [doneCount])
   if (els.focusDoneHead) els.focusDoneHead.hidden = doneCount === 0
   if (els.focusDoneToggle) {
     els.focusDoneToggle.hidden = doneCount === 0
     els.focusDoneToggle.setAttribute("aria-expanded", doneOpen ? "true" : "false")
     els.focusDoneToggle.setAttribute("aria-controls", "focus-done-list")
   }
-  if (els.focusDoneMark) els.focusDoneMark.textContent = doneOpen ? "收起" : "展开"
+  if (els.focusDoneMark) els.focusDoneMark.textContent = doneOpen ? t("focus.collapse") : t("focus.expand")
   if (els.focusDoneList) {
     syncFocusList(els.focusDoneList, doneOpen ? doneLoaded.map((item) => renderCard(item)) : [], { hidden: !doneOpen || doneLoaded.length === 0 })
   }
@@ -257,12 +258,12 @@ export function renderFocusDoneControls(doneLoaded, doneCount, renderCard) {
     const loading = doneOpen && state.focusDoneLoading === true
     const failed = doneOpen && state.focusDoneLoading !== true && state.focusDoneError === true
     els.focusDoneStatus.hidden = !loading && !failed
-    els.focusDoneStatus.textContent = loading ? "正在加载…" : failed ? "已完成列表加载失败，向下滚动重试" : ""
+    els.focusDoneStatus.textContent = loading ? t("focus.loading") : failed ? t("focus.failed-to-load-done-list-scroll-down-to-retr") : ""
   }
   if (els.focusDoneEnd) {
     const allDone = doneOpen && state.focusDoneLoaded === true && state.focusDoneCursor === null && state.focusDoneLoading !== true && state.focusDoneError !== true && doneLoaded.length > 0
     els.focusDoneEnd.hidden = !allDone
-    els.focusDoneEnd.textContent = "已全部加载"
+    els.focusDoneEnd.textContent = t("focus.all-loaded")
   }
   if (els.focusDoneSentinel) {
     const hasMore = state.focusDoneCursor !== null && state.focusDoneCursor !== undefined && state.focusDoneCursor !== ""

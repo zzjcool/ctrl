@@ -1,9 +1,11 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { FOCUS_API } from "./constants.js"
 import { request, messageOf } from "./api.js"
 import { el, isComposingEnter } from "./web-utils.js"
 import { sectionNode } from "./focus-detail-info.js"
 
-const ASK_LABEL = { reason: "为什么放弃（reason）", evidence: "一条证据（evidence）" }
+let ASK_LABEL = { reason: t("focus.why-drop-reason"), evidence: t("focus.one-piece-of-evidence-evidence") }
+onLocaleChange(() => { ASK_LABEL = { reason: t("focus.why-drop-reason"), evidence: t("focus.one-piece-of-evidence-evidence") } })
 
 let pending = null
 
@@ -33,17 +35,17 @@ function terminalState(data) {
 export function actorActionList(data) {
   const state = data.state
   if (state === "blocked") return [
-    { action: "answer", label: "去回答" },
-    { action: "abort", label: "停止" },
-    { action: "drop", label: "放弃", field: "reason" },
+    { action: "answer", label: t("focus.answer-2") },
+    { action: "abort", label: t("focus.stop") },
+    { action: "drop", label: t("focus.drop"), field: "reason" },
   ]
   if (state === "doing" || state === "waiting" || state === "review") return [
-    { action: "complete", label: "确认完成" },
-    { action: "abort", label: "停止" },
-    { action: "drop", label: "放弃", field: "reason" },
+    { action: "complete", label: t("focus.mark-complete") },
+    { action: "abort", label: t("focus.stop") },
+    { action: "drop", label: t("focus.drop"), field: "reason" },
   ]
-  if (state === "queued") return [{ action: "drop", label: "放弃", field: "reason" }]
-  if (state === "done" || state === "dropped") return [{ action: "reopen", label: "重开" }]
+  if (state === "queued") return [{ action: "drop", label: t("focus.drop"), field: "reason" }]
+  if (state === "done" || state === "dropped") return [{ action: "reopen", label: t("focus.reopen") }]
   return []
 }
 
@@ -53,16 +55,16 @@ export function actorPrimary(data, options) {
     if (typeof opts.onAction === "function") opts.onAction(action, opts.actionText || "")
   }
   if (data.unread === true && terminalState(data)) {
-    return { label: "标记已读", action: "ack", run: () => { if (typeof opts.onAck === "function") opts.onAck() } }
+    return { label: t("focus.mark-as-read"), action: "ack", run: () => { if (typeof opts.onAck === "function") opts.onAck() } }
   }
   if (data.state === "blocked" && opts.hasOpenQuestion === true) {
-    return { label: "去回答", action: "answer", run: () => { if (typeof opts.onAnswer === "function") opts.onAnswer() } }
+    return { label: t("focus.answer-2"), action: "answer", run: () => { if (typeof opts.onAnswer === "function") opts.onAnswer() } }
   }
-  if (data.state === "done" || data.state === "dropped") return { label: "重开", action: "reopen", run: () => run("reopen") }
-  if (data.state === "doing" || data.state === "waiting" || data.state === "review") return { label: "确认完成", action: "complete", run: () => run("complete") }
+  if (data.state === "done" || data.state === "dropped") return { label: t("focus.reopen"), action: "reopen", run: () => run("reopen") }
+  if (data.state === "doing" || data.state === "waiting" || data.state === "review") return { label: t("focus.mark-complete"), action: "complete", run: () => run("complete") }
   if (data.state === "blocked") {
     return {
-      label: "放弃",
+      label: t("focus.drop"),
       action: "drop",
       run: () => {
         pending = { action: "drop", field: "reason" }
@@ -76,10 +78,10 @@ export function actorPrimary(data, options) {
 export function legacyPrimary(data, item, targets, options) {
   const opts = options !== null && typeof options === "object" ? options : {}
   if (data.unread === true && terminalState(data)) {
-    return { label: "标记已读", action: "ack", run: () => { if (typeof opts.onAck === "function") opts.onAck() } }
+    return { label: t("focus.mark-as-read"), action: "ack", run: () => { if (typeof opts.onAck === "function") opts.onAck() } }
   }
   if (item.state === "blocked" && opts.hasOpenQuestion === true) {
-    return { label: "去回答", action: "answer", run: () => { if (typeof opts.onAnswer === "function") opts.onAnswer() } }
+    return { label: t("focus.answer-2"), action: "answer", run: () => { if (typeof opts.onAnswer === "function") opts.onAnswer() } }
   }
   const target = Array.isArray(targets) ? targets[0] : ""
   if (!target) return null
@@ -109,7 +111,7 @@ function askForm(action, field, options) {
   input.id = "focus-detail-ask-input"
   input.type = "text"
   input.dataset.actorAction = action
-  const send = el("button", "c-btn is-secondary focus-detail-ask-send", "确认")
+  const send = el("button", "c-btn is-secondary focus-detail-ask-send", t("focus.confirm"))
   send.type = "button"
   send.dataset.actorAction = action
   const submit = () => {
@@ -159,5 +161,5 @@ export function buildActorControls(data, options) {
 export function actorControlsSection(data, options) {
   const box = buildActorControls(data, options)
   if (box === null) return null
-  return sectionNode("操作", box)
+  return sectionNode(t("focus.actions"), box)
 }

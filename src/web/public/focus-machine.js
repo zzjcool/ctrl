@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { el } from "./web-utils.js"
 
 const CWD_MAX = 36
@@ -6,7 +7,7 @@ function focusMachineInfo(item) {
   const source = item !== null && typeof item === "object" ? item : {}
   const id = typeof source.machineId === "string" ? source.machineId.trim() : ""
   const name = typeof source.machineName === "string" ? source.machineName.trim() : ""
-  const localName = name === "本机" || name === "local"
+  const localName = name === t("focus.local-machine") || name === "local"
   if (id === "local" || (id === "" && (name === "" || localName))) {
     return { remote: false, id: "", name: "" }
   }
@@ -38,7 +39,7 @@ function focusMachineNode(item, className) {
   if (!info.remote) return null
   const node = el("span", className || "focus-machine", info.name)
   node.dataset.machineId = info.id
-  if (info.id !== "") node.title = info.id === info.name ? `机器：${info.name}` : `机器：${info.name}（${info.id}）`
+  if (info.id !== "") node.title = info.id === info.name ? t("focus.machine-0", [info.name]) : t("focus.machine-0-1", [info.name, info.id])
   return node
 }
 
@@ -65,9 +66,9 @@ function focusMachineHeaderNodes(data) {
 function focusMachineMetaRows(data) {
   const info = focusMachineInfo(data)
   if (!info.remote) return []
-  const rows = [["机器", info.name, info.id === "" || info.id === info.name ? `机器：${info.name}` : `机器：${info.name}（${info.id}）`]]
+  const rows = [[t("focus.machine"), info.name, info.id === "" || info.id === info.name ? t("focus.machine-0", [info.name]) : t("focus.machine-0-1", [info.name, info.id])]]
   const raw = focusCwdRaw(data)
-  if (raw !== "") rows.push(["目录", focusCwdShort(raw), raw])
+  if (raw !== "") rows.push([t("focus.directory"), focusCwdShort(raw), raw])
   return rows
 }
 

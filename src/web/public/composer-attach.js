@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { iconMarkup } from "./icons.js"
 import { attachmentKind, bareExtension, previewTarget } from "./images.js"
 import { closePreviewFor, openPreview } from "./preview.js"
@@ -12,7 +13,8 @@ const HOVER_DELAY_MS = 150
 
 const HOVER_FRESH_MS = 80
 
-const UNAVAILABLE_TEXT = "该文件类型暂不支持预览"
+let UNAVAILABLE_TEXT = t("composer.preview-is-not-supported-for-this-file-type")
+onLocaleChange(() => { UNAVAILABLE_TEXT = t("composer.preview-is-not-supported-for-this-file-type") })
 
 let held = []
 
@@ -125,14 +127,14 @@ function pasteChipLines(text) {
 
 function pasteChipPreview(text) {
   const flat = String(text ?? "").replace(/\s+/gu, " ").trim()
-  if (flat === "") return "空白文本"
+  if (flat === "") return t("composer.blank-text")
   const chars = [...flat]
   if (chars.length <= 56) return chars.join("")
   return `${chars.slice(0, 55).join("")}…`
 }
 
 function pasteChipMeta(text) {
-  return `${pasteChipChars(text)} 字 · ${pasteChipLines(text)} 行`
+  return t("composer.0-chars-1-lines", [pasteChipChars(text), pasteChipLines(text)])
 }
 
 function cloneItem(item) {
@@ -264,7 +266,7 @@ function fileChipOf(attachment) {
   const previewable = target !== null
   const card = document.createElement("div")
   card.className = "user-file composer-chip"
-  card.title = previewable ? `预览 ${name}` : `${name} · ${UNAVAILABLE_TEXT}`
+  card.title = previewable ? t("tools.preview-0", [name]) : `${name} · ${UNAVAILABLE_TEXT}`
   if (card.dataset) {
     card.dataset.kind = attachment.kind
     card.dataset.path = path
@@ -274,8 +276,8 @@ function fileChipOf(attachment) {
   const main = document.createElement("button")
   main.type = "button"
   main.className = "composer-chip-main"
-  main.setAttribute("aria-label", previewable ? `预览 ${name}` : `${name} ${UNAVAILABLE_TEXT}`)
-  main.title = previewable ? `预览 ${name}` : UNAVAILABLE_TEXT
+  main.setAttribute("aria-label", previewable ? t("tools.preview-0", [name]) : `${name} ${UNAVAILABLE_TEXT}`)
+  main.title = previewable ? t("tools.preview-0", [name]) : UNAVAILABLE_TEXT
   if (target) {
     main.setAttribute("data-preview-kind", target.kind)
     if (target.image) main.setAttribute("data-preview-image-url", target.url)
@@ -286,8 +288,8 @@ function fileChipOf(attachment) {
   const remove = document.createElement("button")
   remove.type = "button"
   remove.className = "composer-chip-x"
-  remove.setAttribute("aria-label", "移除附件")
-  remove.title = `移除 ${name}`
+  remove.setAttribute("aria-label", t("composer.remove-attachment"))
+  remove.title = t("composer.remove-0", [name])
   remove.innerHTML = iconMarkup("x")
   let timer = 0
   const cancel = () => {
@@ -336,10 +338,10 @@ function fileChipOf(attachment) {
 function pasteChipOf(item, index) {
   const meta = pasteChipMeta(item.text)
   const preview = pasteChipPreview(item.text)
-  const title = `粘贴文本 · ${meta}`
+  const title = t("composer.pasted-text-0", [meta])
   const card = document.createElement("div")
   card.className = "user-file composer-chip composer-chip-paste"
-  card.title = `预览 ${title}`
+  card.title = t("tools.preview-0", [title])
   if (card.dataset) {
     card.dataset.kind = "paste"
     card.dataset.pasteId = item.id
@@ -349,8 +351,8 @@ function pasteChipOf(item, index) {
   const main = document.createElement("button")
   main.type = "button"
   main.className = "composer-chip-main"
-  main.setAttribute("aria-label", `预览 ${title}`)
-  main.title = `预览 ${title}`
+  main.setAttribute("aria-label", t("tools.preview-0", [title]))
+  main.title = t("tools.preview-0", [title])
   main.setAttribute("data-preview-kind", "paste")
   main.setAttribute("data-preview-text", item.text)
   main.setAttribute("data-preview-meta", meta)
@@ -371,8 +373,8 @@ function pasteChipOf(item, index) {
   const remove = document.createElement("button")
   remove.type = "button"
   remove.className = "composer-chip-x"
-  remove.setAttribute("aria-label", `移除粘贴文本块 ${index + 1}`)
-  remove.title = `移除粘贴文本块 ${index + 1}`
+  remove.setAttribute("aria-label", t("composer.remove-pasted-text-block-0", [index + 1]))
+  remove.title = t("composer.remove-pasted-text-block-0", [index + 1])
   remove.innerHTML = iconMarkup("x")
   let timer = 0
   const cancel = () => {

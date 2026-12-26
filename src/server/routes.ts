@@ -15,6 +15,7 @@ import {
 import { listJobs } from "../jobs/store.ts"
 import { createTools } from "../tools/index.ts"
 import { notifyQuestion, questionNotification } from "./notify.ts"
+import { configuredText } from "./server-locale.ts"
 import { LOG_ID } from "./agents.ts"
 import { BUS_TOPICS, SSE_HEARTBEAT_MS, SSE_PATH } from "./event-bus.ts"
 import { handleAgentRoutes, agentSessionCacheEnabled, startInboxTurn } from "./agent-routes.ts"
@@ -60,6 +61,7 @@ import { handleUpdateRoute, UPDATE_API_PATH } from "./update-routes.ts"
 import { invalidateHotCache } from "./hot-cache.ts"
 import { ctrlVersion } from "../shared/ctrl-version.ts"
 import { API_PREFIX, API_VERSION, SUPPORTED_API_VERSIONS, WORKER_PROTOCOL, unversion } from "../shared/protocol.ts"
+import { localeFromAcceptLanguage, localizeSettingCopy } from "../shared/i18n.ts"
 
 export {
   JOB_MESSAGE_KIND,
@@ -108,7 +110,7 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
       ctx.eventBus?.publish("focus.update", id === undefined || id === "" ? {} : { id })
     },
     onQuestionAsked: (question) => {
-      const focusText = question.focusId === undefined ? "" : `focus ${question.focusId} 在等这一句`
+      const focusText = question.focusId === undefined ? "" : configuredText(`focus ${question.focusId} 在等这一句`, "server.focus-0-is-waiting-for-this-question", [question.focusId])
       notifyQuestion(questionNotification(question.text, focusText))
     },
     lastSeq: () => {
@@ -444,6 +446,12 @@ async function handleAutonomyRoute(
   sendJson(response, 200, { paused })
 }
 
+function localizeSettingsFor(request: IncomingMessage, views: ReturnType<typeof describeSettings>): ReturnType<typeof describeSettings> {
+  const locale = localeFromAcceptLanguage(request.headers?.["accept-language"])
+  if (locale === undefined) return views
+  return views.map((view) => ({ ...view, ...localizeSettingCopy(view, locale) }))
+}
+
 async function handleSettingsRoute(
   request: IncomingMessage,
   response: ServerResponse,
@@ -453,7 +461,7 @@ async function handleSettingsRoute(
 ): Promise<void> {
   const db = ctx.memory.handle()
   if (method === "GET") {
-    sendJson(response, 200, { settings: describeSettings() })
+    sendJson(response, 200, { settings: localizeSettingsFor(request, describeSettings()) })
     return
   }
   if (method === "DELETE") {
@@ -461,7 +469,7 @@ async function handleSettingsRoute(
     const key = url.searchParams.get("key")
     try {
       const settings = key === null ? resetSettings(db) : [deleteSetting(db, key)]
-      sendJson(response, 200, { settings })
+      sendJson(response, 200, { settings: localizeSettingsFor(request, settings) })
     } catch (error) {
       if (error instanceof SettingsError) throw new HttpError(error.status, error.message)
       throw error
@@ -479,7 +487,8 @@ async function handleSettingsRoute(
   }
   if (db === undefined) throw new HttpError(503, "memory database unavailable")
   try {
-    sendJson(response, 200, setSettings(db, values as Record<string, unknown>))
+    const result = setSettings(db, values as Record<string, unknown>)
+    sendJson(response, 200, { ...result, settings: localizeSettingsFor(request, result.settings) })
   } catch (error) {
     if (error instanceof SettingsError) throw new HttpError(error.status, error.message)
     throw error

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { countText, millisText } from "./format.js"
 import { sayLine } from "./observe-memory.js"
 
@@ -12,21 +13,21 @@ export function loopsParts(loops) {
   const engine = partOf(loops, "focusEngine")
   return [
     sayLine([
-      { label: "收件箱", value: `${countText(inbox.pending)} / ${countText(inbox.limit)}` },
+      { label: t("observe.inbox"), value: `${countText(inbox.pending)} / ${countText(inbox.limit)}` },
       { label: "429", value: countText(inbox.rejected429) },
-      { label: "合并批", value: countText(inbox.coalescedBatches) },
+      { label: t("observe.coalesced-batches"), value: countText(inbox.coalescedBatches) },
     ]),
     sayLine([
-      { label: "注入", value: countText(steer.steered) },
-      { label: "兜底", value: countText(steer.fallback) },
-      { label: "失败", value: countText(steer.failed) },
+      { label: t("observe.injected"), value: countText(steer.steered) },
+      { label: t("observe.fallback"), value: countText(steer.fallback) },
+      { label: t("tools.failed"), value: countText(steer.failed) },
     ]),
     sayLine([
-      { label: "就绪", value: countText(engine.ready) },
-      { label: "最老等待", value: millisText(engine.oldestReadyWaitMs) },
-      { label: "接力", value: countText(engine.relays) },
-      { label: "回收", value: countText(engine.leaseReclaimed) },
-      { label: "护栏", value: countText(engine.guardrailTrips) },
+      { label: t("observe.ready"), value: countText(engine.ready) },
+      { label: t("observe.longest-wait"), value: millisText(engine.oldestReadyWaitMs) },
+      { label: t("focus.relay"), value: countText(engine.relays) },
+      { label: t("observe.reclaimed"), value: countText(engine.leaseReclaimed) },
+      { label: t("observe.guardrails"), value: countText(engine.guardrailTrips) },
     ]),
   ]
 }

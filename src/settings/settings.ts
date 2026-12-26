@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite"
 import { deleteMeta, deleteMetaPrefix, readMeta, readMetaPrefix, writeMetaMany } from "../memory/db.ts"
 import { SETTING_SPECS, settingSpec } from "./registry.ts"
+import { DEFAULT_LOCALE, normalizeLocale, setRuntimeLocale, type Locale } from "../shared/i18n.ts"
 import type {
   SettingBlock,
   SettingGroup,
@@ -90,6 +91,7 @@ export function settingDbKey(key: string): string {
 
 export function clearSettingsCache(): void {
   cache.clear()
+  syncRuntimeLocale()
 }
 
 function requireSpec(key: string): SettingSpec {
@@ -126,9 +128,25 @@ function parseStored(spec: SettingSpec, raw: string): SettingValue | undefined {
   return raw
 }
 
+function syncRuntimeLocale(): void {
+  const stored = cache.get("language")
+  const value = typeof stored === "string" ? stored : "zh-CN"
+  if (value === "auto") {
+    const raw = process.env.CTRL_LOCALE ?? process.env.LC_ALL ?? process.env.LC_MESSAGES ?? process.env.LANG ?? ""
+    const system = normalizeLocale(raw)
+    setRuntimeLocale(system ?? DEFAULT_LOCALE)
+    return
+  }
+  const fixed: Locale = normalizeLocale(value) ?? DEFAULT_LOCALE
+  setRuntimeLocale(fixed)
+}
+
 export function loadSettings(db: DatabaseSync | undefined): void {
   cache.clear()
-  if (db === undefined) return
+  if (db === undefined) {
+    syncRuntimeLocale()
+    return
+  }
   const rows = readMetaPrefix(db, SETTING_PREFIX)
   for (const [storedKey, raw] of Object.entries(rows)) {
     const key = storedKey.slice(SETTING_PREFIX.length)
@@ -138,6 +156,7 @@ export function loadSettings(db: DatabaseSync | undefined): void {
     if (parsed === undefined) continue
     cache.set(key, parsed)
   }
+  syncRuntimeLocale()
 }
 
 export function getSetting(key: string): SettingValue {
@@ -272,6 +291,7 @@ export function setSettings(db: DatabaseSync | undefined, patch: Record<string, 
   for (const key of removals) {
     if (cache.delete(key)) changedKeys.push(key)
   }
+  syncRuntimeLocale()
   notifySettingsChange(changedKeys)
   return { settings: describeSettings(), clamped: [...clamped.values()] }
 }
@@ -281,6 +301,7 @@ export function deleteSetting(db: DatabaseSync | undefined, key: string): Settin
   const stored = db === undefined ? false : readMeta(db, settingDbKey(spec.key)) !== undefined
   if (db !== undefined) deleteMeta(db, settingDbKey(spec.key))
   const cached = cache.delete(spec.key)
+  syncRuntimeLocale()
   if (stored || cached) notifySettingsChange([spec.key])
   return describeSetting(spec)
 }
@@ -295,6 +316,7 @@ export function resetSettings(db: DatabaseSync | undefined): SettingView[] {
     deleteMetaPrefix(db, SETTING_PREFIX)
   }
   cache.clear()
+  syncRuntimeLocale()
   notifySettingsChange([...changed])
   return describeSettings()
 }

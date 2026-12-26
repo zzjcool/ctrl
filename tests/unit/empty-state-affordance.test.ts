@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import zhCN from "../../src/web/public/i18n/zh-CN.json" with { type: "json" }
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
@@ -28,9 +29,10 @@ function emptyOf(id: string): { className: string; text: string } {
 }
 
 function settingsEmpty(): string {
-  const hit = /el\("p", "panel-empty", "([^"]+)"\)/.exec(settings)
+  const hit = /el\("p", "panel-empty", (?:t\("([^"]+)"\)|"([^"]+)")\)/.exec(settings)
   assert.ok(hit !== null, "settings.js still paints its empty answer on .panel-empty")
-  return hit[1]
+  if (hit[1]) return (zhCN as Record<string, string>)[hit[1]] ?? ""
+  return hit[2]
 }
 
 function charCount(text: string): number {

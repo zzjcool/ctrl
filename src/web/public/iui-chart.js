@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { IUI_BAR_LIMIT, iuiFormatNumber, iuiFormatValue, iuiClip } from "./iui-base.js"
 import { arrayOf, nodeOf, numberArg, setAttr, setClass, setHidden, setText, svgOf } from "./iui-dom.js"
 
@@ -224,7 +225,7 @@ function paintChartGrid(inst, entry, scale, geo, empty) {
     setAttr(text, "x", (geo.width / 2).toFixed(2))
     setAttr(text, "y", (geo.height / 2 + 4).toFixed(2))
     setAttr(text, "text-anchor", "middle")
-    setText(text, "暂无数据")
+    setText(text, t("iui.no-data"))
     nodes.push(text)
   } else {
     for (const tick of scale.ticks) {
@@ -263,7 +264,7 @@ function paintChartBars(inst, entry, scale, geo, empty) {
     bar.y = y
     bar.strong = scale.raw > 0 && value === scale.raw
     setAttr(bar.path, "d", barPath(x, y, geo.barWidth, height, geo.baseline))
-    setAttr(bar.path, "aria-label", `${label}：${iuiFormatNumber(value)}`)
+    setAttr(bar.path, "aria-label", t("format.colon", [label, iuiFormatNumber(value)]))
     setClass(bar.path, barClass(bar, entry.tipIndex === index))
     setText(bar.title, `${label}: ${iuiFormatNumber(value)}`)
     setText(bar.label, fitLabel(label, geo.slot))
@@ -323,7 +324,7 @@ export function renderChart(inst, entry, props) {
     values.push(Math.max(0, numberArg(rawValues[index], 0)))
   }
   entry.chartData = { labels, values }
-  setAttr(entry.svg, "aria-label", title === "" ? "柱状图" : `${title} 柱状图`)
+  setAttr(entry.svg, "aria-label", title === "" ? t("iui.bar-chart") : t("iui.0-bar-chart", [title]))
   updateChartBars(inst, entry, labels)
   layoutChart(inst, entry)
   return entry

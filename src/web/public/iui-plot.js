@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { IUI_BAR_LIMIT, iuiClip, iuiFormatNumber, iuiFormatValue } from "./iui-base.js"
 import {
   arrayOf,
@@ -94,7 +95,7 @@ function normalizeSeries(props) {
   const count = Math.min(IUI_BAR_LIMIT, Math.max(labels.length, ...clean.map((entry) => entry.values.length), 0))
   while (labels.length < count) labels.push(String(labels.length + 1))
   const padded = clean.map((entry, index) => ({
-    name: entry.name === "" && clean.length > 1 ? `系列 ${index + 1}` : entry.name,
+    name: entry.name === "" && clean.length > 1 ? t("iui.series-0", [index + 1]) : entry.name,
     values: Array.from({ length: count }, (_, at) => entry.values[at] ?? 0).slice(0, count),
   }))
   return { labels: labels.slice(0, count), series: padded, count }
@@ -245,7 +246,7 @@ function paintGrid(doc, entry, scale, geo, empty) {
     setAttr(text, "x", (geo.width / 2).toFixed(2))
     setAttr(text, "y", (geo.height / 2 + 4).toFixed(2))
     setAttr(text, "text-anchor", "middle")
-    setText(text, "暂无数据")
+    setText(text, t("iui.no-data"))
     nodes.push(text)
   } else {
     for (const tick of scale.ticks) {
@@ -477,7 +478,7 @@ function paintPlot(inst, entry) {
     paintGrid(inst.doc, entry, scale, geo, empty)
     paintLines(inst, entry, scale, geo, empty)
   }
-  setAttr(entry.svg, "aria-label", entry.titleText === "" ? "图表" : `${entry.titleText} 图表`)
+  setAttr(entry.svg, "aria-label", entry.titleText === "" ? t("iui.chart") : t("iui.0-chart", [entry.titleText]))
 }
 
 function renderPlot(inst, entry, kind, props) {

@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { closeQuoteMenu } from "./quote-menu.js"
 import { insertQuoteRef, quoteComposerTokens } from "./quote-composer.js"
@@ -129,6 +130,10 @@ function mentionPanelClick(event) {
   selectMentionNode(node)
 }
 
+onLocaleChange(() => {
+  if (mentionPanel) mentionPanel.setAttribute("aria-label", t("mention-autocomplete.mention-suggestions"))
+})
+
 function ensureMentionPanel() {
   if (mentionPanel) return mentionPanel
   const doc = mentionDoc()
@@ -138,7 +143,7 @@ function ensureMentionPanel() {
   const panel = el("div", "mention-panel")
   panel.id = "mention-panel"
   panel.setAttribute("role", "listbox")
-  panel.setAttribute("aria-label", "引用候选")
+  panel.setAttribute("aria-label", t("mention-autocomplete.mention-suggestions"))
   panel.tabIndex = -1
   panel.hidden = true
   panel.addEventListener("pointerdown", mentionPanelPointerDown)
@@ -197,12 +202,12 @@ function renderMentionPanel(result) {
     nodes.push(groupNode)
   }
   if (mentionCandidates.length === 0) {
-    const empty = el("div", "mention-empty", "无匹配结果")
+    const empty = el("div", "mention-empty", t("mention-autocomplete.no-matches"))
     empty.setAttribute("role", "status")
     nodes.push(empty)
   }
   if (result.hidden > 0) {
-    const more = el("div", "mention-more", `还有 ${result.hidden} 条`)
+    const more = el("div", "mention-more", t("focus.0-more", [result.hidden]))
     more.setAttribute("role", "status")
     nodes.push(more)
   }

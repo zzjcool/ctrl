@@ -8,6 +8,8 @@ import type { JobOutcome, JobState, JobView } from "../jobs/store.ts"
 import type { FocusNoticeData, FocusNoticeKind } from "../kernel/events/notice.ts"
 import { cleanNoticeSummary, extractReadableSummary } from "../kernel/events/notice.ts"
 import { oneLine } from "../shared/strings.ts"
+import { configuredText, configuredLocale } from "./server-locale.ts"
+import { translate } from "../shared/i18n.ts"
 
 export const FOCUS_NOTICE_META_PREFIX = "focus_notice:"
 
@@ -113,12 +115,23 @@ const KIND_SENTENCE: Record<FocusNoticeKind, string> = {
   stalled: "任务停滞待排查",
 }
 
+const KIND_SENTENCE_KEY: Record<FocusNoticeKind, string> = {
+  done: "server.task-completed",
+  review: "server.task-needs-review",
+  blocked_user: "server.task-awaiting-your-confirmation",
+  failed: "server.task-execution-failed",
+  dropped: "server.task-dropped",
+  stalled: "server.task-stalled-needs-investigation",
+}
+
 const MECHANICAL_EVIDENCE =
   /^(?:job|proposal|focus)\s+\S+$|^worker\b|^exit\b|^第\s*\d+\s*轮|^拆成\s*\d+|^依赖同批子任务|^完成阶段：|^applied:/u
 
 function fallbackSummary(kind: FocusNoticeKind, jobId: string | undefined): string {
-  const sentence = KIND_SENTENCE[kind]
-  return jobId === undefined || jobId === "" ? sentence : `${sentence}（worker ${jobId}）`
+  const sentence = configuredText(KIND_SENTENCE[kind], KIND_SENTENCE_KEY[kind])
+  if (jobId === undefined || jobId === "") return sentence
+  const worker = `worker ${jobId}`
+  return configuredLocale() === "zh-CN" ? `${sentence}（${worker}）` : translate(configuredLocale(), "format.parenthetical", [sentence, worker])
 }
 
 function summaryOf(kind: FocusNoticeKind, input: JobNoticeInput): string {

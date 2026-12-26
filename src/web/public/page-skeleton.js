@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { clearLoading, markLoading } from "./skeleton.js"
 import { focusSkeletonCardEl } from "./focus-skeleton.js"
 import { fillObserveSkeleton } from "./observe-skeleton.js"
@@ -43,7 +44,7 @@ function fillFocusListSkeleton() {
   review.replaceChildren(focusSkeletonCardEl(1))
   run.hidden = false
   review.hidden = false
-  for (const [id, text] of [["focus-run-head", "在跑 —"], ["focus-review-head", "待复核 —"]]) {
+  for (const [id, text] of [["focus-run-head", t("focus.running-2")], ["focus-review-head", t("focus.needs-review-2")]]) {
     const head = byId(id)
     if (!head) continue
     head.textContent = text
@@ -51,7 +52,7 @@ function fillFocusListSkeleton() {
   }
   const empty = byId("focus-empty")
   if (empty) empty.hidden = true
-  markLoading(panel, "正在读取 focus")
+  markLoading(panel, t("detail-skeleton.loading-focus"))
   return true
 }
 

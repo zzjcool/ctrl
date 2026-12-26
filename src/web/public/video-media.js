@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { iconMarkup } from "./icons.js"
 import { mediaUrl } from "./images.js"
 import { previewEnterContent, previewSleep } from "./preview-motion.js"
@@ -59,7 +60,7 @@ export function videoThumb(file) {
   const button = document.createElement("button")
   button.type = "button"
   button.className = "user-video-preview"
-  const label = `预览 ${videoBaseName(source)}`
+  const label = t("tools.preview-0", [videoBaseName(source)])
   button.setAttribute("aria-label", label)
   button.title = label
   button.setAttribute("data-preview-trigger", "video")

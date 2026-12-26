@@ -27,6 +27,8 @@ import {
 import { byteText, percentText, progressText, uploadAttachment } from "../../src/web/public/upload.js"
 import { appSources, moduleText } from "./app-source.ts"
 import { rmTreeSync } from "../support/scratch.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 interface FakeNode {
   tagName: string
@@ -277,8 +279,8 @@ test("the progress band sits above the field and is released when the last uploa
   const attach = app.slice(app.indexOf("async function attachFiles(list) {"), app.indexOf("function pastedImages"))
   assert.match(attach, /progress\.begin\(/)
   assert.match(attach, /progress\.end\(\)/)
-  assert.match(attach, /超过/)
-  assert.match(attach, /上传失败/)
+  assert.match(attach, /t\("composer\.0-exceeds-1-mb-and-was-not-uploaded"/)
+  assert.match(attach, /t\("composer\.upload-failed-0"/)
   assert.match(attach, /attachmentMaxBytes\(fileKind\(file\)\)/)
 })
 

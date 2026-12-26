@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { appSources, moduleSlice, moduleText, webModuleSource } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const appJs = appSources()
 

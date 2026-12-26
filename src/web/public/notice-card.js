@@ -1,17 +1,26 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { dayKey, numberOf, timeLabel, toDate } from "./time-format.js"
 import { syncedNow } from "./time-sync.js"
 import { createChip } from "./chip.js"
 import { placeQuoteClock } from "./row-quote.js"
 
-const NOTICE_KINDS = {
-  done: "已交付",
-  review: "待验收",
-  blocked_user: "等你回答",
-  failed: "失败",
-  dropped: "已放弃",
-  stalled: "系统通知",
+let NOTICE_KINDS = {
+  done: t("focus.delivered"),
+  review: t("timeline.awaiting-acceptance"),
+  blocked_user: t("focus.waiting-for-your-answer"),
+  failed: t("tools.failed"),
+  dropped: t("focus.dropped"),
+  stalled: t("timeline.system-notification"),
 }
+onLocaleChange(() => { NOTICE_KINDS = {
+  done: t("focus.delivered"),
+  review: t("timeline.awaiting-acceptance"),
+  blocked_user: t("focus.waiting-for-your-answer"),
+  failed: t("tools.failed"),
+  dropped: t("focus.dropped"),
+  stalled: t("timeline.system-notification"),
+} })
 
 const STALL_NOTICE = /已静默\s*\d+\s*分钟（超过 stall 阈值|看门狗体检/u
 
@@ -25,7 +34,7 @@ const NOTICE_TONES = {
 }
 
 export function noticeKindLabel(kind) {
-  return NOTICE_KINDS[String(kind ?? "")] ?? "交付"
+  return NOTICE_KINDS[String(kind ?? "")] ?? t("focus.delivery")
 }
 
 function noticeDisplayKind(fields) {
@@ -97,7 +106,7 @@ function noticeCard(entry) {
   if (focusId !== "") {
     open.type = "button"
     open.dataset.focusId = focusId
-    open.setAttribute("aria-label", `${noticeKindLabel(entry.displayKind)}：${headingOf(entry)}`)
+    open.setAttribute("aria-label", t("format.colon", [noticeKindLabel(entry.displayKind), headingOf(entry)]))
   }
   const head = el("div", "focus-head")
   const heading = headingOf(entry)

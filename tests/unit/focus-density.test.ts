@@ -7,6 +7,8 @@ import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { appSources } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()

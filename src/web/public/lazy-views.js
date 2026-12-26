@@ -462,6 +462,47 @@ function triggersPageOpen() {
     .catch(() => hideWorkLoading("triggers"))
 }
 
+export function refreshLocaleViews() {
+  const page = workPage()
+  const settings = loadedView("settings")
+  if (settings) {
+    try { settings.renderSettings() } catch {}
+    if (page === "settings") { try { void settings.loadSettings() } catch {} }
+  }
+  if (page === "observe") {
+    const observe = loadedView("observe")
+    if (observe) {
+      try { observe.renderObserve() } catch {}
+      try { observe.renderHost() } catch {}
+    }
+  }
+  if (page === "memory") {
+    const memory = loadedView("memory")
+    if (memory) {
+      try { memory.renderMemories() } catch {}
+      try { memory.renderMemoryWrites() } catch {}
+    }
+  }
+  const lists = [
+    ["focus", "focus"],
+    ["roles", "roles"],
+    ["capabilities", "capabilities"],
+    ["triggers", "triggers"],
+    ["machines", "machines"],
+  ]
+  const modules = { roles: "roles", capabilities: "capabilities", triggers: "triggers", machines: "machines" }
+  const renderers = { roles: "renderRoles", capabilities: "renderCapabilities", triggers: "renderTriggers", machines: "renderMachines" }
+  for (const [key, name] of lists) {
+    if (key === "focus" || page !== key) continue
+    const mod = loadedView(modules[name])
+    if (!mod) continue
+    const fn = mod[renderers[name]]
+    if (typeof fn === "function") {
+      try { fn() } catch {}
+    }
+  }
+}
+
 setWorkViews({
   startObserve,
   stopObserve,

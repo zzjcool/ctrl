@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 const UNREAD_CAP = 99
 
 const RAIL_DESKTOP_QUERY = "(min-width: 920px)"
@@ -57,12 +58,12 @@ export function railRowLabel(row) {
   const badge = typeof row.querySelector === "function" ? row.querySelector(".side-unread") : null
   if (badge && badge.hidden !== true && textOf(badge) !== "") {
     const count = (badge.dataset && badge.dataset.count) || textOf(badge)
-    parts.push(count === "—" ? "未读 —" : `${count} 条未读`)
+    parts.push(count === "—" ? t("rail.unread") : t("rail.0-unread", [count]))
   }
   const dot = typeof row.querySelector === "function" ? row.querySelector(".side-dot") : null
   if (dot && dot.hidden !== true) {
     const pending = row.dataset && row.dataset.pending ? String(row.dataset.pending) : ""
-    parts.push(pending !== "" && pending !== "0" ? `${pending} 项待处理` : "待处理")
+    parts.push(pending !== "" && pending !== "0" ? t("rail.0-pending", [pending]) : t("rail.pending"))
   }
   return parts.join(" · ")
 }

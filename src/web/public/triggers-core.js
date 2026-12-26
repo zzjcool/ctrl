@@ -1,35 +1,56 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { request } from "./api.js"
 import { TRIGGERS_API } from "./constants.js"
 import { el, oneLine } from "./web-utils.js"
 
-const KIND_OPTIONS = [
-  { value: "cron", label: "cron 周期", placeholder: "0 9 * * * 或 @daily", hint: "5 段 cron 或 @hourly / @daily / @weekly / @monthly" },
-  { value: "every", label: "固定间隔", placeholder: "every 15m", hint: "格式 every N s|m|h|d，范围 1 秒到 366 天" },
-  { value: "once", label: "一次性", placeholder: "2026-12-31T09:00 或 ISO 时间", hint: "ISO 或本地 datetime；本地时间按有效时区解释，保存后存为 UTC ISO" },
+let KIND_OPTIONS = [
+  { value: "cron", label: t("triggers.cron-schedule"), placeholder: t("triggers.0-9-or-daily"), hint: t("triggers.5-field-cron-or-hourly-daily-weekly-monthly") },
+  { value: "every", label: t("triggers.fixed-interval"), placeholder: "every 15m", hint: t("triggers.format-every-n-s-m-h-d-from-1-second-to-366") },
+  { value: "once", label: t("triggers.one-time"), placeholder: t("triggers.2026-12-31t09-00-or-iso-time"), hint: t("triggers.iso-or-local-datetime-local-time-is-interpre") },
 ]
+onLocaleChange(() => { KIND_OPTIONS = [
+  { value: "cron", label: t("triggers.cron-schedule"), placeholder: t("triggers.0-9-or-daily"), hint: t("triggers.5-field-cron-or-hourly-daily-weekly-monthly") },
+  { value: "every", label: t("triggers.fixed-interval"), placeholder: "every 15m", hint: t("triggers.format-every-n-s-m-h-d-from-1-second-to-366") },
+  { value: "once", label: t("triggers.one-time"), placeholder: t("triggers.2026-12-31t09-00-or-iso-time"), hint: t("triggers.iso-or-local-datetime-local-time-is-interpre") },
+] })
 
 const KIND_LABELS = { cron: "cron", every: "every", once: "once" }
 
-const STATUS_LABELS = { created: "已创建 Focus", skipped: "已跳过", missed: "已错过", failed: "失败" }
+let STATUS_LABELS = { created: t("triggers.focus-created"), skipped: t("machines.skipped"), missed: t("triggers.missed"), failed: t("tools.failed") }
+onLocaleChange(() => { STATUS_LABELS = { created: t("triggers.focus-created"), skipped: t("machines.skipped"), missed: t("triggers.missed"), failed: t("tools.failed") } })
 
-const SKIP_REASON_LABELS = { overlap: "已有运行中的 Focus", daily_limit: "达到每日上限", missed: "错过计划时间" }
+let SKIP_REASON_LABELS = { overlap: t("triggers.a-focus-is-already-running"), daily_limit: t("triggers.daily-limit-reached"), missed: t("triggers.missed-scheduled-time") }
+onLocaleChange(() => { SKIP_REASON_LABELS = { overlap: t("triggers.a-focus-is-already-running"), daily_limit: t("triggers.daily-limit-reached"), missed: t("triggers.missed-scheduled-time") } })
 
-const CRON_TEXT = { "@hourly": "每小时整点", "@daily": "每天 00:00", "@weekly": "每周日 00:00", "@monthly": "每月 1 日 00:00" }
+let CRON_TEXT = { "@hourly": t("triggers.every-hour-on-the-hour"), "@daily": t("triggers.daily-at-00-00"), "@weekly": t("triggers.sundays-at-00-00"), "@monthly": t("triggers.monthly-on-the-1st-at-00-00") }
+onLocaleChange(() => { CRON_TEXT = { "@hourly": t("triggers.every-hour-on-the-hour"), "@daily": t("triggers.daily-at-00-00"), "@weekly": t("triggers.sundays-at-00-00"), "@monthly": t("triggers.monthly-on-the-1st-at-00-00") } })
 
-const WEEKDAY_TEXT = { "0": "每周日", "1": "每周一", "2": "每周二", "3": "每周三", "4": "每周四", "5": "每周五", "6": "每周六", "7": "每周日" }
+let WEEKDAY_TEXT = { "0": t("triggers.every-sunday"), "1": t("triggers.mondays"), "2": t("triggers.every-tuesday"), "3": t("triggers.wednesdays"), "4": t("triggers.thursdays"), "5": t("triggers.fridays"), "6": t("triggers.every-saturday"), "7": t("triggers.every-sunday") }
+onLocaleChange(() => { WEEKDAY_TEXT = { "0": t("triggers.every-sunday"), "1": t("triggers.mondays"), "2": t("triggers.every-tuesday"), "3": t("triggers.wednesdays"), "4": t("triggers.thursdays"), "5": t("triggers.fridays"), "6": t("triggers.every-saturday"), "7": t("triggers.every-sunday") } })
 
-const CRON_PRESETS = [
+let CRON_PRESETS = [
   { label: "@daily", value: "@daily" },
   { label: "@hourly", value: "@hourly" },
-  { label: "每天 09:00", value: "0 9 * * *" },
-  { label: "工作日 09:00", value: "0 9 * * 1-5" },
+  { label: t("triggers.daily-at-09-00"), value: "0 9 * * *" },
+  { label: t("triggers.weekdays-at-09-00"), value: "0 9 * * 1-5" },
 ]
+onLocaleChange(() => { CRON_PRESETS = [
+  { label: "@daily", value: "@daily" },
+  { label: "@hourly", value: "@hourly" },
+  { label: t("triggers.daily-at-09-00"), value: "0 9 * * *" },
+  { label: t("triggers.weekdays-at-09-00"), value: "0 9 * * 1-5" },
+] })
 
-const EVERY_PRESETS = [
-  { label: "每 15 分钟", value: "every 15m" },
-  { label: "每 1 小时", value: "every 1h" },
-  { label: "每 1 天", value: "every 1d" },
+let EVERY_PRESETS = [
+  { label: t("triggers.every-15-minutes"), value: "every 15m" },
+  { label: t("triggers.every-1-hour"), value: "every 1h" },
+  { label: t("triggers.every-1-day"), value: "every 1d" },
 ]
+onLocaleChange(() => { EVERY_PRESETS = [
+  { label: t("triggers.every-15-minutes"), value: "every 15m" },
+  { label: t("triggers.every-1-hour"), value: "every 1h" },
+  { label: t("triggers.every-1-day"), value: "every 1d" },
+] })
 
 const GRACE_MAX_MS = 604800000
 
@@ -145,8 +166,8 @@ export function presetsFor(kind) {
   tomorrow.setDate(tomorrow.getDate() + 1)
   tomorrow.setHours(9, 0, 0, 0)
   return [
-    { label: "1 小时后", value: () => localStamp(later) },
-    { label: "明天 09:00", value: () => localStamp(tomorrow) },
+    { label: t("triggers.in-1-hour"), value: () => localStamp(later) },
+    { label: t("triggers.tomorrow-09-00"), value: () => localStamp(tomorrow) },
   ]
 }
 
@@ -168,28 +189,28 @@ function describeCron(expr) {
   const lower = raw.toLowerCase()
   if (Object.hasOwn(CRON_TEXT, lower)) return CRON_TEXT[lower]
   const parts = raw.split(/\s+/)
-  if (parts.length !== 5) return "cron 计划"
+  if (parts.length !== 5) return t("triggers.cron-schedule-2")
   const [minute, hour, dom, month, dow] = parts
-  if (minute === "*" && hour === "*" && dom === "*" && month === "*" && dow === "*") return "每分钟"
-  if (minute.startsWith("*/") && hour === "*" && dom === "*" && month === "*" && dow === "*") return `每 ${minute.slice(2)} 分钟`
+  if (minute === "*" && hour === "*" && dom === "*" && month === "*" && dow === "*") return t("triggers.every-minute")
+  if (minute.startsWith("*/") && hour === "*" && dom === "*" && month === "*" && dow === "*") return t("triggers.every-0-minutes", [minute.slice(2)])
   const numeric = (value) => /^\d+$/.test(value)
-  if (numeric(minute) && numeric(hour) && dom === "*" && month === "*" && dow === "*") return `每天 ${hhmm(minute, hour)}`
-  if (numeric(minute) && numeric(hour) && dom === "*" && month === "*" && dow === "1-5") return `工作日 ${hhmm(minute, hour)}`
+  if (numeric(minute) && numeric(hour) && dom === "*" && month === "*" && dow === "*") return t("triggers.daily-at-0", [hhmm(minute, hour)])
+  if (numeric(minute) && numeric(hour) && dom === "*" && month === "*" && dow === "1-5") return t("triggers.weekdays-0", [hhmm(minute, hour)])
   if (numeric(minute) && numeric(hour) && dom === "*" && month === "*" && Object.hasOwn(WEEKDAY_TEXT, dow)) return `${WEEKDAY_TEXT[dow]} ${hhmm(minute, hour)}`
-  if (numeric(minute) && numeric(hour) && numeric(dom) && month === "*" && dow === "*") return `每月 ${Number(dom)} 日 ${hhmm(minute, hour)}`
+  if (numeric(minute) && numeric(hour) && numeric(dom) && month === "*" && dow === "*") return t("triggers.monthly-on-day-0-at-1", [Number(dom), hhmm(minute, hour)])
   return `cron ${raw}`
 }
 
 export function describeTriggerSchedule(kind, expr) {
   const raw = text(expr).trim()
-  if (raw === "") return "未设置表达式"
+  if (raw === "") return t("triggers.no-expression-set")
   if (kind === "every") {
     const match = /^every\s+(\d+)\s*(s|m|h|d)$/i.exec(raw)
-    if (!match) return "固定间隔"
-    const unit = { s: "秒", m: "分钟", h: "小时", d: "天" }[match[2].toLowerCase()]
-    return `每 ${match[1]} ${unit}`
+    if (!match) return t("triggers.fixed-interval")
+    const unit = { s: t("observe.s"), m: t("triggers.minutes"), h: t("triggers.hours"), d: t("triggers.days") }[match[2].toLowerCase()]
+    return t("triggers.every-0-1", [match[1], unit])
   }
-  if (kind === "once") return "一次性运行"
+  if (kind === "once") return t("triggers.one-time-run")
   if (kind === "cron") return describeCron(raw)
   return raw
 }
@@ -216,36 +237,36 @@ export function formatInZone(value, timeZone) {
 }
 
 export function templateSummary(template) {
-  const title = template.title.trim() || "未命名模板"
-  const stages = template.stages.length === 0 ? "" : `${template.stages.length} 阶段`
+  const title = template.title.trim() || t("triggers.untitled-template")
+  const stages = template.stages.length === 0 ? "" : t("triggers.0-stages", [template.stages.length])
   const goal = clipText(template.goal, 72)
-  return `模板：${[title, stages, goal].filter((part) => part !== "").join(" · ")}`
+  return t("triggers.template-0", [[title, stages, goal].filter((part) => part !== "").join(" · ")])
 }
 
 export function lastResultText(item) {
   const status = item.lastStatus ? STATUS_LABELS[item.lastStatus] || item.lastStatus : ""
   const time = item.lastRunAt ? formatInZone(item.lastRunAt, item.timezone) : ""
-  if (status === "" && time === "") return "尚未运行"
+  if (status === "" && time === "") return t("triggers.not-run-yet")
   const base = [status, time].filter((part) => part !== "").join(" · ")
-  return item.failureStreak > 0 ? `${base} · 连续失败 ${item.failureStreak}` : base
+  return item.failureStreak > 0 ? t("triggers.0-1-consecutive-failures", [base, item.failureStreak]) : base
 }
 
 export function nextRunText(item) {
-  return item.nextRunAt ? formatInZone(item.nextRunAt, item.timezone) : "无"
+  return item.nextRunAt ? formatInZone(item.nextRunAt, item.timezone) : t("triggers.none")
 }
 
 export function statusLabel(status) {
-  return Object.hasOwn(STATUS_LABELS, status) ? STATUS_LABELS[status] : status || "未知"
+  return Object.hasOwn(STATUS_LABELS, status) ? STATUS_LABELS[status] : status || t("machines.unknown")
 }
 
 export function skipReasonText(reason) {
   if (reason === "missed") return SKIP_REASON_LABELS.missed
-  return Object.hasOwn(SKIP_REASON_LABELS, reason) ? SKIP_REASON_LABELS[reason] : reason || "已跳过"
+  return Object.hasOwn(SKIP_REASON_LABELS, reason) ? SKIP_REASON_LABELS[reason] : reason || t("machines.skipped")
 }
 
 export function focusLinkEl(id, label) {
   const href = `#/focus/${encodeURIComponent(id)}/agent`
-  const link = el("a", "trig-focus-link", label || "查看 Focus")
+  const link = el("a", "trig-focus-link", label || t("triggers.view-focus"))
   link.href = href
   link.setAttribute("href", href)
   link.dataset.focusId = id
@@ -257,12 +278,12 @@ export function showRunResult(node, outcome, run, error) {
   node.hidden = false
   node.classList.toggle("is-fail", error !== "")
   if (error !== "") {
-    node.replaceChildren(el("span", null, `试跑失败：${error}`))
+    node.replaceChildren(el("span", null, t("triggers.test-run-failed-0", [error])))
     return
   }
-  const label = outcome === "created" ? "已创建 Focus" : outcome === "skipped" ? `已跳过${run && run.skipReason ? `：${skipReasonText(run.skipReason)}` : ""}` : outcome === "failed" ? "运行失败" : outcome === "missed" ? "已错过" : "试跑完成"
-  const nodes = [el("span", null, `试跑结果：${label}`)]
-  if (run && run.focusId) nodes.push(focusLinkEl(run.focusId, "查看 Focus"))
+  const label = outcome === "created" ? t("triggers.focus-created") : outcome === "skipped" ? t("triggers.skipped-0", [run && run.skipReason ? t("format.colonSuffix", [skipReasonText(run.skipReason)]) : ""]) : outcome === "failed" ? t("triggers.run-failed") : outcome === "missed" ? t("triggers.missed") : t("triggers.test-run-complete")
+  const nodes = [el("span", null, t("triggers.dry-run-result-0", [label]))]
+  if (run && run.focusId) nodes.push(focusLinkEl(run.focusId, t("triggers.view-focus")))
   node.replaceChildren(...nodes)
 }
 
@@ -284,7 +305,7 @@ export async function loadTrigger(id) {
     const data = await request(`${TRIGGERS_API}/${encodeURIComponent(id)}`)
     const rawItem = isRecord(data) && isRecord(data.item) ? data.item : data
     const item = normalizeTrigger(rawItem)
-    if (item.id === "") return { item: null, runs: [], error: "触发器不存在" }
+    if (item.id === "") return { item: null, runs: [], error: t("triggers.trigger-not-found") }
     const runs = isRecord(data) && Array.isArray(data.runs) ? data.runs.map(normalizeRun).filter((run) => run.id !== "") : []
     return { item, runs, error: "" }
   } catch (error) {

@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { markLoading, skeletonLine } from "./skeleton.js"
 import { el, fill } from "./web-utils.js"
 
@@ -10,7 +11,8 @@ const MEMORY_SKELETON_ROWS = [
 
 const MEMORY_WRITES_SKELETON_ROWS = 3
 
-const MEMORY_LOADING_LABEL = "正在读记忆"
+let MEMORY_LOADING_LABEL = t("memory.loading-memory")
+onLocaleChange(() => { MEMORY_LOADING_LABEL = t("memory.loading-memory") })
 
 function byId(id) {
   if (typeof document === "undefined" || typeof document.getElementById !== "function") return null
@@ -67,7 +69,7 @@ function memoryWriteSkeletonRow() {
 }
 
 function memoryWriteSkeletonNodes() {
-  const title = el("p", "memory-writes-title", "最近的写入")
+  const title = el("p", "memory-writes-title", t("memory.recent-writes"))
   const list = el("ul", "memory-write-list is-skeleton")
   for (let index = 0; index < MEMORY_WRITES_SKELETON_ROWS; index += 1) list.appendChild(memoryWriteSkeletonRow())
   return [title, list]

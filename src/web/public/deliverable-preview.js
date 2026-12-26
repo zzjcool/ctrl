@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { request } from "./api.js"
 import { el } from "./web-utils.js"
 import { PREVIEW_FILE_LIMIT, previewBind, previewCardNode } from "./preview.js"
@@ -64,7 +65,7 @@ export function extractPreviewFiles(source) {
 export function formatPreviewBytes(bytes) {
   const size = Number(bytes)
   if (!Number.isFinite(size) || size <= 0) return ""
-  return `${Math.round(size).toLocaleString("en-US")} 字节`
+  return t("deliverable.0-bytes", [Math.round(size).toLocaleString("en-US")])
 }
 
 export function resetDeliverablePreviewCache() {
@@ -99,8 +100,8 @@ export function mountPreviewCards(parent, sources) {
     for (const entry of entries) {
       if (!entry.meta.exists) continue
       const size = formatPreviewBytes(entry.meta.bytes)
-      const note = size === "" ? "HTML 报告" : `${size} · HTML 报告`
-      const card = previewCardNode(document, entry.file, { note, label: "查看预览" })
+      const note = size === "" ? t("deliverable.html-report") : t("deliverable.0-html-report", [size])
+      const card = previewCardNode(document, entry.file, { note, label: t("deliverable.view-preview") })
       if (card === null) continue
       card.classList.add("focus-preview-card")
       box.appendChild(card)

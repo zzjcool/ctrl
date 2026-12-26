@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { FOCUS_API } from "./constants.js"
 import { state } from "./store.js"
 import { request, messageOf } from "./api.js"
@@ -59,16 +60,25 @@ const FOCUS_DETAIL_TARGETS = {
 
 const FOCUS_DETAIL_NEED = { open: "accept", queued: "accept", waiting: "accept", doing: "evidence", review: "", blocked: "why", done: "evidence", dropped: "reason" }
 
-const FOCUS_DETAIL_ASK = {
-  accept: "什么算做完（accept）",
-  evidence: "一条证据（evidence）",
-  why: "为什么卡住（why）",
-  reason: "为什么放弃（reason）",
+let FOCUS_DETAIL_ASK = {
+  accept: t("focus.definition-of-done-accept"),
+  evidence: t("focus.one-piece-of-evidence-evidence"),
+  why: t("focus.why-it-s-stuck-why"),
+  reason: t("focus.why-drop-reason"),
 }
+onLocaleChange(() => { FOCUS_DETAIL_ASK = {
+  accept: t("focus.definition-of-done-accept"),
+  evidence: t("focus.one-piece-of-evidence-evidence"),
+  why: t("focus.why-it-s-stuck-why"),
+  reason: t("focus.why-drop-reason"),
+} })
 
-const FOCUS_DETAIL_ANSWERED_STATE = { answered: "已回答", withdrawn: "已撤回" }
-const FOCUS_DETAIL_REOPEN = "重开"
-const FOCUS_DETAIL_EMPTY = "请先填写修改内容"
+let FOCUS_DETAIL_ANSWERED_STATE = { answered: t("focus.answered"), withdrawn: t("focus.withdrawn") }
+onLocaleChange(() => { FOCUS_DETAIL_ANSWERED_STATE = { answered: t("focus.answered"), withdrawn: t("focus.withdrawn") } })
+let FOCUS_DETAIL_REOPEN = t("focus.reopen")
+onLocaleChange(() => { FOCUS_DETAIL_REOPEN = t("focus.reopen") })
+let FOCUS_DETAIL_EMPTY = t("focus.please-enter-the-changes-first")
+onLocaleChange(() => { FOCUS_DETAIL_EMPTY = t("focus.please-enter-the-changes-first") })
 const FOCUS_DETAIL_INPUT_ID = "focus-detail-ask-input"
 
 
@@ -214,11 +224,11 @@ function amendNode() {
   const input = el("input", "focus-detail-amend-input")
   input.id = FOCUS_AMEND_INPUT_ID
   input.type = "text"
-  input.placeholder = "追加一条要求…"
-  input.setAttribute("aria-label", "补充需求")
-  const append = el("button", "c-btn is-secondary focus-detail-amend-send", "追加")
+  input.placeholder = t("focus.add-a-requirement")
+  input.setAttribute("aria-label", t("focus.additional-requirements"))
+  const append = el("button", "c-btn is-secondary focus-detail-amend-send", t("focus.append"))
   append.type = "submit"
-  const redirect = el("button", "c-btn is-quiet focus-detail-amend-redirect", "改向")
+  const redirect = el("button", "c-btn is-quiet focus-detail-amend-redirect", t("focus.redirect"))
   redirect.type = "button"
   redirect.addEventListener("click", () => void sendAmend(input, "redirect"))
   box.addEventListener("submit", (event) => {
@@ -231,7 +241,7 @@ function amendNode() {
 
 function amendSection(item) {
   if (item.state === "done" || item.state === "dropped") return null
-  return sectionNode("补充需求", amendNode())
+  return sectionNode(t("focus.additional-requirements"), amendNode())
 }
 
 async function sendAmend(input, mode) {
@@ -246,7 +256,7 @@ async function sendAmend(input, mode) {
     await request(`${FOCUS_API}/${encodeURIComponent(id)}/amend`, { method: "POST", body: { text, mode } })
   } catch (error) {
     if (detailId !== id) return
-    detailNote(`保存失败：${messageOf(error)}`)
+    detailNote(t("capabilities.save-failed-0", [messageOf(error)]))
     return
   }
   if (detailId !== id) return
@@ -284,7 +294,7 @@ function askNode(field, target) {
   input.id = FOCUS_DETAIL_INPUT_ID
   input.type = "text"
   input.dataset.state = target
-  const send = el("button", "c-btn is-secondary focus-detail-ask-send", "确认")
+  const send = el("button", "c-btn is-secondary focus-detail-ask-send", t("focus.confirm"))
   send.type = "button"
   send.addEventListener("click", () => void confirmMove(input, target, field))
   input.addEventListener("keydown", (event) => {
@@ -302,7 +312,7 @@ function paintMoves(item, rolling) {
   for (const target of targets) box.append(moveButton(item, target))
   if (detailPending === null) return box
   box.append(askNode(detailPending.field, detailPending.target))
-  return sectionNode("操作", box)
+  return sectionNode(t("focus.actions"), box)
 }
 
 function answeredStamp(value) {
@@ -312,11 +322,11 @@ function answeredStamp(value) {
 function answeredMeta(question) {
   const status = typeof question.status === "string" && question.status !== "" ? question.status : "answered"
   const rows = [
-    ["状态", FOCUS_DETAIL_ANSWERED_STATE[status] || "已回答"],
-    ["提问", answeredStamp(question.askedAt)],
-    [status === "withdrawn" ? "关闭" : "回答", answeredStamp(question.closedAt)],
-    ["原 focus", typeof question.focusId === "string" ? question.focusId : ""],
-    ["关闭原因", typeof question.closedReason === "string" ? question.closedReason : ""],
+    [t("focus.status"), FOCUS_DETAIL_ANSWERED_STATE[status] || t("focus.answered")],
+    [t("focus.asked"), answeredStamp(question.askedAt)],
+    [status === "withdrawn" ? t("focus.closed") : t("focus.answer"), answeredStamp(question.closedAt)],
+    [t("focus.original-focus"), typeof question.focusId === "string" ? question.focusId : ""],
+    [t("focus.close-reason"), typeof question.closedReason === "string" ? question.closedReason : ""],
   ]
   return rows.filter(([, value]) => typeof value === "string" && value !== "")
 }
@@ -324,7 +334,7 @@ function answeredMeta(question) {
 function paintAnsweredMeta(question) {
   const box = el("dl", "focus-detail-meta")
   for (const [key, value] of answeredMeta(question)) box.append(el("dt", "focus-detail-key", key), el("dd", "focus-detail-value", value))
-  return box.childElementCount === 0 ? null : sectionNode("信息", box)
+  return box.childElementCount === 0 ? null : sectionNode(t("focus.info"), box)
 }
 
 function paintAnsweredOptions(question) {
@@ -337,19 +347,19 @@ function paintAnsweredOptions(question) {
       row.classList.add("is-picked")
       row.dataset.picked = "true"
       row.setAttribute("aria-current", "true")
-      row.append(el("span", "focus-detail-option-flag", "已选"))
+      row.append(el("span", "focus-detail-option-flag", t("focus.selected")))
     }
     list.append(row)
   }
-  return sectionNode("选项", list)
+  return sectionNode(t("focus.options"), list)
 }
 
 function paintAnsweredReply(question) {
   const answer = typeof question.answer === "string" ? question.answer.trim() : ""
   const box = el("div", answer === "" ? "focus-detail-answer" : "focus-detail-answer focus-md")
-  if (answer === "") box.textContent = "（没有回答内容）"
+  if (answer === "") box.textContent = t("focus.no-answer")
   else renderProse(box, answer)
-  return sectionNode("回答", box)
+  return sectionNode(t("focus.answer"), box)
 }
 
 function clearDeckChrome(nodes) {
@@ -375,7 +385,7 @@ function paintAnsweredDetail(question, nodes) {
   const status = typeof question.status === "string" && question.status !== "" ? question.status : "answered"
   if (nodes.badge !== null) {
     nodes.badge.classList.remove("is-skeleton")
-    nodes.badge.textContent = FOCUS_DETAIL_ANSWERED_STATE[status] || "已回答"
+    nodes.badge.textContent = FOCUS_DETAIL_ANSWERED_STATE[status] || t("focus.answered")
     nodes.badge.dataset.state = status
     nodes.badge.dataset.chip = status === "withdrawn" ? "muted" : "ok"
   }
@@ -430,7 +440,7 @@ function paintDetailHeader(data, nodes, fold, rolling) {
     const parts = []
     if (roleLabel !== "") {
       const role = el("span", "focus-detail-role", roleLabel)
-      role.title = roleName !== "" && roleId !== "" ? `角色：${roleName}（${roleId}）` : `角色：${roleLabel}`
+      role.title = roleName !== "" && roleId !== "" ? t("focus.role-0-1", [roleName, roleId]) : t("focus.role-0", [roleLabel])
       if (roleId !== "") role.dataset.roleId = roleId
       parts.push(role)
     }
@@ -508,7 +518,7 @@ async function runActorAction(action, text) {
   const result = await sendActorAction(id, action, value)
   if (detailId !== id) return
   if (result.ok !== true) {
-    detailNote(`保存失败：${result.error}`)
+    detailNote(t("capabilities.save-failed-0", [result.error]))
     return
   }
   clearActorPending()
@@ -708,7 +718,7 @@ async function sendMove(target, field, text) {
     await request(FOCUS_API, { method: "POST", body: moveBody(id, target, field, text) })
   } catch (error) {
     if (detailId !== id) return
-    detailNote(`保存失败：${messageOf(error)}`)
+    detailNote(t("capabilities.save-failed-0", [messageOf(error)]))
     return
   }
   if (detailId !== id) return
@@ -732,7 +742,7 @@ function openAnsweredDetail(id) {
     teardownDetailView()
     resetDetailViewState()
     restoreDetailFocus()
-  }, "Focus 详情")
+  }, t("focus.focus-details"))
   if (opened) restoreDetailScroll(id)
   return opened
 }
@@ -751,7 +761,7 @@ export function openFocusDetailPending(id) {
     teardownDetailView()
     resetDetailViewState()
     restoreDetailFocus()
-  }, "Focus 详情")
+  }, t("focus.focus-details"))
   if (opened) {
     restoreDetailScroll(wanted)
     const root = detailHost()
@@ -780,7 +790,7 @@ export function openFocusDetail(id) {
     teardownDetailView()
     resetDetailViewState()
     restoreDetailFocus()
-  }, "Focus 详情")
+  }, t("focus.focus-details"))
   if (opened) {
     markDetailOpened()
     restoreDetailScroll(wanted)

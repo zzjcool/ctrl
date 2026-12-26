@@ -1,23 +1,39 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { machineOptionLabel, normalizePolicy, payloadPolicy, effectSummary } from "./roles-policy.js"
 import { isRemoteMachine, parseTagInput } from "./machine-common.js"
 
-const TOOL_TEXT = {
-  read: "read 读取",
-  grep: "grep 搜索",
-  find: "find 找文件",
-  ls: "ls 列目录",
-  write: "write 写文件",
-  edit: "edit 编辑",
-  bash: "bash 执行命令",
-  codemode: "codemode 脚本",
+let TOOL_TEXT = {
+  read: t("roles.read"),
+  grep: t("roles.grep-search"),
+  find: t("roles.find-files"),
+  ls: t("roles.ls-list-directory"),
+  write: t("roles.write-files"),
+  edit: t("roles.edit"),
+  bash: t("roles.bash-run-command"),
+  codemode: t("roles.codemode-script"),
 }
+onLocaleChange(() => { TOOL_TEXT = {
+  read: t("roles.read"),
+  grep: t("roles.grep-search"),
+  find: t("roles.find-files"),
+  ls: t("roles.ls-list-directory"),
+  write: t("roles.write-files"),
+  edit: t("roles.edit"),
+  bash: t("roles.bash-run-command"),
+  codemode: t("roles.codemode-script"),
+} })
 
-const APPROVAL_TEXT = {
-  allow: "allow 允许",
-  deny: "deny 拒绝",
-  ask: "ask（P2，只读，暂不可用）",
+let APPROVAL_TEXT = {
+  allow: t("roles.allow"),
+  deny: t("roles.deny"),
+  ask: t("roles.ask-p2-read-only-temporarily-unavailable"),
 }
+onLocaleChange(() => { APPROVAL_TEXT = {
+  allow: t("roles.allow"),
+  deny: t("roles.deny"),
+  ask: t("roles.ask-p2-read-only-temporarily-unavailable"),
+} })
 
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
@@ -37,7 +53,7 @@ function rawJson(policy) {
 
 function policyWorkdirText(state) {
   const workdir = typeof state.form.workdir === "string" ? state.form.workdir.trim() : ""
-  return workdir === "" ? "工作目录：未设置（默认使用机器目录）" : `工作目录：${workdir}`
+  return workdir === "" ? t("roles.working-directory-not-set-uses-machine-direc") : t("roles.working-directory-0", [workdir])
 }
 
 function updateDerived(state) {
@@ -50,12 +66,12 @@ function updateDerived(state) {
 
 function modeSelect(state, rerender) {
   const select = el("select", "role-policy-input role-policy-select role-policy-mode")
-  select.setAttribute("aria-label", "工作机器模式")
+  select.setAttribute("aria-label", t("roles.work-machine-mode"))
   const options = [
-    ["local-only", "仅本机（默认）"],
-    ["selected", "固定机器"],
-    ["tagged", "按标签"],
-    ["any", "任意远程机器"],
+    ["local-only", t("roles.local-only-default")],
+    ["selected", t("roles.fixed-machine")],
+    ["tagged", t("roles.by-tag")],
+    ["any", t("roles.any-remote-machine")],
   ]
   for (const [value, label] of options) {
     const option = el("option", null, label)
@@ -95,11 +111,11 @@ function machineChecks(state, rerender) {
   const wrap = el("div", "role-policy-machines")
   const remote = state.machines.filter((machine) => isRemoteMachine(machine))
   if (state.machinesError !== "") {
-    wrap.append(el("p", "panel-note is-fail role-policy-error", `机器列表加载失败：${state.machinesError}`))
+    wrap.append(el("p", "panel-note is-fail role-policy-error", t("machines.failed-to-load-machines-0", [state.machinesError])))
     return wrap
   }
   if (remote.length === 0) {
-    wrap.append(el("p", "panel-note role-policy-empty", "还没有远端机器，可先到机器页添加。"))
+    wrap.append(el("p", "panel-note role-policy-empty", t("roles.no-remote-machines-yet-add-one-on-the-machin")))
     return wrap
   }
   const selected = new Set(state.policy.machines.ids)
@@ -109,7 +125,7 @@ function machineChecks(state, rerender) {
     input.type = "checkbox"
     input.value = machine.id
     input.checked = selected.has(machine.id)
-    input.setAttribute("aria-label", `允许机器 ${machine.name}`)
+    input.setAttribute("aria-label", t("roles.allow-machine-0", [machine.name]))
     state.refs.policy = state.refs.policy || {}
     state.refs.policy.machineChecks = state.refs.policy.machineChecks || {}
     state.refs.policy.machineChecks[machine.id] = input
@@ -137,11 +153,11 @@ function machineChecks(state, rerender) {
 
 function defaultSelect(state, rerender) {
   const select = el("select", "role-policy-input role-policy-select role-machine-default")
-  select.setAttribute("aria-label", "默认机器")
-  const local = el("option", null, "本机")
+  select.setAttribute("aria-label", t("roles.default-machine"))
+  const local = el("option", null, t("focus.local-machine"))
   local.value = "local"
   select.append(local)
-  const none = el("option", null, "未指定")
+  const none = el("option", null, t("roles.unspecified"))
   none.value = ""
   if (state.policy.machines.default === "") select.append(none)
   let pool = state.machines.filter((machine) => isRemoteMachine(machine))
@@ -163,7 +179,7 @@ function defaultSelect(state, rerender) {
     select.append(option)
   }
   if (!found && state.policy.machines.default !== "" && state.policy.machines.default !== "local") {
-    const missing = el("option", null, `未知机器 ${state.policy.machines.default}`)
+    const missing = el("option", null, t("roles.unknown-machine-0", [state.policy.machines.default]))
     missing.value = state.policy.machines.default
     missing.selected = true
     select.append(missing)
@@ -188,7 +204,7 @@ function tagsInput(state) {
   input.placeholder = "dev, staging"
   input.autocomplete = "off"
   input.spellcheck = false
-  input.setAttribute("aria-label", "机器标签")
+  input.setAttribute("aria-label", t("roles.machine-labels"))
   input.addEventListener("input", () => {
     state.policy.machines.tags = parseTags(input.value)
     state.legacyPolicy = false
@@ -203,22 +219,22 @@ function modeDetail(state, rerender) {
   const mode = state.policy.machines.mode
   const wrap = el("div", "role-policy-mode-detail")
   if (mode === "local-only") {
-    wrap.append(el("p", "role-policy-hint", "远程机器与远程工具保持关闭；本机工作区照常使用。"))
+    wrap.append(el("p", "role-policy-hint", t("roles.remote-machines-and-remote-tools-stay-off-lo")))
     return wrap
   }
   if (mode === "selected") {
-    wrap.append(el("span", "role-policy-label", "允许的固定机器"), machineChecks(state, rerender))
+    wrap.append(el("span", "role-policy-label", t("roles.allowed-fixed-machines")), machineChecks(state, rerender))
   }
   if (mode === "tagged") {
-    wrap.append(fieldShell("命中标签（逗号分隔）", tagsInput(state), "机器标签命中任意一个即可被这个角色使用。"))
+    wrap.append(fieldShell(t("roles.matching-tags-comma-separated"), tagsInput(state), t("roles.a-machine-can-be-used-by-this-role-if-any-of")))
   }
-  wrap.append(fieldShell("默认机器", defaultSelect(state, rerender), "留空时由 Focus 明确指定机器；显式选择 remote focus 才离开本机。"))
+  wrap.append(fieldShell(t("roles.default-machine"), defaultSelect(state, rerender), t("roles.leave-blank-to-let-focus-choose-the-machine")))
   return wrap
 }
 
 function rawDetails(state, pre) {
   const details = el("details", "role-policy-raw")
-  details.append(el("summary", "role-policy-raw-summary", "策略 JSON"))
+  details.append(el("summary", "role-policy-raw-summary", t("roles.policy-json")))
   pre.textContent = rawJson(state.policy)
   details.append(pre)
   return details
@@ -228,10 +244,10 @@ function createMachinePolicySection(state, rerender) {
   state.refs.policy = {}
   const section = el("section", "role-policy-section")
   section.dataset.roleSection = "machines"
-  section.setAttribute("aria-label", "工作机器")
-  section.append(el("h3", "role-policy-title", "工作机器"))
+  section.setAttribute("aria-label", t("roles.working-machine"))
+  section.append(el("h3", "role-policy-title", t("roles.working-machine")))
   if (state.legacyPolicy) {
-    section.append(el("p", "role-policy-legacy", "仅本机（默认）"))
+    section.append(el("p", "role-policy-legacy", t("roles.local-only-default")))
   }
   const head = el("div", "role-policy-row")
   head.append(modeSelect(state, rerender))
@@ -312,21 +328,21 @@ function limitInput(state, key, min, max, labelText) {
 function createToolPolicySection(state, rerender) {
   const section = el("section", "role-policy-section")
   section.dataset.roleSection = "tools"
-  section.setAttribute("aria-label", "工具与权限")
-  section.append(el("h3", "role-policy-title", "工具与权限"))
+  section.setAttribute("aria-label", t("roles.tools-permissions"))
+  section.append(el("h3", "role-policy-title", t("roles.tools-permissions")))
   const tools = el("div", "role-tool-grid")
   for (const key of ["read", "grep", "find", "ls", "write", "edit", "bash", "codemode"]) {
     tools.append(toolCheckbox(state, key))
   }
   section.append(tools)
   const approvals = el("div", "role-policy-mode-detail")
-  approvals.append(fieldShell("远程 bash 审批", approvalSelect(state, "remoteBash", "远程 bash 审批")))
-  approvals.append(fieldShell("远程写文件审批", approvalSelect(state, "remoteWrite", "远程写文件审批")))
-  approvals.append(el("p", "role-policy-note", "P2：ask 逐命令审批暂不可用（只读）；P1 仅支持 allow / deny，选择 ask 会被保存校验拒绝。"))
-  approvals.append(fieldShell("bash 超时（秒，1–600）", limitInput(state, "bashTimeoutSec", 1, 600, "bash 超时秒数")))
-  approvals.append(fieldShell("最大并发（1–16）", limitInput(state, "maxConcurrent", 1, 16, "最大并发数")))
+  approvals.append(fieldShell(t("roles.remote-bash-approval"), approvalSelect(state, "remoteBash", t("roles.remote-bash-approval"))))
+  approvals.append(fieldShell(t("roles.remote-file-write-approval"), approvalSelect(state, "remoteWrite", t("roles.remote-file-write-approval"))))
+  approvals.append(el("p", "role-policy-note", t("roles.p2-per-command-ask-approval-is-not-yet-avail")))
+  approvals.append(fieldShell(t("roles.bash-timeout-seconds-1-600"), limitInput(state, "bashTimeoutSec", 1, 600, t("roles.bash-timeout-in-seconds"))))
+  approvals.append(fieldShell(t("roles.max-concurrency-1-16"), limitInput(state, "maxConcurrent", 1, 16, t("roles.max-concurrency"))))
   section.append(approvals)
-  const denied = el("p", "role-policy-denied", "machine_manage：禁止（机器管理始终 deny）")
+  const denied = el("p", "role-policy-denied", t("roles.machine-manage-denied-machine-management-is"))
   section.append(denied)
   const summary = state.refs.policy && state.refs.policy.summary ? state.refs.policy.summary : null
   const raw = state.refs.policy && state.refs.policy.raw ? state.refs.policy.raw : null

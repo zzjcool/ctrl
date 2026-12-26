@@ -19,6 +19,8 @@ import {
   type ContentEncoding,
 } from "./compress.ts"
 import { errnoStatus, statusWord } from "./errno.ts"
+import { localeFromAcceptLanguage } from "../shared/i18n.ts"
+import { localizeErrorPayload } from "../shared/error-i18n.ts"
 
 const MAX_BODY_BYTES = 1_048_576
 
@@ -146,7 +148,13 @@ function sendJsonNotModified(response: ServerResponse, etag: string): void {
 export function sendJson(response: ServerResponse, status: number, value: unknown, options?: { etag?: boolean }): void {
   if (responseClosed(response)) return
   const wire = wireFromResponse(response)
-  const text = JSON.stringify(value)
+  let payload = value
+  if (status >= 400) {
+    const req = (response as ServerResponse & { req?: IncomingMessage }).req
+    const locale = localeFromAcceptLanguage(req?.headers?.["accept-language"])
+    if (locale !== undefined) payload = localizeErrorPayload(value, locale)
+  }
+  const text = JSON.stringify(payload)
   const body = Buffer.from(text)
   const etagAllowed = options?.etag !== false
   const conditional = etagAllowed && status === 200 && (wire.method === "GET" || wire.method === "HEAD")

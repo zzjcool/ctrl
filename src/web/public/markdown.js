@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { Marked } from "./vendor/marked/marked.esm.js"
 import { IUI_FENCE_LANG, IUI_INVALID_NOTE, IUI_SOURCE_LIMIT } from "./iui-base.js"
 import { iuiCheck } from "./iui-parse.js"
@@ -214,13 +215,14 @@ const CARD_ITEM_LIMIT = 100
 const CARD_HEADER_LIMIT = 20
 const CARD_DEPTH_LIMIT = 3
 const CARD_CACHE_LIMIT = 200
-const CARD_INVALID_NOTE = "这张卡片的数据不完整，已按原文显示"
+let CARD_INVALID_NOTE = t("prose.this-card-s-data-is-incomplete-showing-the-o")
+onLocaleChange(() => { CARD_INVALID_NOTE = t("prose.this-card-s-data-is-incomplete-showing-the-o") })
 const CARD_NONFINITE = "card-nonfinite-number"
 
 const cardCache = new Map()
 
 function cardFail(reason) {
-  return { ok: false, note: `${CARD_INVALID_NOTE}；${reason}` }
+  return { ok: false, note: `${CARD_INVALID_NOTE}${t("format.clauseSeparator")}${reason}` }
 }
 
 function cardPlain(value) {
@@ -240,24 +242,24 @@ function cardReviver(_key, value) {
 function cardTable(value) {
   const headers = value.headers
   if (!Array.isArray(headers) || headers.length < 1 || headers.length > CARD_HEADER_LIMIT) {
-    return cardFail(`headers 必须是 1-${CARD_HEADER_LIMIT} 列的字符串数组`)
+    return cardFail(t("prose.headers-must-be-a-string-array-with-1-0-colu", [CARD_HEADER_LIMIT]))
   }
   for (const header of headers) {
-    if (cardString(header) === null) return cardFail("headers 的每一项都必须是不超过 2000 字的字符串")
+    if (cardString(header) === null) return cardFail(t("prose.each-headers-entry-must-be-a-string-of-no-mo"))
   }
   const rows = value.rows
   if (!Array.isArray(rows) || rows.length > CARD_ITEM_LIMIT) {
-    return cardFail(`rows 必须是不超过 ${CARD_ITEM_LIMIT} 行的二维字符串数组`)
+    return cardFail(t("prose.rows-must-be-a-two-dimensional-string-array", [CARD_ITEM_LIMIT]))
   }
   const built = []
   for (const row of rows) {
     if (!Array.isArray(row) || row.length !== headers.length) {
-      return cardFail("rows 的每一行都必须和 headers 一样宽")
+      return cardFail(t("prose.each-row-in-rows-must-have-the-same-width-as"))
     }
     const cells = []
     for (const cell of row) {
       const text = cardString(cell)
-      if (text === null) return cardFail("rows 的每一格都必须是不超过 2000 字的字符串")
+      if (text === null) return cardFail(t("prose.each-cell-in-rows-must-be-a-string-of-at-mos"))
       cells.push(text)
     }
     built.push(cells)
@@ -293,7 +295,7 @@ function cardItems(items, depth) {
 function cardList(value) {
   const items = cardItems(value.items, 1)
   if (items === null) {
-    return cardFail(`items 必须是字符串或 {text, items} 组成的数组，最多 ${CARD_ITEM_LIMIT} 项、嵌套最多 ${CARD_DEPTH_LIMIT} 层`)
+    return cardFail(t("prose.items-must-be-an-array-of-strings-or-text-it", [CARD_ITEM_LIMIT, CARD_DEPTH_LIMIT]))
   }
   return { ok: true, card: { type: "list", items } }
 }
@@ -301,23 +303,23 @@ function cardList(value) {
 function cardCallout(value) {
   const variant = value.variant
   if (typeof variant !== "string" || !CARD_VARIANTS.includes(variant)) {
-    return cardFail(`variant 必须是 ${CARD_VARIANTS.join(" / ")} 之一`)
+    return cardFail(t("prose.variant-must-be-one-of-0", [CARD_VARIANTS.join(" / ")]))
   }
   let title = null
   if (value.title !== undefined) {
     title = cardString(value.title, CARD_TITLE_LIMIT)
-    if (title === null) return cardFail(`title 必须是不超过 ${CARD_TITLE_LIMIT} 字的字符串`)
+    if (title === null) return cardFail(t("prose.title-must-be-a-string-of-at-most-0-characte", [CARD_TITLE_LIMIT]))
   }
   const body = cardString(value.body)
-  if (body === null) return cardFail("body 必须是不超过 2000 字的字符串")
+  if (body === null) return cardFail(t("prose.body-must-be-a-string-of-at-most-2000-charac"))
   return { ok: true, card: { type: "callout", variant, title, body } }
 }
 
 function cardCheck(value) {
-  if (!cardPlain(value)) return cardFail("顶层必须是一个对象")
+  if (!cardPlain(value)) return cardFail(t("prose.top-level-must-be-an-object"))
   const type = value.type
   if (typeof type !== "string" || !CARD_TYPES.includes(type)) {
-    return cardFail(`type 必须是 ${CARD_TYPES.join(" / ")} 之一`)
+    return cardFail(t("prose.type-must-be-one-of-0", [CARD_TYPES.join(" / ")]))
   }
   if (type === "table") return cardTable(value)
   if (type === "list") return cardList(value)
@@ -325,14 +327,14 @@ function cardCheck(value) {
 }
 
 function cardCheckSource(text) {
-  if (!text.trim()) return cardFail("卡片内容是空的")
-  if (text.length > CARD_SOURCE_LIMIT) return cardFail(`卡片原文超过 ${CARD_SOURCE_LIMIT} 字符`)
+  if (!text.trim()) return cardFail(t("prose.card-content-is-empty"))
+  if (text.length > CARD_SOURCE_LIMIT) return cardFail(t("prose.card-source-exceeds-0-characters", [CARD_SOURCE_LIMIT]))
   let value
   try {
     value = JSON.parse(text, cardReviver)
   } catch (error) {
     const code = error instanceof Error ? error.message : ""
-    return cardFail(code === CARD_NONFINITE ? "数字必须是有限数" : "JSON 解析失败")
+    return cardFail(code === CARD_NONFINITE ? t("prose.number-must-be-finite") : t("prose.failed-to-parse-json"))
   }
   return cardCheck(value)
 }
@@ -358,17 +360,18 @@ function cardFenceHtml(raw, label, code) {
 const HTML_KIND = "html"
 export const HTML_SOURCE_LIMIT = 64 * 1024
 const HTML_CACHE_LIMIT = 200
-const HTML_INVALID_NOTE = "这个内嵌页面没有渲染，已按原文显示"
+let HTML_INVALID_NOTE = t("prose.this-embedded-page-could-not-be-rendered-and")
+onLocaleChange(() => { HTML_INVALID_NOTE = t("prose.this-embedded-page-could-not-be-rendered-and") })
 
 const htmlCache = new Map()
 
 function htmlFail(reason) {
-  return { ok: false, note: `${HTML_INVALID_NOTE}；${reason}` }
+  return { ok: false, note: `${HTML_INVALID_NOTE}${t("format.clauseSeparator")}${reason}` }
 }
 
 function htmlCheckSource(text, limit = HTML_SOURCE_LIMIT) {
-  if (!text.trim()) return htmlFail("这段 HTML 是空的")
-  if (text.length > limit) return htmlFail(`这段 HTML 超过 ${limit} 字符`)
+  if (!text.trim()) return htmlFail(t("prose.this-html-is-empty"))
+  if (text.length > limit) return htmlFail(t("prose.this-html-exceeds-0-characters", [limit]))
   return { ok: true, source: text }
 }
 
@@ -399,7 +402,7 @@ function iuiFenceInvalid(note, label, code) {
 
 function iuiFenceHtml(raw, label, code, closed) {
   if (raw.length > IUI_SOURCE_LIMIT) {
-    return iuiFenceInvalid(`UI 源超过 ${IUI_SOURCE_LIMIT} 字符，已按原文显示`, label, code)
+    return iuiFenceInvalid(t("iui.ui-source-exceeds-0-characters-showing-raw-t", [IUI_SOURCE_LIMIT]), label, code)
   }
   if (!closed) {
     return `<div class="fence fence-iui" data-iui-state="pending" data-iui-streaming="1" data-iui-src="${escapeHtml(raw)}">${label}${code}</div>`
@@ -420,7 +423,8 @@ const PREVIEW_KIND = "preview"
 const PREVIEW_PATH_LIMIT = 512
 const PREVIEW_COUNT_LIMIT = 20
 const PREVIEW_IMAGE_PATH = /\.(png|jpe?g|webp|gif)$/i
-const PREVIEW_INVALID_NOTE = "这个引用预览没有可用的路径，路径要以 / 开头"
+let PREVIEW_INVALID_NOTE = t("prose.this-reference-preview-has-no-usable-path-pa")
+onLocaleChange(() => { PREVIEW_INVALID_NOTE = t("prose.this-reference-preview-has-no-usable-path-pa") })
 
 export function previewParse(source) {
   const paths = []

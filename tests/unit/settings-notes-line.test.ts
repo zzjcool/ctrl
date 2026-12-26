@@ -111,7 +111,7 @@ test("a setting note is one whole layer that scrolls inside the row it belongs t
 test("a question mark opens the inline description, and exists only when the row has one", () => {
   const rowsJs = readFileSync(path.join(repoRoot, "src/web/public/settings-rows.js"), "utf8")
   assert.match(rowsJs, /const more = el\("button", "setting-help setting-more"\)/, "the mark keeps the vendored icon button")
-  assert.match(rowsJs, /more\.setAttribute\("aria-label", `说明：\$\{setting\.label\}`\)/, "the icon alone carries an accessible name naming its field")
+  assert.match(rowsJs, /more\.setAttribute\("aria-label", t\("settings\.description-0", \[setting\.label\]\)\)/, "the icon alone carries an accessible name naming its field")
   assert.match(rowsJs, /more\.setAttribute\("aria-controls", descId\)/, "the mark controls its inline description")
   assert.match(rowsJs, /more\.setAttribute\("aria-describedby", descId\)/, "and describes the same description")
   assert.match(rowsJs, /more\.innerHTML = iconMarkup\("help"\)/, "the mark is the vendored icon, never a ? glyph")

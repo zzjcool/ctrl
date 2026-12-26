@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { els, state } from "./store.js"
 import { el, fill } from "./web-utils.js"
 import { numberOf } from "./time-format.js"
@@ -18,17 +19,28 @@ const OFFSET_ZONE = /^[+-]\d{2}(:?\d{2}){0,2}$/
 const OBSERVE_API = "/api/v1/observe"
 const OBSERVE_POLL_MS = 30_000
 const OBSERVE_SECTIONS_DELAY_MS = 300
-const OBSERVE_LEVELS = { ok: "正常", warn: "注意", fail: "失败" }
-const OBSERVE_KNOWN_BAD = "指标本身有问题"
-const USAGE_PARTS = [{ tone: "a", name: "输入 prompt", field: "promptTokens" }, { tone: "b", name: "输出 completion", field: "completionTokens" }]
-const HELP_LABEL = "说明"
-const TOKEN_HELP_LINES = ["输入 prompt：发给模型的内容，含对话历史、指令、工具定义", "输出 completion：模型生成的内容"]
-const HIT_NAME = "今日缓存命中率"
-const HIT_NOTE = "输入中从服务商缓存读到的部分：不用重算，通常便宜得多"
-const TREND_NAME = "词元 token"
-const TREND_SLOTS = ["今天", "昨天", "近 7 天均值"]
-const TREND_VERSUS = "今天 vs 7 日均值"
-const TREND_VERSUS_NOTE = "输入与输出的今天、昨天与近 7 天均值，最后一列是今天占近 7 天均值的比例"
+let OBSERVE_LEVELS = { ok: t("capabilities.ok"), warn: t("observe.warning"), fail: t("tools.failed") }
+onLocaleChange(() => { OBSERVE_LEVELS = { ok: t("capabilities.ok"), warn: t("observe.warning"), fail: t("tools.failed") } })
+let OBSERVE_KNOWN_BAD = t("observe.the-metric-itself-is-invalid")
+onLocaleChange(() => { OBSERVE_KNOWN_BAD = t("observe.the-metric-itself-is-invalid") })
+let USAGE_PARTS = [{ tone: "a", name: t("observe.input-prompt"), field: "promptTokens" }, { tone: "b", name: t("observe.output-completion"), field: "completionTokens" }]
+onLocaleChange(() => { USAGE_PARTS = [{ tone: "a", name: t("observe.input-prompt"), field: "promptTokens" }, { tone: "b", name: t("observe.output-completion"), field: "completionTokens" }] })
+let HELP_LABEL = t("observe.help")
+onLocaleChange(() => { HELP_LABEL = t("observe.help") })
+let TOKEN_HELP_LINES = [t("observe.input-prompt-content-sent-to-the-model-inclu"), t("observe.output-completion-content-generated-by-the-m")]
+onLocaleChange(() => { TOKEN_HELP_LINES = [t("observe.input-prompt-content-sent-to-the-model-inclu"), t("observe.output-completion-content-generated-by-the-m")] })
+let HIT_NAME = t("observe.today-s-cache-hit-rate")
+onLocaleChange(() => { HIT_NAME = t("observe.today-s-cache-hit-rate") })
+let HIT_NOTE = t("observe.the-portion-of-input-read-from-the-provider")
+onLocaleChange(() => { HIT_NOTE = t("observe.the-portion-of-input-read-from-the-provider") })
+let TREND_NAME = t("observe.tokens")
+onLocaleChange(() => { TREND_NAME = t("observe.tokens") })
+let TREND_SLOTS = [t("observe.today-2"), t("observe.yesterday"), t("observe.7-day-average")]
+onLocaleChange(() => { TREND_SLOTS = [t("observe.today-2"), t("observe.yesterday"), t("observe.7-day-average")] })
+let TREND_VERSUS = t("observe.today-vs-7-day-average")
+onLocaleChange(() => { TREND_VERSUS = t("observe.today-vs-7-day-average") })
+let TREND_VERSUS_NOTE = t("observe.today-yesterday-and-7-day-average-for-input")
+onLocaleChange(() => { TREND_VERSUS_NOTE = t("observe.today-yesterday-and-7-day-average-for-input") })
 const MARGIN_NEAR = 0.2
 
 const OBSERVE_MODULE_KEYS = ["verdict", "cost", "latency", "memory", "queue", "anomalies"]
@@ -43,12 +55,13 @@ const observeModules = {
 const observeMeta = { generatedAt: null, days: null }
 const observeView = { data: null, loaded: false, error: false }
 const observeCostTrend = { range: null, days: [], kinds: [] }
-const OBSERVE_ERROR_TEXT = "观测数据加载失败，请稍后重试。"
+let OBSERVE_ERROR_TEXT = t("observe.failed-to-load-observe-data-please-try-again")
+onLocaleChange(() => { OBSERVE_ERROR_TEXT = t("observe.failed-to-load-observe-data-please-try-again") })
 let observeGeneration = 0
 let costSeriesRendered = false
 
 function usageTitle(bucket) {
-  return `${countText(bucket.calls)} 次 · 输入 ${tokenText(bucket.promptTokens)} · 输出 ${tokenText(bucket.completionTokens)} · 缓存命中 ${ratioText(cacheRate(bucket))}`
+  return t("observe.0-calls-input-1-output-2-cache-hit-3", [countText(bucket.calls), tokenText(bucket.promptTokens), tokenText(bucket.completionTokens), ratioText(cacheRate(bucket))])
 }
 
 function statOf(name, bucket, today, note) {
@@ -115,7 +128,7 @@ function hitParts(cost) {
     fold({
       label: HELP_LABEL,
       className: "observe-help",
-      lines: [HIT_NOTE, `昨天 ${ratioText(yesterday)} · 近 7 天均值 ${ratioText(week)}`],
+      lines: [HIT_NOTE, t("observe.yesterday-0-7-day-average-1", [ratioText(yesterday), ratioText(week)])],
     }),
   ]
 }
@@ -186,7 +199,7 @@ function rowLevel(item) {
 }
 
 function marginAmount(room, kind, unit) {
-  if (kind === "ratio") return `${(Math.abs(room) * 100).toFixed(1)} 个百分点`
+  if (kind === "ratio") return t("observe.0-percentage-points", [(Math.abs(room) * 100).toFixed(1)])
   const amount = formatMetric(Math.abs(room), kind)
   return unit === "" ? amount : `${amount} ${unit}`
 }
@@ -196,12 +209,12 @@ function marginText(item) {
   const threshold = numberOf(item.threshold)
   if (value === null || threshold === null) return null
   const kind = metricKindOf(item.metric)
-  if (threshold === 0) return `阈值就是 0，当前 ${formatMetric(value, kind)}`
+  if (threshold === 0) return t("observe.threshold-is-0-current-value-is-0", [formatMetric(value, kind)])
   const room = item.direction === "below" ? value - threshold : threshold - value
-  if (Math.abs(room) < 1e-9) return "正好在阈值上"
+  if (Math.abs(room) < 1e-9) return t("observe.exactly-at-the-threshold")
   if (!item.breached && room > threshold * MARGIN_NEAR) return null
   const amount = marginAmount(room, kind, metricUnitOf(item.metric))
-  return room > 0 ? `余量 ${amount}` : `超出 ${amount}`
+  return room > 0 ? t("observe.remaining-0", [amount]) : t("observe.over-0", [amount])
 }
 
 function checkRow(item) {
@@ -218,9 +231,9 @@ function checkRow(item) {
   if (margin !== null) row.append(el("span", "observe-check-margin", margin))
   const lines = []
   if (item.detail !== null) lines.push(item.detail)
-  if (item.since !== null) lines.push(`自 ${stampText(item.since)}`)
-  if (item.knownBad !== null) lines.push(`${OBSERVE_KNOWN_BAD}：${item.knownBad}`)
-  if (lines.length > 0 && (item.breached || item.knownBad !== null)) row.append(fold({ label: "展开", className: "observe-more", lines }))
+  if (item.since !== null) lines.push(t("observe.since-0", [stampText(item.since)]))
+  if (item.knownBad !== null) lines.push(t("format.colon", [OBSERVE_KNOWN_BAD, item.knownBad]))
+  if (lines.length > 0 && (item.breached || item.knownBad !== null)) row.append(fold({ label: t("focus.expand"), className: "observe-more", lines }))
   return row
 }
 
@@ -228,7 +241,7 @@ function badgeText(verdict) {
   if (verdict === null || verdict.level === null) return DASH
   const word = OBSERVE_LEVELS[verdict.level] ?? DASH
   const breached = verdict.items.filter((item) => item.breached).length
-  return breached === 0 ? word : `${word} · ${breached} 项越界`
+  return breached === 0 ? word : t("observe.0-1-over-limit", [word, breached])
 }
 
 function renderVerdict(verdict) {
@@ -278,7 +291,7 @@ function renderCostTrend(cost) {
 }
 
 function renderCostTrendFailure() {
-  fill(els.observeChart, [el("p", "observe-chart-note", "成本趋势加载失败")])
+  fill(els.observeChart, [el("p", "observe-chart-note", t("observe.failed-to-load-cost-trend"))])
   fill(els.observeKinds, [])
   setTrendState("error")
 }
@@ -327,7 +340,7 @@ function renderCost(cost) {
   const trend = trendParts(cost)
   const hit = hitParts(cost)
   const note = timezoneTag() || undefined
-  fill(els.observeCost, cost === null ? [] : [statOf("今天调用", cost.today, true, note), statOf("昨天调用", cost.yesterday, false, note), statOf("近 7 天日均", cost.avg7d, false)])
+  fill(els.observeCost, cost === null ? [] : [statOf(t("observe.calls-today"), cost.today, true, note), statOf(t("observe.calls-yesterday"), cost.yesterday, false, note), statOf(t("observe.7-day-average-2"), cost.avg7d, false)])
   fill(els.observeTokens, tokenParts(cost))
   fill(els.observeHit, hit)
   if (els.observeHit) els.observeHit.hidden = hit.length === 0
@@ -374,8 +387,8 @@ function errorNote(text) {
 
 function renderModuleFailure(key) {
   if (key === "verdict") {
-    fill(els.observeVerdict, [el("span", "observe-badge-text", "判据加载失败")])
-    fill(els.observeChecks, [el("li", "observe-chart-note", "判据加载失败")])
+    fill(els.observeVerdict, [el("span", "observe-badge-text", t("observe.failed-to-load-criteria"))])
+    fill(els.observeChecks, [el("li", "observe-chart-note", t("observe.failed-to-load-criteria"))])
     return
   }
   if (key === "cost") {
@@ -384,26 +397,26 @@ function renderModuleFailure(key) {
       fill(els.observeHit, [])
       els.observeHit.hidden = true
     }
-    fill(els.observeCost, [errorNote("成本数据加载失败")])
+    fill(els.observeCost, [errorNote(t("observe.failed-to-load-cost-data"))])
     fill(els.observeTrend, [])
     fill(els.observeNotes, [])
     if (!costSeriesRendered && costChartView.error) renderCostTrendFailure()
     return
   }
   if (key === "latency") {
-    fill(els.observeLag, [errorNote("延迟数据加载失败")])
+    fill(els.observeLag, [errorNote(t("observe.failed-to-load-latency-data"))])
     fill(els.observeSlow, [])
     fill(els.observeReads, [])
     return
   }
   if (key === "memory") {
-    fill(els.observeRing, [errorNote("记忆数据加载失败")])
+    fill(els.observeRing, [errorNote(t("observe.failed-to-load-memory-data"))])
     return
   }
   if (key === "queue") {
     renderQueue(null, currentVerdict())
     if (els.observeQueueError) {
-      els.observeQueueError.textContent = "队列数据加载失败"
+      els.observeQueueError.textContent = t("observe.failed-to-load-queue-data")
       els.observeQueueError.hidden = false
     }
     return
@@ -413,7 +426,7 @@ function renderModuleFailure(key) {
       els.observeWindow.hidden = true
       els.observeWindow.replaceChildren()
     }
-    fill(els.observeAnomalies, [errorNote("异常数据加载失败")])
+    fill(els.observeAnomalies, [errorNote(t("observe.failed-to-load-anomaly-data"))])
   }
 }
 
@@ -476,7 +489,7 @@ function applyModuleData(key, data) {
 }
 
 function observeRetryButton() {
-  const retry = el("button", "ui-retry", "重试")
+  const retry = el("button", "ui-retry", t("boot.retry"))
   retry.type = "button"
   retry.addEventListener("click", () => {
     observeView.error = false
@@ -509,7 +522,7 @@ function observePanelNode() {
 
 function renderObserveChrome() {
   if (els.observeStamp) {
-    els.observeStamp.textContent = observeMeta.generatedAt === null ? DASH : `生成 ${stampText(observeMeta.generatedAt)} · 近 ${countText(observeMeta.days)} 天`
+    els.observeStamp.textContent = observeMeta.generatedAt === null ? DASH : t("observe.generated-0-last-1-days", [stampText(observeMeta.generatedAt), countText(observeMeta.days)])
   }
   const allError = OBSERVE_MODULE_KEYS.every((key) => observeModules[key].status === "error")
   const allSettled = OBSERVE_MODULE_KEYS.every((key) => observeModules[key].status === "ready" || observeModules[key].status === "error")

@@ -26,6 +26,7 @@ import { META_MEMORIES_FTS_DIRTY } from "./memory-fts.ts"
 import { normalizeMemoryText } from "./memory-text.ts"
 import { countMemoryPointers, getMemoryPointer, getMemoryPointerByLegacyId, type MemoryPointer } from "./pointers.ts"
 import { MEMORY_CATALOGUE_PREFIX } from "./prompt-tail.ts"
+import { runtimeText } from "../shared/i18n.ts"
 import {
   countMemoryKindsByName,
   countMemoryStatesByName,
@@ -196,13 +197,13 @@ export function memoryCatalogueLine(db: MemoryDb | undefined): string {
   const raw = counts.raw
   const pointers = cataloguePointerCount(db)
   if (total === 0 && pointers === 0) {
-    return clipChars(`${MEMORY_CATALOGUE_PREFIX}还是空的（未整理 ${raw}）${CATALOGUE_HINT}`, MEMORY_CATALOGUE_MAX_CHARS)
+    return clipChars(runtimeText(`${MEMORY_CATALOGUE_PREFIX}还是空的（未整理 ${raw}）${CATALOGUE_HINT}`, "server.memory-catalogue-empty", [String(raw)]), MEMORY_CATALOGUE_MAX_CHARS)
   }
   const shown = kinds.slice(0, MEMORY_CATALOGUE_KINDS).map((entry) => `${entry.kind} ${entry.n}`)
   const more = kinds.length > MEMORY_CATALOGUE_KINDS ? " · …" : ""
   const pointerPart = pointers > 0 ? `${shown.length === 0 ? "" : " · "}pointer ${pointers}` : ""
   const body = `${shown.join(" · ")}${more}${pointerPart}（未整理 ${raw}）`
-  return clipChars(`${MEMORY_CATALOGUE_PREFIX}${body}${CATALOGUE_HINT}`, MEMORY_CATALOGUE_MAX_CHARS)
+  return clipChars(runtimeText(`${MEMORY_CATALOGUE_PREFIX}${body}${CATALOGUE_HINT}`, "server.memory-catalogue-line", [body, String(raw)]), MEMORY_CATALOGUE_MAX_CHARS)
 }
 
 function recallList(db: MemoryDb, opts: RecallListOptions): MemoryRow[] {
@@ -349,7 +350,7 @@ function renderCountsLine(db: MemoryDb, scope: RecallScope, kind: string | undef
   const all = MEMORY_STATES.reduce((sum, state) => sum + counts[state], 0)
   const states = MEMORY_STATES.map((state) => `${state} ${counts[state]}`).join(" · ")
   const kindPart = kinds.length === 0 ? "kinds none" : `kinds ${kinds.map((entry) => `${entry.kind} ${entry.n}`).join(" · ")}`
-  return `counts: all ${all} · ${states} | ${kindPart} · 未整理 ${counts.raw}`
+  return runtimeText(`counts: all ${all} · ${states} | ${kindPart} · 未整理 ${counts.raw}`, "server.memory-counts-line", [String(all), states, kindPart, String(counts.raw)])
 }
 
 function renderListRow(row: MemoryRow, now: Date): string {

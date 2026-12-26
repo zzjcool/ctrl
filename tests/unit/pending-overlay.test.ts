@@ -5,6 +5,8 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { absorbMarkers } from "../../src/web/public/composer-attach.js"
 import { appSources } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()

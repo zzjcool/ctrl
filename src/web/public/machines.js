@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { messageOf, request, toast } from "./api.js"
 import { MACHINES_API } from "./constants.js"
 import { clearLoading, markLoading } from "./skeleton.js"
@@ -31,11 +32,11 @@ function sortMachines(list) {
 
 function ensureLocal(list) {
   if (list.some((item) => item.id === "local")) return list
-  return [normalizeMachine({ id: "local", name: "本机", kind: "local", builtin: true, state: "online", tags: [], roots: [], defaultRoot: "", policy: { disabled: false, allowedRoleIds: [] } }), ...list]
+  return [normalizeMachine({ id: "local", name: t("focus.local-machine"), kind: "local", builtin: true, state: "online", tags: [], roots: [], defaultRoot: "", policy: { disabled: false, allowedRoleIds: [] } }), ...list]
 }
 
 function descriptorOf(machine) {
-  if (machine.kind === "local") return "内置虚拟机器 · 当前工作区"
+  if (machine.kind === "local") return t("machines.built-in-virtual-machine-current-workspace")
   const health = machine.health
   const parts = []
   if (health && health.os) parts.push(health.os)
@@ -43,7 +44,7 @@ function descriptorOf(machine) {
   if (machine.defaultRoot) parts.push(machine.defaultRoot)
   if (parts.length > 0) return parts.join(" · ")
   if (machine.host) return `${machine.username}@${machine.host}:${machine.port}`
-  return "SSH 机器"
+  return t("machines.ssh-machine")
 }
 
 function stateDotNode(state) {
@@ -68,12 +69,12 @@ function machineCard(machine) {
   const card = el("div", "machine-card")
   const main = el("button", "machine-card-main")
   main.type = "button"
-  main.setAttribute("aria-label", `查看机器 ${machine.name}`)
+  main.setAttribute("aria-label", t("machines.view-machine-0", [machine.name]))
   main.addEventListener("click", () => {
     void openMachineDetail(machine.id)
   })
   const top = el("span", "machine-card-top")
-  top.append(el("span", "machine-name", machine.name), el("span", "machine-kind", machine.kind === "local" ? "本地" : "SSH"), stateChip(machine))
+  top.append(el("span", "machine-name", machine.name), el("span", "machine-kind", machine.kind === "local" ? t("machines.local") : "SSH"), stateChip(machine))
   const desc = el("span", "machine-desc", descriptorOf(machine))
   const meta = el("span", "machine-meta")
   if (machine.tags.length > 0) {
@@ -81,9 +82,9 @@ function machineCard(machine) {
     for (const tag of machine.tags) tags.append(el("span", "machine-tag", tag))
     meta.append(tags)
   }
-  const roles = el("span", "machine-role-count", `${machine.roleCount} 个角色`)
+  const roles = el("span", "machine-role-count", t("machines.0-roles", [machine.roleCount]))
   meta.append(roles)
-  if (machinesState.testing.has(machine.id)) meta.append(el("span", "machine-testing", "测试中…"))
+  if (machinesState.testing.has(machine.id)) meta.append(el("span", "machine-testing", t("machines.testing")))
   main.append(top, desc, meta)
   card.append(main)
   row.append(card)
@@ -93,7 +94,7 @@ function machineCard(machine) {
 function countText() {
   if (!machinesState.loaded) return "—"
   const remote = machinesState.items.filter((item) => isRemoteMachine(item)).length
-  return `${remote} 台远端 + 1 台本机`
+  return t("machines.0-remote-1-local", [remote])
 }
 
 function renderError() {
@@ -105,7 +106,7 @@ function renderError() {
     return
   }
   node.hidden = false
-  node.replaceChildren(el("span", null, `机器列表加载失败：${machinesState.error}`), retryButton(() => void refreshMachines()))
+  node.replaceChildren(el("span", null, t("machines.failed-to-load-machines-0", [machinesState.error])), retryButton(() => void refreshMachines()))
 }
 
 function renderStatus() {
@@ -136,7 +137,7 @@ export function renderMachines() {
   if (machinesState.loading && !machinesState.loaded) {
     if (empty) empty.hidden = true
     fill(list, machineSkeletonRows())
-    markLoading(panel, "正在读取机器")
+    markLoading(panel, t("machines.loading-machines"))
     return
   }
   clearLoading(panel)
@@ -227,17 +228,17 @@ async function testAllMachines() {
   const button = byId("machines-test-all")
   const targets = machinesState.items.filter((item) => isRemoteMachine(item))
   if (targets.length === 0) {
-    machinesState.status = "没有远端机器可测试"
+    machinesState.status = t("machines.no-remote-machines-to-test")
     renderMachines()
     return
   }
   if (button) button.disabled = true
-  machinesState.status = "正在测试全部机器…"
+  machinesState.status = t("machines.testing-all-machines")
   renderMachines()
   const results = await Promise.all(targets.map((item) => testOne(item)))
   const ok = results.filter((item) => item && item.ok).length
   const failed = results.filter((item) => item && !item.ok)
-  machinesState.status = `已测试 ${results.length} 台：${ok} 台通过${failed.length > 0 ? `，${failed.length} 台失败` : ""}`
+  machinesState.status = t("machines.tested-0-machines-1-passed-2", [results.length, ok, failed.length > 0 ? t("machines.0-failed", [failed.length]) : ""])
   if (button) button.disabled = false
   renderMachines()
 }
@@ -255,7 +256,7 @@ function openWizard() {
     onDone: (machine) => {
       setWizardMode(false)
       applyMachine(machine)
-      machinesState.status = "机器已保存"
+      machinesState.status = t("machines.machine-saved")
       renderMachines()
       void refreshMachines()
     },

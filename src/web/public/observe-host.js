@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { els } from "./store.js"
 import { el } from "./web-utils.js"
 import { skeletonLine } from "./skeleton.js"
@@ -317,15 +318,15 @@ const HOST_METRICS = [
       return {
         value: percent === null ? DASH : ratioText(percent / 100),
         unit: "",
-        sub: cores === null ? DASH : `${countText(cores)} 核`,
+        sub: cores === null ? DASH : t("observe.0-cores", [countText(cores)]),
       }
     },
   },
   {
     key: "memory",
-    label: "内存",
+    get label() { return t("observe.memory") },
     kind: "percent",
-    lines: [{ name: "内存", key: "memory", pick: hostMemoryPointPercent }],
+    lines: [{ get name() { return t("observe.memory") }, key: "memory", pick: hostMemoryPointPercent }],
     range: () => ({ min: 0, max: 100, step: 50 }),
     head(view) {
       const used = view === null ? null : view.memoryUsed
@@ -339,16 +340,16 @@ const HOST_METRICS = [
     },
     note(view) {
       const rss = view === null ? null : view.ctrlRss
-      return rss === null ? `ctrl 自身 ${DASH}` : `ctrl 自身 ${bytesText(rss)}`
+      return rss === null ? t("observe.ctrl-itself-0", [DASH]) : t("observe.ctrl-itself-0", [bytesText(rss)])
     },
   },
   {
     key: "network",
-    label: "网络",
+    get label() { return t("observe.network") },
     kind: "bytes",
     lines: [
-      { name: "收", key: "rx", smooth: true },
-      { name: "发", key: "tx", smooth: true },
+      { get name() { return t("observe.receive") }, key: "rx", smooth: true },
+      { get name() { return t("observe.send") }, key: "tx", smooth: true },
     ],
     range: (points, previous) => hostRateBounds(hostValues(points, ["rx", "tx"]), previous),
     head(view) {
@@ -358,7 +359,7 @@ const HOST_METRICS = [
       return {
         value: rx === null ? DASH : parts[0],
         unit: rx === null ? "" : `${parts[1]}/s`,
-        sub: tx === null ? DASH : `发 ${bytesText(tx)}/s`,
+        sub: tx === null ? DASH : t("observe.send-0-s", [bytesText(tx)]),
       }
     },
   },

@@ -1,11 +1,18 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { el } from "./web-utils.js"
 
-const PROTOCOLS = [
-  { value: "openai-completions", label: "OpenAI 兼容 (openai-completions)" },
+let PROTOCOLS = [
+  { value: "openai-completions", label: t("providers.openai-compatible-openai-completions") },
   { value: "openai-responses", label: "OpenAI Responses (openai-responses)" },
   { value: "anthropic-messages", label: "Anthropic Messages (anthropic-messages)" },
   { value: "google-generative-ai", label: "Google Generative AI (google-generative-ai)" },
 ]
+onLocaleChange(() => { PROTOCOLS = [
+  { value: "openai-completions", label: t("providers.openai-compatible-openai-completions") },
+  { value: "openai-responses", label: "OpenAI Responses (openai-responses)" },
+  { value: "anthropic-messages", label: "Anthropic Messages (anthropic-messages)" },
+  { value: "google-generative-ai", label: "Google Generative AI (google-generative-ai)" },
+] })
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
@@ -81,12 +88,19 @@ function readProvider(raw) {
   return provider
 }
 
+function providerDisplayName(provider) {
+  const name = textOf(provider && provider.name)
+  const id = textOf(provider && provider.id)
+  if ((id === "any-endpoint" || id === "ctrl-pi") && name === "默认接入点") return t("onboarding.default-endpoint")
+  return name || id
+}
+
 function protocolLabel(value) {
-  if (value === "openai-completions") return "OpenAI 兼容"
+  if (value === "openai-completions") return t("providers.openai-compatible")
   if (value === "openai-responses") return "OpenAI Responses"
   if (value === "anthropic-messages") return "Anthropic"
   if (value === "google-generative-ai") return "Gemini"
-  return value || "未知协议"
+  return value || t("providers.unknown-protocol")
 }
 
 function parseHeaderLines(raw) {
@@ -96,10 +110,10 @@ function parseHeaderLines(raw) {
     const line = lines[index].trim()
     if (line === "") continue
     const colon = line.indexOf(":")
-    if (colon <= 0) return { error: `请求头第 ${index + 1} 行格式应为 Key: Value` }
+    if (colon <= 0) return { error: t("providers.headers-line-0-must-be-in-key-value-format", [index + 1]) }
     const key = line.slice(0, colon).trim()
     const value = line.slice(colon + 1).trim()
-    if (key === "" || !HEADER_NAME_PATTERN.test(key)) return { error: `请求头第 ${index + 1} 行的键名不合法` }
+    if (key === "" || !HEADER_NAME_PATTERN.test(key)) return { error: t("providers.invalid-header-name-on-row-0", [index + 1]) }
     headers[key] = value
   }
   return { headers }
@@ -108,9 +122,9 @@ function parseHeaderLines(raw) {
 function parseTimeoutField(raw) {
   const text = textOf(raw).trim()
   if (text === "") return { value: undefined }
-  if (!/^\d+$/.test(text)) return { error: "超时需为 1000 到 600000 之间的整数（毫秒）" }
+  if (!/^\d+$/.test(text)) return { error: t("providers.timeout-must-be-an-integer-between-1000-and") }
   const value = Number(text)
-  if (!Number.isInteger(value) || value < 1000 || value > 600000) return { error: "超时需为 1000 到 600000 之间的整数（毫秒）" }
+  if (!Number.isInteger(value) || value < 1000 || value > 600000) return { error: t("providers.timeout-must-be-an-integer-between-1000-and") }
   return { value }
 }
 
@@ -186,10 +200,10 @@ function makeProtocolSelect(value) {
 
 function validateModelId(raw, models) {
   const id = textOf(raw).trim()
-  if (id === "") return { error: "请输入模型 ID" }
-  if ([...id].length > MODEL_ID_MAX) return { error: `模型 ID 不能超过 ${MODEL_ID_MAX} 个字符` }
-  if (MODEL_ID_BAD.test(id)) return { error: "模型 ID 不能包含空白或换行" }
-  if (models.includes(id)) return { error: `模型 ${id} 已在列表中` }
+  if (id === "") return { error: t("providers.enter-a-model-id") }
+  if ([...id].length > MODEL_ID_MAX) return { error: t("providers.model-id-cannot-exceed-0-characters", [MODEL_ID_MAX]) }
+  if (MODEL_ID_BAD.test(id)) return { error: t("providers.model-id-cannot-contain-whitespace-or-line-b") }
+  if (models.includes(id)) return { error: t("providers.model-0-is-already-in-the-list", [id]) }
   return { id }
 }
 
@@ -264,6 +278,7 @@ export {
   pickDefault,
   readProvider,
   protocolLabel,
+  providerDisplayName,
   parseHeaderLines,
   parseTimeoutField,
   isHttpUrl,

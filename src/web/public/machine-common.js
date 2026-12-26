@@ -1,13 +1,22 @@
+import { t, onLocaleChange } from "./i18n.js"
 const LOCAL_ID = "local"
 
-const STATE_LABELS = {
-  unknown: "未知",
-  online: "在线",
-  offline: "离线",
-  auth_failed: "认证失败",
-  host_key_changed: "主机密钥变化",
-  disabled: "已禁用",
+let STATE_LABELS = {
+  unknown: t("machines.unknown"),
+  online: t("machines.online"),
+  offline: t("machines.offline"),
+  auth_failed: t("machines.authentication-failed"),
+  host_key_changed: t("machines.host-key-changed"),
+  disabled: t("machines.disabled"),
 }
+onLocaleChange(() => { STATE_LABELS = {
+  unknown: t("machines.unknown"),
+  online: t("machines.online"),
+  offline: t("machines.offline"),
+  auth_failed: t("machines.authentication-failed"),
+  host_key_changed: t("machines.host-key-changed"),
+  disabled: t("machines.disabled"),
+} })
 
 const STATE_TONES = {
   unknown: "muted",
@@ -111,7 +120,7 @@ function normalizeMachine(raw) {
   const state = textOf(value.state) || "unknown"
   return {
     id,
-    name: textOf(value.name) || (id === LOCAL_ID ? "本机" : id),
+    name: id === LOCAL_ID ? t("focus.local-machine") : textOf(value.name) || id,
     kind,
     host: textOf(value.host),
     port: typeof value.port === "number" && Number.isFinite(value.port) ? Math.trunc(value.port) : 22,
@@ -146,7 +155,7 @@ function isRemoteMachine(machine) {
 
 function machineStateLabel(state) {
   const key = textOf(state)
-  return Object.hasOwn(STATE_LABELS, key) ? STATE_LABELS[key] : key || "未知"
+  return Object.hasOwn(STATE_LABELS, key) ? STATE_LABELS[key] : key || t("machines.unknown")
 }
 
 function machineStateTone(state) {
@@ -158,7 +167,7 @@ function machineNameOf(machine) {
   if (machine === null || typeof machine !== "object") return ""
   if (machine.kind === "local" || machine.id === LOCAL_ID) return ""
   const name = textOf(machine.name)
-  if (name !== "" && name !== "本机" && name !== "local") return name
+  if (name !== "" && name !== t("focus.local-machine") && name !== "local") return name
   const id = textOf(machine.id)
   return id === LOCAL_ID || id === "" ? "" : id
 }
@@ -178,8 +187,8 @@ function parseTagInput(value) {
 
 function validRemotePath(value) {
   const path = textOf(value)
-  if (path === "") return "路径不能为空"
-  if (!path.startsWith("/")) return "路径必须是远端绝对路径（以 / 开头）"
+  if (path === "") return t("capabilities.path-cannot-be-empty")
+  if (!path.startsWith("/")) return t("machines.path-must-be-an-absolute-remote-path-startin")
   return ""
 }
 

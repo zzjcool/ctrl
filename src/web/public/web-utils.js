@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 function el(tag, className, text) {
   const node = document.createElement(tag)
   if (className) node.className = className
@@ -18,7 +19,7 @@ function oneLine(text) {
 }
 
 function retryButton(onRetry) {
-  const button = el("button", "ui-retry", "重试")
+  const button = el("button", "ui-retry", t("boot.retry"))
   button.type = "button"
   button.addEventListener("click", onRetry)
   return button

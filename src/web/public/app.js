@@ -1,3 +1,5 @@
+import { t, ensureLocale, onLocaleChange } from "./i18n.js"
+import { connectLocaleRefresh } from "./locale-refresh.js"
 import { nextEscapeTarget } from "./layout.js"
 import { RAIL_KEY, RAIL_MODE_QUERY, RAIL_OPEN_VALUE, mountSideRail } from "./side-rail.js"
 import { createSheetDrawer, prepareSheet } from "./drawer.js"
@@ -9,11 +11,11 @@ import { ATTACHMENT_ACCEPT } from "./images.js"
 import { iconMarkup } from "./icons.js"
 import { openPreview, previewBind } from "./preview.js"
 import { escapeTaken, overlayDepth } from "./overlay.js"
-import { closeJobDetail, openJobDetail } from "./lazy-views.js"
+import { closeJobDetail, openJobDetail, refreshLocaleViews } from "./lazy-views.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { applyInitialReadingPosition, noteReadingSnapshot, noteReadingStream, noteReadingStreamLive, prepareReadingPosition, wireReadingPosition } from "./reading-position.js"
 import { wireTimelineSearch } from "./timeline-search.js"
-import { appendEvents, buildRow, jumpToTimelineSeq, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, wireTimeline } from "./timeline.js"
+import { appendEvents, buildRow, flushTimelineLocale, jumpToTimelineSeq, loadTail, prependEvents, recordOf, refreshTimelineLocale, revealTimeline, separator, trimTimeline, wireTimeline } from "./timeline.js"
 import { scheduleEarlierCheck } from "./timeline-earlier.js"
 import { numberOf, pad2, toDate, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration } from "./time-format.js"
 import { startTimeSync, syncedNow, timeTicker } from "./time-sync.js"
@@ -29,7 +31,7 @@ import { state, els } from "./store.js"
 import { MERMAID_CDN, mermaidNote, mermaidSkeleton } from "./mermaid.js"
 import { focusWorkersEl } from "./workers.js"
 import { REVEAL_RATE_WINDOW_MS, revealSealBoot, revealReducedMotion, revealStop, revealResume } from "./reveal.js"
-import { messageOf, request, api, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock, connectConnection } from "./api.js"
+import { messageOf, repaintConnection, request, api, renderAuth, refreshAuth, submitAuth, setConnected, toast, connectAuthLock, connectConnection } from "./api.js"
 import { renderFocus, refreshFocus, submitFocusForm, noteFocusComposition, focusFieldKey, wireFocusWorkerNotes } from "./focus.js"
 import { wireFocusDelivery } from "./focus-unread.js"
 import { syncDocumentTitle, wireUnreadNotify } from "./unread-notify.js"
@@ -106,7 +108,6 @@ wirePolling({
   updateComposer,
   schedulePoll,
 })
-
 try {
   if ("scrollRestoration" in history) history.scrollRestoration = "manual"
 } catch {}
@@ -124,6 +125,7 @@ const RESUME_TITLE = {
   dangling_tool_call: "上次有一个工具调用没有结果，已经按失败标记",
   interrupted_turn: "上次的模型调用没有返回，那一轮被中断了",
 }
+onLocaleChange(() => { Object.assign(RESUME_TITLE, { dangling_tool_call: t("app.the-last-tool-call-returned-no-result-and-ha"), interrupted_turn: t("app.the-last-model-call-didn-t-return-so-that-tu") }) })
 function resumeKind() {
   const kind = state.resumePoint && typeof state.resumePoint.kind === "string" ? state.resumePoint.kind : ""
   if (!kind || kind === "clean" || kind === "empty") return ""
@@ -245,42 +247,42 @@ function updateHead() {
   const devMode = state.devMode === true
   els.devModeToggle.classList.toggle("is-on", devMode)
   els.devModeToggle.title = devMode
-    ? "开发模式：开（显示提案与 self_edit 面板，点一下关掉）"
-    : "开发模式：关（隐藏提案与 self_edit 面板，点一下打开）"
-  els.devModeValue.textContent = devMode ? "开" : "关"
+    ? t("app.dev-mode-on-shows-proposals-and-self-edit-pa")
+    : t("app.dev-mode-off-proposals-and-self-edit-panels")
+  els.devModeValue.textContent = devMode ? t("app.on") : t("app.off")
   const selfEdit = state.selfEdit
   els.selfEditItem.hidden = !devMode || !selfEdit
   if (selfEdit) {
     const branch = typeof selfEdit.branch === "string" ? selfEdit.branch : ""
     const shown = branch === "" ? "self_edit" : branch.length > 20 ? `…${branch.slice(-16)}` : branch
     els.selfEditValue.textContent = `🔒 ${shown}`
-    els.selfEditItem.title = `self_edit 正在跑：job ${selfEdit.jobId || "?"}，分支 ${branch || "?"}，提案 ${selfEdit.proposalId || "?"}`
+    els.selfEditItem.title = t("app.self-edit-running-job-0-branch-1-proposal-2", [selfEdit.jobId || "?", branch || "?", selfEdit.proposalId || "?"])
   }
 
   const proposalOpen = state.proposalOpen
   els.proposalsItem.hidden = !devMode || proposalOpen === null || proposalOpen <= 0
   els.proposalsValue.textContent = proposalOpen === null ? "" : String(proposalOpen)
   els.proposalsItem.title =
-    proposalOpen === null ? "待处理提案" : `${proposalOpen} 个提案等着拍板（/api/agent 的 proposals.open）`
+    proposalOpen === null ? t("app.pending-proposals") : t("app.0-proposals-awaiting-decision-api-agent-prop", [proposalOpen])
 
   const kind = resumeKind()
   els.resume.hidden = !kind
-  els.resume.title = kind ? RESUME_TITLE[kind] || `从上次中断处恢复（${kind}）` : ""
+  els.resume.title = kind ? RESUME_TITLE[kind] || t("app.resume-from-where-you-left-off-0", [kind]) : ""
 
   const memories = state.memoryCount
   els.memoryItem.hidden = memories === null
   els.memoryValue.textContent = memories === null ? "" : String(memories)
-  if (els.memoryBtn) els.memoryBtn.title = memories === null ? "看看它记住了什么" : `它记住了 ${memories} 条（点开可以搜 / 钉 / 删）`
+  if (els.memoryBtn) els.memoryBtn.title = memories === null ? t("app.see-what-it-remembers") : t("app.it-remembers-0-items-click-to-search-pin-or", [memories])
 
   const chars = state.windowChars
   els.windowItem.hidden = chars === null
   els.windowValue.textContent = chars === null ? "" : String(chars)
   els.windowItem.title =
     chars === null
-      ? "本窗口内的字符数"
+      ? t("app.characters-in-this-window")
       : state.windowStart !== null
-        ? `这个窗口从 seq ${state.windowStart} 开始，一共 ${chars} 字`
-        : `这个窗口里一共 ${chars} 字`
+        ? t("app.this-window-starts-at-seq-0-1-characters-tot", [state.windowStart, chars])
+        : t("app.0-characters-total-in-this-window", [chars])
 }
 
 function applyAutonomy(data) {
@@ -297,10 +299,10 @@ function renderAutonomy() {
   els.autonomyToggle.dataset.paused = paused ? "true" : "false"
   els.autonomyToggle.setAttribute("aria-pressed", paused ? "true" : "false")
   els.autonomyToggle.disabled = state.autonomyBusy === true
-  if (els.autonomyLabel) els.autonomyLabel.textContent = paused ? "已冻结" : "冻结自治"
+  if (els.autonomyLabel) els.autonomyLabel.textContent = paused ? t("app.frozen") : t("app.freeze-autonomy")
   els.autonomyToggle.title = paused
-    ? "自治已冻结：自动派单、自动合入和心跳都停了，点一下恢复"
-    : "冻结自治：暂停自动派单、自动合入和心跳"
+    ? t("app.autonomy-is-frozen-auto-dispatch-auto-merge")
+    : t("app.freeze-autonomy-pause-auto-dispatch-auto-mer")
 }
 
 async function toggleAutonomy() {
@@ -309,9 +311,9 @@ async function toggleAutonomy() {
   renderAutonomy()
   try {
     applyAutonomy(await request(AUTONOMY_API, { method: "POST", body: { paused: !state.autonomyPaused } }))
-    toast(state.autonomyPaused ? "自治已冻结：自动派单、自动合入和心跳都停了" : "自治已恢复")
+    toast(state.autonomyPaused ? t("app.autonomy-frozen-auto-dispatch-auto-merge-and") : t("app.autonomy-restored"))
   } catch (error) {
-    toast(`切换自治开关失败：${messageOf(error)}`)
+    toast(t("app.failed-to-toggle-autonomy-0", [messageOf(error)]))
   } finally {
     state.autonomyBusy = false
     renderAutonomy()
@@ -322,8 +324,8 @@ function updateEmpty() {
   const empty = state.loaded && state.eventCount === 0
   els.empty.hidden = !empty
   if (!empty) return
-  const name = state.name || "这个 agent"
-  els.emptyLine.textContent = `这是 ${name}：一个一直活着的 agent，它自己不动手，活交给 pi worker 去干。`
+  const name = state.name || t("app.this-agent")
+  els.emptyLine.textContent = t("app.this-is-0-an-always-on-agent-that-doesn-t-ac", [name])
 }
 
 let lastAgentSnapshot = 0
@@ -451,7 +453,7 @@ function railExpanded() {
 function syncRailToggle() {
   const expanded = railExpanded()
   els.panelToggle.setAttribute("aria-expanded", expanded ? "true" : "false")
-  els.panelToggle.title = railBreakpoint.matches ? "导航" : expanded ? "收起侧栏" : "展开侧栏"
+  els.panelToggle.title = railBreakpoint.matches ? t("app.navigation") : expanded ? t("app.collapse-sidebar") : t("app.expand-sidebar")
 }
 
 function setRailHidden(hidden) {
@@ -495,7 +497,7 @@ function syncRunPanel() {
   const changed = next !== runPanelShown
   const before = changed ? composerShape.snapshot() : null
   if (before) composerShape.guard(before)
-  syncRunPanelBase()
+  syncRunPanelBase(); if (!next) flushTimelineLocale()
   if (!changed) return
   runPanelShown = next
   composerShape.refit(before)
@@ -657,7 +659,7 @@ function wireComposerEvents() {
     event.preventDefault()
     const files = droppedImages(event)
     if (files.length === 0) {
-      toast("拖入的内容中没有可上传的文件")
+      toast(t("app.no-uploadable-files-in-the-dropped-content"))
       return
     }
     void attachFiles(files)
@@ -819,7 +821,10 @@ function openSettingsPage() {
 
 const BOOT_REVEAL_FALLBACK_MS = 3000
 
+connectLocaleRefresh(() => { renderFocus(); renderAutonomy(); updateHead(); updateEmpty(); updateComposer(); renderQueue(); renderAuth(); repaintConnection(); syncRunPanel(); syncRailToggle(); syncTitle(); refreshTimelineLocale(); refreshLocaleViews() })
+
 async function boot() {
+  void ensureLocale()
   const iconHosts =
     typeof document !== "undefined" && typeof document.querySelectorAll === "function"
       ? document.querySelectorAll("[data-icon]")

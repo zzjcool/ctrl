@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 export class IuiSyntaxError extends Error {
   constructor(message) {
     super(message)
@@ -36,11 +37,11 @@ function readString(source, start) {
       } else out += escaped
       continue
     }
-    if (char === "\n") throw new IuiSyntaxError("字符串不能跨行")
+    if (char === "\n") throw new IuiSyntaxError(t("iui.strings-cannot-span-multiple-lines"))
     out += char
     index += 1
   }
-  throw new IuiSyntaxError("字符串未闭合")
+  throw new IuiSyntaxError(t("iui.unterminated-string"))
 }
 
 function readTemplateRaw(source, start) {
@@ -54,13 +55,13 @@ function readTemplateRaw(source, start) {
     if (char === "`") return { raw: source.slice(start + 1, index), next: index + 1 }
     if (char === "$" && source[index + 1] === "{") {
       const close = findMatchingBrace(source, index + 1)
-      if (close < 0) throw new IuiSyntaxError("模板表达式未闭合")
+      if (close < 0) throw new IuiSyntaxError(t("iui.unclosed-template-expression"))
       index = close + 1
       continue
     }
     index += 1
   }
-  throw new IuiSyntaxError("模板字符串未闭合")
+  throw new IuiSyntaxError(t("iui.unclosed-template-string"))
 }
 
 function readNumber(source, start) {
@@ -124,7 +125,7 @@ export function tokenize(source) {
       index += 1
       continue
     }
-    throw new IuiSyntaxError(`无法识别的字符 ${JSON.stringify(char)}`)
+    throw new IuiSyntaxError(t("iui.unrecognized-character-0", [JSON.stringify(char)]))
   }
   tokens.push({ type: "eof", value: "" })
   return tokens
@@ -200,7 +201,7 @@ class ExprParser {
   expect(value) {
     const token = this.next()
     if (token.type !== "punct" || token.value !== value) {
-      throw new IuiSyntaxError(`需要 ${value}`)
+      throw new IuiSyntaxError(t("iui.expected-0", [value]))
     }
     return token
   }
@@ -247,14 +248,14 @@ class ExprParser {
       if (token.type === "punct" && token.value === ".") {
         this.next()
         const name = this.next()
-        if (name.type !== "ident") throw new IuiSyntaxError("属性名需要标识符")
+        if (name.type !== "ident") throw new IuiSyntaxError(t("iui.property-name-must-be-an-identifier"))
         current = { type: "member", object: current, property: name.value, optional: false }
         continue
       }
       if (token.type === "punct" && token.value === "?.") {
         this.next()
         const name = this.next()
-        if (name.type !== "ident") throw new IuiSyntaxError("属性名需要标识符")
+        if (name.type !== "ident") throw new IuiSyntaxError(t("iui.property-name-must-be-an-identifier"))
         current = { type: "member", object: current, property: name.value, optional: true }
         continue
       }
@@ -278,7 +279,7 @@ class ExprParser {
     this.expect("(")
     const args = []
     while (this.peek().value !== ")") {
-      if (this.peek().type === "eof") throw new IuiSyntaxError("括号未闭合")
+      if (this.peek().type === "eof") throw new IuiSyntaxError(t("iui.unclosed-parenthesis"))
       args.push(this.parseExpression(0))
       if (this.peek().value === ",") {
         this.next()
@@ -333,7 +334,7 @@ class ExprParser {
     this.next()
     const statements = []
     while (this.peek().value !== "}") {
-      if (this.peek().type === "eof") throw new IuiSyntaxError("函数体未闭合")
+      if (this.peek().type === "eof") throw new IuiSyntaxError(t("iui.unclosed-function-body"))
       if (this.peek().value === ";") {
         this.next()
         continue
@@ -354,7 +355,7 @@ class ExprParser {
     if (token.type === "ident" && (token.value === "const" || token.value === "let" || token.value === "var")) {
       this.next()
       const name = this.next()
-      if (name.type !== "ident") throw new IuiSyntaxError("变量名需要标识符")
+      if (name.type !== "ident") throw new IuiSyntaxError(t("iui.variable-name-must-be-an-identifier"))
       this.expect("=")
       return { kind: "const", name: name.value, expr: this.parseExpression(0) }
     }
@@ -388,7 +389,7 @@ class ExprParser {
     }
     if (token.value === "[") return this.parseArray()
     if (token.value === "{") return this.parseObject()
-    throw new IuiSyntaxError(`意外的符号 ${JSON.stringify(token.value)}`)
+    throw new IuiSyntaxError(t("iui.unexpected-symbol-0", [JSON.stringify(token.value)]))
   }
 
   parseTemplate() {
@@ -409,7 +410,7 @@ class ExprParser {
         if (text !== "") parts.push({ kind: "text", value: text })
         text = ""
         const close = findMatchingBrace(raw, index + 1)
-        if (close < 0) throw new IuiSyntaxError("模板表达式未闭合")
+        if (close < 0) throw new IuiSyntaxError(t("iui.unclosed-template-expression"))
         const inner = raw.slice(index + 2, close)
         parts.push({ kind: "expr", expr: parseExpressionSource(inner) })
         index = close + 1
@@ -426,7 +427,7 @@ class ExprParser {
     this.expect("[")
     const items = []
     while (this.peek().value !== "]") {
-      if (this.peek().type === "eof") throw new IuiSyntaxError("数组未闭合")
+      if (this.peek().type === "eof") throw new IuiSyntaxError(t("iui.unclosed-array"))
       items.push(this.parseExpression(0))
       if (this.peek().value === ",") {
         this.next()
@@ -442,10 +443,10 @@ class ExprParser {
     this.expect("{")
     const properties = []
     while (this.peek().value !== "}") {
-      if (this.peek().type === "eof") throw new IuiSyntaxError("对象未闭合")
+      if (this.peek().type === "eof") throw new IuiSyntaxError(t("iui.unclosed-object"))
       const keyToken = this.next()
       if (keyToken.type !== "ident" && keyToken.type !== "str" && keyToken.type !== "num") {
-        throw new IuiSyntaxError("对象键无效")
+        throw new IuiSyntaxError(t("iui.invalid-object-key"))
       }
       const key = String(keyToken.value)
       if (this.peek().value === ":") {
@@ -454,7 +455,7 @@ class ExprParser {
       } else if (keyToken.type === "ident") {
         properties.push({ key, value: { type: "identifier", name: key } })
       } else {
-        throw new IuiSyntaxError("对象键后需要冒号")
+        throw new IuiSyntaxError(t("iui.expected-a-colon-after-object-key"))
       }
       if (this.peek().value === ",") {
         this.next()
@@ -471,7 +472,7 @@ export function parseExpressionSource(source) {
   const tokens = tokenize(source)
   const parser = new ExprParser(tokens)
   const ast = parser.parseExpression(0)
-  if (parser.peek().type !== "eof") throw new IuiSyntaxError(`多余的输入 ${JSON.stringify(parser.peek().value)}`)
+  if (parser.peek().type !== "eof") throw new IuiSyntaxError(t("iui.unexpected-input-0", [JSON.stringify(parser.peek().value)]))
   return ast
 }
 
@@ -483,7 +484,7 @@ function parseHookRhs(parser) {
     callee = "DIL.useState"
   }
   const name = parser.next()
-  if (name.type !== "ident" || name.value !== "useState") throw new IuiSyntaxError("无法识别的状态声明")
+  if (name.type !== "ident" || name.value !== "useState") throw new IuiSyntaxError(t("iui.unrecognized-state-declaration"))
   parser.expect("(")
   const defaultAst = parser.parseExpression(0)
   let key = ""
@@ -496,7 +497,7 @@ function parseHookRhs(parser) {
     }
   }
   parser.expect(")")
-  if (parser.peek().type !== "eof") throw new IuiSyntaxError("状态声明后有多余内容")
+  if (parser.peek().type !== "eof") throw new IuiSyntaxError(t("iui.unexpected-content-after-state-declaration"))
   return { defaultAst, key, hook: callee ?? "useState" }
 }
 
@@ -511,7 +512,7 @@ export function parseIuiStatement(source) {
   try {
     const first = parser.peek()
     if (first.type !== "ident" || (first.value !== "const" && first.value !== "let" && first.value !== "var")) {
-      return { ok: false, error: "语句需要以 const 开头" }
+      return { ok: false, error: t("iui.statement-must-start-with-const") }
     }
     parser.next()
     if (parser.peek().value === "[") {
@@ -520,7 +521,7 @@ export function parseIuiStatement(source) {
       const comma = parser.next()
       const setter = parser.next()
       if (name.type !== "ident" || comma.value !== "," || setter.type !== "ident") {
-        return { ok: false, error: "状态声明需要 const [name, setter]" }
+        return { ok: false, error: t("iui.state-declaration-requires-const-name-setter") }
       }
       parser.expect("]")
       parser.expect("=")
@@ -528,10 +529,10 @@ export function parseIuiStatement(source) {
       return { ok: true, kind: "state", name: name.value, setter: setter.value, defaultAst: rhs.defaultAst, key: rhs.key, hook: rhs.hook }
     }
     const name = parser.next()
-    if (name.type !== "ident") return { ok: false, error: "变量名需要标识符" }
+    if (name.type !== "ident") return { ok: false, error: t("iui.variable-name-must-be-an-identifier") }
     parser.expect("=")
     const exprAst = parser.parseExpression(0)
-    if (parser.peek().type !== "eof") return { ok: false, error: "声明后有多余内容" }
+    if (parser.peek().type !== "eof") return { ok: false, error: t("iui.unexpected-content-after-declaration") }
     return { ok: true, kind: "const", name: name.value, exprAst }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }

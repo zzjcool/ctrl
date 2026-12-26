@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url"
 import ts from "typescript"
 import { attachmentBytes, attachmentMeta, fitImageBox, imageName, mediaName, mediaUrl, rememberAttachmentMeta, splitImageMarkers } from "../../src/web/public/images.js"
 import { moduleText } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 

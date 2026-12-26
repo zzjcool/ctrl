@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { FOCUS_API } from "./constants.js"
 import { request, toast, messageOf } from "./api.js"
 import { setBusy } from "./web-utils.js"
@@ -196,7 +197,7 @@ export async function ackAllUnread(button) {
     for (const id of ids) rollbackFocusAck(id)
     renderFocusHook()
     syncUnreadTally()
-    toast(`全部标为已读失败：${messageOf(error)}`)
+    toast(t("focus.failed-to-mark-all-as-read-0", [messageOf(error)]))
     return false
   } finally {
     ackAllBusy = false

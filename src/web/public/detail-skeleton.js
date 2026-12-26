@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { markLoading, skeletonBox, skeletonLine } from "./skeleton.js"
 
@@ -454,7 +455,7 @@ function paintFocusDetailSkeleton() {
     host.dataset.tab = "deliver"
     host.dataset.layout = focusDetailLayout(host)
   }
-  markLoading(host, "正在读取 focus")
+  markLoading(host, t("detail-skeleton.loading-focus"))
   return true
 }
 
@@ -512,7 +513,7 @@ function paintFocusAgentSkeleton() {
     note.hidden = true
     note.textContent = ""
   }
-  markLoading(host, "正在读取对话")
+  markLoading(host, t("detail-skeleton.loading-chat"))
   return true
 }
 
@@ -563,7 +564,7 @@ function paintJobDetailSkeleton() {
     }))
   }
   const lines = byId("job-detail-lines")
-  if (lines !== null) lines.textContent = "日志"
+  if (lines !== null) lines.textContent = t("detail-skeleton.logs")
   const hint = byId("job-detail-hint")
   if (hint !== null) hint.replaceChildren()
   const log = byId("job-detail-log")
@@ -577,7 +578,7 @@ function paintJobDetailSkeleton() {
   }
   const continueInput = byId("job-detail-continue-input")
   if (continueInput !== null) continueInput.value = ""
-  markLoading(host, "正在读取任务")
+  markLoading(host, t("detail-skeleton.loading-task"))
   return true
 }
 

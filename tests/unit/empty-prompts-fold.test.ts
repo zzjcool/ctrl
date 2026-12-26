@@ -84,7 +84,7 @@ test("all four prompts survive the fold whole, and each button still hands back 
 test("the sentence the fold stands beside is still the one app.js paints", () => {
   assert.match(
     app,
-    /els\.emptyLine\.textContent = `这是 \$\{name\}：一个一直活着的 agent，它自己不动手，活交给 pi worker 去干。`/,
+    /els\.emptyLine\.textContent = t\("app\.this-is-0-an-always-on-agent-that-doesn-t-ac", \[name\]\)/,
     "app.js:404 is the explanation the fold sits under; folding the prompts must not cost it",
   )
 })

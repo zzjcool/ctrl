@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { DIGIT_ROLL_MS, FALLBACK_STEP_PX, attachNumeric, cancelFrame, cellHeightPx, easeOutCubic, makeCell, mountChildren, parseNumberValue, reduceMotion, requestFrame, resolveDocument, resolveWindow, setCellRolling } from "./status-digits.js"
 import { animateStep, cancelRecordAnimations } from "./roll-motion.js"
 
@@ -61,9 +62,9 @@ function rollingSlotOf(record, tokens, index) {
     return index === lastNumber ? "2" : null
   }
   if (/[kKmM]$/.test(token.value)) return "4"
-  if (prev.endsWith("第") || prev.endsWith("第 ")) return "2"
-  if (prev.endsWith("上下文") || prev.endsWith("上下文 ")) return "4"
-  if (next.startsWith(" 秒")) return "2"
+  if (prev.endsWith(t("rolling-text.step")) || prev.endsWith(t("rolling-text.no"))) return "2"
+  if (prev.endsWith(t("rolling-text.context")) || prev.endsWith(t("rolling-text.context-2"))) return "4"
+  if (next.startsWith(t("rolling-text.s"))) return "2"
   return null
 }
 

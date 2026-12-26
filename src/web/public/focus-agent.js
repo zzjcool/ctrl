@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { FOCUS_API, MAX_INPUT_HEIGHT } from "./constants.js"
 import { request, messageOf } from "./api.js"
 import { state } from "./store.js"
@@ -14,12 +15,18 @@ import { agentSkeletonRows } from "./detail-skeleton.js"
 import { mountPreviewCards } from "./deliverable-preview.js"
 import { setIuiFocusSender } from "./iui.js"
 
-const ACTOR_STATUS_WORD = {
-  running: "运行中",
-  idle: "空闲",
-  hibernated: "已休眠",
-  dead: "已停止",
+let ACTOR_STATUS_WORD = {
+  running: t("tools.running"),
+  idle: t("focus.idle"),
+  hibernated: t("focus.hibernated"),
+  dead: t("tools.stopped"),
 }
+onLocaleChange(() => { ACTOR_STATUS_WORD = {
+  running: t("tools.running"),
+  idle: t("focus.idle"),
+  hibernated: t("focus.hibernated"),
+  dead: t("tools.stopped"),
+} })
 
 export function actorStatusWord(value) {
   const key = typeof value === "string" ? value.trim() : ""
@@ -228,12 +235,12 @@ function agentItemRow(item) {
 
 export function focusAgentLinkEl(item) {
   const id = item !== null && typeof item === "object" && item.id !== undefined && item.id !== null ? String(item.id).trim() : ""
-  const link = el("a", "c-btn is-quiet focus-agent-link focus-detail-agent-link", "和 agent 对话")
+  const link = el("a", "c-btn is-quiet focus-agent-link focus-detail-agent-link", t("focus.chat-with-agent"))
   if (id !== "") {
     link.href = focusAgentPath(id)
     link.dataset.focusId = id
   }
-  link.title = "打开这个 focus 的 agent 对话"
+  link.title = t("focus.open-the-agent-chat-for-this-focus")
   return link
 }
 
@@ -277,12 +284,12 @@ function agentTitle(view) {
 function agentStatusText(view) {
   const word = actorStatusWord(view.actorStatus)
   const usage = view.usage && typeof view.usage === "object" ? view.usage : null
-  if (usage === null) return `${word} · — 步 · — Token`
+  if (usage === null) return t("focus.0-steps-token", [word])
   const num = (value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0)
   const steps = num(usage.steps)
   const tokens = formatTokenCount(num(usage.promptTokens) + num(usage.completionTokens))
   const model = typeof view.model === "string" ? view.model.trim() : ""
-  const head = `${word} · ${steps} 步 · ${tokens} Token`
+  const head = t("focus.0-1-steps-2-token", [word, steps, tokens])
   return model === "" ? head : `${head} · ${model}`
 }
 
@@ -338,9 +345,9 @@ function paintAgentStatus(session) {
     return
   }
   if (!session.loaded && !session.failed) {
-    if (root !== null) markLoading(root, "正在读取对话")
+    if (root !== null) markLoading(root, t("detail-skeleton.loading-chat"))
     const word = el("span", null, `${actorStatusWord(session.view.actorStatus)} · `)
-    node.replaceChildren(word, agentStatNode("步"), el("span", null, " · "), agentStatNode("Token"))
+    node.replaceChildren(word, agentStatNode(t("focus.steps")), el("span", null, " · "), agentStatNode("Token"))
     return
   }
   if (root !== null) clearLoading(root)
@@ -393,7 +400,7 @@ async function loadAgentEvents(session) {
     if (!isAgentActive(session) || token !== session.seq) return
     session.failed = true
     session.loaded = false
-    agentNote(session, `对话加载失败：${messageOf(error)}`)
+    agentNote(session, t("focus.failed-to-load-chat-0", [messageOf(error)]))
     paintAgent(session)
   }
 }
@@ -572,11 +579,11 @@ function appendSentAgentMessage(session, reply, text) {
 
 async function sendFocusAgentIui(payload) {
   const session = activeAgent
-  if (session === null || session.disposed === true) throw new Error("对话已关闭")
+  if (session === null || session.disposed === true) throw new Error(t("focus.chat-closed"))
   const focusId = String(payload && payload.focusId ? payload.focusId : "")
-  if (focusId !== "" && focusId !== session.id) throw new Error("对话已切换")
+  if (focusId !== "" && focusId !== session.id) throw new Error(t("focus.chat-switched"))
   const value = String(payload && payload.text ? payload.text : "").trim()
-  if (value === "") throw new Error("消息为空")
+  if (value === "") throw new Error(t("focus.message-is-empty"))
   const reply = await request(focusAgentMessagesPath(session.id), { method: "POST", body: agentSendBody(session, value) })
   if (!isAgentActive(session)) return reply
   appendSentAgentMessage(session, reply, value)
@@ -591,7 +598,7 @@ async function sendFocusAgentMessage(text) {
   if (session === null || session.disposed === true || session.sending === true) return
   const value = String(text === undefined || text === null ? "" : text).trim()
   if (value === "") {
-    agentNote(session, "先写一句再发送")
+    agentNote(session, t("focus.write-a-message-first-before-sending"))
     return
   }
   session.sending = true
@@ -604,7 +611,7 @@ async function sendFocusAgentMessage(text) {
     if (!isAgentActive(session)) return
     session.sending = false
     setBusy(session.nodes.send, false)
-    agentNote(session, `消息发送失败：${messageOf(error)}`)
+    agentNote(session, t("focus.failed-to-send-message-0", [messageOf(error)]))
     return
   }
   if (!isAgentActive(session)) return

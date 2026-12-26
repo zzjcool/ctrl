@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { messageOf, request } from "./api.js"
 import { CAPABILITIES_API } from "./constants.js"
 import { clearLoading, markLoading } from "./skeleton.js"
@@ -13,22 +14,36 @@ const capabilitiesState = {
   filter: "all",
 }
 
-const FILTERS = [
-  { value: "all", label: "全部" },
+let FILTERS = [
+  { value: "all", label: t("capabilities.all") },
   { value: "skill", label: "Skill" },
   { value: "mcp", label: "MCP" },
-  { value: "extension", label: "扩展" },
+  { value: "extension", label: t("capabilities.extension") },
 ]
+onLocaleChange(() => { FILTERS = [
+  { value: "all", label: t("capabilities.all") },
+  { value: "skill", label: "Skill" },
+  { value: "mcp", label: "MCP" },
+  { value: "extension", label: t("capabilities.extension") },
+] })
 
-const KIND_LABELS = { skill: "Skill", mcp: "MCP", extension: "扩展" }
+let KIND_LABELS = { skill: "Skill", mcp: "MCP", extension: t("capabilities.extension") }
+onLocaleChange(() => { KIND_LABELS = { skill: "Skill", mcp: "MCP", extension: t("capabilities.extension") } })
 
-const SOURCE_LABELS = {
-  upload: "上传",
-  "local-path": "本地目录",
-  "mcp-form": "表单",
+let SOURCE_LABELS = {
+  upload: t("capabilities.upload"),
+  "local-path": t("capabilities.local-directory"),
+  "mcp-form": t("capabilities.form"),
   "mcp-json": "mcp.json",
-  "legacy-file": "旧文件",
+  "legacy-file": t("capabilities.legacy-file"),
 }
+onLocaleChange(() => { SOURCE_LABELS = {
+  upload: t("capabilities.upload"),
+  "local-path": t("capabilities.local-directory"),
+  "mcp-form": t("capabilities.form"),
+  "mcp-json": "mcp.json",
+  "legacy-file": t("capabilities.legacy-file"),
+} })
 
 let wired = false
 let tabsBuilt = false
@@ -44,12 +59,12 @@ function isRecord(value) {
 }
 
 export function kindLabel(kind) {
-  return Object.hasOwn(KIND_LABELS, kind) ? KIND_LABELS[kind] : kind || "能力"
+  return Object.hasOwn(KIND_LABELS, kind) ? KIND_LABELS[kind] : kind || t("capabilities.capability")
 }
 
 export function sourceLabel(source) {
   const type = typeof source === "string" ? source : isRecord(source) && typeof source.type === "string" ? source.type : ""
-  if (type === "") return "来源"
+  if (type === "") return t("capabilities.source")
   return Object.hasOwn(SOURCE_LABELS, type) ? SOURCE_LABELS[type] : type
 }
 
@@ -162,10 +177,10 @@ export function refreshCapabilities() {
 }
 
 function healthOf(capability) {
-  if (capability.enabled === false) return { text: "已停用", cls: "is-off", dot: "is-off" }
-  if (capability.validation === null) return { text: "未校验", cls: "is-unchecked", dot: "is-unchecked" }
-  if (capability.validation.ok === true) return { text: "正常", cls: "is-ok", dot: "is-ok" }
-  return { text: "异常", cls: "is-error", dot: "is-error" }
+  if (capability.enabled === false) return { text: t("capabilities.disabled"), cls: "is-off", dot: "is-off" }
+  if (capability.validation === null) return { text: t("capabilities.not-validated"), cls: "is-unchecked", dot: "is-unchecked" }
+  if (capability.validation.ok === true) return { text: t("capabilities.ok"), cls: "is-ok", dot: "is-ok" }
+  return { text: t("capabilities.error"), cls: "is-error", dot: "is-error" }
 }
 
 function healthNode(capability) {
@@ -187,7 +202,7 @@ function capCard(capability) {
   card.append(top)
   card.append(el("span", "cap-desc", capability.description.trim()))
   const meta = el("span", "cap-meta")
-  meta.append(el("span", "cap-source", sourceLabel(capability.source)), el("span", "cap-refs", `被 ${capability.refs} 个角色引用`))
+  meta.append(el("span", "cap-source", sourceLabel(capability.source)), el("span", "cap-refs", t("capabilities.referenced-by-0-roles", [capability.refs])))
   card.append(meta)
   card.addEventListener("click", () => openCapability(capability.id))
   return card
@@ -254,7 +269,7 @@ function renderTabs() {
 function renderCount() {
   const count = byId("capabilities-count")
   if (count === null) return
-  count.textContent = capabilitiesState.loaded ? `${capabilitiesState.capabilities.length} 项能力` : "—"
+  count.textContent = capabilitiesState.loaded ? t("capabilities.0-capabilities", [capabilitiesState.capabilities.length]) : "—"
 }
 
 function renderError() {
@@ -267,7 +282,7 @@ function renderError() {
   }
   node.hidden = false
   const retry = retryButton(() => void refreshCapabilities())
-  node.replaceChildren(el("span", null, `能力列表加载失败：${capabilitiesState.error}`), retry)
+  node.replaceChildren(el("span", null, t("capabilities.failed-to-load-capabilities-0", [capabilitiesState.error])), retry)
 }
 
 function renderWarnings() {
@@ -298,7 +313,7 @@ export function renderCapabilities() {
   if (capabilitiesState.loading && !capabilitiesState.loaded) {
     empty.hidden = true
     fill(list, capabilitySkeletonRows())
-    markLoading(panel, "正在读取能力")
+    markLoading(panel, t("capabilities.loading-capabilities"))
     return
   }
   clearLoading(panel)

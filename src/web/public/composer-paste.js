@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import {
   addPasteBlock,
   attachmentList,
@@ -41,14 +42,14 @@ export function shouldCollapsePaste(text) {
 
 export function pastePreview(text) {
   const flat = String(text ?? "").replace(/\s+/gu, " ").trim()
-  if (flat === "") return "空白文本"
+  if (flat === "") return t("composer.blank-text")
   const chars = [...flat]
   if (chars.length <= PREVIEW_CHARS) return chars.join("")
   return `${chars.slice(0, PREVIEW_CHARS - 1).join("")}…`
 }
 
 export function pasteMeta(text) {
-  return `${pasteCharCount(text)} 字 · ${pasteLineCount(text)} 行`
+  return t("composer.0-chars-1-lines", [pasteCharCount(text), pasteLineCount(text)])
 }
 
 export function diffSpan(prev, next) {

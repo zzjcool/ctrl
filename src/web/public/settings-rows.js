@@ -1,13 +1,19 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { iconMarkup } from "./icons.js"
 
 const rowSignatures = new WeakMap()
 
-const THEME_OPTIONS = [
-  { value: "auto", label: "跟随系统" },
-  { value: "light", label: "浅色" },
-  { value: "dark", label: "深色" },
+let THEME_OPTIONS = [
+  { value: "auto", label: t("settings.follow-system") },
+  { value: "light", label: t("settings.light") },
+  { value: "dark", label: t("settings.dark") },
 ]
+onLocaleChange(() => { THEME_OPTIONS = [
+  { value: "auto", label: t("settings.follow-system") },
+  { value: "light", label: t("settings.light") },
+  { value: "dark", label: t("settings.dark") },
+] })
 
 const PALETTE_OPTIONS = [
   { value: "candy", label: "candy" },
@@ -33,7 +39,7 @@ function settingBounds(setting) {
 function settingDefaultText(setting) {
   const value = setting.fallback
   if (value === null || value === undefined) return "—"
-  return String(value) === "" ? "空" : String(value)
+  return String(value) === "" ? t("settings.empty") : String(value)
 }
 
 function settingRangeText(setting) {
@@ -44,15 +50,15 @@ function settingRangeText(setting) {
 
 function settingHintText(setting) {
   const range = settingRangeText(setting)
-  const fallback = `默认 ${settingDefaultText(setting)}`
+  const fallback = t("settings.default-0", [settingDefaultText(setting)])
   return range === "" ? fallback : `${range} · ${fallback}`
 }
 
 function settingStatusBadges(setting) {
   const badges = []
-  if (setting.restartRequired === true) badges.push(["setting-tag is-warn", "需重启"])
-  if (setting.valueUnknown === true) badges.push(["setting-tag is-warn", "当前值已不可用"])
-  if (setting.overridden === true) badges.push(["setting-tag is-changed", "已改"])
+  if (setting.restartRequired === true) badges.push(["setting-tag is-warn", t("settings.restart-required")])
+  if (setting.valueUnknown === true) badges.push(["setting-tag is-warn", t("settings.current-value-is-no-longer-available")])
+  if (setting.overridden === true) badges.push(["setting-tag is-changed", t("settings.modified")])
   return badges
 }
 
@@ -71,7 +77,7 @@ function settingLabelId(key) {
 function settingHelpControl(setting, descId) {
   const more = el("button", "setting-help setting-more")
   more.type = "button"
-  more.setAttribute("aria-label", `说明：${setting.label}`)
+  more.setAttribute("aria-label", t("settings.description-0", [setting.label]))
   more.setAttribute("aria-expanded", "false")
   more.setAttribute("aria-controls", descId)
   more.setAttribute("aria-describedby", descId)
@@ -107,7 +113,7 @@ function settingSelectEl(setting, draft, onChange) {
   for (const option of options) {
     const node = el("option")
     node.value = option
-    node.textContent = option === draft && setting.valueUnknown === true ? `${option}（当前值已不可用）` : option
+    node.textContent = option === draft && setting.valueUnknown === true ? t("settings.0-current-value-unavailable", [option]) : option
     select.append(node)
   }
   select.value = draft
@@ -127,24 +133,33 @@ function settingOptionList(base, setting, draft) {
   const labels = new Map(base.map((item) => [item.value, item.label]))
   for (const value of available) options.push({ value, label: labels.get(value) || value })
   if (draft !== "" && !options.some((item) => item.value === draft)) {
-    options.push({ value: draft, label: setting.valueUnknown === true ? `${draft}（当前值已不可用）` : draft })
+    options.push({ value: draft, label: setting.valueUnknown === true ? t("settings.0-current-value-unavailable", [draft]) : draft })
   }
   return options
 }
 
+function languageOptions() {
+  return [
+    { value: "auto", label: t("language.auto") },
+    { value: "zh-CN", label: t("language.zh-CN") },
+    { value: "en-US", label: t("language.en-US") },
+  ]
+}
+
 function settingRadioControl(setting, draft, kind, onChange) {
-  const options = settingOptionList(kind === "theme" ? THEME_OPTIONS : PALETTE_OPTIONS, setting, draft)
-  const group = el("div", kind === "theme" ? "setting-segmented" : "setting-palette-grid")
+  const base = kind === "theme" ? THEME_OPTIONS : kind === "language" ? languageOptions() : PALETTE_OPTIONS
+  const options = settingOptionList(base, setting, draft)
+  const group = el("div", kind === "palette" ? "setting-palette-grid" : "setting-segmented")
   group.setAttribute("role", "radiogroup")
   group.setAttribute("aria-labelledby", settingLabelId(setting.key))
   for (const option of options) {
-    const label = el("label", kind === "theme" ? "setting-segment" : "setting-palette-option")
+    const label = el("label", kind === "palette" ? "setting-palette-option" : "setting-segment")
     const input = el("input", "setting-radio setting-radio-input")
     input.type = "radio"
     input.name = `setting-${safeId(setting.key)}`
     input.value = option.value
     input.checked = option.value === draft
-    input.setAttribute("aria-label", `${setting.label}：${option.label}`)
+    input.setAttribute("aria-label", t("format.colon", [setting.label, option.label]))
     input.addEventListener("change", () => {
       if (input.checked !== true) return
       onChange(input.value)
@@ -156,14 +171,14 @@ function settingRadioControl(setting, draft, kind, onChange) {
       swatch.setAttribute("aria-hidden", "true")
       label.append(swatch)
     }
-    label.append(el("span", kind === "theme" ? "setting-segment-text" : "setting-palette-name", option.label))
+    label.append(el("span", kind === "palette" ? "setting-palette-name" : "setting-segment-text", option.label))
     group.append(label)
   }
   return group
 }
 
 function settingControlEl(setting, draft, onChange) {
-  if (setting.kind === "enum" && (setting.key === "theme" || setting.key === "palette")) {
+  if (setting.kind === "enum" && (setting.key === "theme" || setting.key === "palette" || setting.key === "language")) {
     const wrap = el("div", "setting-control-wrap")
     wrap.append(settingRadioControl(setting, draft, setting.key, onChange))
     return wrap
@@ -218,7 +233,7 @@ function settingRowLine(api, state, setting, descId, labelId) {
   label.setAttribute("aria-expanded", "false")
   label.setAttribute("aria-controls", descId)
   label.setAttribute("aria-describedby", descId)
-  const changedTag = el("span", "setting-tag is-changed", "已改")
+  const changedTag = el("span", "setting-tag is-changed", t("settings.modified"))
   changedTag.hidden = !(setting.overridden === true || settingDirtyOf(state, setting))
   line.append(label, changedTag)
   for (const badge of settingStatusBadges(setting)) {
@@ -249,9 +264,9 @@ function settingRowEntry(api, state, setting, desc, label, more) {
 
 function settingRowControl(api, state, setting, labelId, descId, onEdit) {
   const control = el("div", "setting-control")
-  const save = el("button", "btn-setting-save", "保存")
+  const save = el("button", "btn-setting-save", t("capabilities.save"))
   save.type = "button"
-  const reset = el("button", "btn-setting-reset", "恢复默认")
+  const reset = el("button", "btn-setting-reset", t("settings.reset-to-default"))
   reset.type = "button"
   const error = el("p", "setting-error")
   error.hidden = true
@@ -380,7 +395,7 @@ function settingGroupEl(api, block, items, existing) {
     fold.type = "button"
     fold.dataset.toggle = "1"
     fold.setAttribute("aria-controls", body.id)
-    const foldText = el("span", "settings-group-fold-text", "收起")
+    const foldText = el("span", "settings-group-fold-text", t("focus.collapse"))
     const chev = el("span", "icon settings-fold-chev")
     chev.setAttribute("aria-hidden", "true")
     chev.innerHTML = iconMarkup("chevron-down")
@@ -400,7 +415,7 @@ function settingGroupEl(api, block, items, existing) {
     if (!details) {
       details = el("details", "settings-adv")
       const summary = el("summary", "settings-adv-summary")
-      summary.append(el("span", "settings-adv-text", `高级配置 ${advanced.length} 项`))
+      summary.append(el("span", "settings-adv-text", t("settings.0-advanced-settings", [advanced.length])))
       const advChev = el("span", "icon settings-adv-chev")
       advChev.setAttribute("aria-hidden", "true")
       advChev.innerHTML = iconMarkup("chevron-down")
@@ -410,7 +425,7 @@ function settingGroupEl(api, block, items, existing) {
       details.append(el("div", "settings-adv-body"))
     } else {
       const summaryText = details.querySelector(".settings-adv-text")
-      if (summaryText) summaryText.textContent = `高级配置 ${advanced.length} 项`
+      if (summaryText) summaryText.textContent = t("settings.0-advanced-settings", [advanced.length])
     }
     const advBody = details.querySelector(".settings-adv-body")
     settingRowListSync(api, state, advBody, advanced, [])

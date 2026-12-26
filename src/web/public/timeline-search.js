@@ -1,17 +1,23 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { api, messageOf } from "./api.js"
 import { el } from "./web-utils.js"
 import { absoluteTime, timeAgo } from "./time-format.js"
 import { skeletonLine } from "./skeleton.js"
 
-const PROMPT_TEXT = "输入关键词，回车搜全部对话"
+let PROMPT_TEXT = t("timeline.enter-keywords-press-enter-to-search-all-cha")
+onLocaleChange(() => { PROMPT_TEXT = t("timeline.enter-keywords-press-enter-to-search-all-cha") })
 
-const EMPTY_TEXT = "没有找到相关对话"
+let EMPTY_TEXT = t("timeline.no-matching-chats-found")
+onLocaleChange(() => { EMPTY_TEXT = t("timeline.no-matching-chats-found") })
 
-const MORE_TEXT = "加载更早命中"
+let MORE_TEXT = t("timeline.load-earlier-matches")
+onLocaleChange(() => { MORE_TEXT = t("timeline.load-earlier-matches") })
 
-const LOADING_TEXT = "加载中…"
+let LOADING_TEXT = t("iui.loading")
+onLocaleChange(() => { LOADING_TEXT = t("iui.loading") })
 
-const SEARCH_FAILED = "搜索失败："
+let SEARCH_FAILED = t("timeline.search-failed")
+onLocaleChange(() => { SEARCH_FAILED = t("timeline.search-failed") })
 
 const view = {
   scope: "memory",
@@ -32,14 +38,14 @@ let wiring = null
 function eventTypeLabel(type) {
   switch (String(type ?? "")) {
     case "user_message":
-      return "你"
+      return t("timeline.you")
     case "assistant_message":
-      return "助手"
+      return t("mention-model.assistant")
     case "tool_call":
     case "tool_result":
-      return "工具"
+      return t("timeline.tool")
     default:
-      return "记录"
+      return t("timeline.record")
   }
 }
 
@@ -85,7 +91,7 @@ function searchSkeletonRow(index) {
   const snippet = el("span", "timeline-search-snippet")
   snippet.append(skeletonLine(), skeletonLine())
   row.appendChild(snippet)
-  if (index === 0) row.appendChild(el("span", "skeleton-label", "正在搜对话"))
+  if (index === 0) row.appendChild(el("span", "skeleton-label", t("timeline.searching-chat")))
   return row
 }
 

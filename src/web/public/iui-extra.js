@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import {
   IUI_CELL_LIMIT,
   IUI_LABEL_LIMIT,
@@ -39,7 +40,7 @@ function toneOf(value, allowed, fallback) {
 }
 
 function displayValue(value, limit) {
-  if (typeof value === "boolean") return value ? "开启" : "关闭"
+  if (typeof value === "boolean") return value ? t("iui.on") : t("focus.closed")
   if (value === null || value === undefined) return "—"
   const text = iuiFormatValue(value, limit)
   return text.trim() === "" ? "—" : text
@@ -184,7 +185,7 @@ function renderProgress(inst, vnode) {
   setHidden(entry.note, note === "")
   setData(entry.el, "data-percent", String(Math.round(pct * 10) / 10))
   setAttr(entry.track, "role", "progressbar")
-  setAttr(entry.track, "aria-label", label || "进度")
+  setAttr(entry.track, "aria-label", label || t("focus.progress"))
   setAttr(entry.track, "aria-valuemin", "0")
   setAttr(entry.track, "aria-valuemax", String(max))
   setAttr(entry.track, "aria-valuenow", String(Math.round(value * 10) / 10))
@@ -272,7 +273,7 @@ function accordionItemList(raw) {
       const title = iuiClip(iuiFormatValue(item[0] ?? "", IUI_LABEL_LIMIT), IUI_LABEL_LIMIT)
       const body = item[1] === undefined || item[1] === null ? "" : iuiClip(iuiFormatValue(item[1], 4000), 4000)
       if (title === "" && body === "") continue
-      items.push({ title: title === "" ? "详情" : title, body })
+      items.push({ title: title === "" ? t("tools.details") : title, body })
       continue
     }
     if (item !== null && typeof item === "object") {
@@ -280,7 +281,7 @@ function accordionItemList(raw) {
       const rawBody = item.content ?? item.body ?? item.text ?? item.description ?? item.value ?? ""
       const body = rawBody === null || rawBody === undefined ? "" : iuiClip(iuiFormatValue(rawBody, 4000), 4000)
       if (title === "" && body === "") continue
-      items.push({ title: title === "" ? "详情" : title, body })
+      items.push({ title: title === "" ? t("tools.details") : title, body })
       continue
     }
     const title = iuiClip(iuiFormatValue(item ?? "", IUI_LABEL_LIMIT), IUI_LABEL_LIMIT)
@@ -308,7 +309,7 @@ function accordionItemAt(entry, doc, index) {
       title,
       body,
       mounted: [],
-      fallback: nodeOf(doc, "p", "iui-accordion-empty", "暂无内容"),
+      fallback: nodeOf(doc, "p", "iui-accordion-empty", t("iui.no-content")),
       signature: "",
       desiredOpen: undefined,
     }
@@ -326,8 +327,8 @@ function renderAccordion(inst, vnode, renderNode, ctx) {
   const items = accordionItemList(props.items)
   const children = arrayOf(vnode.children)
   const specs = items.map((item) => ({ title: item.title, body: item.body, children: null }))
-  if (children.length > 0) specs.push({ title: iuiClip(props.title ?? props.label ?? "详情", IUI_LABEL_LIMIT), body: null, children })
-  if (specs.length === 0) specs.push({ title: iuiClip(props.title ?? props.label ?? "详情", IUI_LABEL_LIMIT), body: null, children: [] })
+  if (children.length > 0) specs.push({ title: iuiClip(props.title ?? props.label ?? t("tools.details"), IUI_LABEL_LIMIT), body: null, children })
+  if (specs.length === 0) specs.push({ title: iuiClip(props.title ?? props.label ?? t("tools.details"), IUI_LABEL_LIMIT), body: null, children: [] })
   const openAll = typeof props.open === "boolean" && entry.desiredOpen !== props.open
   if (openAll) entry.desiredOpen = props.open
   if (!Array.isArray(entry.items)) entry.items = []
@@ -364,14 +365,14 @@ function renderAccordion(inst, vnode, renderNode, ctx) {
       reconcileMounted(item.body, item, targets)
       item.signature = ""
     } else {
-      const bodyText = spec.body === "" ? "暂无内容" : spec.body
+      const bodyText = spec.body === "" ? t("iui.no-content") : spec.body
       if (item.signature !== bodyText) {
         const nodes = []
         for (const line of bodyText.split("\n")) {
           const text = line.trim()
           if (text !== "") nodes.push(nodeOf(doc, "p", "iui-text", text))
         }
-        if (nodes.length === 0) nodes.push(nodeOf(doc, "p", "iui-accordion-empty", "暂无内容"))
+        if (nodes.length === 0) nodes.push(nodeOf(doc, "p", "iui-accordion-empty", t("iui.no-content")))
         item.body.replaceChildren(...nodes)
         item.mounted = []
         item.signature = bodyText
@@ -443,7 +444,7 @@ function listShape(items) {
     if (item !== null && typeof item === "object" && !Array.isArray(item)) {
       const label = item.label ?? item.title ?? item.name ?? ""
       const value = item.value ?? item.text ?? ""
-      const text = label !== "" && value !== "" && label !== value ? `${displayValue(label, 160)}：${displayValue(value, IUI_CELL_LIMIT)}` : displayValue(label !== "" ? label : value, IUI_CELL_LIMIT)
+      const text = label !== "" && value !== "" && label !== value ? t("format.colon", [displayValue(label, 160), displayValue(value, IUI_CELL_LIMIT)]) : displayValue(label !== "" ? label : value, IUI_CELL_LIMIT)
       const note = item.note === undefined || item.note === null ? "" : iuiClip(iuiFormatValue(item.note, 240), 240)
       rows.push({ text, note, tone: toneOf(item.tone, TONES, "neutral") })
       continue
@@ -556,7 +557,7 @@ function renderAsyncImage(inst, vnode) {
     entry.el.appendChild(entry.svg)
   }
   const query = iuiClip(vnode.props.query ?? "", 160)
-  setAttr(entry.svg, "aria-label", query === "" ? "图片占位图" : `图片占位：${query}`)
+  setAttr(entry.svg, "aria-label", query === "" ? t("iui.image-placeholder") : t("iui.image-placeholder-0", [query]))
   return entry
 }
 
@@ -571,7 +572,7 @@ function renderSpinner(inst, vnode) {
     entry.el.appendChild(entry.glyph)
     entry.el.appendChild(entry.label)
   }
-  const label = iuiClip(vnode.props.label ?? "加载中…", 120)
+  const label = iuiClip(vnode.props.label ?? t("iui.loading"), 120)
   setText(entry.label, label)
   setAttr(entry.el, "aria-label", label)
   return entry
@@ -641,7 +642,7 @@ function renderRadioGroup(inst, vnode) {
   setText(entry.legend, label)
   setHidden(entry.legend, label === "")
   setAttr(entry.el, "role", "radiogroup")
-  setAttr(entry.el, "aria-label", label || "选项")
+  setAttr(entry.el, "aria-label", label || t("focus.options"))
   const options = controlOptions(props.options)
   entry.optionList = options
   const name = radioGroupName(inst, vnode)

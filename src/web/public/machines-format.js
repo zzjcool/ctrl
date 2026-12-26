@@ -1,44 +1,55 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { absoluteTime } from "./time-format.js"
 
-const ACTION_LABELS = {
-  create: "创建",
-  update: "更新",
-  delete: "删除",
-  test: "测试连接",
-  probe: "探测",
-  trust: "信任主机密钥",
-  retrust: "重新信任主机密钥",
-  credential: "更新凭据",
+let ACTION_LABELS = {
+  create: t("machines.create"),
+  update: t("focus.updated"),
+  delete: t("capabilities.delete-2"),
+  test: t("machines.test-connection"),
+  probe: t("machines.probe"),
+  trust: t("machines.trust-host-key"),
+  retrust: t("machines.retrust-host-key"),
+  credential: t("machines.update-credentials"),
 }
+onLocaleChange(() => { ACTION_LABELS = {
+  create: t("machines.create"),
+  update: t("focus.updated"),
+  delete: t("capabilities.delete-2"),
+  test: t("machines.test-connection"),
+  probe: t("machines.probe"),
+  trust: t("machines.trust-host-key"),
+  retrust: t("machines.retrust-host-key"),
+  credential: t("machines.update-credentials"),
+} })
 
 function actionLabel(action) {
-  return ACTION_LABELS[action] || action || "操作"
+  return ACTION_LABELS[action] || action || t("focus.actions")
 }
 
 function credentialText(machine) {
-  if (machine.kind === "local") return "本机无需凭据"
-  if (machine.authType === "key") return machine.hasCredential ? `已保存私钥 ${machine.credentialHint}` : "密钥未保存"
-  return "使用本机 ssh-agent"
+  if (machine.kind === "local") return t("machines.local-machine-needs-no-credentials")
+  if (machine.authType === "key") return machine.hasCredential ? t("machines.saved-private-key-0", [machine.credentialHint]) : t("machines.key-not-saved")
+  return t("machines.use-local-ssh-agent")
 }
 
 function rootsText(machine) {
-  if (machine.roots.length === 0) return "尚未配置目录"
-  return machine.roots.map((root) => `${root.path}（${root.access}${root.label ? ` · ${root.label}` : ""}）`).join(" · ")
+  if (machine.roots.length === 0) return t("machines.no-directories-configured")
+  return machine.roots.map((root) => t("format.parenthetical", [root.path, `${root.access}${root.label ? ` · ${root.label}` : ""}`])).join(" · ")
 }
 
 function healthSummary(machine) {
   const health = machine.health
-  if (!health) return "尚未探测"
+  if (!health) return t("machines.not-probed-yet")
   const parts = [health.os, health.arch, health.home, health.shell, health.cwd].filter((item) => typeof item === "string" && item !== "")
   const latency = typeof health.latencyMs === "number" ? `${health.latencyMs}ms` : ""
   const stamp = health.checkedAt ? absoluteTime(health.checkedAt) : ""
-  return [...parts, latency, stamp].filter((item) => item !== "").join(" · ") || "尚未探测"
+  return [...parts, latency, stamp].filter((item) => item !== "").join(" · ") || t("machines.not-probed-yet")
 }
 
 function hostKeyText(machine) {
-  if (machine.kind === "local") return "不适用"
-  if (!machine.hostKey) return "尚未信任"
-  return `${machine.hostKey.algo || "ssh"} · ${machine.hostKey.fingerprintMasked || machine.hostKey.fingerprint} · 已信任`
+  if (machine.kind === "local") return t("machines.not-applicable")
+  if (!machine.hostKey) return t("machines.not-trusted-yet")
+  return t("machines.0-1-trusted", [machine.hostKey.algo || "ssh", machine.hostKey.fingerprintMasked || machine.hostKey.fingerprint])
 }
 
 function auditDetailText(detail) {
@@ -57,18 +68,18 @@ function conflictReasons(error) {
   const data = error && typeof error === "object" && error.data && typeof error.data === "object" ? error.data : {}
   const parts = []
   if (Array.isArray(data.roles) && data.roles.length > 0) {
-    parts.push(`仍被角色引用：${data.roles.map((role) => role && role.name ? role.name : String(role && role.id || "")).join("、")}`)
+    parts.push(t("machines.still-referenced-by-roles-0", [data.roles.map((role) => role && role.name ? role.name : String(role && role.id || "")).join(t("format.listSeparator"))]))
   }
   if (Array.isArray(data.focuses) && data.focuses.length > 0) {
-    parts.push(`仍有运行中 Focus：${data.focuses.map((focus) => focus && focus.title ? focus.title : String(focus && focus.id || "")).join("、")}`)
+    parts.push(t("machines.focus-still-running-0", [data.focuses.map((focus) => focus && focus.title ? focus.title : String(focus && focus.id || "")).join(t("format.listSeparator"))]))
   }
   return parts
 }
 
 function stepWord(step) {
-  if (!step) return "未执行"
-  if (step.skipped) return "已跳过"
-  return step.ok ? "通过" : "失败"
+  if (!step) return t("machines.not-run")
+  if (step.skipped) return t("machines.skipped")
+  return step.ok ? t("machines.passed") : t("tools.failed")
 }
 
 function stepTone(step) {

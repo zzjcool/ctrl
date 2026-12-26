@@ -7,6 +7,8 @@ import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { appSources, webDir } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const appJs = appSources()
 const proseModule = readFileSync(path.join(webDir, "prose.js"), "utf8")

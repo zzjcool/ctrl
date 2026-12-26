@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { messageOf, request, toast } from "./api.js"
 import { MACHINES_API } from "./constants.js"
 import { clearLoading } from "./skeleton.js"
@@ -82,10 +83,10 @@ function testStepsNode(result) {
   const steps = result && result.steps && typeof result.steps === "object" ? result.steps : {}
   const wrap = el("div", "machine-test-steps")
   const specs = [
-    ["reach", "可达", steps.reach && typeof steps.reach.latencyMs === "number" ? `${stepWord(steps.reach)} · ${steps.reach.latencyMs}ms` : stepWord(steps.reach), stepTone(steps.reach)],
-    ["hostKey", "主机密钥", stepWord(steps.hostKey) + (steps.hostKey && steps.hostKey.state ? ` · ${steps.hostKey.state}` : ""), stepTone(steps.hostKey)],
-    ["auth", "登录", stepWord(steps.auth), stepTone(steps.auth)],
-    ["probe", "探测", stepWord(steps.probe), stepTone(steps.probe)],
+    ["reach", t("machines.reachable"), steps.reach && typeof steps.reach.latencyMs === "number" ? `${stepWord(steps.reach)} · ${steps.reach.latencyMs}ms` : stepWord(steps.reach), stepTone(steps.reach)],
+    ["hostKey", t("machines.host-key"), stepWord(steps.hostKey) + (steps.hostKey && steps.hostKey.state ? ` · ${steps.hostKey.state}` : ""), stepTone(steps.hostKey)],
+    ["auth", t("machines.sign-in"), stepWord(steps.auth), stepTone(steps.auth)],
+    ["probe", t("machines.probe"), stepWord(steps.probe), stepTone(steps.probe)],
   ]
   for (const [key, label, word, tone] of specs) {
     const row = el("div", "machine-step")
@@ -107,10 +108,10 @@ function testNode(state) {
   }
   if (state.trust && typeof state.trust.fingerprint === "string") {
     const box = el("div", "machine-trust-box")
-    box.append(el("p", "machine-trust-text", "首次连接需要人工确认主机密钥。确认这是你要连接的机器后才会信任："))
+    box.append(el("p", "machine-trust-text", t("machines.the-first-connection-requires-manual-host-ke")))
     const fp = el("code", "machine-fingerprint", state.trust.fingerprint)
     box.append(fp)
-    const button = el("button", "machine-btn machine-btn-primary machine-trust-confirm", "信任并继续")
+    const button = el("button", "machine-btn machine-btn-primary machine-trust-confirm", t("machines.trust-and-continue"))
     button.type = "button"
     button.addEventListener("click", () => void trustFingerprint(state, state.trust.fingerprint))
     box.append(button)
@@ -123,8 +124,8 @@ function credentialForm(state) {
   const box = el("div", "machine-credential-form")
   const select = el("select", "machines-input machines-select", null)
   select.id = "machine-credential-type"
-  select.setAttribute("aria-label", "凭据类型")
-  for (const [value, label] of [["agent", "使用本机 ssh-agent"], ["key", "导入私钥"]]) {
+  select.setAttribute("aria-label", t("machines.credential-type"))
+  for (const [value, label] of [["agent", t("machines.use-local-ssh-agent")], ["key", t("machines.import-private-key")]]) {
     const option = el("option", null, label)
     option.value = value
     select.append(option)
@@ -132,9 +133,9 @@ function credentialForm(state) {
   select.value = state.credentialType
   const keyBox = el("textarea", "machines-input machines-key-input")
   keyBox.id = "machine-credential-key"
-  keyBox.setAttribute("aria-label", "SSH 私钥")
+  keyBox.setAttribute("aria-label", t("machines.ssh-private-key"))
   keyBox.rows = 4
-  keyBox.placeholder = "粘贴 SSH 私钥（保存后不回显）"
+  keyBox.placeholder = t("machines.paste-ssh-private-key-not-shown-again-after")
   keyBox.spellcheck = false
   keyBox.autocomplete = "off"
   keyBox.hidden = state.credentialType !== "key"
@@ -147,10 +148,10 @@ function credentialForm(state) {
   error.setAttribute("role", "alert")
   error.hidden = state.credentialError === ""
   error.textContent = state.credentialError
-  const save = el("button", "machine-btn machine-btn-primary", "保存凭据")
+  const save = el("button", "machine-btn machine-btn-primary", t("machines.save-credentials"))
   save.type = "button"
   save.addEventListener("click", () => void saveCredential(state, select, keyBox, error))
-  const cancel = el("button", "machine-btn", "取消")
+  const cancel = el("button", "machine-btn", t("capabilities.cancel"))
   cancel.type = "button"
   cancel.addEventListener("click", () => {
     state.credentialOpen = false
@@ -168,17 +169,17 @@ function connectionSection(state) {
   const machine = state.machine
   const children = []
   if (machine.kind === "local") {
-    children.push(infoRow("连接", "本机 · 内置虚拟机器"))
+    children.push(infoRow(t("machines.connection"), t("machines.local-built-in-virtual-machine")))
   } else {
-    children.push(infoRow("连接", `SSH · ${machine.username}@${machine.host}:${machine.port}`))
-    children.push(infoRow("认证", credentialText(machine)))
-    children.push(infoRow("主机密钥", hostKeyText(machine)))
-    children.push(infoRow("最近探测", healthSummary(machine)))
-    children.push(el("p", "machine-detail-note", `bash 以远端用户 ${machine.username} 的 OS 权限运行；目录限制只约束文件工具，不能当作 shell 沙箱。`))
+    children.push(infoRow(t("machines.connection"), `SSH · ${machine.username}@${machine.host}:${machine.port}`))
+    children.push(infoRow(t("machines.authentication"), credentialText(machine)))
+    children.push(infoRow(t("machines.host-key"), hostKeyText(machine)))
+    children.push(infoRow(t("machines.last-probe"), healthSummary(machine)))
+    children.push(el("p", "machine-detail-note", t("machines.bash-runs-with-the-os-permissions-of-remote", [machine.username])))
   }
   if (isRemoteMachine(machine)) {
     children.push(testNode(state))
-    const editCred = el("button", "machine-btn machine-credential-open", state.credentialOpen ? "收起凭据" : "更新凭据")
+    const editCred = el("button", "machine-btn machine-credential-open", state.credentialOpen ? t("machines.hide-credentials") : t("machines.update-credentials"))
     editCred.type = "button"
     editCred.addEventListener("click", () => {
       state.credentialOpen = !state.credentialOpen
@@ -189,25 +190,25 @@ function connectionSection(state) {
     children.push(editCred)
     if (state.credentialOpen) children.push(credentialForm(state))
   }
-  return sectionNode("连接", children)
+  return sectionNode(t("machines.connection"), children)
 }
 
 function rootsSection(state) {
   const machine = state.machine
   const children = [
-    infoRow("目录与权限", rootsText(machine)),
-    infoRow("默认目录", machine.defaultRoot || "（未设置）"),
-    infoRow("标签", machine.tags.length > 0 ? machine.tags.join("、") : "（无）"),
-    el("p", "machine-detail-note", "roots 限制 read/write/edit 等文件工具；shell 与远端 OS 用户权限不受 roots 限制。"),
+    infoRow(t("machines.directories-permissions"), rootsText(machine)),
+    infoRow(t("machines.default-directory"), machine.defaultRoot || t("machines.not-set")),
+    infoRow(t("machines.tags"), machine.tags.length > 0 ? machine.tags.join(t("format.listSeparator")) : t("machines.none")),
+    el("p", "machine-detail-note", t("machines.roots-restricts-file-tools-such-as-read-writ")),
   ]
-  return sectionNode("目录与权限", children)
+  return sectionNode(t("machines.directories-permissions"), children)
 }
 
 function rolesSection(state) {
   const machine = state.machine
   const children = []
   if (machine.associatedRoles.length === 0) {
-    children.push(el("p", "machine-detail-note", "还没有角色使用这台机器。"))
+    children.push(el("p", "machine-detail-note", t("machines.no-roles-use-this-machine-yet")))
   } else {
     const list = el("ul", "machine-role-list")
     for (const role of machine.associatedRoles) {
@@ -219,7 +220,7 @@ function rolesSection(state) {
     }
     children.push(list)
   }
-  return sectionNode("关联角色", children)
+  return sectionNode(t("machines.linked-role"), children)
 }
 
 
@@ -227,30 +228,30 @@ function auditSection(state) {
   const audit = state.audit
   const children = []
   if (audit.loading && !audit.loaded) {
-    children.push(el("p", "machine-detail-note", "正在读取审计…"))
-    return sectionNode("审计", children)
+    children.push(el("p", "machine-detail-note", t("machines.loading-audit")))
+    return sectionNode(t("machines.audit"), children)
   }
   if (audit.error !== "") {
-    const fail = el("p", "panel-note is-fail", `审计加载失败：${audit.error}`)
+    const fail = el("p", "panel-note is-fail", t("machines.failed-to-load-audit-0", [audit.error]))
     children.push(fail)
   }
   if (audit.items.length === 0 && audit.error === "") {
-    children.push(el("p", "machine-detail-note", "还没有审计记录。"))
-    return sectionNode("审计", children)
+    children.push(el("p", "machine-detail-note", t("machines.no-audit-records-yet")))
+    return sectionNode(t("machines.audit"), children)
   }
   const list = el("ul", "machine-audit-list")
   for (const item of audit.items) {
     const row = el("li", "machine-audit-row")
     const time = typeof item.ts === "string" ? absoluteTime(item.ts) : ""
     const action = actionLabel(item.action)
-    const head = el("span", "machine-audit-head", `${time} · ${item.actor || "human"} · ${action} · ${item.ok ? "成功" : "失败"}`)
+    const head = el("span", "machine-audit-head", `${time} · ${item.actor || "human"} · ${action} · ${item.ok ? t("machines.success") : t("tools.failed")}`)
     row.append(head)
     const detail = auditDetailText(item.detail)
     if (detail !== "") row.append(el("span", "machine-audit-detail", detail))
     list.append(row)
   }
   children.push(list)
-  return sectionNode("审计", children)
+  return sectionNode(t("machines.audit"), children)
 }
 
 function headerNode(state) {
@@ -267,22 +268,22 @@ function headerNode(state) {
   titleRow.append(name, stateChip)
   head.append(titleRow)
   const actions = el("div", "machine-detail-actions")
-  const test = el("button", "machine-btn machine-detail-test", "测试连接")
+  const test = el("button", "machine-btn machine-detail-test", t("machines.test-connection"))
   test.type = "button"
   test.disabled = state.busy !== ""
   test.addEventListener("click", () => void runTest(state))
   actions.append(test)
   if (isRemoteMachine(machine)) {
     const disabled = machine.policy.disabled || machine.state === "disabled"
-    const toggle = el("button", "machine-btn machine-detail-toggle", disabled ? "启用" : "禁用")
+    const toggle = el("button", "machine-btn machine-detail-toggle", disabled ? t("capabilities.enable") : t("machines.disable"))
     toggle.type = "button"
     toggle.disabled = state.busy !== ""
     toggle.addEventListener("click", () => void toggleDisabled(state, !disabled))
-    const edit = el("button", "machine-btn machine-detail-edit", state.editing ? "收起编辑" : "编辑")
+    const edit = el("button", "machine-btn machine-detail-edit", state.editing ? t("machines.done-editing") : t("machines.edit"))
     edit.type = "button"
     edit.disabled = state.busy !== ""
     edit.addEventListener("click", () => openEdit(state))
-    const remove = el("button", "machine-btn machine-detail-delete", "删除")
+    const remove = el("button", "machine-btn machine-detail-delete", t("capabilities.delete-2"))
     remove.type = "button"
     remove.disabled = state.busy !== ""
     remove.addEventListener("click", () => {
@@ -311,9 +312,9 @@ function editRootRow(root, onRemove) {
   pathInput.type = "text"
   pathInput.value = root.path
   pathInput.placeholder = "/srv/app"
-  pathInput.setAttribute("aria-label", "远端目录")
+  pathInput.setAttribute("aria-label", t("machines.remote-directory"))
   const access = el("select", "machines-input machines-select machine-root-access")
-  access.setAttribute("aria-label", "访问权限")
+  access.setAttribute("aria-label", t("machines.access-permissions"))
   for (const value of ["rw", "ro"]) {
     const option = el("option", null, value)
     option.value = value
@@ -323,9 +324,9 @@ function editRootRow(root, onRemove) {
   const label = el("input", "machines-input machine-root-label")
   label.type = "text"
   label.value = root.label || ""
-  label.placeholder = "标签（可选）"
-  label.setAttribute("aria-label", "目录标签")
-  const remove = el("button", "machine-btn machine-root-remove", "移除")
+  label.placeholder = t("machines.tags-optional")
+  label.setAttribute("aria-label", t("machines.directory-labels"))
+  const remove = el("button", "machine-btn machine-root-remove", t("machines.remove"))
   remove.type = "button"
   remove.addEventListener("click", onRemove)
   row.append(pathInput, access, label, remove)
@@ -363,7 +364,7 @@ function buildRootEditor(draft, rerender, rootRefs) {
     rootRows.push(built)
     wrap.append(built.row)
   })
-  const add = el("button", "machine-btn machine-root-add", "添加目录")
+  const add = el("button", "machine-btn machine-root-add", t("machines.add-directory"))
   add.type = "button"
   add.addEventListener("click", () => {
     syncRows()
@@ -383,17 +384,17 @@ function editForm(state) {
   nameInput.type = "text"
   nameInput.value = draft.name
   nameInput.maxLength = 80
-  nameInput.setAttribute("aria-label", "机器名称")
+  nameInput.setAttribute("aria-label", t("machines.machine-name"))
   const tagsInput = el("input", "machines-input machine-edit-tags")
   tagsInput.type = "text"
   tagsInput.value = draft.tags
   tagsInput.placeholder = "dev, staging"
-  tagsInput.setAttribute("aria-label", "标签")
+  tagsInput.setAttribute("aria-label", t("machines.tags"))
   const defaultInput = el("input", "machines-input machine-edit-default-root")
   defaultInput.type = "text"
   defaultInput.value = draft.defaultRoot
   defaultInput.placeholder = "/srv/app"
-  defaultInput.setAttribute("aria-label", "默认目录")
+  defaultInput.setAttribute("aria-label", t("machines.default-directory"))
   const rerender = () => {
     draft.name = nameInput.value
     draft.tags = tagsInput.value
@@ -407,10 +408,10 @@ function editForm(state) {
   error.setAttribute("role", "alert")
   error.hidden = draft.error === ""
   error.textContent = draft.error || ""
-  const save = el("button", "machine-btn machine-btn-primary", "保存")
+  const save = el("button", "machine-btn machine-btn-primary", t("capabilities.save"))
   save.type = "submit"
   save.disabled = state.busy !== ""
-  const cancel = el("button", "machine-btn", "取消")
+  const cancel = el("button", "machine-btn", t("capabilities.cancel"))
   cancel.type = "button"
   cancel.addEventListener("click", () => {
     state.editing = false
@@ -420,13 +421,13 @@ function editForm(state) {
   const actions = el("div", "machine-detail-actions")
   actions.append(cancel, save)
   form.append(
-    el("label", "machine-edit-field", "名称"),
+    el("label", "machine-edit-field", t("capabilities.name")),
     nameInput,
-    el("label", "machine-edit-field", "标签（逗号分隔）"),
+    el("label", "machine-edit-field", t("machines.tags-comma-separated")),
     tagsInput,
-    el("span", "machine-edit-field", "目录与权限"),
+    el("span", "machine-edit-field", t("machines.directories-permissions")),
     rootEditor,
-    el("label", "machine-edit-field", "默认目录"),
+    el("label", "machine-edit-field", t("machines.default-directory")),
     defaultInput,
     error,
     actions,
@@ -450,14 +451,14 @@ function editForm(state) {
 function deleteConfirm(state) {
   if (!state.confirmingDelete) return null
   const box = el("div", "machine-delete-confirm")
-  box.append(el("span", "machine-delete-text", "删除这台机器？角色引用或运行中的 Focus 会阻止删除。"))
-  const cancel = el("button", "machine-btn machine-btn-quiet", "取消")
+  box.append(el("span", "machine-delete-text", t("machines.delete-this-machine-role-references-or-runni")))
+  const cancel = el("button", "machine-btn machine-btn-quiet", t("capabilities.cancel"))
   cancel.type = "button"
   cancel.addEventListener("click", () => {
     state.confirmingDelete = false
     renderDetail(state)
   })
-  const confirm = el("button", "machine-btn machine-btn-danger", "确认删除")
+  const confirm = el("button", "machine-btn machine-btn-danger", t("capabilities.delete"))
   confirm.type = "button"
   confirm.disabled = state.busy !== ""
   confirm.addEventListener("click", () => void deleteMachine(state))
@@ -494,7 +495,7 @@ function applyMachine(state, raw) {
   const machine = normalizeMachine(raw)
   state.machine = machine
   hooks.applyMachine(machine)
-  const title = machineNameOf(machine) || machine.name || "本机"
+  const title = machineNameOf(machine) || machine.name || t("focus.local-machine")
   setDetailTitle(title)
 }
 
@@ -523,7 +524,7 @@ async function loadDetail(state) {
     hooks.applyMachine(machine)
     const items = audit.data && Array.isArray(audit.data.items) ? audit.data.items : []
     state.audit = { items, loaded: true, loading: false, error: audit.error }
-    setDetailTitle(machineNameOf(machine) || machine.name || "本机")
+    setDetailTitle(machineNameOf(machine) || machine.name || t("focus.local-machine"))
     renderDetail(state)
   } catch (error) {
     if (detail !== state) return
@@ -532,7 +533,7 @@ async function loadDetail(state) {
       renderDetail(state)
       return
     }
-    renderDetailError(host(), `机器详情加载失败：${messageOf(error)}`, () => void openMachineDetail(state.id))
+    renderDetailError(host(), t("machines.failed-to-load-machine-details-0", [messageOf(error)]), () => void openMachineDetail(state.id))
   }
 }
 
@@ -546,7 +547,7 @@ function renderDetailError(target, message, onRetry) {
   const fail = el("p", "panel-note is-fail machine-state-fail")
   fail.setAttribute("role", "alert")
   fail.append(el("span", null, message))
-  const retry = el("button", "machine-btn", "重试")
+  const retry = el("button", "machine-btn", t("boot.retry"))
   retry.type = "button"
   retry.addEventListener("click", onRetry)
   fail.append(retry)
@@ -561,7 +562,7 @@ export async function openMachineDetail(id) {
   const machine = existing ? normalizeMachine(existing) : null
   const opened = openDetail("machines", key, () => {
     detail = null
-  }, machine ? machine.name : "机器")
+  }, machine ? machine.name : t("focus.machine"))
   if (!opened) return false
   const state = detailState(key, machine)
   detail = state
@@ -581,14 +582,14 @@ async function runTest(state) {
   if (state.busy !== "") return
   state.busy = "test"
   state.error = ""
-  state.status = "正在测试连接…"
+  state.status = t("machines.testing-connection")
   renderDetail(state)
   try {
     const result = await request(`${machinePath(state.id)}/test`, { method: "POST" })
     if (detail !== state) return
     state.test = result && typeof result === "object" ? result : null
     state.busy = ""
-    state.status = result && result.ok ? "连接正常" : "测试未通过"
+    state.status = result && result.ok ? t("machines.connection-ok") : t("machines.test-failed")
     const fingerprint = result && typeof result.fingerprint === "string" ? result.fingerprint : (result && result.steps && result.steps.hostKey && result.steps.hostKey.fingerprint) || ""
     state.trust = result && result.needsTrust && fingerprint !== "" && result.state !== "host_key_changed" && result.errorCode !== "HOST_KEY_CHANGED"
       ? { fingerprint }
@@ -606,7 +607,7 @@ async function runTest(state) {
     if (detail !== state) return
     state.busy = ""
     state.status = ""
-    state.error = `测试连接失败：${messageOf(error)}`
+    state.error = t("machines.connection-test-failed-0", [messageOf(error)])
     renderDetail(state)
   }
 }
@@ -627,7 +628,7 @@ async function trustFingerprint(state, fingerprint) {
     if (detail !== state) return
     state.busy = ""
     state.trust = null
-    state.status = "主机密钥已信任"
+    state.status = t("machines.host-key-trusted")
     if (result && typeof result === "object" && result.machine) applyMachine(state, result.machine)
     else if (state.machine) {
       const hostKey = result && typeof result.fingerprint === "string"
@@ -641,7 +642,7 @@ async function trustFingerprint(state, fingerprint) {
   } catch (error) {
     if (detail !== state) return
     state.busy = ""
-    state.error = `信任失败：${messageOf(error)}`
+    state.error = t("machines.trust-failed-0", [messageOf(error)])
     renderDetail(state)
   }
 }
@@ -656,13 +657,13 @@ async function toggleDisabled(state, disabled) {
     if (detail !== state) return
     state.busy = ""
     applyMachine(state, raw)
-    state.status = disabled ? "机器已禁用" : "机器已启用"
+    state.status = disabled ? t("machines.machine-disabled") : t("machines.machine-enabled")
     renderDetail(state)
     void refreshAudit(state)
   } catch (error) {
     if (detail !== state) return
     state.busy = ""
-    state.error = `操作失败：${messageOf(error)}`
+    state.error = t("capabilities.operation-failed-0", [messageOf(error)])
     renderDetail(state)
   }
 }
@@ -699,7 +700,7 @@ async function saveEdit(state) {
     if (rawPath === "" && label === "") continue
     const problem = validRemotePath(rawPath)
     if (problem !== "") {
-      draft.error = `目录：${problem}`
+      draft.error = t("machines.directory-0", [problem])
       renderDetail(state)
       return
     }
@@ -708,7 +709,7 @@ async function saveEdit(state) {
   const defaultRoot = String(draft.defaultRoot || "").trim()
   const defaultProblem = defaultRoot === "" ? "" : validRemotePath(defaultRoot)
   if (defaultProblem !== "") {
-    draft.error = `默认目录：${defaultProblem}`
+    draft.error = t("machines.default-directory-0", [defaultProblem])
     renderDetail(state)
     return
   }
@@ -725,13 +726,13 @@ async function saveEdit(state) {
     state.editing = false
     state.draft = null
     applyMachine(state, raw)
-    state.status = "已保存"
+    state.status = t("machines.saved")
     renderDetail(state)
     void refreshAudit(state)
   } catch (error) {
     if (detail !== state) return
     state.busy = ""
-    draft.error = `保存失败：${messageOf(error)}`
+    draft.error = t("capabilities.save-failed-0", [messageOf(error)])
     state.error = ""
     renderDetail(state)
   }
@@ -748,14 +749,14 @@ async function deleteMachine(state) {
     if (detail !== state) return
     state.busy = ""
     hooks.removeMachine(state.id)
-    toast("机器已删除")
+    toast(t("machines.machine-deleted"))
     closeDetail()
   } catch (error) {
     if (detail !== state) return
     state.busy = ""
     const reasons = conflictReasons(error)
-    const suffix = reasons.length > 0 ? `：${reasons.join("；")}` : ""
-    state.error = `删除失败：${messageOf(error)}${suffix}`
+    const suffix = reasons.length > 0 ? t("format.colonSuffix", [reasons.join(t("format.clauseSeparator"))]) : ""
+    state.error = t("machines.delete-failed-0-1", [messageOf(error), suffix])
     renderDetail(state)
   }
 }
@@ -765,7 +766,7 @@ async function saveCredential(state, select, keyBox, errorNode) {
   const privateKey = keyBox.value
   const type = select.value === "key" || privateKey.trim() !== "" ? "key" : "agent"
   if (type === "key" && privateKey.trim() === "") {
-    state.credentialError = "请粘贴 SSH 私钥"
+    state.credentialError = t("machines.paste-your-ssh-private-key")
     errorNode.hidden = false
     errorNode.textContent = state.credentialError
     return
@@ -781,14 +782,14 @@ async function saveCredential(state, select, keyBox, errorNode) {
     state.busy = ""
     state.credentialOpen = false
     applyMachine(state, raw)
-    state.status = "凭据已更新"
+    state.status = t("machines.credentials-updated")
     renderDetail(state)
     void refreshAudit(state)
   } catch (error) {
     keyBox.value = ""
     if (detail !== state) return
     state.busy = ""
-    state.credentialError = `更新凭据失败：${messageOf(error)}`
+    state.credentialError = t("machines.failed-to-update-credentials-0", [messageOf(error)])
     state.error = ""
     renderDetail(state)
   }

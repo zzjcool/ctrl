@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { state, els } from "./store.js"
 import { BOOT_ROW_MIN, bootRow, fillBootRows } from "./skeleton.js"
 import { renderAuth, setConnected, setRecoveryMode } from "./api.js"
@@ -45,7 +46,7 @@ function bootSkeletonRows(host) {
   created.appendChild(rows)
   const label = document.createElement("span")
   label.className = "skeleton-label"
-  label.textContent = "正在连接会话"
+  label.textContent = t("boot.connecting-to-session")
   created.appendChild(label)
   host.insertBefore(created, els.timeline.nextSibling)
   return rows
@@ -65,26 +66,26 @@ function clearBootSkeleton() {
 }
 
 function failureText(snapshot) {
-  if (snapshot.kind === "missing") return "页面接口与当前服务版本不匹配，请刷新页面或确认服务已更新。"
-  if (snapshot.kind === "forbidden") return "没有权限读取会话，请检查访问权限后重试。"
-  if (snapshot.kind === "rejected") return "会话读取没有成功，请稍后重试。"
-  return "暂时无法连接到 ctrl，请稍后重试。"
+  if (snapshot.kind === "missing") return t("boot.the-page-api-does-not-match-the-current-serv")
+  if (snapshot.kind === "forbidden") return t("boot.you-don-t-have-permission-to-read-this-sessi")
+  if (snapshot.kind === "rejected") return t("boot.session-could-not-be-loaded-please-try-again")
+  return t("boot.unable-to-connect-to-ctrl-right-now-try-agai")
 }
 
 function failureDetail(snapshot) {
   const parts = []
   if (snapshot.status) parts.push(`HTTP ${snapshot.status}`)
-  if (snapshot.attempts > 1) parts.push(`已自动重试 ${snapshot.attempts - 1} 次`)
-  if (snapshot.code) parts.push(`错误码 ${snapshot.code}`)
-  if (snapshot.detail) parts.push(`错误信息 ${snapshot.detail}`)
-  return parts.length > 0 ? parts.join(" · ") : "没有更多信息"
+  if (snapshot.attempts > 1) parts.push(t("boot.auto-retried-0-times", [snapshot.attempts - 1]))
+  if (snapshot.code) parts.push(t("boot.error-code-0", [snapshot.code]))
+  if (snapshot.detail) parts.push(t("boot.error-message-0", [snapshot.detail]))
+  return parts.length > 0 ? parts.join(" · ") : t("boot.no-more-info")
 }
 
 function loadViewOf(snapshot, phase, content) {
-  if (phase === "loading") return slow && !content ? { visible: true, layout: "banner", text: "正在连接会话，请稍候…", action: "", detail: false } : { visible: false }
-  if (phase === "retrying") return { visible: true, layout: "banner", text: "正在重新连接…", action: "立即重试", detail: false }
-  if (phase === "offline") return { visible: true, layout: content ? "banner" : "card", text: "网络已断开，恢复网络后会自动重连", action: "重试", detail: false }
-  if (phase === "failed") return { visible: true, layout: content ? "banner" : "card", text: failureText(snapshot), action: "重试", detail: true }
+  if (phase === "loading") return slow && !content ? { visible: true, layout: "banner", text: t("boot.connecting-to-session-please-wait"), action: "", detail: false } : { visible: false }
+  if (phase === "retrying") return { visible: true, layout: "banner", text: t("boot.reconnecting"), action: t("boot.retry-now"), detail: false }
+  if (phase === "offline") return { visible: true, layout: content ? "banner" : "card", text: t("boot.network-disconnected-reconnects-automaticall"), action: t("boot.retry"), detail: false }
+  if (phase === "failed") return { visible: true, layout: content ? "banner" : "card", text: failureText(snapshot), action: t("boot.retry"), detail: true }
   return { visible: false }
 }
 
@@ -218,7 +219,7 @@ function unlockForAuth() {
 }
 
 function showTimelineProblem(error) {
-  const cause = error === undefined || error === null || error === "" ? new Error("会话加载失败") : error
+  const cause = error === undefined || error === null || error === "" ? new Error(t("boot.failed-to-load-session")) : error
   setConnected(false, undefined, cause)
 }
 

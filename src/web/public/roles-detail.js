@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { messageOf, request, toast } from "./api.js"
 import { ROLES_API, MACHINES_API } from "./constants.js"
 import { applyRole, ensureRoleOptions, normalizeRole, removeRole, roleById, setRoleOpener } from "./roles.js"
@@ -10,20 +11,33 @@ import { normalizeMachine } from "./machine-common.js"
 import { defaultPolicy, normalizePolicy, payloadPolicy, validatePolicy } from "./roles-policy.js"
 import { buildPolicySections, syncPolicyInputs, updateDerived } from "./role-policy-section.js"
 
-const NEW_LABEL = "新建角色"
-const FIELD_KEYS = [
-  { key: "skills", label: "skills", empty: "没有可选的 skills" },
-  { key: "mcpServers", label: "MCP servers", empty: "没有可选的 MCP servers" },
-  { key: "extensions", label: "扩展", empty: "没有可选的扩展" },
+let NEW_LABEL = t("roles.new-role")
+onLocaleChange(() => { NEW_LABEL = t("roles.new-role") })
+let FIELD_KEYS = [
+  { key: "skills", label: "skills", empty: t("roles.no-skills-available") },
+  { key: "mcpServers", label: "MCP servers", empty: t("roles.no-mcp-servers-available") },
+  { key: "extensions", label: t("capabilities.extension"), empty: t("roles.no-extensions-available") },
 ]
+onLocaleChange(() => { FIELD_KEYS = [
+  { key: "skills", label: "skills", empty: t("roles.no-skills-available") },
+  { key: "mcpServers", label: "MCP servers", empty: t("roles.no-mcp-servers-available") },
+  { key: "extensions", label: t("capabilities.extension"), empty: t("roles.no-extensions-available") },
+] })
 
-const SOURCE_LABELS = {
-  upload: "上传",
-  "local-path": "本地目录",
-  "mcp-form": "表单",
+let SOURCE_LABELS = {
+  upload: t("capabilities.upload"),
+  "local-path": t("capabilities.local-directory"),
+  "mcp-form": t("capabilities.form"),
   "mcp-json": "mcp.json",
-  "legacy-file": "旧文件",
+  "legacy-file": t("capabilities.legacy-file"),
 }
+onLocaleChange(() => { SOURCE_LABELS = {
+  upload: t("capabilities.upload"),
+  "local-path": t("capabilities.local-directory"),
+  "mcp-form": t("capabilities.form"),
+  "mcp-json": "mcp.json",
+  "legacy-file": t("capabilities.legacy-file"),
+} })
 
 function sourceLabel(source) {
   const key = typeof source === "string" ? source : ""
@@ -31,10 +45,10 @@ function sourceLabel(source) {
 }
 
 function optionHealth(option) {
-  if (option.status === "disabled" || option.enabled === false) return "已停用 · 不会加载"
-  if (option.status === "error") return "异常"
-  if (option.status === "ok") return "正常"
-  return "未校验"
+  if (option.status === "disabled" || option.enabled === false) return t("roles.disabled-will-not-load")
+  if (option.status === "error") return t("capabilities.error")
+  if (option.status === "ok") return t("capabilities.ok")
+  return t("capabilities.not-validated")
 }
 
 function optionHasMeta(option) {
@@ -126,7 +140,7 @@ async function loadRole(id) {
   try {
     const data = await request(`${ROLES_API}/${encodeURIComponent(id)}`)
     const role = normalizeRole(data)
-    if (role.id === "" || role.name === "") return { role: null, error: "角色不存在" }
+    if (role.id === "" || role.name === "") return { role: null, error: t("roles.role-not-found") }
     return { role, error: "" }
   } catch (error) {
     return { role: null, error: messageOf(error) }
@@ -149,7 +163,7 @@ export async function openRoleDetail(id) {
   if (key === "") return false
   const isNew = key === "new"
   const cached = isNew ? null : roleById(key)
-  const label = isNew ? NEW_LABEL : cached ? cached.name : "角色"
+  const label = isNew ? NEW_LABEL : cached ? cached.name : t("focus.role")
   const opened = openDetail("roles", key, () => {
     detail = null
   }, label)
@@ -167,7 +181,7 @@ export async function openRoleDetail(id) {
   const [optionResult, roleResult, machineResult] = await Promise.all([optionsTask, roleTask, machinesTask])
   if (detail !== state) return true
   if (!isNew && roleResult.role === null) {
-    const reason = roleResult.error === "" ? "未找到该角色" : `角色详情加载失败：${roleResult.error}`
+    const reason = roleResult.error === "" ? t("roles.role-not-found-2") : t("roles.failed-to-load-role-details-0", [roleResult.error])
     renderStateError(host, reason, () => void openRoleDetail(key))
     return true
   }
@@ -201,7 +215,7 @@ function buildField(labelText, control) {
 }
 
 function clearValidation(state) {
-  if (state.error === "名称不能为空") setFormError(state, "")
+  if (state.error === t("capabilities.name-cannot-be-empty")) setFormError(state, "")
 }
 
 function buildTextInput(state, field, placeholder, maxLength) {
@@ -229,7 +243,7 @@ function buildPromptInput(state) {
   input.rows = 8
   input.maxLength = 32000
   input.value = state.form.systemPrompt
-  input.placeholder = "写清楚这个角色要遵守的指令与边界…"
+  input.placeholder = t("roles.describe-the-instructions-and-boundaries-thi")
   input.spellcheck = false
   input.addEventListener("input", () => {
     state.form.systemPrompt = input.value
@@ -284,7 +298,7 @@ function updateGroup(state, key) {
   const ref = state.refs.groups[key]
   if (!ref) return
   const count = state.selected[key].size
-  ref.count.textContent = count > 0 ? `已选 ${count}` : "未选"
+  ref.count.textContent = count > 0 ? t("roles.0-selected", [count]) : t("roles.none-selected")
   ref.clear.hidden = count === 0
   ref.clearInvalid.hidden = invalidNames(state, key).length === 0
 }
@@ -314,7 +328,7 @@ function optionMeta(option) {
   if (!missing && !optionHasMeta(option)) return null
   const meta = el("span", "role-option-meta")
   if (missing) {
-    meta.append(el("span", "role-option-state is-missing", "资源不存在"))
+    meta.append(el("span", "role-option-state is-missing", t("roles.resource-not-found")))
     return meta
   }
   meta.append(el("span", `role-option-state ${healthClass(option)}`, optionHealth(option)))
@@ -355,10 +369,10 @@ function buildGroup(state, spec) {
   const head = el("div", "role-group-head")
   const meta = el("span", "role-group-meta")
   const count = el("span", "role-group-count")
-  const clearInvalid = el("button", "role-clear-invalid", "移除失效项")
+  const clearInvalid = el("button", "role-clear-invalid", t("roles.remove-invalid-items"))
   clearInvalid.type = "button"
   clearInvalid.hidden = true
-  const clear = el("button", "role-clear", "清空")
+  const clear = el("button", "role-clear", t("roles.clear"))
   clear.type = "button"
   meta.append(count, clearInvalid, clear)
   head.append(el("h3", "role-group-title", spec.label), meta)
@@ -389,12 +403,12 @@ function buildOptionsBlock(state) {
   if (state.optionsError !== "") {
     const fail = el("p", "panel-note is-fail role-options-fail")
     fail.setAttribute("role", "alert")
-    fail.append(el("span", null, `可选资源加载失败：${state.optionsError}`), retryButton(() => void retryOptions(state)))
+    fail.append(el("span", null, t("roles.failed-to-load-available-resources-0", [state.optionsError])), retryButton(() => void retryOptions(state)))
     wrap.append(fail)
     return wrap
   }
   const warnings = state.options && Array.isArray(state.options.errors) ? state.options.errors : []
-  if (warnings.length > 0) wrap.append(el("p", "role-options-warn", warnings.join("；")))
+  if (warnings.length > 0) wrap.append(el("p", "role-options-warn", warnings.join(t("format.clauseSeparator"))))
   for (const spec of FIELD_KEYS) wrap.append(buildGroup(state, spec))
   return wrap
 }
@@ -464,7 +478,7 @@ async function submitForm(state) {
   syncSelections(state)
   const name = state.form.name.trim()
   if (name === "") {
-    setFormError(state, "名称不能为空")
+    setFormError(state, t("capabilities.name-cannot-be-empty"))
     if (state.refs.name) {
       state.refs.name.classList.add("is-invalid")
       if (typeof state.refs.name.focus === "function") state.refs.name.focus()
@@ -498,13 +512,13 @@ async function submitForm(state) {
     if (detail !== state) return
     applyRole(savedRole(state, saved, payload))
     state.saving = false
-    toast(state.mode === "new" ? "角色已创建" : "角色已保存")
+    toast(state.mode === "new" ? t("roles.role-created") : t("roles.role-saved"))
     closeDetail()
   } catch (error) {
     if (detail !== state) return
     state.saving = false
     paintBusy(state)
-    setFormError(state, `保存失败：${messageOf(error)}`)
+    setFormError(state, t("capabilities.save-failed-0", [messageOf(error)]))
   }
 }
 
@@ -518,13 +532,13 @@ async function deleteRole(state) {
     if (detail !== state) return
     removeRole(state.key)
     state.deleting = false
-    toast("角色已删除")
+    toast(t("roles.role-deleted"))
     closeDetail()
   } catch (error) {
     if (detail !== state) return
     state.deleting = false
     paintBusy(state)
-    setFormError(state, `删除失败：${messageOf(error)}`)
+    setFormError(state, t("capabilities.delete-failed-0", [messageOf(error)]))
   }
 }
 
@@ -539,12 +553,12 @@ function paintBusy(state) {
   const refs = state.refs
   if (!refs.save) return
   const busy = state.saving || state.deleting
-  refs.save.textContent = state.saving ? "保存中…" : "保存"
+  refs.save.textContent = state.saving ? t("capabilities.saving") : t("capabilities.save")
   refs.save.disabled = busy
   refs.save.setAttribute("aria-busy", state.saving ? "true" : "false")
   refs.cancel.disabled = busy
   if (refs.delete) refs.delete.disabled = busy
-  refs.confirmDelete.textContent = state.deleting ? "删除中…" : "确认删除"
+  refs.confirmDelete.textContent = state.deleting ? t("capabilities.deleting") : t("capabilities.delete")
   refs.confirmDelete.disabled = busy
   refs.confirmCancel.disabled = busy
 }
@@ -556,15 +570,15 @@ function buildFoot(state) {
   error.hidden = true
   const confirm = el("div", "role-confirm")
   confirm.hidden = true
-  const confirmCancel = el("button", "role-btn role-btn-quiet", "取消")
+  const confirmCancel = el("button", "role-btn role-btn-quiet", t("capabilities.cancel"))
   confirmCancel.type = "button"
-  const confirmDelete = el("button", "role-btn role-btn-danger", "确认删除")
+  const confirmDelete = el("button", "role-btn role-btn-danger", t("capabilities.delete"))
   confirmDelete.type = "button"
-  confirm.append(el("span", "role-confirm-text", "删除这个角色？"), confirmCancel, confirmDelete)
+  confirm.append(el("span", "role-confirm-text", t("roles.delete-this-role")), confirmCancel, confirmDelete)
   const actions = el("div", "role-actions")
   let remove = null
   if (state.mode === "edit") {
-    remove = el("button", "role-btn role-btn-delete", "删除")
+    remove = el("button", "role-btn role-btn-delete", t("capabilities.delete-2"))
     remove.type = "button"
     remove.addEventListener("click", () => {
       if (state.saving || state.deleting) return
@@ -575,13 +589,13 @@ function buildFoot(state) {
     })
     actions.append(remove)
   }
-  const cancel = el("button", "role-btn role-btn-quiet", "取消")
+  const cancel = el("button", "role-btn role-btn-quiet", t("capabilities.cancel"))
   cancel.type = "button"
   cancel.addEventListener("click", () => {
     if (state.saving || state.deleting) return
     closeDetail()
   })
-  const save = el("button", "role-btn role-btn-primary", "保存")
+  const save = el("button", "role-btn role-btn-primary", t("capabilities.save"))
   save.type = "submit"
   actions.append(el("span", "role-actions-spacer"), cancel, save)
   confirmCancel.addEventListener("click", () => {
@@ -608,10 +622,10 @@ function buildForm(state) {
   form.setAttribute("novalidate", "")
   const body = el("div", "role-form-body")
   if (state.mode === "edit") body.append(createRoleFocusesSection(state.role, () => detail === state))
-  body.append(buildField("名称", buildTextInput(state, "name", "例如：代码审查员", 80)))
-  body.append(buildField("描述", buildTextInput(state, "description", "一句话说明这个角色能做什么", 2000)))
-  body.append(buildField("默认工作目录", buildTextInput(state, "workdir", "例如：/root/code/mqtt-workspace", 1000)))
-  body.append(buildField("系统提示词", buildPromptInput(state)))
+  body.append(buildField(t("capabilities.name"), buildTextInput(state, "name", t("roles.e-g-code-reviewer"), 80)))
+  body.append(buildField(t("capabilities.description"), buildTextInput(state, "description", t("roles.describe-in-one-sentence-what-this-role-can"), 2000)))
+  body.append(buildField(t("roles.default-working-directory"), buildTextInput(state, "workdir", t("roles.e-g-root-code-mqtt-workspace"), 1000)))
+  body.append(buildField(t("roles.system-prompt"), buildPromptInput(state)))
   body.append(buildOptionsBlock(state))
   const rerenderPolicy = () => {
     syncFields(state)

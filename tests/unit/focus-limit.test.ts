@@ -16,6 +16,8 @@ import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { appSources } from "./app-source.ts"
 import { rmTreeSync } from "../support/scratch.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const appJs = appSources()
 

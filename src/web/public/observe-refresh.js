@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { els } from "./store.js"
 
@@ -6,12 +7,18 @@ const OBSERVE_REFRESH_DEFAULT = 3
 const OBSERVE_REFRESH_MIN = 1
 const OBSERVE_REFRESH_MAX = 60
 const OBSERVE_REFRESH_CUSTOM = "custom"
-const OBSERVE_REFRESH_ERROR = "请输入 1–60 的整数秒"
-const OBSERVE_REFRESH_PRESETS = [
-  { key: "1", seconds: 1, label: "1 秒" },
-  { key: "3", seconds: 3, label: "3 秒" },
-  { key: "5", seconds: 5, label: "5 秒" },
+let OBSERVE_REFRESH_ERROR = t("observe.enter-a-whole-number-of-seconds-from-1-to-60")
+onLocaleChange(() => { OBSERVE_REFRESH_ERROR = t("observe.enter-a-whole-number-of-seconds-from-1-to-60") })
+let OBSERVE_REFRESH_PRESETS = [
+  { key: "1", seconds: 1, label: t("observe.1-second") },
+  { key: "3", seconds: 3, label: t("observe.3-seconds") },
+  { key: "5", seconds: 5, label: t("observe.5s") },
 ]
+onLocaleChange(() => { OBSERVE_REFRESH_PRESETS = [
+  { key: "1", seconds: 1, label: t("observe.1-second") },
+  { key: "3", seconds: 3, label: t("observe.3-seconds") },
+  { key: "5", seconds: 5, label: t("observe.5s") },
+] })
 const observeRefreshState = { seconds: OBSERVE_REFRESH_DEFAULT, custom: false, error: null, controls: [], input: null, errorNode: null, customBox: null }
 const observeRefreshHandlers = []
 
@@ -63,13 +70,13 @@ function observeRefreshMs() {
 }
 
 function observeRefreshLabel() {
-  return `每 ${observeRefreshState.seconds} 秒`
+  return t("observe.every-0-s", [observeRefreshState.seconds])
 }
 
 function observeRefreshOptions() {
   return [
     ...OBSERVE_REFRESH_PRESETS.map((preset) => ({ key: preset.key, seconds: preset.seconds, label: preset.label })),
-    { key: OBSERVE_REFRESH_CUSTOM, seconds: null, label: "自定义" },
+    { key: OBSERVE_REFRESH_CUSTOM, seconds: null, label: t("observe.custom") },
   ]
 }
 
@@ -165,7 +172,7 @@ function customBoxOf() {
   input.setAttribute("min", String(OBSERVE_REFRESH_MIN))
   input.setAttribute("max", String(OBSERVE_REFRESH_MAX))
   input.setAttribute("step", "1")
-  input.setAttribute("aria-label", "自定义刷新秒数")
+  input.setAttribute("aria-label", t("observe.custom-refresh-interval-in-seconds"))
   input.value = String(observeRefreshState.seconds)
   const applyInput = () => {
     if (setObserveRefreshCustom(input.value) === null) {
@@ -183,7 +190,7 @@ function customBoxOf() {
       applyInput()
     }
   })
-  const unit = el("span", "observe-refresh-unit", "秒")
+  const unit = el("span", "observe-refresh-unit", t("observe.s"))
   const error = el("span", "observe-refresh-error")
   error.setAttribute("role", "alert")
   error.hidden = true
@@ -206,16 +213,16 @@ function renderObserveRefresh() {
   const host = els.observeRefresh
   if (host === null || host === undefined) return observeRefreshState.controls
   if (host.children.length === 0) {
-    const label = el("span", "observe-refresh-label", "刷新")
+    const label = el("span", "observe-refresh-label", t("observe.refresh"))
     const controls = OBSERVE_REFRESH_PRESETS.map((preset) =>
       refreshButton(preset.label, preset.key, () => setObserveRefreshSeconds(preset.seconds, { custom: false })),
     )
-    controls.push(refreshButton("自定义", OBSERVE_REFRESH_CUSTOM, clickCustom))
+    controls.push(refreshButton(t("observe.custom"), OBSERVE_REFRESH_CUSTOM, clickCustom))
     observeRefreshState.controls = controls
     host.append(label, ...controls, customBoxOf())
   }
   if (host.getAttribute("role") === null) host.setAttribute("role", "group")
-  if (host.getAttribute("aria-label") === null) host.setAttribute("aria-label", "观测刷新间隔")
+  if (host.getAttribute("aria-label") === null) host.setAttribute("aria-label", t("observe.observe-refresh-interval"))
   syncObserveRefresh()
   return observeRefreshState.controls
 }

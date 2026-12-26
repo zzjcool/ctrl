@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { api, apiRoot, messageOf, toast } from "./api.js"
 import { MAX_INPUT_HEIGHT, POLL_RUNNING_MS } from "./constants.js"
 import { addAttachment, attachmentList, composeMessage, composeMessageExact, putAttachments, setAttachChange, setAttachNotify, setPasteFormatter, takeAttachments } from "./composer-attach.js"
@@ -57,19 +58,20 @@ const WIDE_MARKS = {
   wide: { label: "收起编辑区", title: "收起编辑区" },
   narrow: { label: "展开编辑区", title: "展开编辑长文本" },
 }
+onLocaleChange(() => { Object.assign(WIDE_MARKS.wide, { label: t("composer.collapse-editor"), title: t("composer.collapse-editor") }); Object.assign(WIDE_MARKS.narrow, { label: t("composer.expand-editor"), title: t("composer.expand-to-edit-long-text") }) })
 
 function wideOpen() {
   return Boolean(els.composer && els.composer.classList && els.composer.classList.contains("is-wide"))
 }
 
 function sendTitle(open) {
-  return open ? "发送（Cmd/Ctrl+Enter）" : "发送（Enter）"
+  return open ? t("composer.send-cmd-ctrl-enter") : t("composer.send-enter")
 }
 
 function hintText(open) {
   return open
-    ? "Enter 换行 · Cmd/Ctrl+Enter 发送 · 可粘贴或拖入图片/视频/文件"
-    : "Enter 发送 · Shift+Enter 换行 · 可粘贴或拖入图片/视频/文件"
+    ? t("composer.enter-for-newline-cmd-ctrl-enter-to-send-pas")
+    : t("composer.enter-to-send-shift-enter-for-a-new-line-pas")
 }
 
 function restickWhileBoxMoves(follow) {
@@ -203,7 +205,7 @@ async function attachFiles(list) {
     }
     const limit = attachmentMaxBytes(fileKind(file))
     if (Number(file.size) > limit) {
-      toast(`${file.name || "文件"} 超过 ${Math.round(limit / (1024 * 1024))} MB，未上传`)
+      toast(t("composer.0-exceeds-1-mb-and-was-not-uploaded", [file.name || t("composer.file"), Math.round(limit / (1024 * 1024))]))
       continue
     }
     progress.begin(file.name)
@@ -213,7 +215,7 @@ async function attachFiles(list) {
       const kind = saved.kind === "image" ? "image" : saved.kind === "video" ? "video" : "file"
       addAttachment({ path: saved.path, kind, bytes: saved.bytes })
     } catch (error) {
-      toast(`上传失败：${uploadErrorMessage(error)}`)
+      toast(t("composer.upload-failed-0", [uploadErrorMessage(error)]))
     } finally {
       progress.end()
     }
@@ -311,7 +313,7 @@ async function sendMessage() {
     updateComposer()
     els.input.focus()
     if (typeof els.input.setSelectionRange === "function") els.input.setSelectionRange(draft.length, draft.length)
-    toast(`发送失败：${messageOf(error)}`)
+    toast(t("composer.failed-to-send-0", [messageOf(error)]))
     void refreshInbox()
   } finally {
     state.sending = false
@@ -331,7 +333,7 @@ function jobStopPath(id) {
 async function stopRunningJob(id) {
   if (!id) return false
   const data = await apiRoot(jobStopPath(id), { method: "POST", body: {} })
-  if (data && data.stopped) toast(`已停掉 agent ${id}`)
+  if (data && data.stopped) toast(t("composer.stopped-agent-0", [id]))
   return Boolean(data && data.stopped)
 }
 
@@ -341,24 +343,24 @@ async function stopWorker(id) {
     await stopRunningJob(id)
     schedulePoll(0)
   } catch (error) {
-    toast(`停止失败：${messageOf(error)}`)
+    toast(t("composer.failed-to-stop-0", [messageOf(error)]))
   }
 }
 
 async function stopWork() {
   if (state.aborting) return
   if (!(state.turn && state.turn.running)) {
-    toast("当前没有正在运行的一轮")
+    toast(t("composer.no-running-turn"))
     return
   }
   state.aborting = true
   updateComposer()
   try {
     const stoppedTurn = await abortTurn()
-    if (!stoppedTurn) toast("当前没有正在运行的一轮")
+    if (!stoppedTurn) toast(t("composer.no-running-turn"))
     schedulePoll(0)
   } catch (error) {
-    toast(`停止失败：${messageOf(error)}`)
+    toast(t("composer.failed-to-stop-0", [messageOf(error)]))
     schedulePoll(POLL_RUNNING_MS)
   } finally {
     state.aborting = false

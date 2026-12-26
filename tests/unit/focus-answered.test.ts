@@ -4,6 +4,8 @@ import { createChip } from "../../src/web/public/chip.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { appSources } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const icons = (await import(new URL("../../src/web/public/icons.js", import.meta.url).href)) as { iconMarkup: (name: string, className?: string) => string }
 const iconMarkup = icons.iconMarkup

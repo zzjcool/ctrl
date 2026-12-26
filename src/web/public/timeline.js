@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { api, toast } from "./api.js"
 import { numberOf, toDate, dayKey, dayLabel, timeLabel } from "./time-format.js"
 import { syncedNow } from "./time-sync.js"
@@ -23,12 +24,16 @@ import { orderAnchorBefore, orderClaim, orderDropNode, orderSeq } from "./timeli
 import { cancelEarlier, scheduleEarlierCheck, wireEarlier } from "./timeline-earlier.js"
 import { captureTimelineAnchor, restoreTimelineAnchor } from "./timeline-anchor.js"
 import { appendDeferredBatch } from "./timeline-batch.js"
+import { replayTimelineLocale, timelineLocaleBusy } from "./timeline-locale.js"
 let updateHead = () => {}
-const VIEW_IMAGE_NOTE = "助手自己用 view_image 读取的图片 · 不是你发送的"
+let VIEW_IMAGE_NOTE = t("timeline.image-read-by-the-assistant-via-view-image-n")
+onLocaleChange(() => { VIEW_IMAGE_NOTE = t("timeline.image-read-by-the-assistant-via-view-image-n") })
 let showProblem = () => {}
 let clearProblem = () => {}
 let revealTimelineStatus = () => {}
 let initialAround = null
+const eventLog = new Map()
+let localeRefreshPending = false
 export function setInitialTimelineAround(seq) {
   const n = Number(seq)
   initialAround = seq === null || seq === undefined || !Number.isFinite(n) ? null : Math.max(0, Math.trunc(n))
@@ -132,14 +137,12 @@ function paintViewImage(body, text, options) {
 function liveText(node, fallback) {
   return node && node.text && typeof node.text.textContent === "string" ? node.text.textContent : fallback
 }
-
 export function buildRow(event, options) {
   const callIds = []
   const date = toDate(event.ts) || new Date(typeof syncedNow === "function" ? syncedNow() : Date.now())
   const type = String(event.type || "")
   const data = event.data && typeof event.data === "object" ? event.data : {}
   if (type !== "assistant_message") state.thinkingDedupe = null
-
   const row = el("div", "row")
   row.dataset.type = type
   const time = document.createElement("time")
@@ -148,7 +151,6 @@ export function buildRow(event, options) {
   time.textContent = timeLabel(date)
   const body = el("div", "row-body")
   row.append(body)
-
   switch (type) {
     case "user_message": {
       if (!buildUserRow(row, body, data, options)) return null
@@ -202,18 +204,16 @@ export function buildRow(event, options) {
     case "compaction": {
       row.classList.add("row-note")
       const kept = numberOf(data.firstKeptSeq)
-      const line = el("div", "note-line", kept === null ? "上下文已压缩" : `上下文已压缩 · 保留自 seq ${kept}`)
+      const line = el("div", "note-line", kept === null ? t("quote.context-compacted") : t("quote.context-compacted-kept-from-seq-0", [kept]))
       body.appendChild(line)
       break
     }
     default:
       return null
   }
-
   attachEventQuote(row, time, event, type)
   return { seq: event.seq, date, day: dayKey(date), el: row, callIds }
 }
-
 function applyToolEvent(type, row, body, data, ts, callIds, options) {
   const callId = String(data.callId ?? "")
   const existing = callId ? state.tools.get(callId) : null
@@ -265,7 +265,6 @@ function applyToolEvent(type, row, body, data, ts, callIds, options) {
   card.root.__quoteRow = row
   return { row, reused: false }
 }
-
 function assistantThinkingParts(data, event, options) {
   const raw = typeof data.thinking === "string" ? data.thinking : ""
   let thinking = raw.trim() === "" ? "" : raw
@@ -284,7 +283,6 @@ function assistantThinkingParts(data, event, options) {
   }
   return { raw, thinking, claimed, owned: false }
 }
-
 function paintAssistantThinking(body, parts, event) {
   if (parts.thinking === "") return
   const block = thinkingBlock(parts.thinking, THINKING_LABEL_SETTLED)
@@ -292,7 +290,6 @@ function paintAssistantThinking(body, parts, event) {
   rememberSettledThinking(block, parts.thinking, event)
   state.thinkingDedupe = { text: parts.thinking, node: null, textEl: block.text }
 }
-
 export function recordOf(event, options) {
   if (!event || typeof event !== "object") return null
   const seq = numberOf(event.seq)
@@ -302,6 +299,7 @@ export function recordOf(event, options) {
     let record = event.type === "focus_notice" ? focusNoticeRow(event) : buildRow(event, options)
     if (record === null) return null
     if (event.type === "focus_notice") noteFocusNotice({ ...noticeFields(event.data), seq })
+    if (typeof eventLog !== "undefined") eventLog.set(Math.trunc(seq), event)
     record = markRowSeq(record, seq)
     const node = record && record.el
     if (options && options.historical === true && node && node.classList) node.classList.add("is-history")
@@ -312,7 +310,6 @@ export function recordOf(event, options) {
     return null
   }
 }
-
 function noteQuotableEvent(record, event, seq) {
   if (typeof rememberQuotableMessage !== "function") return
   if (!record || !record.el || !event) return
@@ -325,7 +322,6 @@ function noteQuotableEvent(record, event, seq) {
     rememberQuotableMessage(record.el, { seq, role: "user", text })
   }
 }
-
 function markRowSeq(record, seq) {
   const node = record === null ? null : record.el
   if (node !== null && node !== undefined && node.dataset) node.dataset.seq = String(Math.trunc(seq))
@@ -335,7 +331,6 @@ function markRowSeq(record, seq) {
   }
   return record
 }
-
 export function noteCursors(events) {
   for (const event of events) {
     if (!event || typeof event !== "object") continue
@@ -347,7 +342,6 @@ export function noteCursors(events) {
   }
   if (state.oldest !== null) state.eventCount = Math.max(state.eventCount, state.since)
 }
-
 export function appendEvents(events, options) {
   const ordered = Array.from(events || [])
   ordered.sort((left, right) => {
@@ -405,7 +399,7 @@ export function appendEvents(events, options) {
   if (options && options.arrive === true) proseArrive(landingArrivals(kept, streamed))
   invalidatePillAnchor()
   if (!state.stickToBottom) {
-    state.pendingNewCount += kept.length
+    if (!(options && options.localeReplay === true)) state.pendingNewCount += kept.length
     updateJumpPill()
   }
   if (typeof window !== "undefined" && window && typeof window.__ctrlReadingClampUnread === "function") window.__ctrlReadingClampUnread()
@@ -423,7 +417,6 @@ export function appendEvents(events, options) {
     }
   }
 }
-
 function reconcileLive() {
   if (!state || !state.turn || state.turn.running === true) return 0
   let removed = 0
@@ -435,7 +428,6 @@ function reconcileLive() {
   }
   return removed
 }
-
 function timelineRowsOf(parent) {
   const children = parent && parent.children
   if (!children || typeof children.length !== "number") return []
@@ -446,11 +438,9 @@ function timelineRowsOf(parent) {
   }
   return rows
 }
-
 function timelineIsSep(node) {
   return Boolean(node && node.classList && typeof node.classList.contains === "function" && node.classList.contains("sep"))
 }
-
 function timelineRowKey(node) {
   if (!node || !node.classList) return -Infinity
   if (typeof node.classList.contains === "function" && node.classList.contains("row-optimistic")) return -Infinity
@@ -461,13 +451,11 @@ function timelineRowKey(node) {
   }
   return Infinity
 }
-
 function timelineSeqOf(record) {
   if (!record || record.seq === null || record.seq === undefined || record.seq === "") return null
   const seq = Number(record.seq)
   return Number.isFinite(seq) ? seq : null
 }
-
 function timelineStreamAnchor() {
   const streamRows = Array.isArray(state.toolStreamRows) ? state.toolStreamRows : []
   for (const row of streamRows) {
@@ -478,13 +466,11 @@ function timelineStreamAnchor() {
   }
   return null
 }
-
 function timelineAppendNode(node) {
   if (!node || !els.rows) return
   if (typeof els.rows.appendChild === "function") els.rows.appendChild(node)
   else if (typeof els.rows.insertBefore === "function") els.rows.insertBefore(node, null)
 }
-
 function lastTimelineDay() {
   const rows = timelineRowsOf(els.rows)
   for (let index = rows.length - 1; index >= 0; index -= 1) {
@@ -495,7 +481,6 @@ function lastTimelineDay() {
   const last = state.rows.length ? state.rows[state.rows.length - 1] : null
   return last && typeof last.day === "string" ? last.day : null
 }
-
 function rebuildTimelineSeparators() {
   const host = els.rows
   if (!host || typeof host.insertBefore !== "function") return
@@ -511,7 +496,6 @@ function rebuildTimelineSeparators() {
     prev = day
   }
 }
-
 function placeTimelineRow(record, prevDay) {
   const node = record && record.el
   if (!node) return prevDay
@@ -634,6 +618,8 @@ export function trimTimeline(limit = TIMELINE_WINDOW) {
   if (!outcome.removed.length) return outcome
   for (const record of outcome.removed) {
     const node = record && record.el
+    const seq = timelineSeqOf(record)
+    if (seq !== null) eventLog.delete(Math.trunc(seq))
     if (node) orderDropNode(state, node)
     if (node && (node.parentNode || node.parentElement)) node.remove()
   }
@@ -718,7 +704,7 @@ export async function jumpToTimelineSeq(seq) {
     node = fetched ? timelineRowOf(target) : null
   }
   if (node === null) {
-    toast("时间线中未找到目标消息")
+    toast(t("timeline.target-message-not-found-in-timeline"))
     return false
   }
   stopStickToBottom()
@@ -726,6 +712,20 @@ export async function jumpToTimelineSeq(seq) {
   if (typeof node.scrollIntoView === "function") node.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" })
   markLocated(node)
   return true
+}
+
+export function refreshTimelineLocale() {
+  if (typeof document === "undefined" || !els.rows) return false
+  if (timelineLocaleBusy(state, partialText, partialHold)) { localeRefreshPending = true; return false }
+  localeRefreshPending = false
+  const events = [...eventLog.values()].filter((event) => event && Number.isFinite(Number(event.seq))).sort((left, right) => Number(left.seq) - Number(right.seq))
+  if (events.length === 0) return false
+  return replayTimelineLocale({ state, els, events, rowsOf: timelineRowsOf, rowOf: timelineRowOf, scrollBottom, clearPartial, appendEvents, invalidate: invalidatePillAnchor, measure: scheduleTaskMeasure })
+}
+
+export function flushTimelineLocale() {
+  if (!localeRefreshPending) return false
+  return refreshTimelineLocale()
 }
 
 export { loadTail }
@@ -781,7 +781,7 @@ function wireMentionLinks() {
     if (kind === "focus") {
       const focusId = String(link.dataset.focusId ?? "").trim()
       if (focusId === "") {
-        toast("找不到这个 Focus")
+        toast(t("timeline.couldn-t-find-this-focus"))
         return
       }
       openFocusRow(focusId)
@@ -791,7 +791,7 @@ function wireMentionLinks() {
       const rawSeq = Number(link.dataset.messageSeq)
       const seq = Number.isFinite(rawSeq) ? Math.trunc(rawSeq) : null
       if (seq === null) {
-        toast("找不到被引用的消息")
+        toast(t("timeline.couldn-t-find-the-quoted-message"))
         return
       }
       void jumpToTimelineSeq(seq)

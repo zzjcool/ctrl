@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { toast } from "./api.js"
 import { absoluteTime, formatDuration, timeAgo, timeLabel, toDate } from "./time-format.js"
@@ -10,8 +11,10 @@ import { buildFieldsPanel, CANONICAL_FIELD_KEYS, fieldRows } from "./focus-deck-
 import { focusMachineMetaRows } from "./focus-machine.js"
 
 const DECK_TABS = ["deliver", "evidence", "talk", "run"]
-const TAB_LABELS = { deliver: "交付", evidence: "证据", talk: "对话", run: "运行" }
-const SENDER_LABEL = { human: "用户", main: "主代理", subagent: "子代理", system: "系统" }
+let TAB_LABELS = { deliver: t("focus.delivery"), evidence: t("focus.evidence"), talk: t("focus.chat"), run: t("focus.run") }
+onLocaleChange(() => { TAB_LABELS = { deliver: t("focus.delivery"), evidence: t("focus.evidence"), talk: t("focus.chat"), run: t("focus.run") } })
+let SENDER_LABEL = { human: t("focus.user"), main: t("focus.main-agent"), subagent: t("focus.subagent"), system: t("focus.system") }
+onLocaleChange(() => { SENDER_LABEL = { human: t("focus.user"), main: t("focus.main-agent"), subagent: t("focus.subagent"), system: t("focus.system") } })
 
 let activeTab = "deliver"
 const focusTabs = new Map()
@@ -58,7 +61,7 @@ export async function copyValue(text, label) {
     ok = false
   }
   if (!ok) ok = copyFallback(value)
-  toast(ok ? `已复制${label ? ` ${label}` : ""}` : "复制失败")
+  toast(ok ? t("focus.copied-0", [label ? ` ${label}` : ""]) : t("focus.copy-failed"))
   return ok
 }
 
@@ -132,33 +135,33 @@ function buildTopbar(data, opts) {
   const fullId = String(data.id ?? "")
   const back = el("button", "c-btn is-quiet is-icon fd-icon-btn focus-deck-back")
   back.type = "button"
-  back.setAttribute("aria-label", "返回列表")
-  back.title = "返回列表"
+  back.setAttribute("aria-label", t("focus.back-to-list"))
+  back.title = t("focus.back-to-list")
   back.innerHTML = iconMarkup("chevron-left")
   back.addEventListener("click", () => {
     if (typeof opts.onBack === "function") opts.onBack()
   })
   const idButton = el("button", "c-btn is-quiet focus-deck-id")
   idButton.type = "button"
-  idButton.title = `复制完整 focus id：${fullId}`
-  idButton.setAttribute("aria-label", `复制 focus id ${fullId}`)
+  idButton.title = t("focus.copy-full-focus-id-0", [fullId])
+  idButton.setAttribute("aria-label", t("focus.copy-focus-id-0", [fullId]))
   idButton.dataset.copy = "id"
   const copyIcon = el("span", "focus-deck-id-icon")
   copyIcon.innerHTML = iconMarkup("copy")
   idButton.append(copyIcon, el("span", "focus-deck-id-text", shortFocusId(fullId)))
   idButton.addEventListener("click", () => void copyValue(fullId, "focus id"))
   const tools = el("div", "focus-deck-tools")
-  const copy = el("button", "c-btn is-quiet fd-top-btn", "复制")
+  const copy = el("button", "c-btn is-quiet fd-top-btn", t("tools.copy"))
   copy.type = "button"
-  copy.setAttribute("aria-label", "复制 focus id")
+  copy.setAttribute("aria-label", t("focus.copy-focus-id"))
   copy.addEventListener("click", () => void copyValue(fullId, "focus id"))
-  const talk = el("a", "c-btn is-quiet fd-top-btn focus-deck-talk-link", "对话")
+  const talk = el("a", "c-btn is-quiet fd-top-btn focus-deck-talk-link", t("focus.chat"))
   talk.href = `#/focus/${encodeURIComponent(fullId)}/agent`
   const fields = el("button", "c-btn is-quiet fd-top-btn focus-deck-fields-open")
   fields.type = "button"
-  fields.setAttribute("aria-label", "打开全部字段")
+  fields.setAttribute("aria-label", t("focus.open-all-fields"))
   fields.setAttribute("aria-expanded", "false")
-  fields.append(el("span", null, "全部字段"), el("span", "fd-top-count", String(CANONICAL_FIELD_KEYS.length)))
+  fields.append(el("span", null, t("focus.all-fields")), el("span", "fd-top-count", String(CANONICAL_FIELD_KEYS.length)))
   fields.addEventListener("click", () => {
     if (typeof opts.onFields === "function") opts.onFields(fields)
   })
@@ -186,9 +189,9 @@ export function clockOf(value) {
 export function buildHeadlineMeta(data) {
   const rows = []
   const source = typeof data.source === "string" ? data.source : ""
-  if (source !== "") rows.push(["来源", source, `来源：${source}`])
+  if (source !== "") rows.push([t("capabilities.source"), source, t("focus.source-0", [source])])
   const updated = typeof data.updatedAt === "string" ? data.updatedAt : ""
-  if (updated !== "") rows.push(["更新", timeAgo(updated) || clockOf(updated), absoluteTime(updated)])
+  if (updated !== "") rows.push([t("focus.updated"), timeAgo(updated) || clockOf(updated), absoluteTime(updated)])
   rows.push(...focusMachineMetaRows(data))
   const strip = el("div", "focus-deck-meta")
   for (const [key, value, title] of rows) {
@@ -223,56 +226,56 @@ function stageRibbon(data) {
 function usageRibbon(data) {
   const usage = data.usage && typeof data.usage === "object" ? data.usage : {}
   const tokens = typeof usage.totalTokens === "number" ? usage.totalTokens : (Number(usage.promptTokens) || 0) + (Number(usage.completionTokens) || 0)
-  const steps = typeof usage.steps === "number" ? `${usage.steps} 步` : typeof usage.calls === "number" ? `${usage.calls} 次` : "—"
-  const sub = tokens > 0 ? `${formatTokenCount(tokens)} Token · ${formatDuration(usage.durationMs || 0) || "—"}` : formatDuration(usage.durationMs || 0) || "无遥测"
+  const steps = typeof usage.steps === "number" ? t("focus.0-steps", [usage.steps]) : typeof usage.calls === "number" ? t("charts.0-calls", [usage.calls]) : "—"
+  const sub = tokens > 0 ? `${formatTokenCount(tokens)} Token · ${formatDuration(usage.durationMs || 0) || "—"}` : formatDuration(usage.durationMs || 0) || t("focus.no-telemetry")
   return { value: steps, sub }
 }
 
 export function buildRibbon(data) {
   const ribbon = el("div", "focus-ribbon")
   const status = focusStatusLabel(data)
-  const dirty = [data.unread === true ? "未读" : "", data.state === "blocked" ? "等你回答" : "", data.actorStatus === "running" ? actorStatusWord(data.actorStatus) : ""].filter((entry) => entry !== "")
-  ribbon.append(ribbonCell("状态", status, dirty.join(" · ") || data.state || "—"))
+  const dirty = [data.unread === true ? t("focus.unread") : "", data.state === "blocked" ? t("focus.waiting-for-your-answer") : "", data.actorStatus === "running" ? actorStatusWord(data.actorStatus) : ""].filter((entry) => entry !== "")
+  ribbon.append(ribbonCell(t("focus.status"), status, dirty.join(" · ") || data.state || "—"))
   const stage = stageRibbon(data)
-  ribbon.append(ribbonCell("阶段", stage.value, stage.sub, stage.title))
+  ribbon.append(ribbonCell(t("focus.stage"), stage.value, stage.sub, stage.title))
   const run = usageRibbon(data)
-  ribbon.append(ribbonCell("运行", run.value, run.sub, "步骤=主 Focus actor 的 LLM 执行步数；调用=含 worker/compaction 的总 LLM 调用"))
+  ribbon.append(ribbonCell(t("focus.run"), run.value, run.sub, t("focus.steps-llm-execution-steps-of-the-main-focus")))
   const updated = typeof data.updatedAt === "string" ? data.updatedAt : ""
-  ribbon.append(ribbonCell("更新", updated === "" ? "—" : timeAgo(updated) || "—", updated === "" ? "" : absoluteTime(updated), updated === "" ? "" : `更新于 ${absoluteTime(updated)}`))
+  ribbon.append(ribbonCell(t("focus.updated"), updated === "" ? "—" : timeAgo(updated) || "—", updated === "" ? "" : absoluteTime(updated), updated === "" ? "" : t("focus.updated-at-0", [absoluteTime(updated)])))
   const role = typeof data.roleName === "string" && data.roleName !== "" ? data.roleName : typeof data.roleId === "string" && data.roleId !== "" ? data.roleId : "—"
-  ribbon.append(ribbonCell("角色", role, data.model || data.actorStatus || "", role))
+  ribbon.append(ribbonCell(t("focus.role"), role, data.model || data.actorStatus || "", role))
   for (const cell of Array.from(ribbon.children)) cell.dataset.ribbon = cell.children[0] ? cell.children[0].textContent : ""
   return ribbon
 }
 
 function internalWhyLabel(text) {
-  if (/^accept 里没有可机器执行的检查/u.test(text)) return "验收项还没配齐"
-  if (/^验收里没有线上自证检查/u.test(text)) return "还缺一条线上验证"
-  if (/^线上自证还没跑过/u.test(text)) return "还没跑线上验证"
+  if (/^accept 里没有可机器执行的检查/u.test(text)) return t("focus.acceptance-criteria-incomplete")
+  if (/^验收里没有线上自证检查/u.test(text)) return t("focus.missing-live-verification")
+  if (/^线上自证还没跑过/u.test(text)) return t("focus.live-verification-hasn-t-run-yet")
   return text
 }
 
 function signalRows(data) {
   const rows = []
   const blockedRefs = Array.isArray(data.blockedBy) ? data.blockedBy.filter((ref) => ref && typeof ref === "object" && ref.met !== true) : []
-  rows.push(["调度", data.ready === false ? "未就绪" : data.state === "done" || data.state === "dropped" ? "已结束" : "可派单"])
-  if (blockedRefs.length > 0) rows.push(["阻塞", `${blockedRefs.length} 项未满足`])
-  if (typeof data.why === "string" && data.why !== "") rows.push(["原因", internalWhyLabel(data.why)])
+  rows.push([t("charts.scheduler"), data.ready === false ? t("focus.not-ready") : data.state === "done" || data.state === "dropped" ? t("focus.ended") : t("focus.ready-to-dispatch")])
+  if (blockedRefs.length > 0) rows.push([t("focus.blocked"), t("focus.0-unmet", [blockedRefs.length])])
+  if (typeof data.why === "string" && data.why !== "") rows.push([t("focus.reason"), internalWhyLabel(data.why)])
   const checks = Array.isArray(data.checks) ? data.checks : []
-  if (checks.length > 0) rows.push(["验收", `${checks.length} 项`])
+  if (checks.length > 0) rows.push([t("focus.acceptance"), t("focus.0-items", [checks.length])])
   const evidence = Array.isArray(data.evidence) ? data.evidence : []
-  rows.push(["证据", `${evidence.length} 条`])
-  rows.push(["部署", data.deployRequired === true ? "需要上线" : "不需要上线"])
+  rows.push([t("focus.evidence"), t("focus.0-items-2", [evidence.length])])
+  rows.push([t("focus.deploy"), data.deployRequired === true ? t("focus.deployment-required") : t("focus.no-deployment-needed")])
   const jobs = Array.isArray(data.jobs) ? data.jobs : []
   const running = jobs.filter((job) => job && String(job.state ?? "") === "running").length
-  if (jobs.length > 0) rows.push(["job", `${running} 在跑 · ${jobs.length} 总计`])
-  if (typeof data.source === "string" && data.source !== "") rows.push(["来源", data.source])
+  if (jobs.length > 0) rows.push(["job", t("focus.0-running-1-total", [running, jobs.length])])
+  if (typeof data.source === "string" && data.source !== "") rows.push([t("capabilities.source"), data.source])
   return rows
 }
 
 export function buildSignals(data) {
   const box = el("section", "fd-panel fd-signals-panel")
-  box.append(el("h2", "fd-panel-title", "信号"))
+  box.append(el("h2", "fd-panel-title", t("focus.signals")))
   const list = el("dl", "fd-signal-list")
   for (const [key, value] of signalRows(data)) {
     const row = el("div", "fd-signal-row")
@@ -305,36 +308,36 @@ function telemetryFold(title, rows) {
 
 export function buildTelemetry(data) {
   const box = el("section", "fd-panel fd-telemetry")
-  box.append(el("h2", "fd-panel-title", "遥测"))
+  box.append(el("h2", "fd-panel-title", t("focus.telemetry")))
   const usage = data.usage && typeof data.usage === "object" ? data.usage : null
   if (usage === null) {
-    box.append(el("p", "fd-empty", "暂无遥测数据"))
+    box.append(el("p", "fd-empty", t("focus.no-telemetry-data")))
     return box
   }
   const tokens = typeof usage.totalTokens === "number" ? usage.totalTokens : (Number(usage.promptTokens) || 0) + (Number(usage.completionTokens) || 0)
   const grid = el("div", "fd-stats")
   grid.append(
-    telemetryTile("步骤", String(usage.steps ?? 0), "主 Focus actor 的 LLM 执行步数（不含 worker/compaction）"),
-    telemetryTile("调用", String(usage.calls ?? 0), "含主 actor、worker 与 compaction 的总 LLM 调用次数"),
+    telemetryTile(t("focus.steps-2"), String(usage.steps ?? 0), t("focus.llm-execution-steps-for-the-main-focus-actor")),
+    telemetryTile(t("focus.calls"), String(usage.calls ?? 0), t("focus.total-llm-calls-including-main-actor-workers")),
     telemetryTile("Token", formatTokenCount(tokens), String(tokens)),
-    telemetryTile("缓存", typeof usage.cacheRate === "number" ? `${Math.round(usage.cacheRate * 100)}%` : "0%"),
-    telemetryTile("耗时", formatDuration(usage.durationMs || 0) || "—"),
-    telemetryTile("平均", typeof usage.avgMs === "number" ? `${Math.round(usage.avgMs)}ms` : "—"),
+    telemetryTile(t("focus.cache"), typeof usage.cacheRate === "number" ? `${Math.round(usage.cacheRate * 100)}%` : "0%"),
+    telemetryTile(t("focus.duration"), formatDuration(usage.durationMs || 0) || "—"),
+    telemetryTile(t("focus.average"), typeof usage.avgMs === "number" ? `${Math.round(usage.avgMs)}ms` : "—"),
   )
   box.append(grid)
   if (typeof data.model === "string" && data.model !== "") box.append(el("p", "fd-model-line", data.model))
   const models = Array.isArray(usage.models) ? usage.models : []
   if (models.length > 0) {
-    box.append(telemetryFold(`按模型 · ${models.length}`, models.map((entry) => [
+    box.append(telemetryFold(t("focus.by-model-0", [models.length]), models.map((entry) => [
       String(entry.model ?? "—"),
-      `${entry.calls ?? 0} 次 · ${formatTokenCount(entry.totalTokens ?? (Number(entry.promptTokens) || 0) + (Number(entry.completionTokens) || 0))} · 缓存 ${Math.round((Number(entry.cacheRate) || 0) * 100)}%`,
+      t("focus.0-calls-1-cache-2", [entry.calls ?? 0, formatTokenCount(entry.totalTokens ?? (Number(entry.promptTokens) || 0) + (Number(entry.completionTokens) || 0)), Math.round((Number(entry.cacheRate) || 0) * 100)]),
     ])))
   }
   const agents = Array.isArray(usage.byAgent) ? usage.byAgent : []
   if (agents.length > 0) {
-    box.append(telemetryFold(`按 Agent · ${agents.length}`, agents.map((entry) => [
+    box.append(telemetryFold(t("focus.by-agent-0", [agents.length]), agents.map((entry) => [
       String(entry.agentKind ?? "—"),
-      `${entry.calls ?? 0} 次 · ${formatTokenCount(entry.totalTokens ?? (Number(entry.promptTokens) || 0) + (Number(entry.completionTokens) || 0))} · 缓存 ${Math.round((Number(entry.cacheRate) || 0) * 100)}%`,
+      t("focus.0-calls-1-cache-2", [entry.calls ?? 0, formatTokenCount(entry.totalTokens ?? (Number(entry.promptTokens) || 0) + (Number(entry.completionTokens) || 0)), Math.round((Number(entry.cacheRate) || 0) * 100)]),
     ])))
   }
   const limits = data.limits && typeof data.limits === "object" ? data.limits : {}
@@ -342,7 +345,7 @@ export function buildTelemetry(data) {
   if (typeof data.tokenBudget === "number") limitRows.push(["tokenBudget", String(data.tokenBudget)])
   if (typeof data.maxSteps === "number") limitRows.push(["maxSteps", String(data.maxSteps)])
   for (const [key, value] of Object.entries(limits)) limitRows.push([key, typeof value === "object" ? JSON.stringify(value) : String(value)])
-  if (limitRows.length > 0) box.append(telemetryFold("限额", limitRows))
+  if (limitRows.length > 0) box.append(telemetryFold(t("focus.limits"), limitRows))
   return box
 }
 
@@ -369,13 +372,13 @@ export function buildTalk(data) {
   const box = el("div", "fd-talk")
   const messages = Array.isArray(data.messages) ? data.messages : []
   const head = el("div", "fd-talk-head")
-  head.append(el("span", "fd-talk-count", `消息 ${messages.length} 条`))
-  const link = el("a", "c-btn is-quiet fd-talk-link", "打开完整对话")
+  head.append(el("span", "fd-talk-count", t("focus.0-messages", [messages.length])))
+  const link = el("a", "c-btn is-quiet fd-talk-link", t("focus.open-full-chat"))
   link.href = `#/focus/${encodeURIComponent(String(data.id ?? ""))}/agent`
   head.append(link)
   box.append(head)
   if (messages.length === 0) {
-    box.append(el("p", "fd-empty", "还没有对话记录"))
+    box.append(el("p", "fd-empty", t("focus.no-chat-history-yet")))
   } else {
     const list = el("div", "fd-talk-list")
     for (const entry of messages.slice(-40)) {
@@ -386,7 +389,7 @@ export function buildTalk(data) {
   const activity = Array.isArray(data.activity) ? data.activity : []
   if (activity.length > 0) {
     const fold = el("details", "fd-fold fd-activity")
-    fold.append(el("summary", null, `最近活动 · ${activity.length}`))
+    fold.append(el("summary", null, t("focus.recent-activity-0", [activity.length])))
     const list = el("div", "fd-fold-body fd-activity-list")
     for (const entry of activity.slice(-12).reverse()) {
       if (entry === null || typeof entry !== "object") continue
@@ -403,29 +406,29 @@ export function buildTalk(data) {
 
 export function buildReceipt(data, opts) {
   const box = el("section", "fd-panel fd-receipt")
-  box.append(el("h2", "fd-panel-title", "回执"))
+  box.append(el("h2", "fd-panel-title", t("focus.receipt")))
   const delivered = typeof data.deliveredAt === "string" && data.deliveredAt !== "" ? data.deliveredAt : ""
   const terminal = data.state === "done" || data.state === "dropped" || data.state === "failed"
   if (delivered === "") {
-    box.append(el("p", "fd-empty", terminal ? "没有交付回执" : "尚未交付"))
+    box.append(el("p", "fd-empty", terminal ? t("focus.no-delivery-receipt") : t("focus.not-yet-delivered")))
   } else {
     const line = el("div", "fd-receipt-line")
-    line.append(el("span", "fd-receipt-dot"), el("span", null, terminal ? (data.unread === true ? "未读交付" : "已读交付") : "已交付"))
+    line.append(el("span", "fd-receipt-dot"), el("span", null, terminal ? (data.unread === true ? t("focus.unread-delivery") : t("focus.read-delivery")) : t("focus.delivered")))
     box.append(line)
     const stamp = el("p", "fd-receipt-time", absoluteTime(delivered))
     stamp.title = delivered
     box.append(stamp)
-    if (typeof data.ackedAt === "string" && data.ackedAt !== "") box.append(el("p", "fd-receipt-time", `已读 ${absoluteTime(data.ackedAt)}`))
+    if (typeof data.ackedAt === "string" && data.ackedAt !== "") box.append(el("p", "fd-receipt-time", t("focus.read-0", [absoluteTime(data.ackedAt)])))
   }
   const actions = el("div", "fd-receipt-actions")
   if (typeof data.noticeSeq === "number" && typeof opts.onJumpSeq === "function") {
-    const jump = el("button", "c-btn is-quiet fd-receipt-btn", `看对话 · seq ${data.noticeSeq}`)
+    const jump = el("button", "c-btn is-quiet fd-receipt-btn", t("focus.view-chat-seq-0", [data.noticeSeq]))
     jump.type = "button"
     jump.addEventListener("click", () => opts.onJumpSeq(data.noticeSeq))
     actions.append(jump)
   }
   if (data.unread === true && typeof opts.onAck === "function") {
-    const ack = el("button", "c-btn is-secondary fd-receipt-btn", "标记已读")
+    const ack = el("button", "c-btn is-secondary fd-receipt-btn", t("focus.mark-as-read"))
     ack.type = "button"
     ack.dataset.action = "ack"
     ack.addEventListener("click", () => opts.onAck())
@@ -442,7 +445,7 @@ function buildLeft(data, parts) {
   if (parts.workers) workers.append(parts.workers)
   else {
     workers.classList.add("is-empty")
-    workers.append(el("h2", "fd-panel-title", "Worker agent"), el("p", "fd-empty", "没有 worker agent"))
+    workers.append(el("h2", "fd-panel-title", "Worker agent"), el("p", "fd-empty", t("focus.no-worker-agent")))
   }
   left.append(workers)
   return left
@@ -451,7 +454,7 @@ function buildLeft(data, parts) {
 function buildTabs(data, parts) {
   const bar = el("div", "focus-deck-tabs")
   bar.setAttribute("role", "tablist")
-  bar.setAttribute("aria-label", "focus 详情视图")
+  bar.setAttribute("aria-label", t("focus.focus-detail-view"))
   const counts = {
     deliver: parts.counts?.deliver ?? "",
     evidence: parts.counts?.evidence ?? "",
@@ -483,7 +486,7 @@ function buildMain(data, parts) {
   const questions = el("div", "focus-deck-questions")
   if (parts.questions) {
     questions.append(parts.questions)
-    const open = parts.openQuestions === true || (typeof parts.questions.textContent === "string" && parts.questions.textContent.includes("等你回答"))
+    const open = parts.openQuestions === true || (typeof parts.questions.textContent === "string" && parts.questions.textContent.includes(t("focus.waiting-for-your-answer")))
     questions.dataset.open = open ? "true" : "false"
   }
   main.append(questions)
@@ -504,7 +507,7 @@ function buildRight(data, parts) {
   right.append(buildTelemetry(data))
   if (parts.controls) {
     const controls = el("section", "fd-panel fd-controls")
-    controls.append(el("h2", "fd-panel-title", "操作"))
+    controls.append(el("h2", "fd-panel-title", t("focus.actions")))
     controls.append(parts.controls)
     right.append(controls)
   }
@@ -526,8 +529,8 @@ export function buildBottomBar(data, opts) {
   const fullId = String(data.id ?? "")
   const id = el("button", "c-btn is-quiet fd-bottom-id")
   id.type = "button"
-  id.title = `复制完整 focus id：${fullId}`
-  id.setAttribute("aria-label", `复制 focus id ${fullId}`)
+  id.title = t("focus.copy-full-focus-id-0", [fullId])
+  id.setAttribute("aria-label", t("focus.copy-focus-id-0", [fullId]))
   id.dataset.copy = "id"
   const copyIcon = el("span", "focus-deck-id-icon")
   copyIcon.innerHTML = iconMarkup("copy")
@@ -535,9 +538,9 @@ export function buildBottomBar(data, opts) {
   id.addEventListener("click", () => void copyValue(fullId, "focus id"))
   const fields = el("button", "c-btn is-quiet fd-top-btn focus-deck-fields-open")
   fields.type = "button"
-  fields.setAttribute("aria-label", "打开全部字段")
+  fields.setAttribute("aria-label", t("focus.open-all-fields"))
   fields.setAttribute("aria-expanded", "false")
-  fields.append(el("span", null, "全部字段"), el("span", "fd-top-count", String(CANONICAL_FIELD_KEYS.length)))
+  fields.append(el("span", null, t("focus.all-fields")), el("span", "fd-top-count", String(CANONICAL_FIELD_KEYS.length)))
   fields.addEventListener("click", () => {
     if (typeof opts.onFields === "function") opts.onFields(fields, true)
   })
@@ -554,10 +557,10 @@ export function decorateSection(section, data, onCopy) {
   else if (key === "goal") text = String(data.goal ?? "")
   else if (key === "evidence") text = (Array.isArray(data.evidence) ? data.evidence : []).map((entry) => (typeof entry === "string" ? entry : entry && typeof entry === "object" ? `${entry.kind || ""} ${entry.id || ""}`.trim() : String(entry))).join("\n")
   if (text === "") return section
-  const label = key === "deliverable" ? "交付产物" : key === "goal" ? "目标" : "证据"
-  const button = el("button", "c-btn is-quiet is-sm fd-copy fd-section-copy", "复制")
+  const label = key === "deliverable" ? t("focus.deliverable") : key === "goal" ? t("focus.goal") : t("focus.evidence")
+  const button = el("button", "c-btn is-quiet is-sm fd-copy fd-section-copy", t("tools.copy"))
   button.type = "button"
-  button.setAttribute("aria-label", `复制${label}全文`)
+  button.setAttribute("aria-label", t("focus.copy-full-0", [label]))
   button.addEventListener("click", () => {
     if (typeof onCopy === "function") onCopy(text, label)
     else void copyValue(text, label)
@@ -571,13 +574,13 @@ export function decorateEvidenceLimit(section) {
   const items = Array.from(section.querySelectorAll(".focus-detail-evidence"))
   if (items.length <= 4) return section
   for (let index = 4; index < items.length; index += 1) items[index].hidden = true
-  const toggle = el("button", "c-btn is-quiet fd-evidence-more", `展开全部 ${items.length} 条证据`)
+  const toggle = el("button", "c-btn is-quiet fd-evidence-more", t("focus.show-all-0-evidence-items", [items.length]))
   toggle.type = "button"
   toggle.setAttribute("aria-expanded", "false")
   toggle.addEventListener("click", () => {
     const expand = toggle.getAttribute("aria-expanded") !== "true"
     toggle.setAttribute("aria-expanded", expand ? "true" : "false")
-    toggle.textContent = expand ? "收起证据" : `展开全部 ${items.length} 条证据`
+    toggle.textContent = expand ? t("focus.collapse-evidence") : t("focus.show-all-0-evidence-items", [items.length])
     for (let index = 4; index < items.length; index += 1) items[index].hidden = !expand
   })
   section.append(toggle)
@@ -653,12 +656,12 @@ function buildDrawer(data, questions) {
   panel.setAttribute("aria-labelledby", "fd-drawer-title")
   panel.tabIndex = -1
   const head = el("div", "fd-drawer-head")
-  const title = el("h2", "fd-drawer-title", `全部字段 · ${shortFocusId(data.id)}`)
+  const title = el("h2", "fd-drawer-title", t("focus.all-fields-0", [shortFocusId(data.id)]))
   title.id = "fd-drawer-title"
   title.title = String(data.id ?? "")
   const close = el("button", "c-btn is-quiet is-icon fd-icon-btn fd-drawer-close")
   close.type = "button"
-  close.setAttribute("aria-label", "关闭全部字段")
+  close.setAttribute("aria-label", t("focus.close-all-fields"))
   close.innerHTML = iconMarkup("x")
   close.addEventListener("click", () => closeDeckDrawer())
   head.append(title, close)

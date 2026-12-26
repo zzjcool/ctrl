@@ -1,9 +1,11 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { markLoading, skeletonLine } from "./skeleton.js"
 import { el, fill } from "./web-utils.js"
 
 const ROLE_SKELETON_ROWS = 3
 
-const ROLE_LOADING_LABEL = "正在读取角色"
+let ROLE_LOADING_LABEL = t("roles.loading-roles")
+onLocaleChange(() => { ROLE_LOADING_LABEL = t("roles.loading-roles") })
 
 const ROLE_OPTION_GROUPS = [
   { count: 0, empty: true },

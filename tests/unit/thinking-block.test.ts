@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url"
 import { splitImageMarkers } from "../../src/web/public/images.js"
 import { appSources, webModuleSource } from "./app-source.ts"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 

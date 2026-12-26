@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { el, oneLine } from "./web-utils.js"
 import { state } from "./store.js"
 import { iconMarkup } from "./icons.js"
@@ -33,19 +34,19 @@ const PREVIEW_RECEIPT = /\/api\/preview\?path=([A-Za-z0-9%._~-]+)/
 const PREVIEW_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/
 const JOB_ID_RE = /\b\d{8}T\d{6}Z-[a-z0-9]{4,12}\b/i
 function stateWord(value) {
-  if (value === "streaming") return "流式中"
-  if (value === "running") return "运行中"
-  if (value === "ok") return "已完成"
-  if (value === "fail") return "失败"
+  if (value === "streaming") return t("tools.streaming")
+  if (value === "running") return t("tools.running")
+  if (value === "ok") return t("tools.done")
+  if (value === "fail") return t("tools.failed")
   return value || "—"
 }
 function jobStateWord(value) {
-  if (value === "running") return "运行中"
-  if (value === "queued") return "排队中"
-  if (value === "exited") return "已完成"
-  if (value === "failed") return "失败"
-  if (value === "killed") return "已停止"
-  if (value === "lost") return "已丢失"
+  if (value === "running") return t("tools.running")
+  if (value === "queued") return t("tools.queued")
+  if (value === "exited") return t("tools.done")
+  if (value === "failed") return t("tools.failed")
+  if (value === "killed") return t("tools.stopped")
+  if (value === "lost") return t("tools.lost")
   return value || "—"
 }
 function jobRootState(value) {
@@ -93,7 +94,7 @@ function outputMeta(name, args, output) {
   if (idHit) return idHit[0]
   if (name === "search_context" || name === "recall" || name === "timeline_search") {
     const hits = output.split("\n").filter((line) => line.trim() !== "").length
-    if (hits > 0) return `${hits} 条 · ${formatBytes(byteLength(output))}`
+    if (hits > 0) return t("tools.0-matches-1", [hits, formatBytes(byteLength(output))])
   }
   if (output) return formatBytes(byteLength(output))
   return ""
@@ -109,7 +110,7 @@ function setCardStreaming(card, streaming, timing) {
     card.root.dataset.streamState = "streaming"
     card.root.dataset.phase = "streaming"
     card.phase = "streaming"
-    setCardState(card, "streaming", "生成中")
+    setCardState(card, "streaming", t("tools.generating"))
     if (!card.timerStarted) startCardTimer(card, timing ? elapsedSince(timing.startedAt, timing.serverNow) : 0)
     return
   }
@@ -119,8 +120,8 @@ function setCardStreaming(card, streaming, timing) {
 function setExecutionRunning(card) {
   paintState(card, "running")
   card.root.dataset.phase = "execute"
-  card.stateEl.textContent = "运行中"
-  card.outStreamingEl.textContent = "正在执行…"
+  card.stateEl.textContent = t("tools.running")
+  card.outStreamingEl.textContent = t("tools.running-2")
 }
 function startToolExecution(card, info) {
   if (!applyExecution(card, info)) return
@@ -168,7 +169,7 @@ function copyCard(card, button) {
   const name = String(card.nameEl.textContent ?? "tool")
   const text = `[${name}]\n${card.argsFullText}\n\n${card.outputFullText}`
   copyText(text)
-  flashLabel(button, "已复制")
+  flashLabel(button, t("tools.copied"))
 }
 function previewCard(card, button) {
   if (card.previewSource) {
@@ -182,15 +183,15 @@ function previewCard(card, button) {
 }
 function createActions() {
   const actions = el("span", "tool-actions")
-  const previewBtn = el("button", "tool-act tool-act-primary", "预览")
+  const previewBtn = el("button", "tool-act tool-act-primary", t("tools.preview"))
   previewBtn.type = "button"
   previewBtn.hidden = true
   previewBtn.disabled = true
   previewBtn.dataset.toolAct = "preview"
-  const copyBtn = el("button", "tool-act", "复制")
+  const copyBtn = el("button", "tool-act", t("tools.copy"))
   copyBtn.type = "button"
   copyBtn.dataset.toolAct = "copy"
-  const detailBtn = el("button", "tool-act", "详情")
+  const detailBtn = el("button", "tool-act", t("tools.details"))
   detailBtn.type = "button"
   detailBtn.dataset.toolAct = "detail"
   actions.append(previewBtn, copyBtn, detailBtn)
@@ -199,7 +200,7 @@ function createActions() {
 function createShell(name, extraClass) {
   const root = el("div", extraClass ? `tool ${extraClass}` : "tool")
   root.dataset.state = "running"
-  root.setAttribute("aria-label", `${String(name || "tool")} 工具卡`)
+  root.setAttribute("aria-label", t("tools.0-tool-card", [String(name || "tool")]))
   const head = el("div", "tool-head")
   const markEl = el("span", "tool-mark")
   markEl.innerHTML = dotsMarkup()
@@ -210,19 +211,19 @@ function createShell(name, extraClass) {
   const headRight = el("span", "tool-head-right")
   const durEl = el("span", "tool-dur", "—")
   durEl.setAttribute("data-text", "—")
-  const stateEl = el("span", "tool-state", "运行中")
+  const stateEl = el("span", "tool-state", t("tools.running"))
   headRight.append(durEl, stateEl)
   head.append(markEl, title, headRight)
   const body = el("div", "tool-body")
-  const argsLabel = el("span", "tool-row-label", "参数")
+  const argsLabel = el("span", "tool-row-label", t("tools.args-label"))
   const argsLineEl = el("div", "tool-args-line")
   const argsValueEl = el("span", "tool-args-value", "")
   const argsStreamEl = el("div", "tool-stream-args thinking-viewport")
   argsStreamEl.setAttribute("aria-hidden", "true")
   argsLineEl.append(argsValueEl, argsStreamEl)
-  const outLabel = el("span", "tool-row-label tool-row-label-out", "输出")
+  const outLabel = el("span", "tool-row-label tool-row-label-out", t("tools.output"))
   const outRow = el("div", "tool-out-row")
-  const outStreamingEl = el("span", "tool-out-streaming tool-stream-note", "正在生成参数…")
+  const outStreamingEl = el("span", "tool-out-streaming tool-stream-note", t("tools.generating-arguments"))
   const outDoneEl = el("span", "tool-out-done")
   const outTextEl = el("span", "tool-out-text", "")
   outDoneEl.append(outTextEl)
@@ -330,7 +331,7 @@ function appendTextWithJobLinks(parent, text) {
     const span = el("button", "job-id is-link", id)
     span.type = "button"
     span.dataset.jobId = id
-    span.title = "查看这个 job"
+    span.title = t("tools.view-this-job")
     parent.appendChild(span)
     last = match.index + id.length
     match = pattern.exec(text)
@@ -446,8 +447,8 @@ function fillJobCall(card, data, ts) {
   if (card.phase !== "execute") {
     card.phase = "prepare"
     card.root.dataset.phase = "prepare"
-    setCardState(card, "streaming", "准备中")
-    card.outStreamingEl.textContent = "等待执行…"
+    setCardState(card, "streaming", t("tools.preparing"))
+    card.outStreamingEl.textContent = t("tools.waiting-to-run")
     if (card.historical !== true && !card.timerStarted) startCardTimer(card)
     resumePendingExecution(card)
   }
@@ -459,7 +460,7 @@ function finishJobCall(card, data, ts) {
   if (end) card.resultTs = end.getTime()
   const output = String((data && data.output) ?? "").replace(/\s+$/, "")
   card.outputFullText = output
-  card.outTextEl.textContent = output.trim() ? output : "（无输出）"
+  card.outTextEl.textContent = output.trim() ? output : t("tools.no-output")
   card.outTextEl.title = oneLine(output).slice(0, 300)
   if (card.truncatedEl) card.truncatedEl.hidden = !outputIsTruncated(output)
   if (!card.jobId) {
@@ -489,8 +490,8 @@ function createJobCard(name) {
   metaWrap.append(idEl, metaEl)
   shell.argsValueEl.className = "tool-args-value job-task"
   shell.outTextEl.className = "tool-out-text job-output"
-  const truncatedEl = el("span", "job-truncated", "· 已截断")
-  truncatedEl.title = "只显示了输出的末尾，完整内容请查看 job 日志"
+  const truncatedEl = el("span", "job-truncated", t("tools.truncated"))
+  truncatedEl.title = t("tools.showing-only-the-end-of-the-output-see-the-j")
   truncatedEl.hidden = true
   shell.outDoneEl.append(truncatedEl)
   const card = {
@@ -548,12 +549,11 @@ function updateDuration(card) {
   if (card.callTs === null || card.resultTs === null) return
   card.duration.set(card.resultTs - card.callTs)
 }
-
 function fillCall(card, data, ts) {
   if (!card || card.kind !== "tool") return
   if (data && typeof data.name === "string" && data.name) {
     card.nameEl.textContent = data.name
-    card.root.setAttribute("aria-label", `${data.name} 工具卡`)
+    card.root.setAttribute("aria-label", t("tools.0-tool-card", [data.name]))
   }
   if (data && data.callId) card.callId = String(data.callId)
   const args = data ? data.args : null
@@ -576,8 +576,8 @@ function fillCall(card, data, ts) {
   } else {
     card.phase = "prepare"
     card.root.dataset.phase = "prepare"
-    setCardState(card, "streaming", "准备中")
-    card.outStreamingEl.textContent = "等待执行…"
+    setCardState(card, "streaming", t("tools.preparing"))
+    card.outStreamingEl.textContent = t("tools.waiting-to-run")
     if (card.resultTs === null && card.historical !== true) startCardTimer(card)
     resumePendingExecution(card)
   }
@@ -613,7 +613,7 @@ function previewToolPaint(card, data) {
   card.outDoneEl.replaceChildren(artifactNode("file", name))
   card.previewBtn.hidden = false
   card.previewBtn.disabled = card.root.dataset.state !== "ok"
-  card.previewBtn.setAttribute("aria-label", `预览 ${name}`)
+  card.previewBtn.setAttribute("aria-label", t("tools.preview-0", [name]))
   return card.outDoneEl
 }
 
@@ -650,7 +650,7 @@ function imageToolPaint(card, data) {
   card.previewBtn.hidden = false
   card.previewBtn.disabled = card.root.dataset.state !== "ok"
   card.previewBtn.setAttribute("data-preview-image-url", source)
-  card.previewBtn.setAttribute("aria-label", `预览 ${fileLabel(file)}`)
+  card.previewBtn.setAttribute("aria-label", t("tools.preview-0", [fileLabel(file)]))
   return card.outDoneEl
 }
 
@@ -669,8 +669,8 @@ function finishCard(card, data, ts) {
   const output = String((data && data.output) ?? "").replace(/\s+$/, "")
   card.outputFullText = output
   const empty = output.trim() === ""
-  card.outFailEl.textContent = empty ? "（无输出）" : output
-  card.outTextEl.textContent = empty ? "（无输出）" : output
+  card.outFailEl.textContent = empty ? t("tools.no-output") : output
+  card.outTextEl.textContent = empty ? t("tools.no-output") : output
   card.outTextEl.title = oneLine(output).slice(0, 300)
   card.outDoneEl.replaceChildren(card.outTextEl)
   previewToolPaint(card, data)
@@ -717,7 +717,7 @@ function fileChip(file, bytes) {
 }
 
 function invalidAttachmentChip(raw) {
-  const chip = el("span", "user-file is-invalid", "附件标记无效")
+  const chip = el("span", "user-file is-invalid", t("tools.invalid-attachment-marker"))
   chip.title = String(raw ?? "")
   return chip
 }
@@ -734,7 +734,7 @@ function imageThumb(file, bytes, options) {
   link.title = String(file)
   link.setAttribute("aria-label", fileLabel(file))
   const img = document.createElement("img")
-  img.alt = "图片"
+  img.alt = t("tools.image")
   const lazy = Boolean(options && options.lazy === true)
   img.loading = lazy ? "lazy" : "eager"
   img.setAttribute("loading", lazy ? "lazy" : "eager")

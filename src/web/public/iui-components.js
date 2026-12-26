@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import {
   IUI_CELL_LIMIT,
   IUI_LABEL_LIMIT,
@@ -237,7 +238,7 @@ function renderImage(inst, vnode) {
   const src = typeof vnode.props.src === "string" ? vnode.props.src.trim() : ""
   if (!iuiSafeUrl(src)) {
     entry.img = null
-    entry.el.replaceChildren(nodeOf(doc, "p", "iui-text iui-image-invalid", "图片地址无效"))
+    entry.el.replaceChildren(nodeOf(doc, "p", "iui-text iui-image-invalid", t("iui.invalid-image-url")))
     return entry
   }
   if (!entry.img) {

@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { messageOf, request } from "./api.js"
 import { ROLES_API } from "./constants.js"
 import { FOCUS_STATE_LABEL } from "./focus-status.js"
@@ -9,10 +10,14 @@ import { timeLabel, toDate } from "./time-format.js"
 
 const DEFAULT_LIMIT = 20
 const SKELETON_ROWS = 2
-const TITLE_TEXT = "最近执行的 Focus"
-const SKELETON_TEXT = "正在读取最近 Focus"
-const EMPTY_TEXT = "这个角色还没有执行过 Focus"
-const ERROR_PREFIX = "最近 Focus 加载失败："
+let TITLE_TEXT = t("roles.recent-focus-runs")
+onLocaleChange(() => { TITLE_TEXT = t("roles.recent-focus-runs") })
+let SKELETON_TEXT = t("roles.loading-recent-focus")
+onLocaleChange(() => { SKELETON_TEXT = t("roles.loading-recent-focus") })
+let EMPTY_TEXT = t("roles.this-role-hasn-t-run-any-focus-yet")
+onLocaleChange(() => { EMPTY_TEXT = t("roles.this-role-hasn-t-run-any-focus-yet") })
+let ERROR_PREFIX = t("roles.failed-to-load-recent-focus")
+onLocaleChange(() => { ERROR_PREFIX = t("roles.failed-to-load-recent-focus") })
 
 function stringOf(value) {
   return typeof value === "string" ? value : ""
@@ -123,7 +128,7 @@ function moreButtonOf(state, onClick) {
   const remaining = Math.max(0, state.total - state.items.length)
   button.disabled = state.loadingMore
   button.setAttribute("aria-busy", state.loadingMore ? "true" : "false")
-  button.textContent = state.loadingMore ? "加载中…" : `加载更多（还有 ${remaining} 个）`
+  button.textContent = state.loadingMore ? t("iui.loading") : t("roles.load-more-0-remaining", [remaining])
   button.addEventListener("click", onClick)
   return button
 }
@@ -146,7 +151,7 @@ function bodyNodes(state, handlers) {
 }
 
 function paintRoleFocuses(state, countNode, bodyNode, handlers) {
-  countNode.textContent = `共 ${state.total} 个`
+  countNode.textContent = t("roles.0-total", [state.total])
   if (state.loading && !state.loaded) {
     fill(bodyNode, [skeletonRows()])
     return
@@ -160,7 +165,7 @@ export function createRoleFocusesSection(role, isActive) {
   const section = el("section", "role-recent")
   section.setAttribute("aria-label", TITLE_TEXT)
   const head = el("div", "role-recent-head")
-  const count = el("span", "role-recent-count", "共 0 个")
+  const count = el("span", "role-recent-count", t("roles.0-total-2"))
   head.append(el("h3", "role-recent-title", TITLE_TEXT), count)
   const body = el("div", "role-recent-body")
   section.append(head, body)

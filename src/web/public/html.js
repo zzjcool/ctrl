@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { htmlParse, isSafeUrl } from "./markdown.js"
 
 const HTML_SRC = "data-html-src"
@@ -13,7 +14,8 @@ export const HTML_REFLOW_MESSAGE = "ctrl-preview-reflow"
 const HTML_HEIGHT_LIMIT = 12000
 const HTML_CACHE_LIMIT = 200
 const HTML_NOTE_CLASS = "fence-note disclosure-label"
-const HTML_REFUSED_NOTE = "这个内嵌页面没有拿到沙箱，已按原文显示"
+let HTML_REFUSED_NOTE = t("html.this-embedded-page-could-not-get-a-sandbox-s")
+onLocaleChange(() => { HTML_REFUSED_NOTE = t("html.this-embedded-page-could-not-get-a-sandbox-s") })
 const HTML_FRAME_CLASS = "html-frame"
 const HTML_THEME_MESSAGE = "ctrl-html-theme"
 const HTML_THEME_STYLE = "ctrl-html-theme-style"
@@ -512,7 +514,7 @@ export function htmlMount(host, source, fit, limit, heightLimit) {
   frame.className = HTML_FRAME_CLASS
   frame.setAttribute("sandbox", HTML_SANDBOX)
   frame.setAttribute("referrerpolicy", "no-referrer")
-  frame.setAttribute("title", "内嵌 HTML")
+  frame.setAttribute("title", t("html.embedded-html"))
   if (fit === true) {
     const room = htmlRoom(host)
     if (room > 0) frame.style.height = `${room}px`

@@ -1,14 +1,16 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { el, oneLine } from "./web-utils.js"
 
-const QUOTE_HEADING = "[引用]"
+let QUOTE_HEADING = t("quote.quote-2")
+onLocaleChange(() => { QUOTE_HEADING = t("quote.quote-2") })
 
 const QUOTE_SEPARATOR = `\n\n${QUOTE_HEADING}\n`
 
 const QUOTE_LEAD = `${QUOTE_HEADING}\n`
 
-const DISPLAY_PATTERN = /@(focus|message) 【([^】\n]*)】/gu
+const DISPLAY_PATTERN = /@(focus|message) (?:【([^】\n]*)】|\[([^\]\n]*)\])/gu
 
-const REF_LINE_PATTERN = /^@(focus|message) 【([^】\n]*)】(.*)$/u
+const REF_LINE_PATTERN = /^@(focus|message) (?:【([^】\n]*)】|\[([^\]\n]*)\])(.*)$/u
 
 const MESSAGE_PREFIX_CHARS = 18
 
@@ -30,13 +32,13 @@ export function quoteClip(value, limit) {
 
 export function quoteMessageLabel(text) {
   const line = quoteLineText(text)
-  if (line === "") return "空消息"
+  if (line === "") return t("quote.empty-message")
   return quoteClip(line, MESSAGE_PREFIX_CHARS)
 }
 
 export function quoteFocusLabel(title) {
   const line = quoteLineText(title)
-  if (line === "") return "未命名 Focus"
+  if (line === "") return t("quote.untitled-focus")
   return quoteClip(line, FOCUS_LABEL_CHARS)
 }
 
@@ -48,8 +50,8 @@ export function quoteRefKey(ref) {
 
 export function quoteDisplayText(ref) {
   if (!ref || typeof ref !== "object") return ""
-  if (ref.kind === "focus") return `@focus 【${quoteFocusLabel(ref.title ?? ref.label ?? ref.name)}】`
-  return `@message 【${quoteMessageLabel(ref.text ?? ref.label ?? "")}】`
+  if (ref.kind === "focus") return t("quote.focusToken", [quoteFocusLabel(ref.title ?? ref.label ?? ref.name)])
+  return t("quote.messageToken", [quoteMessageLabel(ref.text ?? ref.label ?? "")])
 }
 
 export function makeFocusQuoteRef(id, title) {
@@ -128,7 +130,9 @@ export function appendQuoteContext(text, tokens) {
 
 export function splitQuoteContext(prose) {
   const value = String(prose ?? "")
-  const marker = /(?:^|\r?\n)\[引用\]\r?\n/u.exec(value)
+  const escaped = QUOTE_HEADING.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const current = new RegExp(`(?:^|\\r?\\n)${escaped}\\r?\\n`, "u").exec(value)
+  const marker = current ?? /(?:^|\r?\n)\[引用\]\r?\n/u.exec(value)
   if (marker !== null) {
     return { text: value.slice(0, marker.index).trimEnd(), quotes: value.slice(marker.index + marker[0].length) }
   }
@@ -155,7 +159,7 @@ export function parseQuoteDisplayTokens(text) {
     const whole = match[0]
     tokens.push({
       kind: match[1] === "focus" ? "focus" : "message",
-      label: match[2] ?? "",
+      label: match[2] ?? match[3] ?? "",
       start,
       end: start + whole.length,
       id: "",
@@ -203,7 +207,7 @@ export function parseQuoteContext(quotes) {
       continue
     }
     const kind = match[1] === "focus" ? "focus" : "message"
-    current = parseQuoteRefMeta(kind, match[2] ?? "", match[3] ?? "")
+    current = parseQuoteRefMeta(kind, match[2] ?? match[3] ?? "", match[4] ?? "")
     refs.push(current)
   }
   return refs.map((ref) => ({ kind: ref.kind, label: ref.label, id: ref.id, seq: ref.seq, role: ref.role, text: ref.lines.join("\n") }))
@@ -247,12 +251,12 @@ function mentionLinkEl(display, token) {
   const id = String(token.id ?? "").trim()
   if (token.kind === "focus" && id !== "") {
     link.dataset.focusId = id
-    link.title = `打开 Focus ${id}`
+    link.title = t("quote.open-focus-0", [id])
   } else if (token.kind === "message" && token.seq !== null && token.seq !== undefined) {
     link.dataset.messageSeq = String(token.seq)
-    link.title = `定位到消息 #${token.seq}`
+    link.title = t("quote.jump-to-message-0", [token.seq])
   } else {
-    link.title = token.kind === "message" ? "定位到消息" : "打开 Focus"
+    link.title = token.kind === "message" ? t("quote.go-to-message") : t("quote.open-focus")
   }
   return link
 }

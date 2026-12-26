@@ -1,6 +1,9 @@
+import { t, onLocaleChange } from "./i18n.js"
 const FOCUS_STATE_LABEL = { open: "待做", queued: "排队中", waiting: "等待中", doing: "在跑", blocked: "等你处理", review: "待复核", done: "已完成", dropped: "已放弃", failed: "已失败" }
+onLocaleChange(() => { Object.assign(FOCUS_STATE_LABEL, { open: t("focus.to-do"), queued: t("tools.queued"), waiting: t("focus.waiting"), doing: t("focus.running"), blocked: t("focus.waiting-for-you"), review: t("focus.needs-review"), done: t("tools.done"), dropped: t("focus.dropped"), failed: t("focus.failed") }) })
 
-const FOCUS_UNREAD_LABEL = "刚交付 · 未读"
+let FOCUS_UNREAD_LABEL = t("focus.just-delivered-unread")
+onLocaleChange(() => { FOCUS_UNREAD_LABEL = t("focus.just-delivered-unread") })
 
 function focusNeedsHuman(item) {
   if (item === null || typeof item !== "object") return false

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { iconMarkup } from "./icons.js"
 
 const RESTORE_MS = 1200
@@ -58,14 +59,14 @@ function readCard(card) {
 
 function buildHead(doc, name) {
   const head = makeNode(doc, "div", "tool-detail-head")
-  const title = makeNode(doc, "span", "tool-detail-title", `${name} · 详情`)
+  const title = makeNode(doc, "span", "tool-detail-title", t("tools.0-details", [name]))
   title.id = "tool-detail-title"
   if (typeof title.setAttribute === "function") title.setAttribute("id", "tool-detail-title")
   const close = makeNode(doc, "button", "tool-detail-close")
   close.type = "button"
   if (typeof close.setAttribute === "function") {
     close.setAttribute("type", "button")
-    close.setAttribute("aria-label", "关闭详情")
+    close.setAttribute("aria-label", t("tools.close-details"))
   }
   close.innerHTML = iconMarkup("x")
   appendInto(head, title, close)
@@ -105,10 +106,10 @@ function buildBody(doc, info, pending) {
     if (item !== "") appendInto(meta, makeNode(doc, "span", "", item))
   }
   appendInto(body, meta)
-  appendBlock(doc, body, "参数", info.args.trim() === "" ? "（无参数）" : info.args, pending)
-  const outputLabel = info.failed ? "错误" : "输出"
-  appendBlock(doc, body, outputLabel, info.output.trim() === "" ? "（无输出）" : info.output, pending)
-  if (info.previewName !== "") appendBlock(doc, body, "预览文件", info.previewPath, pending)
+  appendBlock(doc, body, t("capabilities.arguments"), info.args.trim() === "" ? t("tools.no-arguments") : info.args, pending)
+  const outputLabel = info.failed ? t("quote.error") : t("tools.output")
+  appendBlock(doc, body, outputLabel, info.output.trim() === "" ? t("tools.no-output") : info.output, pending)
+  if (info.previewName !== "") appendBlock(doc, body, t("tools.preview-file"), info.previewPath, pending)
   return body
 }
 
@@ -224,8 +225,8 @@ function buildContent(doc, card) {
   const head = buildHead(doc, info.name)
   const body = buildBody(doc, info, pending)
   const actions = makeNode(doc, "div", "tool-detail-actions")
-  const copyArgs = makeNode(doc, "button", "tool-detail-action", "复制参数")
-  const copyOutput = makeNode(doc, "button", "tool-detail-action tool-detail-action-primary", "复制输出")
+  const copyArgs = makeNode(doc, "button", "tool-detail-action", t("tools.copy-arguments"))
+  const copyOutput = makeNode(doc, "button", "tool-detail-action tool-detail-action-primary", t("tools.copy-output"))
   for (const button of [copyArgs, copyOutput]) {
     button.type = "button"
     if (typeof button.setAttribute === "function") button.setAttribute("type", "button")
@@ -277,7 +278,7 @@ function scheduleRestore(session, button, label) {
 
 function markCopied(session, button, label) {
   if (!session.open) return
-  button.textContent = "已复制"
+  button.textContent = t("tools.copied")
   scheduleRestore(session, button, label)
 }
 
@@ -407,11 +408,11 @@ export function openToolDetail(card, trigger) {
     built.close.addEventListener("click", onCloseClick)
   }
   if (typeof built.copyArgs.addEventListener === "function") {
-    const argsLabel = "复制参数"
+    const argsLabel = t("tools.copy-arguments")
     built.copyArgs.addEventListener("click", () => copyValue(session, built.copyArgs, argsLabel, built.argsCopy))
   }
   if (typeof built.copyOutput.addEventListener === "function") {
-    const outputLabel = "复制输出"
+    const outputLabel = t("tools.copy-output")
     built.copyOutput.addEventListener("click", () => copyValue(session, built.copyOutput, outputLabel, built.outputCopy))
   }
   session.onKeydown = (event) => handleKeydown(session, event)

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { messageOf, request, toast } from "./api.js"
 import { TRIGGERS_API } from "./constants.js"
 import { clearLoading, markLoading } from "./skeleton.js"
@@ -66,7 +67,7 @@ function removeTrigger(id) {
 configureTriggerDetail({ applyTrigger, removeTrigger, triggerById })
 
 function metaItem(label, value) {
-  return el("span", "trig-meta-item", `${label}：${value}`)
+  return el("span", "trig-meta-item", t("format.colon", [label, value]))
 }
 
 function triggerCard(item) {
@@ -75,30 +76,30 @@ function triggerCard(item) {
   const card = el("div", "trig-card")
   const main = el("button", "trig-card-main")
   main.type = "button"
-  main.setAttribute("aria-label", `编辑触发器 ${item.name}`)
+  main.setAttribute("aria-label", t("triggers.edit-trigger-0", [item.name]))
   main.addEventListener("click", () => void openTriggerDetail(item.id))
   const top = el("span", "trig-card-top")
   top.append(
     el("span", "trig-name", item.name || item.id),
     el("span", "trig-kind", kindLabel(item.kind)),
-    el("span", item.enabled ? "trig-state is-on" : "trig-state is-off", item.enabled ? "已启用" : "已暂停"),
+    el("span", item.enabled ? "trig-state is-on" : "trig-state is-off", item.enabled ? t("providers.enabled") : t("triggers.paused")),
   )
   const schedule = el("span", "trig-schedule")
   schedule.append(el("code", "trig-expr", item.expr), el("span", "trig-schedule-text", describeTriggerSchedule(item.kind, item.expr)))
   const meta = el("span", "trig-meta")
-  meta.append(metaItem("时区", `${item.timezone}${item.timezoneInherited ? "（继承）" : ""}`), metaItem("下次", nextRunText(item)), metaItem("上次", lastResultText(item)))
+  meta.append(metaItem(t("triggers.timezone"), `${item.timezone}${item.timezoneInherited ? t("triggers.inherited") : ""}`), metaItem(t("triggers.next"), nextRunText(item)), metaItem(t("triggers.last"), lastResultText(item)))
   main.append(top, el("span", "trig-desc", templateSummary(item.template)), schedule, meta)
-  if (item.lastError) main.append(el("span", "trig-error", `错误：${item.lastError}`))
+  if (item.lastError) main.append(el("span", "trig-error", t("triggers.error-0", [item.lastError])))
   const actions = el("div", "trig-actions")
-  const toggle = el("button", "trig-btn trig-toggle", item.enabled ? "暂停" : "启用")
+  const toggle = el("button", "trig-btn trig-toggle", item.enabled ? t("triggers.pause") : t("capabilities.enable"))
   toggle.type = "button"
   toggle.dataset.triggerAction = "toggle"
-  toggle.setAttribute("aria-label", `${item.enabled ? "暂停" : "启用"} ${item.name}`)
+  toggle.setAttribute("aria-label", `${item.enabled ? t("triggers.pause") : t("capabilities.enable")} ${item.name}`)
   toggle.addEventListener("click", () => void toggleTriggerFromList(item, toggle))
-  const run = el("button", "trig-btn trig-run", "立即试跑")
+  const run = el("button", "trig-btn trig-run", t("triggers.run-now"))
   run.type = "button"
   run.dataset.triggerAction = "run"
-  run.setAttribute("aria-label", `立即试跑 ${item.name}`)
+  run.setAttribute("aria-label", t("triggers.run-0-now", [item.name]))
   run.addEventListener("click", () => void runTriggerFromList(item, run))
   actions.append(toggle, run)
   card.append(main, actions)
@@ -109,7 +110,7 @@ function triggerCard(item) {
 function renderCount() {
   const node = byId("triggers-count")
   if (node === null) return
-  node.textContent = triggersState.loaded ? `${triggersState.items.length} 个触发器` : "—"
+  node.textContent = triggersState.loaded ? t("triggers.0-triggers", [triggersState.items.length]) : "—"
 }
 
 function renderError() {
@@ -122,7 +123,7 @@ function renderError() {
   }
   node.hidden = false
   const retry = retryButton(() => void refreshTriggers())
-  node.replaceChildren(el("span", null, `触发器列表加载失败：${triggersState.error}`), retry)
+  node.replaceChildren(el("span", null, t("triggers.failed-to-load-trigger-list-0", [triggersState.error])), retry)
 }
 
 export function renderTriggers() {
@@ -135,7 +136,7 @@ export function renderTriggers() {
   if (triggersState.loading && !triggersState.loaded) {
     empty.hidden = true
     fill(list, triggerSkeletonRows())
-    markLoading(panel, "正在读取触发器")
+    markLoading(panel, t("triggers.loading-triggers"))
     return
   }
   clearLoading(panel)
@@ -186,10 +187,10 @@ async function toggleTriggerFromList(item, button) {
   try {
     const updated = await triggerActionRequest(item, item.enabled ? "pause" : "resume")
     applyTrigger(updated)
-    toast(updated.enabled ? "触发器已启用" : "触发器已暂停")
+    toast(updated.enabled ? t("triggers.trigger-enabled") : t("triggers.trigger-paused"))
   } catch (error) {
     setBusy(button, false)
-    toast(`操作失败：${messageOf(error)}`)
+    toast(t("capabilities.operation-failed-0", [messageOf(error)]))
   }
 }
 
@@ -200,11 +201,11 @@ async function runTriggerFromList(item, button) {
     const result = await triggerRunRequest(item)
     applyTrigger(result.item)
     showRunResult(node, result.outcome, result.run, "")
-    toast(result.outcome === "created" ? "已创建 Focus" : "试跑已跳过")
+    toast(result.outcome === "created" ? t("triggers.focus-created") : t("triggers.test-run-skipped"))
   } catch (error) {
     setBusy(button, false)
     showRunResult(node, "", null, messageOf(error))
-    toast(`试跑失败：${messageOf(error)}`)
+    toast(t("triggers.test-run-failed-0", [messageOf(error)]))
   }
 }
 

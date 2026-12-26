@@ -1,3 +1,4 @@
+import { t as tr, onLocaleChange } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { state, els } from "./store.js"
 import { iconMarkup } from "./icons.js"
@@ -8,11 +9,10 @@ import { createDisclosure } from "./disclosure.js"
 import { completeThinkingNode, flushThinkingNode, pendingThinkingReveal, revealThinkingNode, stepThinkingNode } from "./thinking-reveal.js"
 import { orderDropNode, orderLiveNext, orderPlaceRow } from "./timeline-order.js"
 import * as streamMetrics from "./stream-metrics.js"
-let invalidatePillAnchor = () => {}
-let scheduleStickToBottom = () => {}
-let onRowToggle = () => {}
-const THINKING_LABEL_LIVE = "思考中"
-const THINKING_LABEL_SETTLED = "查看思考"
+let invalidatePillAnchor = () => {}; let scheduleStickToBottom = () => {}; let onRowToggle = () => {}
+const THINKING_LABEL_LIVE = "思考中"; const THINKING_LABEL_SETTLED = "查看思考"
+let thinkingLabelLive = tr("run.thinking"), thinkingLabelSettled = tr("thinking.view-thinking")
+onLocaleChange(() => { thinkingLabelLive = tr("run.thinking"); thinkingLabelSettled = tr("thinking.view-thinking") })
 const THINKING_ENTER_MS = 500
 const THINKING_EXIT_MS = 280
 const THINKING_FOLLOW_GAP_PX = 40
@@ -489,7 +489,7 @@ function createThinkingLive() {
     dots.push({ el: dot, config })
   }
   spark.appendChild(burst)
-  const label = el("span", "thinking-label", THINKING_LABEL_LIVE)
+  const label = el("span", "thinking-label", thinkingLabelLive)
   marker.append(spark, label)
   const viewport = el("div", "thinking-viewport")
   setThinkingAttr(viewport, "aria-hidden", "true")
@@ -543,7 +543,7 @@ function buildThinking() {
   time.className = "row-time"
   time.textContent = timeLabel(new Date(typeof syncedNow === "function" ? syncedNow() : Date.now()))
   const body = el("div", "row-body")
-  const parts = thinkingBlock("", THINKING_LABEL_SETTLED, true)
+  const parts = thinkingBlock("", thinkingLabelSettled, true)
   const liveParts = createThinkingLive()
   parts.block.insertBefore(liveParts.live, parts.toggle)
   body.appendChild(parts.block)
@@ -558,7 +558,7 @@ function buildThinking() {
   }
   placeQuoteClock(row, time, {
     role: "thinking",
-    getText: () => node.text.textContent || state.turn?.thinking || "思考中",
+    getText: () => node.text.textContent || state.turn?.thinking || tr("run.thinking"),
     getSeq: () => {
       const raw = row.dataset && row.dataset.seq !== undefined ? String(row.dataset.seq) : ""
       if (raw !== "" && Number.isFinite(Number(raw))) return Math.trunc(Number(raw))

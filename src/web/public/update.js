@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { els } from "./store.js"
 import { LONG_REQUEST_MS, request, toast } from "./api.js"
 
@@ -14,20 +15,20 @@ function renderUpdateStatus(status) {
   }
   row.hidden = false
   if (status.error && !status.latest) {
-    line.textContent = `当前 ${status.current}，无法检查更新`
+    line.textContent = t("update.current-0-unable-to-check-for-updates", [status.current])
     button.hidden = true
     return
   }
   if (status.updateAvailable && status.latest) {
     line.textContent = status.installed
-      ? `当前 ${status.current}，可更新到 ${status.latest}`
-      : `当前 ${status.current}，${status.latest} 已发布（开发目录不在这里安装）`
+      ? t("update.current-0-can-update-to-1", [status.current, status.latest])
+      : t("update.current-0-1-released-dev-directory-does-not", [status.current, status.latest])
     button.hidden = status.installed !== true
     button.disabled = false
-    button.textContent = "安装更新"
+    button.textContent = t("update.install-update")
     return
   }
-  line.textContent = `当前 ${status.current}`
+  line.textContent = t("update.current-0", [status.current])
   button.hidden = true
 }
 
@@ -43,18 +44,18 @@ async function installUpdate() {
   const button = els.updateInstall
   if (!button || button.disabled) return
   button.disabled = true
-  button.textContent = "正在安装…"
+  button.textContent = t("update.installing")
   try {
     const applied = await request(UPDATE_API, { method: "POST", body: { confirm: true }, timeoutMs: LONG_REQUEST_MS })
     if (els.updateLine) {
       els.updateLine.textContent =
-        applied.restarted === false ? `已切到 ${applied.to}，但服务未重启，请手动重启一次` : `已切到 ${applied.to}，正在重启`
+        applied.restarted === false ? t("update.switched-to-0-but-the-service-did-not-restar", [applied.to]) : t("update.switched-to-0-restarting", [applied.to])
     }
-    toast(`已更新到 ${applied.to}`)
+    toast(t("update.updated-to-0", [applied.to]))
   } catch (error) {
     button.disabled = false
-    button.textContent = "安装更新"
-    toast(error instanceof Error ? error.message : "安装失败")
+    button.textContent = t("update.install-update")
+    toast(error instanceof Error ? error.message : t("update.installation-failed"))
   }
 }
 

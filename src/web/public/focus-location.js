@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { request } from "./api.js"
 import { MACHINES_API } from "./constants.js"
 import { isRemoteMachine, machineNameOf, normalizeMachine } from "./machine-common.js"
@@ -16,7 +17,7 @@ function renderOptions(rows) {
   const select = byId("focus-machine")
   if (select === null) return
   const current = typeof select.value === "string" && select.value !== "" ? select.value : "local"
-  const local = el("option", null, "本机")
+  const local = el("option", null, t("focus.local-machine"))
   local.value = "local"
   const options = [local]
   let foundCurrent = current === "local"
@@ -79,7 +80,7 @@ export function wireFocusLocation() {
   select.addEventListener("change", () => {
     const cwd = byId("focus-cwd")
     if (cwd === null) return
-    cwd.setAttribute("aria-valuetext", select.value === "local" ? "本机模式忽略工作目录" : "远程工作目录")
+    cwd.setAttribute("aria-valuetext", select.value === "local" ? t("focus.local-mode-ignores-the-working-directory") : t("focus.remote-working-directory"))
   })
 }
 

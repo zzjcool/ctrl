@@ -1,9 +1,11 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { markLoading, skeletonLine } from "./skeleton.js"
 import { el, fill } from "./web-utils.js"
 
 const TRIGGER_SKELETON_ROWS = 3
 
-const TRIGGER_LOADING_LABEL = "正在读取触发器"
+let TRIGGER_LOADING_LABEL = t("triggers.loading-triggers")
+onLocaleChange(() => { TRIGGER_LOADING_LABEL = t("triggers.loading-triggers") })
 
 function byId(id) {
   if (typeof document === "undefined" || typeof document.getElementById !== "function") return null

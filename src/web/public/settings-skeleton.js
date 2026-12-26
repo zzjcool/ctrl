@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { markLoading, skeletonLine } from "./skeleton.js"
 import { el, fill } from "./web-utils.js"
 
@@ -7,12 +8,13 @@ const SETTINGS_SKELETON_GROUPS = [
   { id: "jobs", rows: 3, advanced: 10 },
   { id: "automation", rows: 0, advanced: 11 },
   { id: "observe", rows: 5, advanced: 0 },
-  { id: "appearance", rows: 2, advanced: 0 },
+  { id: "appearance", rows: 3, advanced: 0 },
 ]
 
 const SETTINGS_SKELETON_ROWS = SETTINGS_SKELETON_GROUPS.reduce((sum, group) => sum + group.rows, 0)
 
-const SETTINGS_LOADING_LABEL = "正在读取设置"
+let SETTINGS_LOADING_LABEL = t("settings.loading-settings")
+onLocaleChange(() => { SETTINGS_LOADING_LABEL = t("settings.loading-settings") })
 
 function byId(id) {
   if (typeof document === "undefined" || typeof document.getElementById !== "function") return null
@@ -93,7 +95,7 @@ function settingsSkeletonGroups() {
 }
 
 function settingsSkeletonTool() {
-  const button = el("button", "settings-advanced is-skeleton", "显示高级配置")
+  const button = el("button", "settings-advanced is-skeleton", t("settings.show-advanced-settings"))
   button.type = "button"
   button.disabled = true
   return button
@@ -267,7 +269,7 @@ function providersSkeletonNeeded(list) {
   if (!list) return false
   if (list.querySelector(".provider-item")) return false
   const empty = list.querySelector(".providers-empty")
-  if (empty) return String(empty.textContent || "").includes("正在加载")
+  if (empty) return String(empty.textContent || "").includes(t("settings.loading"))
   return list.children.length === 0
 }
 

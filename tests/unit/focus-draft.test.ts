@@ -5,6 +5,8 @@ import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { setBusy } from "../../src/web/public/web-utils.js"
 import { appSources } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const scope = globalThis as unknown as Record<string, unknown>
 if (scope.document === undefined) scope.document = { getElementById: () => null, documentElement: null }

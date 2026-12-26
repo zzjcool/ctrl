@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { HTML_REFLOW_MESSAGE, htmlFit, htmlMount } from "./html.js"
 import { iconMarkup } from "./icons.js"
 import { mediaUrl } from "./images.js"
@@ -37,21 +38,14 @@ const PREVIEW_TAB = "preview-open-tab"
 const PREVIEW_MAX = "preview-max"
 const PREVIEW_DOC = "preview-doc"
 const PREVIEW_REQUEST = "/api/v1/preview?path="
-const PREVIEW_OPEN_LABEL = "预览"
-const PREVIEW_RETRY_LABEL = "重试"
-const PREVIEW_LOADING = "加载中"
 const PREVIEW_OPEN_CLASS = "is-open"
 const PREVIEW_SPLIT_CLASS = "has-preview"
 const PREVIEW_SHEET_CLASS = "preview-sheet-open"
 const PREVIEW_MAX_CLASS = "has-preview-max"
 const PREVIEW_MAX_KEY = "preview.fullscreen."
-const PREVIEW_MAX_LABEL = "全屏"
-const PREVIEW_MAX_EXIT_LABEL = "退出全屏"
 const PREVIEW_MAX_ICON = "maximize"
 const PREVIEW_MAX_EXIT_ICON = "compress"
 const PREVIEW_STAGE = ".stage"
-const PREVIEW_FAILED = "文件加载失败："
-const PREVIEW_NETWORK = "网络异常"
 const PREVIEW_NOT_FOUND = "404"
 const PREVIEW_SRC_LIMIT = 64
 const PREVIEW_SRC_LISTED = 3
@@ -63,7 +57,6 @@ const PREVIEW_TIMEOUT_MS = 20_000
 export const PREVIEW_FILE_LIMIT = 1310720
 const PREVIEW_HEIGHT_LIMIT = 100000
 const PREVIEW_FILE_CEILING = `${PREVIEW_FILE_LIMIT / (1024 * 1024)}MB`
-const PREVIEW_TOO_LARGE = `文件超过 ${PREVIEW_FILE_CEILING}（${PREVIEW_FILE_LIMIT} 字节，服务端预览上限）；拆小后再试`
 
 let previewListening = null
 let previewTrigger = null
@@ -177,7 +170,7 @@ function previewMaxPaint(doc, max) {
   if (!button) return null
   if (typeof button.setAttribute === "function") {
     button.setAttribute("aria-pressed", max ? "true" : "false")
-    button.setAttribute("aria-label", max ? PREVIEW_MAX_EXIT_LABEL : PREVIEW_MAX_LABEL)
+    button.setAttribute("aria-label", max ? t("preview.exit-full-screen") : t("preview.full-screen"))
   }
   button.innerHTML = iconMarkup(max ? PREVIEW_MAX_EXIT_ICON : PREVIEW_MAX_ICON)
   return button
@@ -234,7 +227,7 @@ function previewCard(doc, file, image, meta) {
   if (image) card.setAttribute(PREVIEW_IMAGE, "1")
   const info = meta !== null && typeof meta === "object" ? meta : null
   const note = info !== null && typeof info.note === "string" ? info.note.trim() : ""
-  const label = info !== null && typeof info.label === "string" && info.label !== "" ? info.label : PREVIEW_OPEN_LABEL
+  const label = info !== null && typeof info.label === "string" && info.label !== "" ? info.label : t("tools.preview")
   const name = previewText(previewName(file))
   if (note === "") {
     card.innerHTML =
@@ -385,14 +378,14 @@ function previewImageSrc(img) {
 }
 
 function previewImageBroken(failed) {
-  const listed = failed.slice(0, PREVIEW_SRC_LISTED).join("、")
-  if (failed.length <= 1) return `${PREVIEW_FAILED}${PREVIEW_NETWORK}：${listed}`
-  return `${PREVIEW_FAILED}${PREVIEW_NETWORK}：${listed}（共 ${failed.length} 张失败）`
+  const listed = failed.slice(0, PREVIEW_SRC_LISTED).join(t("format.listSeparator"))
+  if (failed.length <= 1) return t("format.colon", [`${t("preview.failed-to-load-file")}${t("preview.network-error")}`, listed])
+  return t("preview.0-1-2-3-failed", [t("preview.failed-to-load-file"), t("preview.network-error"), listed, failed.length])
 }
 
 function previewImageMount(doc, body, sources, seq) {
   if (sources.length === 0 || sources.includes("")) {
-    previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NOT_FOUND, true)
+    previewStatus(doc, body, t("preview.failed-to-load-file") + PREVIEW_NOT_FOUND, true)
     return null
   }
   body.replaceChildren()
@@ -424,7 +417,7 @@ export function previewSourceTooLarge(source) {
 }
 
 function previewStatus(doc, body, text, retry) {
-  previewFailed = text !== PREVIEW_LOADING
+  previewFailed = text !== t("preview.loading")
   videoPause(doc)
   body.replaceChildren()
   const line = doc.createElement("p")
@@ -436,7 +429,7 @@ function previewStatus(doc, body, text, retry) {
   const button = doc.createElement("button")
   button.className = "preview-retry"
   button.setAttribute("type", "button")
-  button.textContent = PREVIEW_RETRY_LABEL
+  button.textContent = t("boot.retry")
   button.addEventListener("click", () => {
     previewSeq += 1
     void previewLoad(doc, previewFile, previewSeq)
@@ -448,7 +441,7 @@ function previewStatus(doc, body, text, retry) {
 
 function previewPdfMount(doc, body, url, seq) {
   if (url === "") {
-    previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NOT_FOUND, true)
+    previewStatus(doc, body, t("preview.failed-to-load-file") + PREVIEW_NOT_FOUND, true)
     return null
   }
   body.replaceChildren()
@@ -459,7 +452,7 @@ function previewPdfMount(doc, body, url, seq) {
   if (typeof frame.addEventListener === "function") {
     frame.addEventListener("error", () => {
       if (seq !== previewSeq) return
-      previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
+      previewStatus(doc, body, t("preview.failed-to-load-file") + t("preview.network-error"), true)
     })
   }
   body.appendChild(frame)
@@ -474,7 +467,7 @@ async function previewLoad(doc, file, seq) {
   previewStopWatch()
   if (previewMode === PASTE_PREVIEW_MODE) return pastePreviewMount(doc, body, previewTrigger)
   const leave = previewContentBusy(body) ? previewLeaveContent(body, doc) : 0
-  if (leave === 0) previewStatus(doc, body, PREVIEW_LOADING, false)
+  if (leave === 0) previewStatus(doc, body, t("preview.loading"), false)
   if (previewImages.length > 0) {
     if (leave > 0) await previewSleep(doc, leave)
     if (seq !== previewSeq) return null
@@ -495,30 +488,30 @@ async function previewLoad(doc, file, seq) {
   if (leave > 0) {
     await previewSleep(doc, leave)
     if (seq !== previewSeq) { disarm(); return null }
-    previewStatus(doc, body, PREVIEW_LOADING, false)
+    previewStatus(doc, body, t("preview.loading"), false)
   }
   let response
   try {
     response = await Promise.race([request, deadline])
   } catch {
     disarm()
-    if (seq === previewSeq) previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true)
+    if (seq === previewSeq) previewStatus(doc, body, t("preview.failed-to-load-file") + t("preview.network-error"), true)
     return null
   }
   if (seq !== previewSeq) { disarm(); return null }
   if (!response || response.ok !== true) {
     disarm()
-    if (response && response.status === 413) { previewStatus(doc, body, PREVIEW_TOO_LARGE, false); return null }
+    if (response && response.status === 413) { previewStatus(doc, body, t("preview.file-exceeds-0-1-bytes-server-preview-limit", [PREVIEW_FILE_CEILING, PREVIEW_FILE_LIMIT]), false); return null }
     const status = response && Number.isFinite(response.status) ? response.status : 0
-    previewStatus(doc, body, PREVIEW_FAILED + status, true)
+    previewStatus(doc, body, t("preview.failed-to-load-file") + status, true)
     return null
   }
   const source = await Promise.race([response.text(), deadline]).catch(() => null)
   disarm()
   if (seq !== previewSeq) return null
-  if (source === null) { previewStatus(doc, body, PREVIEW_FAILED + PREVIEW_NETWORK, true); return null }
+  if (source === null) { previewStatus(doc, body, t("preview.failed-to-load-file") + t("preview.network-error"), true); return null }
   if (previewSourceTooLarge(source)) {
-    previewStatus(doc, body, PREVIEW_TOO_LARGE, true); return null
+    previewStatus(doc, body, t("preview.file-exceeds-0-1-bytes-server-preview-limit", [PREVIEW_FILE_CEILING, PREVIEW_FILE_LIMIT]), true); return null
   }
   body.replaceChildren()
   if (previewMode === PREVIEW_TEXT_MODE) {

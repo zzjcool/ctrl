@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { el, oneLine } from "./web-utils.js"
 import { createChip } from "./chip.js"
 import { createDisclosure } from "./disclosure.js"
@@ -633,7 +634,7 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
   const segs = []
   info.names.forEach((name, index) => {
     const state = focusStageSegState(info, index)
-    const word = state === "done" ? "已完成" : state === "now" ? "进行中" : "未开始"
+    const word = state === "done" ? t("tools.done") : state === "now" ? t("focus.in-progress") : t("focus.not-started")
     const seg = el("button", `focus-stage-seg is-${state}`)
     seg.type = "button"
     seg.dataset.state = state
@@ -670,7 +671,7 @@ function focusStageBarsEl(source, info, wrap, prev, options) {
       focusId: stageId,
       seg: target,
       stage: info.name,
-      word: "进行中",
+      word: t("focus.in-progress"),
     })
   } else if (!labels && source !== null) {
     forgetStageAutoFocus(stageId)
@@ -708,12 +709,12 @@ function focusStageEl(item, prev, options) {
       track.append(fill)
       line.append(track)
     } else {
-      line.append(el("span", "focus-stage-count", `计划 ${stages.length} 步`))
+      line.append(el("span", "focus-stage-count", t("focus.planned-0-steps", [stages.length])))
     }
   } else {
-    line.append(el("span", "focus-stage-count", `计划 ${stages.length} 步`))
+    line.append(el("span", "focus-stage-count", t("focus.planned-0-steps", [stages.length])))
   }
-  const toggle = el("button", "focus-stage-toggle", "计划")
+  const toggle = el("button", "focus-stage-toggle", t("focus.plan"))
   toggle.type = "button"
   const list = el("ol", "focus-stage-list")
   stages.forEach((stage, index) => {

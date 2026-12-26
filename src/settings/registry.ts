@@ -648,6 +648,20 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
       "优先级：浏览器 localStorage 里那份 ctrl-palette 只是首屏防闪烁的缓存，打开页面时先按它上色，等服务端设置加载完再对齐成这里的值，之后一直以这里为准。",
   },
   {
+    key: "language",
+    group: "core",
+    block: "appearance",
+    tier: "basic",
+    kind: "enum",
+    options: ["auto", "zh-CN", "en-US"],
+    fallback: () => "zh-CN",
+    label: "语言",
+    notes:
+      "界面语言，默认 zh-CN（兼容现有行为）：固定简体中文。可选 auto、zh-CN、en-US；auto 跟随浏览器语言，简体中文或 English，无法识别时回退简体中文；设置页也可直接选简体中文或 English。" +
+      "改完立即生效并保存到服务端，刷新、重开或换设备后仍然保留；三个值以外写不进来（400），不用重启 ctrl。" +
+      "浏览器 localStorage 里的 ctrl-locale 只是首屏缓存，以服务端设置为准。",
+  },
+  {
     key: "timezone",
     group: "core",
     block: "automation",

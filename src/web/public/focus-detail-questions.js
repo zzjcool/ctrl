@@ -1,14 +1,20 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { QUESTIONS_API } from "./constants.js"
 import { request, messageOf } from "./api.js"
 import { el, oneLine, setBusy } from "./web-utils.js"
 import { renderProse } from "./prose.js"
 import { sectionNode } from "./focus-detail-info.js"
 
-const FOCUS_DETAIL_QUESTION_HEADING = "等你回答"
-const FOCUS_DETAIL_QUESTION_ANSWERED_HEADING = "已回答"
-const FOCUS_DETAIL_QUESTION_CLOSED_HEADING = "问句"
-const FOCUS_DETAIL_QUESTION_STATE = { answered: "已回答", withdrawn: "已撤回" }
-const FOCUS_DETAIL_ANSWER_EMPTY = "请先填写回答"
+let FOCUS_DETAIL_QUESTION_HEADING = t("focus.waiting-for-your-answer")
+onLocaleChange(() => { FOCUS_DETAIL_QUESTION_HEADING = t("focus.waiting-for-your-answer") })
+let FOCUS_DETAIL_QUESTION_ANSWERED_HEADING = t("focus.answered")
+onLocaleChange(() => { FOCUS_DETAIL_QUESTION_ANSWERED_HEADING = t("focus.answered") })
+let FOCUS_DETAIL_QUESTION_CLOSED_HEADING = t("focus.questions")
+onLocaleChange(() => { FOCUS_DETAIL_QUESTION_CLOSED_HEADING = t("focus.questions") })
+let FOCUS_DETAIL_QUESTION_STATE = { answered: t("focus.answered"), withdrawn: t("focus.withdrawn") }
+onLocaleChange(() => { FOCUS_DETAIL_QUESTION_STATE = { answered: t("focus.answered"), withdrawn: t("focus.withdrawn") } })
+let FOCUS_DETAIL_ANSWER_EMPTY = t("focus.enter-an-answer-first")
+onLocaleChange(() => { FOCUS_DETAIL_ANSWER_EMPTY = t("focus.enter-an-answer-first") })
 const QUESTION_BUSY = new Set()
 
 function detailQuestionOf(ref) {
@@ -76,9 +82,9 @@ function detailReplyForm(item, ref, withOptions, ctx) {
   input.type = "text"
   input.autocomplete = "off"
   input.dataset.questionId = ref.id
-  input.setAttribute("aria-label", "回答")
-  input.placeholder = withOptions ? "或者自己写一句" : "写一句回答，Enter 回答"
-  const send = el("button", "c-btn is-secondary focus-detail-reply-send", "回答")
+  input.setAttribute("aria-label", t("focus.answer"))
+  input.placeholder = withOptions ? t("focus.or-write-your-own-answer") : t("focus.type-an-answer-press-enter-to-submit")
+  const send = el("button", "c-btn is-secondary focus-detail-reply-send", t("focus.answer"))
   send.type = "submit"
   send.dataset.questionId = ref.id
   form.addEventListener("submit", (event) => {
@@ -114,9 +120,9 @@ function detailQuestionOpenBox(item, ref, ctx) {
 
 function detailQuestionClosedLine(ref) {
   const question = detailQuestionOf(ref)
-  const stateWord = FOCUS_DETAIL_QUESTION_STATE[question.status] || "已回答"
+  const stateWord = FOCUS_DETAIL_QUESTION_STATE[question.status] || t("focus.answered")
   const answer = typeof question.answer === "string" ? oneLine(question.answer) : ""
-  const said = answer === "" ? stateWord : `${stateWord}：${answer}`
+  const said = answer === "" ? stateWord : t("format.colon", [stateWord, answer])
   const line = el("div", "focus-detail-question-answered")
   line.dataset.questionId = ref.id
   line.dataset.status = String(question.status)
@@ -175,7 +181,7 @@ async function sendDetailAnswer(focusId, ref, text, button, ctx) {
     QUESTION_BUSY.delete(questionId)
     if (!ctx.isActive(focusId)) return
     setBusy(button, false)
-    ctx.note(`回答提交失败：${messageOf(error)}`)
+    ctx.note(t("focus.failed-to-submit-answer-0", [messageOf(error)]))
     return
   }
   QUESTION_BUSY.delete(questionId)

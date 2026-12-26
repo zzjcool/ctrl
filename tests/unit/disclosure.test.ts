@@ -185,7 +185,7 @@ test("the tool card drops the inline disclosure and opens a detail modal from it
   assert.doesNotMatch(toolCss, /\.disclosure/)
 
   const shell = sliceIn(cardsJs, "function createActions() {", "const cardOf = new WeakMap()")
-  assert.match(shell, /el\("button", "tool-act", "详情"\)/)
+  assert.match(shell, /el\("button", "tool-act", t\("tools\.details"\)\)/)
   assert.match(shell, /detailBtn\.dataset\.toolAct = "detail"/)
   assert.match(shell, /detailBtn\.addEventListener\("click", \(\) => openToolDetail\(card, shell\.detailBtn\)\)/)
   assert.match(shell, /el\("div", "tool-body"\)/)

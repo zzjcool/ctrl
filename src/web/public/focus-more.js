@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { createDisclosure } from "./disclosure.js"
 import { el } from "./web-utils.js"
 
@@ -8,7 +9,7 @@ const FOCUS_MORE_CODE_ENTER = 13
 const FOCUS_MORE_CODE_SPACE = 32
 
 function focusMoreLabel(rest) {
-  return `还有 ${rest} 条`
+  return t("focus.0-more", [rest])
 }
 
 function focusMoreRows(rows, limit) {

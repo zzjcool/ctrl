@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { messageOf, request, toast } from "./api.js"
 import { ROLES_API, ROLE_TEMPLATES_API } from "./constants.js"
 import { clearLoading, markLoading } from "./skeleton.js"
@@ -179,19 +180,19 @@ function roleCard(role) {
   card.type = "button"
   card.dataset.roleId = role.id
   const top = el("span", "role-card-top")
-  top.append(el("span", "role-name", role.name), el("span", "role-edit", "编辑"))
+  top.append(el("span", "role-name", role.name), el("span", "role-edit", t("machines.edit")))
   card.append(top)
   const description = role.description.trim()
   if (description !== "") card.append(el("span", "role-desc", description))
   const workdir = typeof role.workdir === "string" ? role.workdir.trim() : ""
-  if (workdir !== "") card.append(el("span", "role-desc", `工作目录：${workdir}`))
+  if (workdir !== "") card.append(el("span", "role-desc", t("roles.working-directory-0", [workdir])))
   const prompt = role.systemPrompt.trim()
-  card.append(el("span", prompt === "" ? "role-prompt is-empty" : "role-prompt", prompt === "" ? "未写系统提示词" : prompt))
+  card.append(el("span", prompt === "" ? "role-prompt is-empty" : "role-prompt", prompt === "" ? t("roles.no-system-prompt") : prompt))
   const chips = el("span", "role-chips")
   chips.append(
     chipOf("skills", role.skills.length),
     chipOf("MCP", role.mcpServers.length),
-    chipOf("扩展", role.extensions.length),
+    chipOf(t("capabilities.extension"), role.extensions.length),
   )
   card.append(chips)
   card.addEventListener("click", () => openRole(role.id))
@@ -207,7 +208,7 @@ function roleRow(role) {
 function renderCount() {
   const count = byId("roles-count")
   if (count === null) return
-  count.textContent = rolesState.loaded ? `${rolesState.roles.length} 个角色` : "—"
+  count.textContent = rolesState.loaded ? t("machines.0-roles", [rolesState.roles.length]) : "—"
 }
 
 function renderError() {
@@ -220,7 +221,7 @@ function renderError() {
   }
   node.hidden = false
   const retry = retryButton(() => void refreshRoles())
-  node.replaceChildren(el("span", null, `角色列表加载失败：${rolesState.error}`), retry)
+  node.replaceChildren(el("span", null, t("roles.failed-to-load-roles-0", [rolesState.error])), retry)
 }
 
 export function renderRoles() {
@@ -233,7 +234,7 @@ export function renderRoles() {
   if (rolesState.loading && !rolesState.loaded) {
     empty.hidden = true
     fill(list, roleSkeletonRows())
-    markLoading(panel, "正在读取角色")
+    markLoading(panel, t("roles.loading-roles"))
     return
   }
   clearLoading(panel)
@@ -269,10 +270,10 @@ function templateCard(template) {
   const card = el("button", "role-template")
   card.type = "button"
   card.dataset.templateId = template.id
-  card.setAttribute("aria-label", `从模板新建：${template.name}`)
+  card.setAttribute("aria-label", t("roles.new-from-template-0", [template.name]))
   card.disabled = rolesState.templateBusy !== ""
   const top = el("span", "role-template-top")
-  top.append(el("span", "role-template-name", template.name), el("span", "role-template-badge", "模板"))
+  top.append(el("span", "role-template-name", template.name), el("span", "role-template-badge", t("roles.template")))
   card.append(top)
   if (template.description !== "") card.append(el("span", "role-template-desc", template.description))
   card.append(el("span", "role-template-summary", effectSummary(template.machinePolicy, [])))
@@ -290,24 +291,24 @@ function renderTemplates() {
   }
   host.hidden = false
   if (rolesState.templatesLoading && rolesState.templates === null) {
-    host.replaceChildren(el("p", "role-template-note", "正在读取角色模板…"))
+    host.replaceChildren(el("p", "role-template-note", t("roles.loading-role-templates")))
     return
   }
   if (rolesState.templatesError !== "") {
     const fail = el("p", "panel-note is-fail role-template-error")
     fail.setAttribute("role", "alert")
-    fail.append(el("span", null, `模板加载失败：${rolesState.templatesError}`), retryButton(() => void loadTemplates(true)))
+    fail.append(el("span", null, t("roles.failed-to-load-templates-0", [rolesState.templatesError])), retryButton(() => void loadTemplates(true)))
     host.replaceChildren(fail)
     return
   }
   const templates = Array.isArray(rolesState.templates) ? rolesState.templates : []
   if (templates.length === 0) {
-    host.replaceChildren(el("p", "role-template-note", "暂无可用模板"))
+    host.replaceChildren(el("p", "role-template-note", t("roles.no-templates-available")))
     return
   }
   const head = el("div", "role-templates-head")
-  head.append(el("span", "role-templates-title", "从模板新建（复制为新角色，不绑定机器）"))
-  const close = el("button", "role-templates-close", "收起")
+  head.append(el("span", "role-templates-title", t("roles.new-from-template-copy-as-a-new-role-not-bou")))
+  const close = el("button", "role-templates-close", t("focus.collapse"))
   close.type = "button"
   close.addEventListener("click", () => {
     rolesState.templatesOpen = false
@@ -363,7 +364,7 @@ async function createRoleFromTemplate(template) {
   }
   try {
     const saved = await request(ROLES_API, { method: "POST", body })
-    if (saved === null || typeof saved !== "object") throw new Error("角色创建响应无效")
+    if (saved === null || typeof saved !== "object") throw new Error(t("roles.invalid-role-creation-response"))
     const raw = saved.id === undefined || saved.id === null || saved.id === "" ? { ...saved, id: `tpl-${template.id}` } : saved
     const role = normalizeRole({
       ...raw,
@@ -378,10 +379,10 @@ async function createRoleFromTemplate(template) {
     rolesState.error = ""
     renderTemplates()
     applyRole(role)
-    toast("已从模板创建角色")
+    toast(t("roles.role-created-from-template"))
   } catch (error) {
     rolesState.templateBusy = ""
-    rolesState.error = `从模板创建失败：${messageOf(error)}`
+    rolesState.error = t("roles.failed-to-create-from-template-0", [messageOf(error)])
     renderTemplates()
     renderRoles()
   }

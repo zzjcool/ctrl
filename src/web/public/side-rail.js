@@ -1,5 +1,6 @@
 import { BREAKPOINTS } from "./layout.js"
 import { railRowLabel } from "./rail-marks.js"
+import { onLocaleChange } from "./i18n.js"
 
 export const RAIL_OPEN_ATTR = "data-rail-open"
 export const RAIL_KEY = "ctrl-rail"
@@ -167,7 +168,7 @@ export function mountSideRail(doc, win) {
   wireRailOverlay(doc, win, page, aside, () => open, setOpen)
   if (typeof doc.addEventListener === "function") doc.addEventListener("keydown", onKeydown)
   paint(open)
-  return {
+  onLocaleChange(() => paint(open)); return {
     open: () => open,
     setOpen,
     render,

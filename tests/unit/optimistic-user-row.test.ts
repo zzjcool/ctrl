@@ -5,6 +5,8 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { pruneTimeline } from "../../src/web/public/timeline-window.js"
 import { appSources, moduleText, webModuleSource } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()

@@ -92,7 +92,7 @@ test("both states of the row are words plus weight, never a hue of their own", (
   )
   assert.match(
     appJs,
-    /els\.autonomyLabel\.textContent = paused \? "已冻结" : "冻结自治"/,
+    /els\.autonomyLabel\.textContent = paused \? t\("app\.frozen"\) : t\("app\.freeze-autonomy"\)/,
     "the row prints both states",
   )
   assert.match(

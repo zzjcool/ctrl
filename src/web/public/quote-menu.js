@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { insertQuoteRef } from "./quote-composer.js"
 import { quoteLineText, makeFocusQuoteRef } from "./quote-model.js"
@@ -118,7 +119,7 @@ function quoteEnsureMenu() {
   const menu = el("div", "quote-menu")
   menu.id = "quote-menu"
   menu.setAttribute("role", "menu")
-  menu.setAttribute("aria-label", "引用")
+  menu.setAttribute("aria-label", t("quote.quote"))
   menu.hidden = true
   const item = el("button", "quote-menu-item")
   item.type = "button"
@@ -168,7 +169,7 @@ function quoteOpenMenu(payload, x, y) {
   if (!menu || !quoteMenuItem) return
   quoteMenuPayload = payload
   quoteMenuReturn = typeof document !== "undefined" ? document.activeElement : null
-  const label = payload.kind === "focus" ? "引用 Focus" : "引用消息"
+  const label = payload.kind === "focus" ? t("quote.quote-focus") : t("quote.quote-message")
   quoteMenuItem.textContent = label
   quoteMenuItem.setAttribute("aria-label", label)
   quoteMenuItem.dataset.kind = payload.kind

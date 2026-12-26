@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { headerValue, readJson, sendJson, sendText } from "./http.ts"
 import { PAIR_CODE_LENGTH, PAIR_CODE_TTL_MS, PAIR_PAGE_PATH, isPairCode } from "../shared/pair.ts"
 import { API_ROOT, unversion } from "../shared/protocol.ts"
+import { DEFAULT_LOCALE, localeFromAcceptLanguage, translate, type Locale } from "../shared/i18n.ts"
 
 export const SESSION_COOKIE = "ctrl_session"
 
@@ -280,6 +281,7 @@ export function isPublicPath(pathname: string): boolean {
   if (asked === "/deferred.css") return true
   if (asked === PAIR_PAGE_PATH || asked.startsWith(`${PAIR_PAGE_PATH}/`)) return true
   if (asked.includes("..")) return false
+  if (asked.startsWith("/i18n/") && asked.endsWith(".json")) return true
   if (asked.endsWith(".js") || asked.endsWith(".mjs")) return true
   if (asked.startsWith("/vendor/fonts/")) return true
   if (asked.startsWith("/vendor/mermaid/")) return true
@@ -298,8 +300,10 @@ function escapeHtml(raw: string): string {
     .replace(/"/g, "&quot;")
 }
 
-function approvalScript(code: string): string {
+function approvalScript(code: string, locale: Locale): string {
   const approvePath = `${PAIR_API_PATH}/${code}/approve`
+  const approvedText = JSON.stringify(translate(locale, "pair.approved"))
+  const failedPrefix = JSON.stringify(translate(locale, "pair.approveFailed"))
   return (
     "<script>(function(){" +
     "var button=document.getElementById('approve');" +
@@ -310,10 +314,10 @@ function approvalScript(code: string): string {
     `fetch(${JSON.stringify(approvePath)},{method:'POST',headers:{'content-type':'application/json'},body:'{}',credentials:'same-origin'})` +
     ".then(function(response){return response.json().then(function(body){return {ok:response.ok,detail:String(body&&body.error||'')}})})" +
     ".then(function(out){" +
-    "result.textContent=out.ok?'已批准，回到终端继续。':'批准失败：'+out.detail;" +
+    `result.textContent=out.ok?${approvedText}:${failedPrefix}+out.detail;` +
     "button.disabled=out.ok;" +
     "})" +
-    ".catch(function(error){result.textContent='批准失败：'+String(error);button.disabled=false})" +
+    `.catch(function(error){result.textContent=${failedPrefix}+String(error);button.disabled=false})` +
     "})" +
     "})()</script>"
   )
@@ -324,38 +328,39 @@ interface PairPageOptions {
   signedIn: boolean
 }
 
-export function pairPageHtml(opts: PairPageOptions): string {
+export function pairPageHtml(opts: PairPageOptions, locale: Locale = DEFAULT_LOCALE): string {
   const code = escapeHtml(opts.code)
+  const report = escapeHtml(translate(locale, "pair.confirmCode"))
   const body = opts.signedIn
-    ? "<h1 style=\"font-size:20px\">批准这台设备</h1>" +
-      `<p>确认码 <code style="font:16px ui-monospace,monospace">${code}</code></p>` +
-      "<p>只有你自己启动的 <code>ctrl auth login</code> 才会带着这个码。</p>" +
-      "<button id=\"approve\" style=\"font:16px system-ui;padding:10px 18px;border-radius:8px;border:1px solid currentColor;background:transparent;color:inherit\">批准</button>" +
+    ? `<h1 style="font-size:20px">${escapeHtml(translate(locale, "pair.approveHeading"))}</h1>` +
+      `<p>${report} <code style="font:16px ui-monospace,monospace">${code}</code></p>` +
+      `<p>${translate(locale, "pair.onlyOwnLogin")}</p>` +
+      `<button id="approve" style="font:16px system-ui;padding:10px 18px;border-radius:8px;border:1px solid currentColor;background:transparent;color:inherit">${escapeHtml(translate(locale, "pair.approve"))}</button>` +
       "<p id=\"result\" role=\"status\"></p>" +
-      approvalScript(opts.code)
-    : "<h1 style=\"font-size:20px\">先登录这台浏览器</h1>" +
-      `<p>这台浏览器还没有 ctrl 会话。用 token 登录后，重新打开 <code>ctrl auth login</code> 打出的链接。</p>` +
-      `<p>确认码 <code style="font:16px ui-monospace,monospace">${code}</code></p>` +
-      "<p><a href=\"/\">打开 ctrl</a></p>"
+      approvalScript(opts.code, locale)
+    : `<h1 style="font-size:20px">${escapeHtml(translate(locale, "pair.loginFirstHeading"))}</h1>` +
+      `<p>${translate(locale, "pair.loginFirstBody")}</p>` +
+      `<p>${report} <code style="font:16px ui-monospace,monospace">${code}</code></p>` +
+      `<p><a href="/">${escapeHtml(translate(locale, "pair.openCtrl"))}</a></p>`
   return (
-    "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">" +
+    `<!doctype html><html lang="${locale}"><head><meta charset="utf-8">` +
     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
     "<meta name=\"referrer\" content=\"no-referrer\">" +
     "<link rel=\"icon\" href=\"/icon.svg\" type=\"image/svg+xml\">" +
     "<link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\">" +
-    "<title>ctrl 配对</title></head>" +
+    `<title>${escapeHtml(translate(locale, "pair.title"))}</title></head>` +
     "<body style=\"font:16px/1.6 system-ui;padding:24px;max-width:32rem;margin:0 auto\">" +
     body +
     "</body></html>"
   )
 }
 
-function sendPairPage(response: ServerResponse, opts: PairPageOptions): void {
+function sendPairPage(response: ServerResponse, opts: PairPageOptions, locale: Locale = DEFAULT_LOCALE): void {
   response.writeHead(200, {
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
   })
-  response.end(pairPageHtml(opts))
+  response.end(pairPageHtml(opts, locale))
 }
 
 function decoded(value: string): string {
@@ -464,12 +469,13 @@ function servePairPage(
     sendText(response, 405, "method not allowed")
     return
   }
+  const locale = localeFromAcceptLanguage(request.headers?.["accept-language"]) ?? DEFAULT_LOCALE
   const code = (url.searchParams.get("code") ?? "").trim().toUpperCase()
   if (!isPairCode(code)) {
-    sendText(response, 400, `配对码无效：需要 ${PAIR_CODE_LENGTH} 位 Crockford base32 字符`)
+    sendText(response, 400, translate(locale, "pair.invalidCode", [PAIR_CODE_LENGTH]))
     return
   }
-  sendPairPage(response, { code, signedIn: auth.hasSession(request) })
+  sendPairPage(response, { code, signedIn: auth.hasSession(request) }, locale)
 }
 
 export async function handleAuthRoutes(

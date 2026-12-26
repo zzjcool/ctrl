@@ -7,6 +7,8 @@ import { STREAM_TOPICS } from "../../src/web/public/stream.js"
 import { TURN_PHASES } from "../../src/server/turns.ts"
 import { turnView } from "../../src/server/ui-projection.ts"
 import { appSources } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const appJs = appSources()

@@ -1,14 +1,23 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { els } from "./store.js"
 
-const OBSERVE_RANGES = [
-  { key: "5m", label: "5 分", title: "近 5 分钟", windowMs: 300_000 },
-  { key: "15m", label: "15 分", title: "近 15 分钟", windowMs: 900_000 },
-  { key: "1h", label: "1 小时", title: "近 1 小时", windowMs: 3_600_000 },
-  { key: "today", label: "今日", title: "今日", windowMs: 86_400_000 },
-  { key: "7d", label: "7 天", title: "近 7 天", windowMs: 604_800_000 },
-  { key: "30d", label: "30 天", title: "近 30 天", windowMs: 2_592_000_000 },
+let OBSERVE_RANGES = [
+  { key: "5m", label: t("observe.5m"), title: t("observe.last-5-minutes"), windowMs: 300_000 },
+  { key: "15m", label: t("observe.15m"), title: t("observe.last-15-minutes"), windowMs: 900_000 },
+  { key: "1h", label: t("observe.1-hour"), title: t("observe.last-hour"), windowMs: 3_600_000 },
+  { key: "today", label: t("observe.today"), title: t("observe.today"), windowMs: 86_400_000 },
+  { key: "7d", label: t("observe.7-days"), title: t("observe.last-7-days"), windowMs: 604_800_000 },
+  { key: "30d", label: t("observe.30-days"), title: t("observe.last-30-days"), windowMs: 2_592_000_000 },
 ]
+onLocaleChange(() => { OBSERVE_RANGES = [
+  { key: "5m", label: t("observe.5m"), title: t("observe.last-5-minutes"), windowMs: 300_000 },
+  { key: "15m", label: t("observe.15m"), title: t("observe.last-15-minutes"), windowMs: 900_000 },
+  { key: "1h", label: t("observe.1-hour"), title: t("observe.last-hour"), windowMs: 3_600_000 },
+  { key: "today", label: t("observe.today"), title: t("observe.today"), windowMs: 86_400_000 },
+  { key: "7d", label: t("observe.7-days"), title: t("observe.last-7-days"), windowMs: 604_800_000 },
+  { key: "30d", label: t("observe.30-days"), title: t("observe.last-30-days"), windowMs: 2_592_000_000 },
+] })
 const OBSERVE_DEFAULT_RANGE = "15m"
 const observeRangeState = { key: OBSERVE_DEFAULT_RANGE, controls: [] }
 let observeRangeHandler = null
@@ -70,7 +79,7 @@ function renderObserveRange() {
     host.replaceChildren(...observeRangeState.controls)
   }
   if (host.getAttribute("role") === null) host.setAttribute("role", "group")
-  if (host.getAttribute("aria-label") === null) host.setAttribute("aria-label", "观测时间范围")
+  if (host.getAttribute("aria-label") === null) host.setAttribute("aria-label", t("observe.observation-time-range"))
   syncObserveRange()
   return observeRangeState.controls
 }

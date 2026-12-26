@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { numberOf } from "./time-format.js"
 import { DASH, countText, tokenText, millisText, ratioText, sharePercent } from "./format.js"
@@ -28,7 +29,8 @@ const CHART_FONT = "--font-sans"
 const CHART_SURFACE = "--panel"
 const CHART_TEXT = "--fg"
 const CHART_BODY = "--fg-body"
-const CHART_MISSING_NOTE = "图表库没加载出来，数字在图例里"
+let CHART_MISSING_NOTE = t("charts.chart-library-failed-to-load-figures-are-in")
+onLocaleChange(() => { CHART_MISSING_NOTE = t("charts.chart-library-failed-to-load-figures-are-in") })
 const CHART_PAD = 8
 const CHART_RADIUS = 8
 const CHART_FONT_FLOOR = 12
@@ -38,14 +40,20 @@ const CHART_LABEL_DATE = 32
 const CHART_AXIS_GUTTER = 40
 const CHART_BAR_MAX = 22
 const CHART_CALLS = "次"
-const CHART_LAG_NAMES = ["p50", "p95", "p99", "最大"]
+let chartCalls = t("charts.calls")
+onLocaleChange(() => { chartCalls = t("charts.calls") })
+let CHART_LAG_NAMES = ["p50", "p95", "p99", t("charts.max")]
+onLocaleChange(() => { CHART_LAG_NAMES = ["p50", "p95", "p99", t("charts.max")] })
 const CHART_LAG_FIELDS = ["p50Ms", "p95Ms", "p99Ms", "maxMs"]
 const CHART_LAG_FLOOR = 0.1
 const CHART_LAG_TITLE = "事件循环卡顿分位 vs 阈值 · 对数刻度"
+let chartLagTitle = t("charts.event-loop-lag-percentiles-vs-threshold-log")
+onLocaleChange(() => { chartLagTitle = t("charts.event-loop-lag-percentiles-vs-threshold-log") })
 const CHART_DIM = 0.22
 const CHART_TICK_MAX = 4
 const CHART_LINE = "--line"
-const KIND_NAMES = { wake: "唤醒", dream: "做梦", turn: "回合", worker: "子任务", heartbeat: "心跳", scheduler: "调度", compaction: "压缩" }
+let KIND_NAMES = { wake: t("charts.wake"), dream: t("charts.dream"), turn: t("charts.turn"), worker: t("charts.subtask"), heartbeat: t("charts.heartbeat"), scheduler: t("charts.scheduler"), compaction: t("charts.compaction") }
+onLocaleChange(() => { KIND_NAMES = { wake: t("charts.wake"), dream: t("charts.dream"), turn: t("charts.turn"), worker: t("charts.subtask"), heartbeat: t("charts.heartbeat"), scheduler: t("charts.scheduler"), compaction: t("charts.compaction") } })
 
 let chartLoad = null
 let chartReady = null
@@ -223,9 +231,9 @@ function nameAxis(p) {
 function tokenLines(bucket) {
   if (!bucket) return []
   return [
-    `输入 prompt ${tokenText(bucket.promptTokens)}`,
-    `输出 completion ${tokenText(bucket.completionTokens)}`,
-    `缓存命中 ${ratioText(hitOf(bucket))}`,
+    t("charts.input-prompt-0", [tokenText(bucket.promptTokens)]),
+    t("charts.output-completion-0", [tokenText(bucket.completionTokens)]),
+    t("charts.cache-hit-0", [ratioText(hitOf(bucket))]),
   ]
 }
 
@@ -264,17 +272,17 @@ function daySpec(days, width) {
   return {
     type: "bar",
     size: "tall",
-    title: `每日调用次数 · 近 ${days.length} 天`,
-    label: `柱状图：每日调用次数，近 ${days.length} 天，最高 ${countText(peak)} 次，最近一天 ${countText(calls[last])} 次`,
+    title: t("charts.daily-calls-last-0-days", [days.length]),
+    label: t("charts.bar-chart-daily-calls-last-0-days-peak-1-cal", [days.length, countText(peak), countText(calls[last])]),
     legend: [
-      { name: lastDate, value: `${countText(calls[last])} 次`, color: p.barStrong },
-      { name: "其他天", value: null, color: p.bar },
+      { name: lastDate, value: t("charts.0-calls", [countText(calls[last])]), color: p.barStrong },
+      { name: t("charts.other-days"), value: null, color: p.bar },
     ],
     data: {
       labels: days.map((day) => shortDay(day.date)),
       datasets: [
         {
-          label: "调用次数",
+          label: t("charts.calls-2"),
           data: calls,
           backgroundColor: colors,
           borderRadius: CHART_RADIUS,
@@ -287,7 +295,7 @@ function daySpec(days, width) {
     options: {
       ...baseOptions(p, {
         title: (items) => (items.length === 0 ? "" : String(days[items[0].dataIndex]?.date ?? "")),
-        label: (item) => `${countText(item.parsed.y)} 次`,
+        label: (item) => t("charts.0-calls", [countText(item.parsed.y)]),
         afterLabel: (item) => tokenLines(days[item.dataIndex]),
       }),
       scales: {
@@ -296,7 +304,7 @@ function daySpec(days, width) {
           border: { color: p.grid },
           ticks: { color: p.axis, autoSkip: false, maxRotation: 0, callback: sparseTicks(days.length, tickBudget(width, CHART_LABEL_MAX, CHART_LABEL_DATE), (at) => shortDay(days[at]?.date)) },
         },
-        y: valueAxis(p, (value) => `${countText(value)} ${CHART_CALLS}`),
+        y: valueAxis(p, (value) => `${countText(value)} ${chartCalls}`),
       },
     },
   }
@@ -318,18 +326,18 @@ function kindsSpec(kinds, marker) {
   return {
     type: "bar",
     size: "tall",
-    title: "按 kind 的调用占比",
-    label: `条形图：调用次数按 kind 拆分，${kinds.map((_kind, index) => `${names[index]} ${countText(calls[index])} 次${withShare(calls[index])}`).join("，")}`,
+    title: t("charts.share-of-calls-by-kind"),
+    label: t("charts.bar-chart-calls-by-kind-0", [kinds.map((_kind, index) => t("charts.0-1-calls-2", [names[index], countText(calls[index]), withShare(calls[index])])).join(t("format.commaSeparator"))]),
     legend: kinds.map((kind, index) => ({
       name: names[index],
-      value: `${countText(calls[index])} 次${withShare(calls[index])} · 命中 ${ratioText(kind.cacheHitRate)}`,
+      value: t("charts.0-calls-1-hit-2", [countText(calls[index]), withShare(calls[index]), ratioText(kind.cacheHitRate)]),
       color: bar,
     })),
     data: {
       labels: names,
       datasets: [
         {
-          label: "调用次数",
+          label: t("charts.calls-2"),
           data: calls,
           backgroundColor: (context) => {
             const marked = markOf()
@@ -343,10 +351,10 @@ function kindsSpec(kinds, marker) {
     options: {
       ...baseOptions(p, {
         title: (items) => (items.length === 0 ? "" : names[items[0].dataIndex]),
-        label: (item) => `${countText(item.parsed.x)} 次${withShare(item.parsed.x)} · 命中 ${ratioText(kinds[item.dataIndex]?.cacheHitRate)}`,
+        label: (item) => t("charts.0-calls-1-hit-2", [countText(item.parsed.x), withShare(item.parsed.x), ratioText(kinds[item.dataIndex]?.cacheHitRate)]),
       }),
       indexAxis: "y",
-      scales: { x: valueAxis(p, (value) => `${countText(value)} ${CHART_CALLS}`, { maxRotation: 0, maxTicksLimit: CHART_TICK_MAX }), y: nameAxis(p) },
+      scales: { x: valueAxis(p, (value) => `${countText(value)} ${chartCalls}`, { maxRotation: 0, maxTicksLimit: CHART_TICK_MAX }), y: nameAxis(p) },
     },
   }
 }
@@ -378,7 +386,7 @@ function lagAxisText(value) {
 
 function lagFloorNote(value) {
   const floor = lagAxisText(CHART_LAG_FLOOR)
-  return `${millisText(value)}（低于 ${floor}，按 ${floor} 计）`
+  return t("charts.0-below-1-counted-as-2", [millisText(value), floor, floor])
 }
 
 function lagSpec(lag, limit) {
@@ -392,26 +400,26 @@ function lagSpec(lag, limit) {
   const plotted = values.map((value) => (value === null ? null : Math.max(CHART_LAG_FLOOR, value)))
   const inRange = line >= CHART_LAG_FLOOR && line <= range
   const datasets = [
-    { type: "bar", label: "卡顿", data: plotted, backgroundColor: p.bar, borderRadius: CHART_RADIUS, maxBarThickness: CHART_BAR_MAX },
+    { type: "bar", label: t("charts.lag"), data: plotted, backgroundColor: p.bar, borderRadius: CHART_RADIUS, maxBarThickness: CHART_BAR_MAX },
   ]
   if (inRange) {
-    datasets.push({ type: "line", label: "阈值", data: CHART_LAG_NAMES.map(() => line), borderColor: p.accent, borderWidth: 2, borderDash: [4, 4], pointRadius: 0, fill: false })
+    datasets.push({ type: "line", label: t("charts.threshold"), data: CHART_LAG_NAMES.map(() => line), borderColor: p.accent, borderWidth: 2, borderDash: [4, 4], pointRadius: 0, fill: false })
   }
-  const beyond = inRange ? "" : `（在 ${ceiling} 量程之外）`
+  const beyond = inRange ? "" : t("charts.outside-the-0-range", [ceiling])
   return {
     type: "bar",
     size: "mid",
-    title: CHART_LAG_TITLE,
-    label: `条形图：卡顿分位，横轴毫秒对数刻度 ${floor} 到 ${ceiling}，低于 ${floor} 按 ${floor} 计，${CHART_LAG_NAMES.map((name, index) => `${name} ${millisText(values[index])}`).join("，")}，阈值 ${millisText(line)}${beyond}`,
+    title: chartLagTitle,
+    label: t("charts.bar-chart-lag-percentiles-x-axis-log-scale-i", [floor, ceiling, floor, floor, CHART_LAG_NAMES.map((name, index) => `${name} ${millisText(values[index])}`).join(t("format.commaSeparator")), millisText(line), beyond]),
     legend: [
       ...CHART_LAG_NAMES.map((name, index) => ({ name, value: millisText(values[index]), color: p.bar })),
-      { name: "阈值", value: `${millisText(line)}${beyond}`, shape: "rule", color: p.accent },
+      { name: t("charts.threshold"), value: `${millisText(line)}${beyond}`, shape: "rule", color: p.accent },
     ],
     data: { labels: CHART_LAG_NAMES, datasets },
     options: {
       ...baseOptions(p, {
         label: (item) => {
-          if (item.dataset.type === "line") return `阈值 ${millisText(line)}`
+          if (item.dataset.type === "line") return t("charts.threshold-0", [millisText(line)])
           const value = values[item.dataIndex]
           if (value === null || value === undefined) return DASH
           return value < CHART_LAG_FLOOR ? lagFloorNote(value) : millisText(value)

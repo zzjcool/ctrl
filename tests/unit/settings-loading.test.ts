@@ -58,7 +58,7 @@ test("the settings body waits with skeleton rows instead of a blank page", () =>
   assert.equal(body.querySelectorAll(".settings-group-name").length, 6, "each group keeps its name slot")
   assert.equal(body.querySelectorAll(".settings-group-count").length, 6, "each group keeps its count slot")
   assert.equal(body.querySelectorAll(".settings-group-fold").length, 6, "each group keeps its fold control")
-  assert.equal(body.querySelectorAll(".setting-row").length, 43, "the skeleton mirrors every real setting row")
+  assert.equal(body.querySelectorAll(".setting-row").length, 44, "the skeleton mirrors every real setting row")
   assert.equal(body.querySelectorAll(".settings-adv").length, 4, "advanced groups keep their real summary band")
   assert.equal(body.querySelectorAll(".setting-label-line").length >= 4, true, "each row keeps its label line")
   assert.equal(body.querySelectorAll(".setting-meta").length >= 4, true, "each row keeps its meta line")

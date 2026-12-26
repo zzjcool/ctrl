@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 const TOOL_KEYS = ["read", "grep", "find", "ls", "write", "edit", "bash", "codemode"]
 const ALL_TOOL_KEYS = ["read", "grep", "find", "ls", "write", "edit", "bash", "codemode", "upload", "pty", "ports", "remoteMcp", "machineManage"]
 const MODES = ["local-only", "selected", "tagged", "any"]
@@ -97,7 +98,7 @@ function machineDisplayName(machine) {
 
 function defaultMachineName(policy, machines) {
   const id = policy.machines.default
-  if (id === "" || id === "local") return "本机"
+  if (id === "" || id === "local") return t("focus.local-machine")
   const found = Array.isArray(machines) ? machines.find((item) => item && item.id === id) : null
   return found ? machineDisplayName(found) : id
 }
@@ -108,67 +109,67 @@ function scopeText(policy, machines) {
       const found = Array.isArray(machines) ? machines.find((item) => item && item.id === id) : null
       return found ? machineDisplayName(found) : id
     })
-    return `固定机器 ${names.join("、") || "（未选）"}`
+    return t("roles.fixed-machine-0", [names.join(t("format.listSeparator")) || t("roles.none-selected-2")])
   }
-  if (policy.machines.mode === "tagged") return `标签 ${policy.machines.tags.join("、") || "（未填）"} 的机器`
-  if (policy.machines.mode === "any") return "任意远程机器"
+  if (policy.machines.mode === "tagged") return t("roles.machines-tagged-0", [policy.machines.tags.join(t("format.listSeparator")) || t("roles.none")])
+  if (policy.machines.mode === "any") return t("roles.any-remote-machine")
   return ""
 }
 
 function effectSummary(policy, machines) {
-  if (policyIsLocal(policy)) return "仅本机：不启用任何远程机器。"
+  if (policyIsLocal(policy)) return t("roles.local-only-no-remote-machines-enabled")
   const target = defaultMachineName(policy, machines)
   const shell = policy.tools.bash && policy.approval.remoteBash === "allow"
   const write = (policy.tools.write || policy.tools.edit) && policy.approval.remoteWrite === "allow"
   const actions = []
-  if (shell) actions.push("执行 shell")
-  if (write) actions.push("写文件")
-  if (policy.tools.read) actions.push("只读")
-  const actionText = actions.length === 0 ? "不能使用远程工具" : actions.join("、")
+  if (shell) actions.push(t("roles.run-shell"))
+  if (write) actions.push(t("roles.write-files-2"))
+  if (policy.tools.read) actions.push(t("roles.read-only"))
+  const actionText = actions.length === 0 ? t("roles.cannot-use-remote-tools") : actions.join(t("format.listSeparator"))
   const scope = scopeText(policy, machines)
-  const parts = [`可在${scope}（默认 ${target}）${actionText}`, "不能管理机器"]
+  const parts = [t("roles.allowed-in-0-default-1-2", [scope, target, actionText]), t("roles.cannot-manage-machines")]
   if (policy.machines.mode === "tagged" && policy.tools.bash && shell) {
-    parts.push("bash 以远端 SSH 用户权限运行，可能绕过目录范围")
+    parts.push(t("roles.bash-runs-with-the-remote-ssh-user-s-permiss"))
   }
-  return `${parts.join("；")}。`
+  return `${parts.join(t("format.clauseSeparator"))}${t("format.fullStop")}`
 }
 
 function validatePolicy(policy, machines) {
   const known = new Set((Array.isArray(machines) ? machines : []).filter((item) => item && item.kind !== "local").map((item) => item.id))
   const mode = policy.machines.mode
-  if (!MODES.includes(mode)) return "工作机器模式无效"
+  if (!MODES.includes(mode)) return t("roles.invalid-working-machine-mode")
   if (mode === "local-only") return ""
   if (mode === "selected") {
-    if (policy.machines.ids.length === 0) return "固定机器模式至少需要选择一台机器"
+    if (policy.machines.ids.length === 0) return t("roles.fixed-machine-mode-requires-selecting-at-lea")
     for (const id of policy.machines.ids) {
-      if (!known.has(id)) return `固定机器引用了不存在的机器：${id}`
+      if (!known.has(id)) return t("roles.fixed-machine-references-a-nonexistent-machi", [id])
     }
     if (policy.machines.default !== "local" && policy.machines.default !== "" && !policy.machines.ids.includes(policy.machines.default)) {
-      return "默认机器必须在已选固定机器中，或选择本机"
+      return t("roles.default-machine-must-be-one-of-the-selected")
     }
   }
   if (mode === "tagged") {
-    if (policy.machines.tags.length === 0) return "按标签模式至少需要一个标签"
+    if (policy.machines.tags.length === 0) return t("roles.tagged-mode-requires-at-least-one-tag")
     if (policy.machines.default !== "local" && policy.machines.default !== "") {
       const def = (Array.isArray(machines) ? machines : []).find((item) => item && item.id === policy.machines.default)
       const tags = def && Array.isArray(def.tags) ? def.tags : []
       if (def !== undefined && !policy.machines.tags.some((tag) => tags.includes(tag))) {
-        return "默认机器必须命中已填写的标签，或选择本机"
+        return t("roles.the-default-machine-must-match-one-of-the-en")
       }
-      if (def === undefined) return "默认机器不存在"
+      if (def === undefined) return t("roles.default-machine-does-not-exist")
     }
   }
   if (mode === "any" && policy.machines.default !== "local" && policy.machines.default !== "" && !known.has(policy.machines.default)) {
-    return "默认机器不存在"
+    return t("roles.default-machine-does-not-exist")
   }
   for (const key of ["remoteBash", "remoteWrite"]) {
-    if (policy.approval[key] === "ask") return "P1 不支持逐命令审批（ask），请先将审批设为 allow 或 deny"
+    if (policy.approval[key] === "ask") return t("roles.p1-does-not-support-per-command-approval-ask")
   }
   if (!Number.isInteger(policy.limits.bashTimeoutSec) || policy.limits.bashTimeoutSec < 1 || policy.limits.bashTimeoutSec > 600) {
-    return "bash 超时必须是 1–600 的整数秒"
+    return t("roles.bash-timeout-must-be-an-integer-between-1-an")
   }
   if (!Number.isInteger(policy.limits.maxConcurrent) || policy.limits.maxConcurrent < 1 || policy.limits.maxConcurrent > 16) {
-    return "最大并发必须是 1–16 的整数"
+    return t("roles.max-concurrency-must-be-an-integer-between-1")
   }
   return ""
 }

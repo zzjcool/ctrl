@@ -1,12 +1,12 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { apiRoot, request, messageOf, clearRequestCache } from "./api.js"
 import { SETTINGS_API, ONBOARDING_API, PROVIDERS_API, AGENT_MESSAGES_API } from "./constants.js"
 import { applyThemeMode } from "./theme-mode.js"
 import { createOverlay } from "./overlay.js"
 import { setBusy } from "./web-utils.js"
 const STEPS = ["welcome", "provider", "preferences", "first-message"]
-const STEP_TITLES = { welcome: "欢迎使用 ctrl", provider: "连接模型", preferences: "偏好设置", "first-message": "发送第一条消息", done: "第一条消息已发送" }
-const THEMES = ["auto", "light", "dark"]
-const DEFAULT_BASE_URL = "https://api.openai.com/v1"
+const STEP_TITLES = { get welcome() { return t("onboarding.welcome-to-ctrl") }, get provider() { return t("onboarding.connect-a-model") }, get preferences() { return t("onboarding.preferences") }, get "first-message"() { return t("onboarding.send-your-first-message") }, get done() { return t("onboarding.first-message-sent") } }
+const THEMES = ["auto", "light", "dark"]; const DEFAULT_BASE_URL = "https://api.openai.com/v1"
 const SECRET_INPUT_TYPE = "password"
 const state = {
   snapshot: {}, step: "welcome", providers: [], defaultProvider: "",
@@ -65,8 +65,8 @@ function clearApiKeyField() {
   const toggle = byId("onboarding-key-toggle")
   if (!toggle) return
   toggle.setAttribute("aria-pressed", "false")
-  toggle.setAttribute("aria-label", "显示密钥")
-  toggle.textContent = "显示"
+  toggle.setAttribute("aria-label", t("onboarding.show-api-key"))
+  toggle.textContent = t("onboarding.show")
 }
 function currentTheme() {
   const root = typeof document === "undefined" ? null : document.documentElement
@@ -132,13 +132,13 @@ function renderSnapshotTexts() {
   const note = byId("onboarding-data-note")
   if (note) {
     note.textContent = container
-      ? "容器部署把所有数据保存在单个数据卷中，重启或升级容器后仍然保留。"
-      : "所有对话、记忆与配置都保存在本机数据目录中，重启后仍然保留。"
+      ? t("onboarding.container-deployments-store-all-data-in-a-si")
+      : t("onboarding.all-chats-memory-and-configuration-are-store")
   }
   const containerHint = byId("onboarding-container-hint")
-  if (containerHint) { containerHint.textContent = "单卷挂载：-v ctrl-data:/data。备份或迁移时请备份整个 ctrl-data 卷。"; containerHint.hidden = !container }
+  if (containerHint) { containerHint.textContent = t("onboarding.single-volume-mount-v-ctrl-data-data-back-up"); containerHint.hidden = !container }
   const localHint = byId("onboarding-local-hint")
-  if (localHint) { localHint.textContent = `备份时请复制整个数据目录：${snap.dataDir || "数据目录"}。`; localHint.hidden = container }
+  if (localHint) { localHint.textContent = t("onboarding.when-backing-up-copy-the-entire-data-directo", [snap.dataDir || t("onboarding.data-directory")]); localHint.hidden = container }
 }
 function defaultProviderView() {
   const list = state.providers
@@ -155,14 +155,14 @@ function providerSummaryText(provider) {
   const rawKey = provider.apiKey && typeof provider.apiKey === "object" ? provider.apiKey : {}
   const masked = typeof rawKey.masked === "string" ? rawKey.masked : ""
   return {
-    name: provider.name || provider.id || "默认接入点",
+    name: provider.name || provider.id || t("onboarding.default-endpoint"),
     baseUrl: provider.baseUrl || "—",
-    key: masked || (rawKey.configured === true ? "已配置" : "未配置"),
+    key: masked || (rawKey.configured === true ? t("providers.configured") : t("providers.not-configured")),
   }
 }
 function renderProviderError() { setTextBlock("onboarding-provider-error", state.providerError) }
 function renderProviderSummary() {
-  setTextBlock("onboarding-summary-note", state.providerSummaryLoading ? "正在读取当前接入点…" : "")
+  setTextBlock("onboarding-summary-note", state.providerSummaryLoading ? t("onboarding.loading-current-endpoint") : "")
   const provider = defaultProviderView()
   if (provider) {
     const summary = providerSummaryText(provider)
@@ -199,7 +199,7 @@ function renderPreferences() {
   const snap = state.snapshot || {}
   const skipped = snap.providerSkipped === true
   setHidden("onboarding-provider-skip-note", !skipped)
-  if (skipped) setText("onboarding-provider-skip-note", configured() ? "你跳过了新增接入点，将继续使用当前已配置的接入点。" : "你选择了稍后配置模型，可以稍后在设置里添加接入点。")
+  if (skipped) setText("onboarding-provider-skip-note", configured() ? t("onboarding.you-skipped-adding-an-endpoint-and-will-cont") : t("onboarding.you-chose-to-configure-models-later-you-can"))
   setText("onboarding-workspace", snap.workspace || "—")
   for (const button of document.querySelectorAll("[data-theme-choice]")) {
     button.setAttribute("aria-pressed", button.getAttribute("data-theme-choice") === state.theme ? "true" : "false")
@@ -298,15 +298,15 @@ function validHttpUrl(value) {
   }
 }
 function validateConnectionFields(fields) {
-  if (fields.baseUrl === "") return "请填写 Base URL"
-  if (!validHttpUrl(fields.baseUrl)) return "Base URL 必须是 http:// 或 https:// 地址"
-  if (fields.apiKey === "") return "请填写 API Key"
+  if (fields.baseUrl === "") return t("onboarding.enter-a-base-url")
+  if (!validHttpUrl(fields.baseUrl)) return t("onboarding.base-url-must-be-an-http-or-https-address")
+  if (fields.apiKey === "") return t("onboarding.enter-an-api-key")
   return ""
 }
 function validateSaveFields(fields) {
   const connection = validateConnectionFields(fields)
   if (connection !== "") return connection
-  if (fields.model === "") return "请填写模型 ID"
+  if (fields.model === "") return t("onboarding.enter-a-model-id")
   return ""
 }
 function handleProviderFieldInput(event) {
@@ -332,8 +332,8 @@ function handleToggleKey() {
   const shown = input.type === "text"
   input.type = shown ? SECRET_INPUT_TYPE : "text"
   toggle.setAttribute("aria-pressed", shown ? "false" : "true")
-  toggle.setAttribute("aria-label", shown ? "显示密钥" : "隐藏密钥")
-  toggle.textContent = shown ? "显示" : "隐藏"
+  toggle.setAttribute("aria-label", shown ? t("onboarding.show-api-key") : t("onboarding.hide-api-key"))
+  toggle.textContent = shown ? t("onboarding.show") : t("onboarding.hide")
 }
 function fillModelOptions(models) {
   const list = byId("onboarding-model-list")
@@ -356,7 +356,7 @@ async function handleDiscoverModels() {
   const fields = readProviderForm()
   const issue = validateConnectionFields(fields)
   state.providerError = issue
-  state.discoverResult = issue === "" ? { kind: "busy", text: "正在获取模型列表…" } : null
+  state.discoverResult = issue === "" ? { kind: "busy", text: t("onboarding.fetching-model-list") } : null
   state.testResult = null
   if (issue !== "") { renderProviderError(); renderProviderForm(); return }
   state.discoverBusy = true
@@ -373,7 +373,7 @@ async function handleDiscoverModels() {
     const firstId = first && typeof first === "object" ? first.id : first
     const modelInput = byId("onboarding-model")
     if (modelInput && modelInput.value.trim() === "" && typeof firstId === "string" && firstId.trim() !== "") modelInput.value = firstId.trim()
-    state.discoverResult = { kind: "ok", text: `找到 ${count} 个模型` }
+    state.discoverResult = { kind: "ok", text: t("onboarding.found-0-models", [count]) }
   } catch (error) {
     if (seq !== state.providerInputSeq) return
     state.discoverResult = null
@@ -385,7 +385,7 @@ async function handleTestConnection() {
   const fields = readProviderForm()
   const issue = validateConnectionFields(fields)
   state.providerError = issue
-  state.testResult = issue === "" ? { kind: "busy", text: "正在测试连接…" } : null
+  state.testResult = issue === "" ? { kind: "busy", text: t("machines.testing-connection") } : null
   state.discoverResult = null
   if (issue !== "") { renderProviderError(); renderProviderForm(); return }
   state.testBusy = true
@@ -397,7 +397,7 @@ async function handleTestConnection() {
     if (seq !== state.providerInputSeq) return
     const latency = result && Number.isFinite(Number(result.latencyMs)) ? Number(result.latencyMs) : 0
     const count = result && Number.isFinite(Number(result.modelCount)) ? Number(result.modelCount) : 0
-    state.testResult = { kind: "ok", text: `连接成功 · ${latency} ms · ${count} 个模型` }
+    state.testResult = { kind: "ok", text: t("providers.connected-0-ms-1-models", [latency, count]) }
   } catch (error) {
     if (seq !== state.providerInputSeq) return
     state.testResult = null
@@ -409,7 +409,7 @@ function providerNameFrom(baseUrl) {
     const host = new URL(baseUrl).hostname
     if (host !== "") return host.slice(0, 80)
   } catch {}
-  return "默认接入点"
+  return t("onboarding.default-endpoint")
 }
 async function handleProviderSave() {
   if (state.providerBusy) return
@@ -421,7 +421,7 @@ async function handleProviderSave() {
   }
   state.providerError = ""
   state.providerBusy = true
-  state.providerSaveStatus = state.providerSaved ? "正在保存引导进度…" : "正在保存接入点…"
+  state.providerSaveStatus = state.providerSaved ? t("onboarding.saving-onboarding-progress") : t("onboarding.saving-endpoint")
   renderProviderError(); renderProviderForm()
   try {
     if (!state.providerSaved) {
@@ -510,7 +510,7 @@ function handleThemeChoice(mode) {
 async function handlePreferencesContinue() {
   if (state.preferencesBusy) return
   state.preferencesError = ""
-  state.preferencesStatus = "正在保存偏好…"
+  state.preferencesStatus = t("onboarding.saving-preferences")
   state.preferencesBusy = true
   renderPreferences()
   try {
@@ -555,7 +555,7 @@ async function saveCompletion() {
   state.completeBusy = true
   state.completeFailed = false
   state.messageError = ""
-  state.messageStatus = "正在保存引导完成状态…"
+  state.messageStatus = t("onboarding.saving-onboarding-status")
   renderFirstMessage()
   try {
     await putOnboarding({ status: "completed", step: "first-message", providerSkipped: false })
@@ -580,13 +580,13 @@ async function handleSendMessage() {
   const area = byId("onboarding-message")
   const text = area ? area.value.trim() : ""
   if (text === "") {
-    state.messageError = "请先输入要发送的消息"
+    state.messageError = t("onboarding.please-enter-a-message-to-send-first")
     state.messageStatus = ""
     renderFirstMessage()
     return
   }
   state.messageError = ""
-  state.messageStatus = "正在发送第一条消息…"
+  state.messageStatus = t("onboarding.sending-first-message")
   state.sendBusy = true
   renderFirstMessage()
   let key = state.messageKey
@@ -603,7 +603,7 @@ async function handleSendMessage() {
     await request(AGENT_MESSAGES_API, { method: "POST", body: { text, idempotencyKey: key } })
     state.sendBusy = false
     state.messageSent = true
-    state.messageStatus = "第一条消息已发送，正在完成引导…"
+    state.messageStatus = t("onboarding.first-message-sent-finishing-onboarding")
     renderFirstMessage()
     await saveCompletion()
   } catch (error) {
@@ -625,7 +625,7 @@ async function handleFirstEnter() {
   if (state.enterBusy) return
   state.enterBusy = true
   state.messageError = ""
-  state.messageStatus = "正在进入主界面…"
+  state.messageStatus = t("onboarding.entering-the-main-view")
   renderFirstMessage()
   try {
     await putOnboarding({ status: "completed", step: "first-message", providerSkipped: true })
@@ -656,7 +656,7 @@ async function handleSkip() {
   if (state.skipBusy || state.step === "done") return
   state.skipBusy = true
   state.globalError = ""
-  state.globalStatus = "正在跳过引导…"
+  state.globalStatus = t("onboarding.skipping-onboarding")
   renderTitleAndSteps()
   renderGlobalFeedback()
   const step = STEPS.includes(state.step) ? state.step : "welcome"
@@ -793,6 +793,7 @@ function start() {
   wire()
   void bootOnboarding()
 }
+onLocaleChange(() => { if (typeof document !== "undefined" && document.getElementById("onboarding")) renderAll() })
 if (typeof document !== "undefined") {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true })
   else start()

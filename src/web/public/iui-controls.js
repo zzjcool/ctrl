@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import {
   IUI_INPUT_LIMIT,
   IUI_LABEL_LIMIT,
@@ -66,7 +67,7 @@ function renderSlider(inst, vnode) {
   setAttr(entry.control, "min", String(min))
   setAttr(entry.control, "max", String(max))
   setAttr(entry.control, "step", String(step))
-  setAttr(entry.control, "aria-label", labelText(props) || "滑块")
+  setAttr(entry.control, "aria-label", labelText(props) || t("iui.slider"))
   if (entry.control.value !== String(value)) entry.control.value = String(value)
   const unit = typeof props.unit === "string" ? props.unit : ""
   setText(entry.output, unit === "" ? iuiFormatNumber(value) : `${iuiFormatNumber(value)} ${unit}`)
@@ -100,7 +101,7 @@ function renderCheckbox(inst, vnode) {
     setHidden(entry.text, label === "")
   }
   entry.control.disabled = !iuiIsCallable(entry.handler)
-  entry.control.setAttribute("aria-label", entry.text.textContent || "复选")
+  entry.control.setAttribute("aria-label", entry.text.textContent || t("iui.checkbox"))
   const name = typeof props.name === "string" ? iuiClip(props.name, 80) : ""
   setAttr(entry.control, "data-iui-name", name === "" ? null : name)
   return entry
@@ -136,7 +137,7 @@ function renderToggle(inst, vnode) {
   }
   entry.checked = Boolean(props.checked)
   entry.control.setAttribute("aria-checked", entry.checked ? "true" : "false")
-  entry.control.setAttribute("aria-label", entry.label.textContent || labelText(props) || "开关")
+  entry.control.setAttribute("aria-label", entry.label.textContent || labelText(props) || t("iui.toggle"))
   entry.control.disabled = !iuiIsCallable(entry.handler)
   return entry
 }
@@ -225,7 +226,7 @@ function renderSelect(inst, vnode) {
     entry.control.replaceChildren(...nodes)
     entry.optionsSignature = signature
   }
-  setAttr(entry.control, "aria-label", labelText(props) || "选择")
+  setAttr(entry.control, "aria-label", labelText(props) || t("iui.select"))
   const matched = selectedOptionIndex(options, props.value)
   const index = matched >= 0 ? matched : 0
   if (options.length === 0) {
@@ -286,7 +287,7 @@ function renderInput(inst, vnode, forcedType) {
     setAttr(entry.control, "type", type)
     entry.inputType = type
   }
-  setAttr(entry.control, "aria-label", labelText(props) || "输入")
+  setAttr(entry.control, "aria-label", labelText(props) || t("iui.input"))
   setAttr(entry.control, "placeholder", iuiClip(props.placeholder ?? "", 200))
   setAttr(entry.control, "maxlength", forcedType === "date" ? null : String(IUI_INPUT_LIMIT))
   setAttr(entry.control, "min", typeof props.min === "string" ? iuiClip(props.min, 64) : null)

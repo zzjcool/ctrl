@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { request } from "./api.js"
 import { chartBlock, baseOptions, flushCharts, palette, tickBudget } from "./charts.js"
 import { DASH, countText, millisText, stampText, tokenText } from "./format.js"
@@ -8,33 +9,60 @@ import { OBSERVE_RANGES, OBSERVE_DEFAULT_RANGE, observeRangeOf } from "./observe
 
 const COST_API = "/api/v1/observe/cost"
 const COST_RANGES = OBSERVE_RANGES
-const COST_METRICS = [
+let COST_METRICS = [
   { key: "tokens", label: "Token" },
-  { key: "cost", label: "费用" },
-  { key: "requests", label: "请求" },
-  { key: "speed", label: "速度" },
-  { key: "ttft", label: "首字耗时" },
-  { key: "traffic", label: "流量" },
+  { key: "cost", label: t("observe.cost") },
+  { key: "requests", label: t("observe.requests") },
+  { key: "speed", label: t("observe.speed") },
+  { key: "ttft", label: t("observe.time-to-first-token") },
+  { key: "traffic", label: t("observe.throughput") },
 ]
-const COST_SHAPES = [
-  { key: "bar", label: "柱状图" },
-  { key: "line", label: "折线图" },
+onLocaleChange(() => { COST_METRICS = [
+  { key: "tokens", label: "Token" },
+  { key: "cost", label: t("observe.cost") },
+  { key: "requests", label: t("observe.requests") },
+  { key: "speed", label: t("observe.speed") },
+  { key: "ttft", label: t("observe.time-to-first-token") },
+  { key: "traffic", label: t("observe.throughput") },
+] })
+let COST_SHAPES = [
+  { key: "bar", label: t("iui.bar-chart") },
+  { key: "line", label: t("observe.line-chart") },
 ]
-const COST_BREAKDOWNS = [
-  { key: "none", label: "不拆分" },
-  { key: "kind", label: "按 kind" },
+onLocaleChange(() => { COST_SHAPES = [
+  { key: "bar", label: t("iui.bar-chart") },
+  { key: "line", label: t("observe.line-chart") },
+] })
+let COST_BREAKDOWNS = [
+  { key: "none", label: t("observe.no-breakdown") },
+  { key: "kind", label: t("observe.by-kind") },
 ]
-const COST_KIND_NAMES = {
-  turn: "回合",
-  focus_actor: "聚焦",
-  subagent: "子代理",
-  dream: "做梦",
-  wake: "唤醒",
-  heartbeat: "心跳",
-  scheduler: "调度",
-  worker: "子任务",
-  compaction: "压缩",
+onLocaleChange(() => { COST_BREAKDOWNS = [
+  { key: "none", label: t("observe.no-breakdown") },
+  { key: "kind", label: t("observe.by-kind") },
+] })
+let COST_KIND_NAMES = {
+  turn: t("charts.turn"),
+  focus_actor: t("observe.focus"),
+  subagent: t("focus.subagent"),
+  dream: t("charts.dream"),
+  wake: t("charts.wake"),
+  heartbeat: t("charts.heartbeat"),
+  scheduler: t("charts.scheduler"),
+  worker: t("charts.subtask"),
+  compaction: t("charts.compaction"),
 }
+onLocaleChange(() => { COST_KIND_NAMES = {
+  turn: t("charts.turn"),
+  focus_actor: t("observe.focus"),
+  subagent: t("focus.subagent"),
+  dream: t("charts.dream"),
+  wake: t("charts.wake"),
+  heartbeat: t("charts.heartbeat"),
+  scheduler: t("charts.scheduler"),
+  worker: t("charts.subtask"),
+  compaction: t("charts.compaction"),
+} })
 const COST_DEFAULT_RANGE = OBSERVE_DEFAULT_RANGE
 const COST_DEFAULT_METRIC = "tokens"
 const COST_DEFAULT_SHAPE = "bar"
@@ -42,9 +70,12 @@ const COST_DEFAULT_BREAKDOWN = "none"
 const COST_RADIUS = 8
 const COST_BAR_MAX = 22
 const COST_DASH = [4, 4]
-const COST_EMPTY = "这个时间范围没有使用记录"
-const COST_TTFT_EMPTY = "这个时间范围还没有首字耗时采样"
-const COST_SPEED_EMPTY = "这个时间范围没有可用的耗时数据"
+let COST_EMPTY = t("observe.no-usage-records-in-this-time-range")
+onLocaleChange(() => { COST_EMPTY = t("observe.no-usage-records-in-this-time-range") })
+let COST_TTFT_EMPTY = t("observe.no-time-to-first-token-samples-in-this-time")
+onLocaleChange(() => { COST_TTFT_EMPTY = t("observe.no-time-to-first-token-samples-in-this-time") })
+let COST_SPEED_EMPTY = t("observe.no-duration-data-available-for-this-time-ran")
+onLocaleChange(() => { COST_SPEED_EMPTY = t("observe.no-duration-data-available-for-this-time-ran") })
 
 let costSeriesHandler = null
 
@@ -86,7 +117,7 @@ function formatCostValue(key, value) {
   const amount = numberOrNull(value)
   if (amount === null) return DASH
   if (key === "cost") return amount < 1 ? `$${amount.toFixed(4)}` : `$${amount.toFixed(2)}`
-  if (key === "requests") return `${countText(amount)} 次`
+  if (key === "requests") return t("charts.0-calls", [countText(amount)])
   if (key === "speed") return `${tokenText(amount)} tok/s`
   if (key === "ttft") return millisText(amount)
   return tokenText(amount)
@@ -283,7 +314,7 @@ function costSeriesSpec(series, state, width) {
     type: state.shape === "line" ? "line" : "bar",
     size: "tall",
     title: costTitle(series, metric),
-    label: `图表：${costTitle(series, metric)}，最高 ${formatCostValue(state.metric, peak)}`,
+    label: t("observe.chart-0-peak-1", [costTitle(series, metric), formatCostValue(state.metric, peak)]),
     legend: costLegend(series, metric, state, p),
     data: { datasets },
     options: {
@@ -346,10 +377,10 @@ function buildCostShell(host) {
   const root = el("div", "observe-cost-chart")
   const controls = el("div", "observe-cost-controls")
   const metrics = costButtons(COST_METRICS, "observe-cost-tabs", "metric", (key) => costChartView.metric === key, setCostMetric)
-  metrics.row.setAttribute("aria-label", "指标")
+  metrics.row.setAttribute("aria-label", t("observe.metrics"))
   const shapes = costButtons(COST_SHAPES, "observe-cost-shapes", "shape", (key) => costChartView.shape === key, setCostShape)
-  shapes.row.setAttribute("aria-label", "图表类型")
-  const split = el("button", "observe-cost-split", "拆分维度")
+  shapes.row.setAttribute("aria-label", t("observe.chart-type"))
+  const split = el("button", "observe-cost-split", t("observe.breakdown-dimension"))
   split.type = "button"
   split.addEventListener("click", () => setCostBreakdown(costChartView.breakdown === "kind" ? "none" : "kind"))
   const splitValue = el("span", "observe-cost-split-value", "")
@@ -371,13 +402,13 @@ function syncCostControls() {
   for (const button of refs.shapes.buttons) button.setAttribute("aria-pressed", button.dataset.shape === costChartView.shape ? "true" : "false")
   refs.split.setAttribute("aria-pressed", costChartView.breakdown === "kind" ? "true" : "false")
   refs.split.dataset.breakdown = costChartView.breakdown
-  refs.splitValue.textContent = costChartView.breakdown === "kind" ? "按 kind" : "不拆分"
+  refs.splitValue.textContent = costChartView.breakdown === "kind" ? t("observe.by-kind") : t("observe.no-breakdown")
 }
 
 function costStatusLines(_data, state) {
   const lines = []
-  if (state.metric === "ttft") lines.push("首字耗时只统计带流式首个文本片段采样的调用")
-  if (state.metric === "speed") lines.push("速度 = tokens / ms，ms 来自 usage 行的耗时")
+  if (state.metric === "ttft") lines.push(t("observe.time-to-first-token-only-counts-calls-where"))
+  if (state.metric === "speed") lines.push(t("observe.speed-tokens-ms-where-ms-is-the-duration-fro"))
   return lines
 }
 
@@ -396,8 +427,8 @@ function renderCostBody() {
     return
   }
   if (costChartView.error) {
-    const note = el("p", "observe-chart-note", "成本图表加载失败")
-    const retry = el("button", "ui-retry", "重试")
+    const note = el("p", "observe-chart-note", t("observe.failed-to-load-cost-chart"))
+    const retry = el("button", "ui-retry", t("boot.retry"))
     retry.type = "button"
     retry.addEventListener("click", () => void loadCostSeries())
     refs.body.append(note, retry)

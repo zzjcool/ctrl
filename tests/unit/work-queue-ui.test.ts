@@ -5,6 +5,8 @@ import { FOCUS_MAX } from "../../src/web/public/constants.js"
 import { createDisclosure } from "../../src/web/public/disclosure.js"
 import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { appSources } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const appJs = appSources()
 const PANEL_URL = "/api/focus?view=panel&finished=0"

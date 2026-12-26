@@ -5,6 +5,8 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { renderMarkdown } from "../../src/web/public/markdown.js"
 import { webDir, webModuleSource } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const proseModule = readFileSync(path.join(webDir, "prose.js"), "utf8")

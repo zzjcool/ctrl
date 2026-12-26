@@ -4,6 +4,8 @@ import path from "node:path"
 import { test } from "node:test"
 import { composerExpanded } from "../../src/web/public/composer-shape.js"
 import { appSources, moduleSlice, moduleText } from "./app-source.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const repoRoot = path.resolve(import.meta.dirname, "../..")
 const read = (file: string): string => readFileSync(path.join(repoRoot, file), "utf8")

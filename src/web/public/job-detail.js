@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { messageOf, request } from "./api.js"
 import { callInto, createCard, createCardFor, resultInto, setToolOutputOpen } from "./cards.js"
 import { chipToneOf } from "./chip.js"
@@ -12,24 +13,30 @@ import { closeDetail, detailPage, openDetail } from "./work.js"
 
 const JOB_API = "/api/v1/jobs/"
 const JOB_CONTINUE_ACTION = "/continue"
-const JOB_CONTINUE_EMPTY = "请先填写要继续做什么"
-const JOB_CONTINUE_FAILED = "继续失败"
+let JOB_CONTINUE_EMPTY = t("job.please-enter-what-it-should-do-next-first")
+onLocaleChange(() => { JOB_CONTINUE_EMPTY = t("job.please-enter-what-it-should-do-next-first") })
+let JOB_CONTINUE_FAILED = t("job.continue-failed")
+onLocaleChange(() => { JOB_CONTINUE_FAILED = t("job.continue-failed") })
 const JOB_CONTINUE_BUSY_STATES = ["running", "queued"]
 const JOB_DETAIL_POLL_MS = 2000
 const JOB_DETAIL_RETRY_MS = 10000
 const JOB_DETAIL_TRANSCRIPT_OVERLAP = 16
-const JOB_DETAIL_LOG_ERROR = "job 日志加载失败"
+let JOB_DETAIL_LOG_ERROR = t("job.failed-to-load-job-log")
+onLocaleChange(() => { JOB_DETAIL_LOG_ERROR = t("job.failed-to-load-job-log") })
 const TOOL_CALL_MARK = "→ "
 const TOOL_RESULT_MARK = "← "
 const THINKING_MARK = "thinking: "
 const ASSISTANT_MARK = "assistant: "
 const STEER_MARK = "↪ "
 const CTRL_MARK = "ctrl: "
-const LOG_EMPTY = "(还没有输出)"
+let LOG_EMPTY = t("job.no-output-yet")
+onLocaleChange(() => { LOG_EMPTY = t("job.no-output-yet") })
 const ASSISTANT_CONT = "  "
 const ASSISTANT_HEADING_CHARS = 120
-const TASK_MORE_OPEN = "收起"
-const TASK_MORE_CLOSED = "展开全文"
+let TASK_MORE_OPEN = t("focus.collapse")
+onLocaleChange(() => { TASK_MORE_OPEN = t("focus.collapse") })
+let TASK_MORE_CLOSED = t("job.expand-full-text")
+onLocaleChange(() => { TASK_MORE_CLOSED = t("job.expand-full-text") })
 
 let detailJobId = ""
 let detailTimer = 0
@@ -94,12 +101,12 @@ function showDetailFocus(els, returnTo) {
   }
   els.focus.hidden = false
   els.focus.dataset.id = returnTo.id
-  els.focus.textContent = `属于 focus ${returnTo.id}`
+  els.focus.textContent = t("job.belongs-to-focus-0", [returnTo.id])
 }
 
 function earlierButton() {
   if (detailEarlierButton !== null) return detailEarlierButton
-  detailEarlierButton = el("button", "ui-retry", "加载更早")
+  detailEarlierButton = el("button", "ui-retry", t("job.load-earlier"))
   detailEarlierButton.type = "button"
   detailEarlierButton.addEventListener("click", () => void loadEarlierJobLog())
   return detailEarlierButton
@@ -107,7 +114,7 @@ function earlierButton() {
 
 function paintLogHint(els, hasMore, note) {
   els.hint.replaceChildren()
-  els.hint.textContent = note ? note : hasMore ? "只显示末尾" : ""
+  els.hint.textContent = note ? note : hasMore ? t("job.showing-end-only") : ""
   if (hasMore) els.hint.append(earlierButton())
 }
 
@@ -315,7 +322,7 @@ function continueReasonOf(error) {
   const said = [body.error, body.reason].find((value) => typeof value === "string" && value.trim() !== "")
   if (said !== undefined) return said.trim()
   const message = messageOf(error).trim()
-  return message === "" ? JOB_CONTINUE_FAILED : JOB_CONTINUE_FAILED + "：" + message
+  return message === "" ? JOB_CONTINUE_FAILED : t("format.colon", [JOB_CONTINUE_FAILED, message])
 }
 
 function paintJobContinueNote(note, text) {
@@ -413,7 +420,7 @@ function clearJobDetailSkeletonShapes(els) {
 }
 
 function jobHeaderKeyOf(job, detail, hasTranscript) {
-  const lines = detail.lines ? "日志 " + detail.lines + " 行" : "日志"
+  const lines = detail.lines ? t("job.log") + detail.lines + t("job.lines") : t("detail-skeleton.logs")
   const elapsed = job.elapsedMs ? Math.round(job.elapsedMs / 1000) + "s" : "—"
   return [
     job.id ?? "",
@@ -444,11 +451,11 @@ function fillJobDetail(els, detail) {
     paintJobTask(els, job.task || "")
     els.meta.replaceChildren()
     const rows = [
-      ["状态", state],
-      ["排队", queueWaitLabel(job)],
-      ["耗时", job.elapsedMs ? Math.round(job.elapsedMs / 1000) + "s" : "—"],
-      ["开始", absoluteTime(job.startedAt) || "—"],
-      ["退出码", job.code === undefined || job.code === null ? "—" : String(job.code)],
+      [t("focus.status"), state],
+      [t("job.queue"), queueWaitLabel(job)],
+      [t("focus.duration"), job.elapsedMs ? Math.round(job.elapsedMs / 1000) + "s" : "—"],
+      [t("job.started"), absoluteTime(job.startedAt) || "—"],
+      [t("job.exit-code"), job.code === undefined || job.code === null ? "—" : String(job.code)],
     ]
     for (const [key, value] of rows) {
       const dt = el("dt", "", key)
@@ -456,7 +463,7 @@ function fillJobDetail(els, detail) {
       els.meta.append(dt, dd)
     }
     fillJobDetailContinue(els, state)
-    els.lines.textContent = detail.lines ? "日志 " + detail.lines + " 行" : "日志"
+    els.lines.textContent = detail.lines ? t("job.log") + detail.lines + t("job.lines") : t("detail-skeleton.logs")
     detailHeaderKey = headerKey
   }
   if (transcript !== null) {
@@ -465,7 +472,7 @@ function fillJobDetail(els, detail) {
     if (outcome !== "skip") {
       const stale = outcome === "stale"
       const hasMore = jobTranscriptHasMore()
-      paintLogHint(els, hasMore, stale && !stick ? "对话有更新，已回到末尾" : hasMore ? "只显示最近的对话" : "")
+      paintLogHint(els, hasMore, stale && !stick ? t("job.chat-updated-jumped-to-the-bottom") : hasMore ? t("job.showing-recent-chat-only") : "")
       if (stick || stale) els.log.scrollTop = els.log.scrollHeight
     }
     return
@@ -483,7 +490,7 @@ function fillJobDetail(els, detail) {
     return
   }
   const stale = detailOlder && changed
-  paintLogHint(els, detail.truncated === true, stale && !stick ? "日志有更新，已回到末尾" : "")
+  paintLogHint(els, detail.truncated === true, stale && !stick ? t("job.log-updated-jumped-to-end") : "")
   paintJobLog(els, log)
   if (stick || stale) els.log.scrollTop = els.log.scrollHeight
 }

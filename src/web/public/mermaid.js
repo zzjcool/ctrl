@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { state } from "./store.js"
 import { el } from "./web-utils.js"
 import { noteSkeleton } from "./skeleton.js"
@@ -27,12 +28,18 @@ const MERMAID_SRC = "data-mermaid-src"
 const MERMAID_STATE = "data-mermaid-state"
 const MERMAID_TIMEOUT_CODE = "mermaid-load-timeout"
 const MERMAID_SHAPE_CODE = "mermaid-module-shape"
-const MERMAID_PENDING_NOTE = "mermaid 正在加载渲染库，下面先按源码显示"
-const MERMAID_UNAVAILABLE_NOTE = "mermaid 渲染库加载失败，下面按源码显示"
-const MERMAID_PARTIAL_NOTE = "mermaid 渲染库没有加载完整，下面按源码显示"
-const MERMAID_TIMEOUT_NOTE = "mermaid 渲染库加载超时，下面按源码显示"
-const MERMAID_INVALID_NOTE = "这张 mermaid 图的语法有问题，下面按源码显示；请检查图本身"
-const MERMAID_EMPTY_NOTE = "这张 mermaid 图没有画出内容，下面按源码显示；请检查图本身"
+let MERMAID_PENDING_NOTE = t("prose.mermaid-is-loading-its-renderer-showing-sour")
+onLocaleChange(() => { MERMAID_PENDING_NOTE = t("prose.mermaid-is-loading-its-renderer-showing-sour") })
+let MERMAID_UNAVAILABLE_NOTE = t("prose.failed-to-load-the-mermaid-rendering-library")
+onLocaleChange(() => { MERMAID_UNAVAILABLE_NOTE = t("prose.failed-to-load-the-mermaid-rendering-library") })
+let MERMAID_PARTIAL_NOTE = t("prose.the-mermaid-renderer-didn-t-fully-load-showi")
+onLocaleChange(() => { MERMAID_PARTIAL_NOTE = t("prose.the-mermaid-renderer-didn-t-fully-load-showi") })
+let MERMAID_TIMEOUT_NOTE = t("prose.timed-out-loading-the-mermaid-rendering-libr")
+onLocaleChange(() => { MERMAID_TIMEOUT_NOTE = t("prose.timed-out-loading-the-mermaid-rendering-libr") })
+let MERMAID_INVALID_NOTE = t("prose.this-mermaid-diagram-has-a-syntax-error-show")
+onLocaleChange(() => { MERMAID_INVALID_NOTE = t("prose.this-mermaid-diagram-has-a-syntax-error-show") })
+let MERMAID_EMPTY_NOTE = t("prose.this-mermaid-diagram-rendered-no-content-and")
+onLocaleChange(() => { MERMAID_EMPTY_NOTE = t("prose.this-mermaid-diagram-rendered-no-content-and") })
 
 const MERMAID_OFFLINE_CODES = [MERMAID_TIMEOUT_CODE, MERMAID_SHAPE_CODE]
 

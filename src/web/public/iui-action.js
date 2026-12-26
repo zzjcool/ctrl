@@ -1,18 +1,34 @@
-const IUI_ACTION_LABELS = {
-  workers: "并发数",
-  cache: "缓存",
-  mode: "模式",
-  note: "备注",
-  height: "身高",
-  weight: "体重",
-  gender: "性别",
+import { t, onLocaleChange } from "./i18n.js"
+let IUI_ACTION_LABELS = {
+  workers: t("iui.concurrency"),
+  cache: t("focus.cache"),
+  mode: t("iui.mode"),
+  note: t("iui.note"),
+  height: t("iui.height"),
+  weight: t("iui.weight"),
+  gender: t("iui.gender"),
   bmi: "BMI",
-  range: "时间范围",
-  level: "档位",
-  enabled: "启用",
-  title: "标题",
-  threshold: "阈值",
+  range: t("iui.time-range"),
+  level: t("iui.level"),
+  enabled: t("capabilities.enable"),
+  title: t("iui.title"),
+  threshold: t("charts.threshold"),
 }
+onLocaleChange(() => { IUI_ACTION_LABELS = {
+  workers: t("iui.concurrency"),
+  cache: t("focus.cache"),
+  mode: t("iui.mode"),
+  note: t("iui.note"),
+  height: t("iui.height"),
+  weight: t("iui.weight"),
+  gender: t("iui.gender"),
+  bmi: "BMI",
+  range: t("iui.time-range"),
+  level: t("iui.level"),
+  enabled: t("capabilities.enable"),
+  title: t("iui.title"),
+  threshold: t("charts.threshold"),
+} })
 
 const IUI_ACTION_DEPTH = 4
 
@@ -50,7 +66,7 @@ function nestedActionValue(value) {
 
 export function iuiActionValue(value, depth = 0) {
   if (value === null || value === undefined) return actionEmpty()
-  if (typeof value === "boolean") return { text: value ? "开启" : "关闭", kind: "boolean", bool: value }
+  if (typeof value === "boolean") return { text: value ? t("iui.on") : t("focus.closed"), kind: "boolean", bool: value }
   if (typeof value === "number") {
     return Number.isFinite(value) ? { text: String(value), kind: "number" } : actionEmpty()
   }
@@ -65,7 +81,7 @@ export function iuiActionValue(value, depth = 0) {
       const formatted = iuiActionValue(item, depth + 1)
       if (formatted.text !== IUI_ACTION_EMPTY) parts.push(formatted.text)
     }
-    return parts.length === 0 ? actionEmpty() : { text: parts.join("、"), kind: "list" }
+    return parts.length === 0 ? actionEmpty() : { text: parts.join(t("format.listSeparator")), kind: "list" }
   }
   if (isActionObject(value)) {
     const keys = Object.keys(value)
@@ -76,7 +92,7 @@ export function iuiActionValue(value, depth = 0) {
       const formatted = iuiActionValue(value[key], depth + 1)
       parts.push(`${actionLabel(key)} ${formatted.text}`)
     }
-    return parts.length === 0 ? actionEmpty() : { text: parts.join("；"), kind: "object" }
+    return parts.length === 0 ? actionEmpty() : { text: parts.join(t("format.clauseSeparator")), kind: "object" }
   }
   if (typeof value === "symbol" || typeof value === "function") return actionEmpty()
   return nestedActionValue(value)
@@ -85,7 +101,7 @@ export function iuiActionValue(value, depth = 0) {
 export function iuiActionFields(context) {
   if (!isActionObject(context)) {
     const formatted = iuiActionValue(context)
-    return [{ key: "value", label: "内容", value: context, text: formatted.text, kind: formatted.kind, bool: formatted.bool }]
+    return [{ key: "value", label: t("iui.content"), value: context, text: formatted.text, kind: formatted.kind, bool: formatted.bool }]
   }
   const rows = []
   const walk = (object, prefix, depth) => {
@@ -256,7 +272,7 @@ function actionNode(doc, tag, className, text) {
 }
 
 function actionSummaryText(parsed) {
-  if (parsed.fields.length === 0) return "未附带字段"
+  if (parsed.fields.length === 0) return t("iui.no-fields-attached")
   return parsed.fields
     .slice(0, 3)
     .map((field) => `${field.label} ${field.text}`)
@@ -266,7 +282,7 @@ function actionSummaryText(parsed) {
 function actionFieldsNode(doc, parsed) {
   const body = actionNode(doc, "div", "iui-action-body")
   if (parsed.fields.length === 0) {
-    body.appendChild(actionNode(doc, "p", "iui-action-empty", "未附带字段"))
+    body.appendChild(actionNode(doc, "p", "iui-action-empty", t("iui.no-fields-attached")))
   } else {
     const list = actionNode(doc, "dl", "iui-action-fields")
     for (const field of parsed.fields) {
@@ -282,7 +298,7 @@ function actionFieldsNode(doc, parsed) {
     body.appendChild(list)
   }
   const raw = actionNode(doc, "details", "iui-action-raw")
-  raw.appendChild(actionNode(doc, "summary", "iui-action-raw-summary", "原始回传"))
+  raw.appendChild(actionNode(doc, "summary", "iui-action-raw-summary", t("iui.raw-response")))
   const rawText = actionNode(doc, "pre", "iui-action-raw-text", parsed.raw)
   rawText.setAttribute("data-rv-copy", "1")
   raw.appendChild(rawText)

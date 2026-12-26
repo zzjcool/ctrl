@@ -248,7 +248,7 @@ test("upload errors map server video failures to concise Chinese while keeping o
   assert.match(attach, /progress\.begin\(/)
   assert.match(attach, /progress\.feed/)
   assert.match(attach, /progress\.end\(\)/)
-  assert.match(composer, /可粘贴或拖入图片\/视频\/文件/)
+  assert.match(composer, /composer\.enter-to-send-shift-enter-for-a-new-line-pas/)
 })
 
 test("timeline renders a stored video marker through imageThumb and videoThumb", async () => {

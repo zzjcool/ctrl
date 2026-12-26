@@ -1,9 +1,11 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { markLoading, skeletonLine } from "./skeleton.js"
 import { el, fill } from "./web-utils.js"
 
 const CAPABILITY_SKELETON_ROWS = 3
 
-const CAPABILITY_LOADING_LABEL = "正在读取能力"
+let CAPABILITY_LOADING_LABEL = t("capabilities.loading-capabilities")
+onLocaleChange(() => { CAPABILITY_LOADING_LABEL = t("capabilities.loading-capabilities") })
 
 function byId(id) {
   if (typeof document === "undefined" || typeof document.getElementById !== "function") return null

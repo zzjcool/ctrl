@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { els } from "./store.js"
 import { el, fill } from "./web-utils.js"
 import {
@@ -12,14 +13,20 @@ import {
   skelUiList,
 } from "./skeleton.js"
 
-const OBSERVE_SKELETON_LABEL = "正在读观测数据"
+let OBSERVE_SKELETON_LABEL = t("observe.loading-observe-data")
+onLocaleChange(() => { OBSERVE_SKELETON_LABEL = t("observe.loading-observe-data") })
 const OBSERVE_RANGE_SKELETON_COUNT = 6
 const OBSERVE_REFRESH_SKELETON_COUNT = 4
-const HOST_METRIC_SKELETONS = [
+let HOST_METRIC_SKELETONS = [
   { label: "CPU" },
-  { label: "内存", note: true },
-  { label: "网络", legend: ["收", "发"] },
+  { label: t("observe.memory"), note: true },
+  { label: t("observe.network"), legend: [t("observe.receive"), t("observe.send")] },
 ]
+onLocaleChange(() => { HOST_METRIC_SKELETONS = [
+  { label: "CPU" },
+  { label: t("observe.memory"), note: true },
+  { label: t("observe.network"), legend: [t("observe.receive"), t("observe.send")] },
+] })
 
 function observePanelHost() {
   return typeof document === "undefined" ? null : document.getElementById("observe-panel")
@@ -180,7 +187,7 @@ function fillCostNotesSkeleton() {
 
 function trendSkeleton() {
   const table = el("table", "observe-trend-table")
-  table.setAttribute("aria-label", "今天 vs 7 日均值")
+  table.setAttribute("aria-label", t("observe.today-vs-7-day-average"))
   const head = el("thead")
   const headRow = el("tr", "observe-trend-head")
   for (let index = 0; index < 5; index += 1) {
@@ -217,7 +224,7 @@ function fillCostSkeleton() {
   if (els.observeHit) {
     setState(els.observeHit, "loading")
     els.observeHit.hidden = false
-    fill(els.observeHit, [skelDataRow({ labelSize: "long" }), skelFold("说明", "observe-help")])
+    fill(els.observeHit, [skelDataRow({ labelSize: "long" }), skelFold(t("observe.help"), "observe-help")])
   }
   if (els.observeCost) {
     setState(els.observeCost, "loading")
@@ -319,7 +326,7 @@ function fillQueueSkeleton() {
   }
   if (els.observeGit) {
     setState(els.observeGit, "loading")
-    fill(els.observeGit, [skelDataRow(), skelFold("分支")])
+    fill(els.observeGit, [skelDataRow(), skelFold(t("observe.branch"))])
   }
 }
 
@@ -345,11 +352,11 @@ function costChartShellSkeleton() {
   const controls = el("div", "observe-cost-controls")
   const tabs = el("div", "observe-cost-tabs")
   tabs.setAttribute("role", "group")
-  tabs.setAttribute("aria-label", "指标")
+  tabs.setAttribute("aria-label", t("observe.metrics"))
   for (let index = 0; index < 6; index += 1) tabs.appendChild(costControlButtonSkeleton())
   const shapes = el("div", "observe-cost-shapes")
   shapes.setAttribute("role", "group")
-  shapes.setAttribute("aria-label", "图表类型")
+  shapes.setAttribute("aria-label", t("observe.chart-type"))
   for (let index = 0; index < 2; index += 1) shapes.appendChild(costControlButtonSkeleton())
   const split = el("span", "observe-cost-split is-skeleton")
   split.appendChild(skeletonLine())

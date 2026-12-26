@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { JUMP_PILL_MIN_ROWS, STICK_POLL_MS } from "./constants.js"
 import { state, els } from "./store.js"
 
@@ -98,7 +99,7 @@ function updateJumpPill() {
   if (!els.jumpPill) return
   const pending = state.pendingNewCount > 0 ? state.pendingNewCount : 0
   const hidden = state.stickToBottom || !jumpPillWanted()
-  const label = pending > 0 ? `${pending} 条新消息 · ` : ""
+  const label = pending > 0 ? t("scroll.0-new-messages", [pending]) : ""
   if (els.jumpPill.hidden !== hidden) els.jumpPill.hidden = hidden
   if (els.jumpPillCount.textContent !== label) els.jumpPillCount.textContent = label
 }

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { iconMarkup } from "./icons.js"
 import { messageOf } from "./api.js"
@@ -9,9 +10,9 @@ function safeId(value) {
 
 function buildModelHead(provider) {
   const head = el("div", "provider-field-label-row")
-  const label = el("span", "provider-field-label", "模型列表")
+  const label = el("span", "provider-field-label", t("providers.model-list"))
   label.id = "provider-models-label"
-  const count = el("span", "provider-field-hint", `${(provider.models || []).length} 个`)
+  const count = el("span", "provider-field-hint", t("observe.0", [(provider.models || []).length]))
   count.id = "provider-model-count"
   head.append(label, count)
   return { head, label, count }
@@ -19,14 +20,14 @@ function buildModelHead(provider) {
 
 function buildCatalogTools() {
   const tools = el("div", "provider-model-tools")
-  const search = makeInput("provider-model-search", "search", "", { placeholder: "搜索模型 ID" })
+  const search = makeInput("provider-model-search", "search", "", { placeholder: t("providers.search-model-id") })
   search.classList.add("provider-model-search-input")
-  search.setAttribute("aria-label", "搜索可选模型")
+  search.setAttribute("aria-label", t("providers.search-available-models"))
   const refresh = el("button", "provider-btn provider-model-refresh", "")
   refresh.type = "button"
   refresh.id = "provider-refresh"
   refresh.dataset.action = "refresh"
-  const refreshLabel = el("span", "provider-model-refresh-label", "刷新模型列表")
+  const refreshLabel = el("span", "provider-model-refresh-label", t("providers.refresh-model-list"))
   refreshLabel.id = "provider-refresh-label"
   refresh.append(refreshLabel)
   tools.append(search, refresh)
@@ -43,7 +44,7 @@ function buildCatalogFeedback() {
   refreshError.setAttribute("role", "alert")
   refreshError.hidden = true
   const refreshErrorText = el("span", "provider-model-error-text", "")
-  const retry = el("button", "provider-link provider-model-retry", "重试")
+  const retry = el("button", "provider-link provider-model-retry", t("boot.retry"))
   retry.type = "button"
   retry.id = "provider-model-retry"
   refreshError.append(refreshErrorText, retry)
@@ -64,18 +65,18 @@ function buildCatalogFeedback() {
 function buildCustomModel() {
   const customDetails = el("details", "provider-custom-model")
   customDetails.id = "provider-custom-model"
-  const summary = el("summary", "provider-custom-summary", "自定义模型 ID")
+  const summary = el("summary", "provider-custom-summary", t("providers.custom-model-id"))
   summary.id = "provider-custom-summary"
   const body = el("div", "provider-custom-body")
   const row = el("div", "provider-input-row")
-  const modelAddInput = makeInput("provider-model-add", "text", "", { placeholder: "输入自定义模型 ID，如 vendor/model" })
+  const modelAddInput = makeInput("provider-model-add", "text", "", { placeholder: t("providers.enter-a-custom-model-id-e-g-vendor-model") })
   modelAddInput.classList.add("provider-model-custom-input")
-  modelAddInput.setAttribute("aria-label", "自定义模型 ID")
-  const addModelButton = el("button", "provider-btn provider-add-model", "添加")
+  modelAddInput.setAttribute("aria-label", t("providers.custom-model-id"))
+  const addModelButton = el("button", "provider-btn provider-add-model", t("providers.add"))
   addModelButton.type = "button"
   addModelButton.id = "provider-add-model"
   row.append(modelAddInput, addModelButton)
-  const hint = el("span", "provider-field-hint", "上游列表不可用或自定义网关时使用；需唯一且不含空白")
+  const hint = el("span", "provider-field-hint", t("providers.used-when-the-upstream-list-is-unavailable-o"))
   const customError = el("p", "provider-model-error provider-model-custom-error", "")
   customError.id = "provider-model-custom-error"
   customError.setAttribute("role", "alert")
@@ -91,7 +92,7 @@ function buildModelDom(provider) {
   const modelChips = el("div", "provider-chips")
   modelChips.id = "provider-model-chips"
   modelChips.setAttribute("aria-labelledby", "provider-models-label")
-  const searchLabel = el("label", "provider-field-label", "可选模型")
+  const searchLabel = el("label", "provider-field-label", t("providers.available-models"))
   searchLabel.setAttribute("for", "provider-model-search")
   const tools = buildCatalogTools()
   const feedback = buildCatalogFeedback()
@@ -110,8 +111,8 @@ function buildModelDom(provider) {
   const defaultSelect = el("select", "provider-select provider-default-select")
   defaultSelect.id = "provider-default-model"
   defaultSelect.setAttribute("aria-describedby", "provider-default-model-hint")
-  const defaultField = fieldWrap("默认模型", defaultSelect, null)
-  const defaultModelHint = el("span", "provider-field-hint", "从已添加的模型中选择默认模型")
+  const defaultField = fieldWrap(t("providers.default-model"), defaultSelect, null)
+  const defaultModelHint = el("span", "provider-field-hint", t("providers.choose-the-default-model-from-the-added-mode"))
   defaultModelHint.id = "provider-default-model-hint"
   defaultField.append(defaultModelHint)
   const refs = {
@@ -167,15 +168,15 @@ function renderChips(context) {
     const remove = el("button", "provider-chip-remove")
     remove.type = "button"
     remove.dataset.model = id
-    remove.setAttribute("aria-label", `移除模型 ${id}`)
+    remove.setAttribute("aria-label", t("providers.remove-model-0", [id]))
     remove.innerHTML = iconMarkup("x")
     remove.addEventListener("click", () => removeModel(context, id))
     chip.append(remove)
     chips.push(chip)
   }
-  if (chips.length === 0) chips.push(el("span", "provider-empty-models", "尚未配置模型"))
+  if (chips.length === 0) chips.push(el("span", "provider-empty-models", t("providers.no-models-configured-yet")))
   refs.modelChips.replaceChildren(...chips)
-  refs.modelCount.textContent = `${state.draftModels.length} 个`
+  refs.modelCount.textContent = t("observe.0", [state.draftModels.length])
 }
 
 function renderDefaultOptions(context, desired) {
@@ -185,7 +186,7 @@ function renderDefaultOptions(context, desired) {
   const selected = pickDefault(models, current)
   refs.defaultModel.replaceChildren()
   if (models.length === 0) {
-    const option = el("option", "", "先添加模型")
+    const option = el("option", "", t("providers.add-a-model-first"))
     option.value = ""
     option.disabled = true
     option.selected = true
@@ -201,8 +202,8 @@ function renderDefaultOptions(context, desired) {
   refs.defaultModel.required = models.length > 0
   refs.defaultModel.value = selected
   refs.defaultModelHint.textContent = models.length === 0
-    ? "先添加模型后再选择默认模型"
-    : "从已添加的模型中选择默认模型"
+    ? t("providers.add-a-model-before-selecting-a-default-model")
+    : t("providers.choose-the-default-model-from-the-added-mode")
   return selected
 }
 
@@ -220,7 +221,7 @@ function renderOptionStates(context) {
     }
     const tag = typeof label.querySelector === "function" ? label.querySelector(".provider-model-tag") : null
     if (tag) {
-      tag.textContent = added ? "已添加" : ""
+      tag.textContent = added ? t("providers.added") : ""
       tag.hidden = !added
     }
   }
@@ -236,10 +237,10 @@ function buildOptionNode(context, choice) {
   input.id = `provider-model-option-${safeId(choice.id)}`
   input.checked = added
   input.disabled = added
-  input.setAttribute("aria-label", `选择模型 ${choice.id}`)
+  input.setAttribute("aria-label", t("providers.select-model-0", [choice.id]))
   label.append(input, el("span", "provider-model-option-id", choice.id))
   if (choice.name) label.append(el("span", "provider-model-option-name", choice.name))
-  const tag = el("span", "provider-model-tag", added ? "已添加" : "")
+  const tag = el("span", "provider-model-tag", added ? t("providers.added") : "")
   tag.hidden = !added
   label.append(tag)
   input.addEventListener("change", () => {
@@ -250,12 +251,12 @@ function buildOptionNode(context, choice) {
 
 function emptyOptionsText(context) {
   const { local } = context
-  if (local.query !== "") return "没有匹配的模型"
-  if (local.catalog === "loading") return "正在加载可选模型…"
-  if (local.catalog === "error") return "获取模型列表失败，可重试或使用自定义模型 ID"
-  if (local.catalog === "empty") return "上游没有返回可选模型，请使用自定义模型 ID"
-  if (local.choices.length === 0) return "点击「刷新模型列表」获取可选模型"
-  return "暂无可用模型"
+  if (local.query !== "") return t("providers.no-matching-models")
+  if (local.catalog === "loading") return t("providers.loading-available-models")
+  if (local.catalog === "error") return t("providers.failed-to-fetch-model-list-retry-or-use-a-cu")
+  if (local.catalog === "empty") return t("providers.the-provider-returned-no-available-models-us")
+  if (local.choices.length === 0) return t("providers.click-refresh-model-list-to-fetch-available")
+  return t("providers.no-models-available")
 }
 
 function renderChoiceList(context) {
@@ -279,12 +280,12 @@ function renderChoiceList(context) {
 
 function renderCatalogStatus(context) {
   const { provider, local, refs } = context
-  let text = "点击「刷新模型列表」从上游获取可选模型"
-  if (local.catalog === "loading") text = "正在从上游拉取可选模型…"
-  else if (local.catalog === "ready") text = `已获取 ${local.fetched} 个可选模型`
-  else if (local.catalog === "empty") text = "上游没有返回可选模型，请使用自定义模型 ID 添加"
-  else if (local.catalog === "error") text = "拉取模型列表失败，可重试或使用自定义模型 ID"
-  else if ((provider.models || []).length > 0) text = `已有 ${provider.models.length} 个模型，点击「刷新模型列表」获取更多`
+  let text = t("providers.click-refresh-model-list-to-fetch-available-2")
+  if (local.catalog === "loading") text = t("providers.fetching-available-models-from-upstream")
+  else if (local.catalog === "ready") text = t("providers.fetched-0-available-models", [local.fetched])
+  else if (local.catalog === "empty") text = t("providers.the-provider-returned-no-available-models-ad")
+  else if (local.catalog === "error") text = t("providers.failed-to-fetch-model-list-retry-or-use-a-cu-2")
+  else if ((provider.models || []).length > 0) text = t("providers.0-models-available-click-refresh-model-list", [provider.models.length])
   refs.modelStatus.textContent = text
 }
 
@@ -293,7 +294,7 @@ function setCatalogLoading(context, loading) {
   state.modelLoading = loading
   refs.refresh.disabled = loading
   refs.refresh.setAttribute("aria-busy", loading ? "true" : "false")
-  refs.refreshLabel.textContent = loading ? "刷新中…" : "刷新模型列表"
+  refs.refreshLabel.textContent = loading ? t("providers.refreshing") : t("providers.refresh-model-list")
   refs.retry.disabled = loading
   if (typeof hooks.updateChrome === "function") hooks.updateChrome()
 }
@@ -363,7 +364,7 @@ function addChoiceModel(context, id) {
   state.draftModels.push(id)
   hooks.markEditing()
   syncDraftUi(context)
-  setModelMessage(context, `已添加模型 ${id}`)
+  setModelMessage(context, t("providers.added-model-0", [id]))
 }
 
 function addCustomModel(context) {
@@ -382,7 +383,7 @@ function addCustomModel(context) {
   hooks.markEditing()
   syncDraftUi(context)
   renderChoiceList(context)
-  setModelMessage(context, `已添加模型 ${id}`)
+  setModelMessage(context, t("providers.added-model-0", [id]))
 }
 
 function focusAfterRemove(context) {
@@ -403,9 +404,9 @@ function removeModel(context, id) {
   state.draftModels = state.draftModels.filter((model) => model !== id)
   hooks.markEditing()
   const selected = syncDraftUi(context)
-  if (wasDefault && selected !== "") setModelMessage(context, `已移除模型 ${id}，默认模型已切换为 ${selected}`)
-  else if (wasDefault) setModelMessage(context, `已移除模型 ${id}，请先添加模型`)
-  else setModelMessage(context, `已移除模型 ${id}`)
+  if (wasDefault && selected !== "") setModelMessage(context, t("providers.removed-model-0-default-model-switched-to-1", [id, selected]))
+  else if (wasDefault) setModelMessage(context, t("providers.removed-model-0-please-add-a-model-first", [id]))
+  else setModelMessage(context, t("providers.removed-model-0", [id]))
   focusAfterRemove(context)
 }
 

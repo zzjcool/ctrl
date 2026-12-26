@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { numberOf, toDate, absoluteTime, timeAgo, formatDuration } from "./time-format.js"
 
 const DASH = "—"
@@ -114,9 +115,12 @@ function metricKindOf(metric) {
   return "integer"
 }
 
-const METRIC_UNITS = new Map([
-  ["git.worktrees", "个"],
+let METRIC_UNITS = new Map([
+  ["git.worktrees", t("time.worktrees")],
 ])
+onLocaleChange(() => { METRIC_UNITS = new Map([
+  ["git.worktrees", t("time.worktrees")],
+]) })
 
 function metricUnitOf(metric) {
   return METRIC_UNITS.get(String(metric ?? "")) ?? ""

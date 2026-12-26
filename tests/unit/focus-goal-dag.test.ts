@@ -26,6 +26,8 @@ import { paintMarkdownInline } from "../../src/web/public/markdown.js"
 import { goalsHeldByChildren, pickNext } from "../../src/kernel/schedule/readiness.ts"
 import { appSources } from "./app-source.ts"
 import { rmTreeSync } from "../support/scratch.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const NOW = Date.parse("2026-11-26T09:00:00.000Z")
 

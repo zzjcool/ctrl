@@ -1,3 +1,4 @@
+import { t, applyLanguageSetting, onLocaleChange } from "./i18n.js"
 import { SETTINGS_API } from "./constants.js"
 import { el, retryButton, setBusy } from "./web-utils.js"
 import { messageOf, request } from "./api.js"
@@ -5,7 +6,6 @@ import { state, els } from "./store.js"
 import { createSettingRows } from "./settings-rows.js"
 import { clearLoading, markLoading } from "./skeleton.js"
 import { fillProvidersSkeleton, settingsSkeletonGroups } from "./settings-skeleton.js"
-
 const SETTING_BLOCKS = [
   { id: "model", label: "模型与推理" },
   { id: "memory", label: "记忆与召回" },
@@ -14,9 +14,8 @@ const SETTING_BLOCKS = [
   { id: "observe", label: "观测与告警" },
   { id: "appearance", label: "外观" },
 ]
-
 const SETTING_BLOCK_OTHER = { id: "other", label: "其他" }
-
+onLocaleChange(() => { const keys = ["settings.model-reasoning", "settings.memory-recall", "settings.concurrency-jobs", "settings.automation", "settings.observe-alerts", "settings.appearance"]; SETTING_BLOCKS.forEach((block, index) => { block.label = t(keys[index]) }); SETTING_BLOCK_OTHER.label = t("settings.other") })
 const SETTINGS_ADVANCED_KEY = "ctrl-settings-advanced"
 
 function byId(id) {
@@ -100,7 +99,7 @@ function applySettingsPayload(data) {
 function settingsClampText(clamp) {
   const setting = settingOf(clamp.key)
   const name = setting && setting.label ? setting.label : String(clamp.key)
-  return `${name} 超出范围，已调整为 ${clamp.applied}`
+  return t("settings.0-is-out-of-range-and-was-adjusted-to-1", [name, clamp.applied])
 }
 let settingsErrorText = null
 let settingsRetryControl = null
@@ -120,7 +119,7 @@ function renderSettingsFeedback() {
   els.settingsError.replaceChildren(settingsErrorText, settingsRetryEl())
   els.settingsError.hidden = state.settingsError === ""
   els.settingsClamped.hidden = state.settingsClamped.length === 0
-  els.settingsClamped.textContent = state.settingsClamped.map(settingsClampText).join("；")
+  els.settingsClamped.textContent = state.settingsClamped.map(settingsClampText).join(t("format.clauseSeparator"))
 }
 let settingsHelpEntries = []
 let settingsHelpBound = false
@@ -214,12 +213,12 @@ function settingUpdateMeta() {
   const count = byId("settings-count")
   if (count) {
     const total = state.settings.length
-    count.textContent = total === 0 && !state.settingsLoaded ? "— 项" : `${settingsShownCount()} 项`
+    count.textContent = total === 0 && !state.settingsLoaded ? t("settings.items") : t("focus.0-items", [settingsShownCount()])
   }
   const changed = byId("settings-changed-count")
   if (changed) {
     const number = state.settings.filter((setting) => setting.overridden === true || settingDirty(setting)).length
-    changed.textContent = `已改 ${number} 项`
+    changed.textContent = t("settings.0-changed", [number])
     changed.hidden = number === 0
   }
 }
@@ -308,7 +307,7 @@ function settingsAdvancedSync() {
   const button = settingsAdvancedControl
   if (button === null) return
   const open = state.settingsAdvanced === true
-  button.textContent = open ? "隐藏高级配置" : "显示高级配置"
+  button.textContent = open ? t("settings.hide-advanced-settings") : t("settings.show-advanced-settings")
   button.setAttribute("aria-pressed", open ? "true" : "false")
 }
 
@@ -390,7 +389,7 @@ function settingsApplyTier() {
         fold.hidden = false
         fold.setAttribute("aria-expanded", folded ? "false" : "true")
       }
-      if (foldText) foldText.textContent = folded ? "展开" : "收起"
+      if (foldText) foldText.textContent = folded ? t("focus.expand") : t("focus.collapse")
       section.dataset.empty = searching && hits === 0 ? "1" : "0"
       section.hidden = searching && hits === 0
     }
@@ -400,7 +399,7 @@ function settingsApplyTier() {
   const searchCount = byId("settings-search-count")
   if (searchCount) {
     searchCount.hidden = !searching
-    searchCount.textContent = searching ? `· 匹配 ${matched} 项` : ""
+    searchCount.textContent = searching ? t("settings.0-matches", [matched]) : ""
   }
   settingsSearchHide(byId("settings-providers"), searching, true)
   settingsSearchHide(byId("settings-system"), searching, true)
@@ -507,7 +506,6 @@ function settingsFocusRestore(key) {
   node.focus()
 }
 
-const SETTINGS_LOADING_LABEL = "正在读取设置"
 
 function settingsInside(node, root) {
   let current = node
@@ -579,7 +577,7 @@ function renderSettings() {
       settingsBodyClear(body)
       for (const group of groups) body.append(group)
     }
-    markLoading(body, SETTINGS_LOADING_LABEL)
+    markLoading(body, t("settings.loading-settings"))
     fillProvidersSkeleton()
     settingsRowsCleanup(body)
     settingsApplyTier()
@@ -591,7 +589,7 @@ function renderSettings() {
   clearLoading(body)
   if (state.settingsLoaded && state.settings.length === 0) {
     settingsBodyClear(body)
-    body.append(el("p", "panel-empty", "没有可调的设置。"))
+    body.append(el("p", "panel-empty", t("settings.no-settings-to-adjust")))
     settingsRowsCleanup(body)
     settingsApplyTier()
     settingsScrollRestore(anchors)
@@ -658,7 +656,7 @@ async function loadSettings() {
     applySettingsPayload(await request(SETTINGS_API))
     state.settingsLoaded = true
   } catch (error) {
-    state.settingsError = `设置列表加载失败：${messageOf(error)}`
+    state.settingsError = t("settings.failed-to-load-settings-0", [messageOf(error)])
   }
   renderSettings()
 }
@@ -667,9 +665,9 @@ function settingsBoundsError(setting, value) {
   const lo = typeof setting.min === "number" ? setting.min : null
   const hi = typeof setting.max === "number" ? setting.max : null
   if ((lo !== null && value < lo) || (hi !== null && value > hi)) {
-    if (lo !== null && hi !== null) return `需在 ${lo} – ${hi} 之间`
-    if (lo !== null) return `需在 ≥ ${lo} 之间`
-    return `需在 ≤ ${hi} 之间`
+    if (lo !== null && hi !== null) return t("settings.must-be-between-0-and-1", [lo, hi])
+    if (lo !== null) return t("settings.must-be-at-least-0", [lo])
+    return t("settings.must-be-0", [hi])
   }
   return ""
 }
@@ -682,7 +680,7 @@ async function saveSetting(key) {
   state.settingsError = ""
   state.settingsClamped = []
   if (value === null) {
-    settingsRowErrors.set(key, "请输入数字")
+    settingsRowErrors.set(key, t("settings.enter-a-number"))
     renderSettings()
     return
   }
@@ -698,15 +696,16 @@ async function saveSetting(key) {
   try {
     applySettingsPayload(await request(SETTINGS_API, { method: "POST", body: { values: { [key]: value } } }))
     delete state.settingsDrafts[key]
+    if (key === "language") { applyLanguageSetting(typeof value === "string" ? value : "zh-CN"); await loadSettings() }
     saved = true
   } catch (error) {
-    state.settingsError = error && error.status === 400 ? messageOf(error) : "保存失败，请重试"
+    state.settingsError = error && error.status === 400 ? messageOf(error) : t("settings.save-failed-please-try-again")
     applySettingsPayload(error ? error.data : undefined)
   } finally {
     state.settingsBusy = false
   }
   renderSettings()
-  if (saved) settingsFlashRow(key, "已保存", 2400)
+  if (saved) settingsFlashRow(key, t("machines.saved"), 2400)
 }
 
 async function resetSetting(key) {
@@ -726,14 +725,15 @@ async function resetSetting(key) {
     delete state.settingsDrafts[key]
     settingsRowTransientClear(key)
     notifySettingsApplied()
+    if (key === "language") { applyLanguageSetting((((state.settings.find((item) => item.key === "language") || {}).value) || "zh-CN")); await loadSettings() }
     resetDone = true
   } catch (error) {
-    state.settingsError = error && error.status === 400 ? messageOf(error) : "恢复失败，请重试"
+    state.settingsError = error && error.status === 400 ? messageOf(error) : t("settings.failed-to-restore-please-try-again")
   } finally {
     state.settingsBusy = false
   }
   renderSettings()
-  if (resetDone) settingsFlashRow(key, "已恢复默认", 1800)
+  if (resetDone) settingsFlashRow(key, t("settings.restored-to-default"), 1800)
 }
 
 let settingsSearchQuery = ""

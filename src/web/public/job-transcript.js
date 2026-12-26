@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { request } from "./api.js"
 import { callInto, createCardFor, resultInto, setToolOutputOpen } from "./cards.js"
 import { renderProse } from "./prose.js"
@@ -322,7 +323,7 @@ function rebuildTranscript(els, state, openStates) {
     state.turnNodes.set(turn.index, section)
     sections.push(section)
   }
-  if (sections.length === 0) els.log.replaceChildren(el("p", "job-detail-line is-empty", "(还没有输出)"))
+  if (sections.length === 0) els.log.replaceChildren(el("p", "job-detail-line is-empty", t("job.no-output-yet")))
   else els.log.replaceChildren(...sections)
 }
 
@@ -557,7 +558,7 @@ function reconcileFullTranscript(els, state, transcript) {
   state.turns = targetTurns
   if (targetTurns.length === 0) {
     if (els.log.children.length !== 1 || els.log.children[0]?.className !== "job-detail-line is-empty") {
-      els.log.replaceChildren(el("p", "job-detail-line is-empty", "(还没有输出)"))
+      els.log.replaceChildren(el("p", "job-detail-line is-empty", t("job.no-output-yet")))
     }
   }
 }
@@ -682,7 +683,7 @@ export async function loadEarlierJobTranscript(els, jobId, paintHint) {
   state.hasMore = page.hasMore === true
   state.before = page.before ?? null
   state.older = true
-  paintHint(state.hasMore, state.hasMore ? "只显示最近的对话" : "")
+  paintHint(state.hasMore, state.hasMore ? t("job.showing-recent-chat-only") : "")
   els.log.scrollTop = Math.max(0, (Number(els.log.scrollHeight) || 0) - height + top)
   return true
 }

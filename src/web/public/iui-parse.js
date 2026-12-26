@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import {
   IUI_DEPTH_LIMIT,
   IUI_INVALID_NOTE,
@@ -286,7 +287,7 @@ class IuiParser {
     if (node === null || node === undefined) return
     this.nodeCount += 1
     if (this.nodeCount > IUI_NODE_LIMIT) {
-      this.fatal = "界面元素过多，已按原文显示"
+      this.fatal = t("iui.too-many-ui-elements-showing-raw-text-instea")
       throw new LimitHit()
     }
     target.push(node)
@@ -309,7 +310,7 @@ class IuiParser {
     return {
       ok: this.fatal === "",
       fatal: this.fatal !== "",
-      note: this.fatal || (this.recovery.length > 0 && !this.streaming ? "界面语法不完整，已按原文显示" : ""),
+      note: this.fatal || (this.recovery.length > 0 && !this.streaming ? t("iui.ui-syntax-is-incomplete-showing-raw-text") : ""),
       nodes: this.nodes,
       statements: this.statements,
       diagnostics: this.diagnostics,
@@ -694,7 +695,7 @@ export function parseIui(source, options = {}) {
     return {
       ok: false,
       fatal: true,
-      note: `UI 源超过 ${IUI_SOURCE_LIMIT} 字符，已按原文显示`,
+      note: t("iui.ui-source-exceeds-0-characters-showing-raw-t", [IUI_SOURCE_LIMIT]),
       nodes: [],
       statements: [],
       diagnostics: [],
@@ -708,7 +709,7 @@ export function parseIui(source, options = {}) {
 export function iuiCheck(source) {
   const parsed = parseIui(source, { streaming: false })
   if (parsed.fatal) return { ok: false, note: parsed.note || IUI_INVALID_NOTE }
-  if (parsed.recovery.length > 0) return { ok: false, note: "界面语法不完整，已按原文显示" }
-  if (parsed.nodes.length === 0) return { ok: false, note: "这个交互界面是空的，已按原文显示" }
+  if (parsed.recovery.length > 0) return { ok: false, note: t("iui.ui-syntax-is-incomplete-showing-raw-text") }
+  if (parsed.nodes.length === 0) return { ok: false, note: t("iui.this-interactive-ui-is-empty-displaying-the") }
   return { ok: true }
 }

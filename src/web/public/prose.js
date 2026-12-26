@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { iuiHostOf, renderMarkdown } from "./markdown.js"
 import { cardPaint } from "./card.js"
 import { htmlPaint } from "./html.js"
@@ -20,11 +21,14 @@ function renderProse(container, rawText) {
   mountCodeCopy(container)
 }
 
-const COPY_LABEL = "复制"
+let COPY_LABEL = t("tools.copy")
+onLocaleChange(() => { COPY_LABEL = t("tools.copy") })
 
-const COPIED_LABEL = "已复制"
+let COPIED_LABEL = t("tools.copied")
+onLocaleChange(() => { COPIED_LABEL = t("tools.copied") })
 
-const COPY_FAILED_LABEL = "复制失败"
+let COPY_FAILED_LABEL = t("focus.copy-failed")
+onLocaleChange(() => { COPY_FAILED_LABEL = t("focus.copy-failed") })
 
 const COPY_RESET_MS = 1600
 
@@ -125,7 +129,7 @@ function mountCopyButton(pre, code, options) {
   const button = doc.createElement("button")
   button.setAttribute("type", "button")
   button.setAttribute("class", "prose-copy")
-  button.setAttribute("aria-label", "复制代码")
+  button.setAttribute("aria-label", t("prose.copy-code"))
   button.className = "prose-copy"
   button.textContent = COPY_LABEL
   let resetTimer = 0

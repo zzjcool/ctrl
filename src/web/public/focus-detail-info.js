@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { el, oneLine } from "./web-utils.js"
 import { toDate, timeLabel, absoluteTime } from "./time-format.js"
 import { renderProse } from "./prose.js"
@@ -20,13 +21,18 @@ const FOCUS_DETAIL_STAGE_CHARS = 40
 const FOCUS_DETAIL_FOLD_CHARS = 240
 const detailWorkerOpen = new Map()
 
-const FOCUS_DETAIL_REVISION_LABEL = { pending: "待生效", steered: "已注入", consumed: "已消化", superseded: "已作废" }
+let FOCUS_DETAIL_REVISION_LABEL = { pending: t("focus.pending"), steered: t("focus.injected"), consumed: t("focus.consumed"), superseded: t("focus.superseded") }
+onLocaleChange(() => { FOCUS_DETAIL_REVISION_LABEL = { pending: t("focus.pending"), steered: t("focus.injected"), consumed: t("focus.consumed"), superseded: t("focus.superseded") } })
 
-const FOCUS_DETAIL_REVISION_KIND = { append: "追加", redirect: "改向" }
+let FOCUS_DETAIL_REVISION_KIND = { append: t("focus.append"), redirect: t("focus.redirect") }
+onLocaleChange(() => { FOCUS_DETAIL_REVISION_KIND = { append: t("focus.append"), redirect: t("focus.redirect") } })
 
-const FOCUS_DETAIL_DELIVERABLE_HEADING = "交付产物"
-const FOCUS_DETAIL_DELIVERABLE_EMPTY = "无交付产物"
-const FOCUS_DETAIL_CHECK_KINDS = { command: "命令", file: "文件", url: "线上响应", git: "提交", deploy: "线上自证" }
+let FOCUS_DETAIL_DELIVERABLE_HEADING = t("focus.deliverable")
+onLocaleChange(() => { FOCUS_DETAIL_DELIVERABLE_HEADING = t("focus.deliverable") })
+let FOCUS_DETAIL_DELIVERABLE_EMPTY = t("focus.no-deliverables")
+onLocaleChange(() => { FOCUS_DETAIL_DELIVERABLE_EMPTY = t("focus.no-deliverables") })
+let FOCUS_DETAIL_CHECK_KINDS = { command: t("capabilities.command"), file: t("composer.file"), url: t("focus.live-response"), git: t("focus.commit"), deploy: t("focus.live-verification") }
+onLocaleChange(() => { FOCUS_DETAIL_CHECK_KINDS = { command: t("capabilities.command"), file: t("composer.file"), url: t("focus.live-response"), git: t("focus.commit"), deploy: t("focus.live-verification") } })
 
 export function sectionNode(heading, list) {
   const box = el("section", "focus-detail-section")
@@ -145,8 +151,8 @@ function leaseLine(item) {
   const lease = item.lease
   if (lease === null || typeof lease !== "object" || typeof lease.jobId !== "string") return ""
   const until = lease.until === "" ? "-" : lease.until
-  const attempt = lease.attempt === null ? "" : ` · 第 ${lease.attempt} 次`
-  return `${lease.jobId} · 至 ${until}${attempt}`
+  const attempt = lease.attempt === null ? "" : t("focus.attempt-0", [lease.attempt])
+  return t("focus.0-until-1-2", [lease.jobId, until, attempt])
 }
 
 function heartbeatLine(item) {
@@ -155,8 +161,8 @@ function heartbeatLine(item) {
   const note = typeof item.watchdogNote === "string" ? clip(item.watchdogNote, FOCUS_DETAIL_STAGE_CHARS) : ""
   if (next === null && renewals <= 0 && note === "") return ""
   const parts = []
-  if (next !== null) parts.push(`下次体检 ${timeLabel(next)}`)
-  if (renewals > 0) parts.push(`已续 ${renewals} 次`)
+  if (next !== null) parts.push(t("focus.next-checkup-0", [timeLabel(next)]))
+  if (renewals > 0) parts.push(t("focus.renewed-0-times", [renewals]))
   if (note !== "") parts.push(note)
   return parts.join(" · ")
 }
@@ -174,7 +180,7 @@ function stageLine(item) {
   const plan = Array.isArray(item.plan) ? item.plan : []
   if (plan.length === 0) return ""
   const at = plan.findIndex((stage) => stage !== null && typeof stage === "object" && stage.id === item.stage)
-  if (at < 0) return `计划 ${plan.length} 步`
+  if (at < 0) return t("focus.planned-0-steps", [plan.length])
   const stage = plan[at]
   const name = typeof stage.title === "string" ? clip(stage.title, FOCUS_DETAIL_STAGE_CHARS) : ""
   const walked = item.state === "done" || (Number(item.relayCount) || 0) > 0
@@ -191,23 +197,23 @@ function usageMetaRows(usage) {
   const number = (value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0)
   const tokens = number(usage.promptTokens) + number(usage.completionTokens)
   const rows = []
-  if (tokens > 0) rows.push(["缓存率", percentText(usage.cacheRate)])
+  if (tokens > 0) rows.push([t("focus.cache-rate"), percentText(usage.cacheRate)])
   if (number(usage.durationMs) > 0) {
-    const avg = typeof usage.avgMs === "number" && Number.isFinite(usage.avgMs) ? ` · 平均 ${Math.round(usage.avgMs)} ms` : ""
-    rows.push(["耗时", `${Math.round(number(usage.durationMs))} ms${avg}`])
+    const avg = typeof usage.avgMs === "number" && Number.isFinite(usage.avgMs) ? t("focus.avg-0-ms", [Math.round(usage.avgMs)]) : ""
+    rows.push([t("focus.duration"), `${Math.round(number(usage.durationMs))} ms${avg}`])
   }
   if (Array.isArray(usage.byAgent) && usage.byAgent.length > 0) {
     const parts = usage.byAgent.map((entry) => {
       const input = number(entry.promptTokens)
       const output = number(entry.completionTokens)
       const calls = number(entry.calls)
-      return `${entry.agentKind} ${formatTokenCount(input + output)} Token · ${percentText(entry.cacheRate)} · ${calls} 次`
+      return t("focus.0-1-tokens-2-3-calls", [entry.agentKind, formatTokenCount(input + output), percentText(entry.cacheRate), calls])
     })
-    rows.push(["Agent 消耗", parts.join(" · ")])
+    rows.push([t("focus.agent-usage"), parts.join(" · ")])
   }
   if (Array.isArray(usage.models) && usage.models.length > 0) {
-    const parts = usage.models.map((entry) => `${entry.model} ${number(entry.calls)} 次`)
-    rows.push(["模型消耗", parts.join(" · ")])
+    const parts = usage.models.map((entry) => t("focus.0-1-calls", [entry.model, number(entry.calls)]))
+    rows.push([t("focus.model-usage"), parts.join(" · ")])
   }
   return rows
 }
@@ -216,9 +222,9 @@ function whyText(item) {
   if (item.state === "done" || item.state === "dropped" || item.state === "failed") return ""
   const text = typeof item.why === "string" ? item.why.trim() : ""
   if (text === "") return ""
-  if (/^accept 里没有可机器执行的检查/u.test(text)) return "验收项还没配齐"
-  if (/^验收里没有线上自证检查/u.test(text)) return "还缺一条线上验证"
-  if (/^线上自证还没跑过/u.test(text)) return "还没跑线上验证"
+  if (/^accept 里没有可机器执行的检查/u.test(text)) return t("focus.acceptance-criteria-incomplete")
+  if (/^验收里没有线上自证检查/u.test(text)) return t("focus.missing-live-verification")
+  if (/^线上自证还没跑过/u.test(text)) return t("focus.live-verification-hasn-t-run-yet")
   return text
 }
 
@@ -230,24 +236,24 @@ function readableTime(value) {
 function metaRows(item) {
   const info = focusMachineInfo(item)
   const rows = [
-    ["状态", `${item.state} · ${focusStatusLabel(item)}`],
-    ["阶段", stageLine(item)],
-    ["更新", readableTime(item.updatedAt)],
-    ["机器", info.remote ? info.name : ""],
-    ["目录", typeof item.repo === "string" ? item.repo : ""],
-    ["工作目录", typeof item.cwd === "string" ? item.cwd : ""],
-    ["会话目录", typeof item.sessionDir === "string" ? item.sessionDir : ""],
-    ["模型", typeof item.model === "string" ? item.model : ""],
-    ["来源", originLine(item)],
-    ["租约", leaseLine(item)],
-    ["接力", item.relayCount > 0 ? `${item.relayCount} 轮` : ""],
-    ["心跳", heartbeatLine(item)],
-    ["限额", item.limits !== null && typeof item.limits === "object" && Object.keys(item.limits).length > 0 ? JSON.stringify(item.limits) : ""],
+    [t("focus.status"), `${item.state} · ${focusStatusLabel(item)}`],
+    [t("focus.stage"), stageLine(item)],
+    [t("focus.updated"), readableTime(item.updatedAt)],
+    [t("focus.machine"), info.remote ? info.name : ""],
+    [t("focus.directory"), typeof item.repo === "string" ? item.repo : ""],
+    [t("capabilities.working-directory"), typeof item.cwd === "string" ? item.cwd : ""],
+    [t("focus.session-directory"), typeof item.sessionDir === "string" ? item.sessionDir : ""],
+    [t("focus.model"), typeof item.model === "string" ? item.model : ""],
+    [t("capabilities.source"), originLine(item)],
+    [t("focus.lease"), leaseLine(item)],
+    [t("focus.relay"), item.relayCount > 0 ? t("focus.0-rounds", [item.relayCount]) : ""],
+    [t("charts.heartbeat"), heartbeatLine(item)],
+    [t("focus.limits"), item.limits !== null && typeof item.limits === "object" && Object.keys(item.limits).length > 0 ? JSON.stringify(item.limits) : ""],
     ...usageMetaRows(item.usage),
-    ["验收标准", typeof item.accept === "string" ? item.accept : "", true],
-    ["卡在", whyText(item), true],
-    ["放弃原因", typeof item.reason === "string" ? item.reason : "", true],
-    ["检查点", typeof item.checkpoint === "string" ? item.checkpoint : "", true],
+    [t("focus.acceptance-criteria"), typeof item.accept === "string" ? item.accept : "", true],
+    [t("focus.stuck-at"), whyText(item), true],
+    [t("focus.drop-reason"), typeof item.reason === "string" ? item.reason : "", true],
+    [t("focus.checkpoint"), typeof item.checkpoint === "string" ? item.checkpoint : "", true],
   ]
   return rows.filter(([, value]) => typeof value === "string" && value !== "")
 }
@@ -259,14 +265,14 @@ export function paintMeta(item) {
   const info = focusMachineInfo(item)
   for (const [key, value, md] of rows) {
     const detail = el("dd", "focus-detail-value", value)
-    if (info.remote && (key === "工作目录" || key === "目录")) detail.title = value
+    if (info.remote && (key === t("capabilities.working-directory") || key === t("focus.directory"))) detail.title = value
     if (md === true) {
       detail.classList.add("focus-md")
       renderProse(detail, value)
     }
     box.append(el("dt", "focus-detail-key", key), detail)
   }
-  return sectionNode("信息", box)
+  return sectionNode(t("focus.info"), box)
 }
 
 function usageLine(usage) {
@@ -276,8 +282,8 @@ function usageLine(usage) {
   const prompt = number(usage.promptTokens)
   const tokens = prompt + number(usage.completionTokens)
   const rate = typeof usage.cacheRate === "number" && Number.isFinite(usage.cacheRate) ? usage.cacheRate : prompt > 0 ? number(usage.cachedTokens) / prompt : 0
-  const cache = tokens > 0 ? ` · 缓存 ${percentText(rate)}` : ""
-  return `${steps} 步 · ${formatTokenCount(tokens)} Token${cache}`
+  const cache = tokens > 0 ? t("focus.cache-0-2", [percentText(rate)]) : ""
+  return t("focus.0-steps-1-token-2", [steps, formatTokenCount(tokens), cache])
 }
 
 function progressLine(item) {
@@ -369,7 +375,7 @@ export function paintProgress(item, options) {
   const plan = next === null ? planList(item) : next
   if (plan !== null) box.append(plan)
   if (box.childElementCount === 0) return null
-  const section = sectionNode("进度", box)
+  const section = sectionNode(t("focus.progress"), box)
   section.dataset.section = "progress"
   return section
 }
@@ -388,11 +394,11 @@ export function syncProgressSection(existingSection, item, options = {}) {
 
 function actorStateWord(actorState, actorStatus) {
   const state = typeof actorState === "string" ? actorState.trim() : ""
-  if (state === "queued") return "排队中"
-  if (state === "waiting_human") return "等你回答"
-  if (state === "done") return "已完成"
-  if (state === "dropped") return "已放弃"
-  if (state === "active") return actorStatus === "running" ? "运行中" : actorStatus === "idle" ? "空闲" : actorStatusWord(actorStatus)
+  if (state === "queued") return t("tools.queued")
+  if (state === "waiting_human") return t("focus.waiting-for-your-answer")
+  if (state === "done") return t("tools.done")
+  if (state === "dropped") return t("focus.dropped")
+  if (state === "active") return actorStatus === "running" ? t("tools.running") : actorStatus === "idle" ? t("focus.idle") : actorStatusWord(actorStatus)
   return actorStatusWord(actorStatus)
 }
 
@@ -401,7 +407,7 @@ export function paintGoal(item) {
   if (goal === "") return null
   const box = el("div", "focus-detail-prose focus-md")
   renderProse(box, goal)
-  return sectionNode("目标", box)
+  return sectionNode(t("focus.goal"), box)
 }
 
 function checkRow(check) {
@@ -453,9 +459,9 @@ export function paintChecks(item) {
     }
     if (list.childElementCount > 0) box.append(list)
   }
-  if (deploy) box.append(el("p", "focus-detail-deploy", "需要部署：完成后要确认线上生效"))
+  if (deploy) box.append(el("p", "focus-detail-deploy", t("focus.deployment-required-confirm-it-is-live-when")))
   if (box.childElementCount === 0) return null
-  return sectionNode("验收", box)
+  return sectionNode(t("focus.acceptance"), box)
 }
 
 export function evidenceRow(entry) {
@@ -485,7 +491,7 @@ export function paintEvidence(item) {
     const row = evidenceRow(entry)
     if (row !== null) list.append(row)
   }
-  return list.childElementCount === 0 ? null : sectionNode("证据", list)
+  return list.childElementCount === 0 ? null : sectionNode(t("focus.evidence"), list)
 }
 
 export function paintBlocked(item) {
@@ -496,14 +502,14 @@ export function paintBlocked(item) {
   const list = el("ul", "focus-detail-list")
   for (const ref of refs) {
     if (ref === null || typeof ref !== "object") continue
-    const met = ref.met === true ? "已满足" : "没满足"
+    const met = ref.met === true ? t("focus.met") : t("focus.not-met")
     list.append(el("li", "focus-detail-blocked", `${ref.kind} ${ref.id} · ${met}`))
   }
   if (!terminal) {
-    const ready = item.ready === false ? "还没解开" : "可以派单"
-    list.append(el("li", "focus-detail-blocked", `调度：${ready}`))
+    const ready = item.ready === false ? t("focus.not-yet-resolved") : t("focus.ready-to-dispatch-2")
+    list.append(el("li", "focus-detail-blocked", t("focus.scheduling-0", [ready])))
   }
-  return list.childElementCount === 0 ? null : sectionNode(terminal ? "阻塞记录" : "在等", list)
+  return list.childElementCount === 0 ? null : sectionNode(terminal ? t("focus.blocking-records") : t("focus.waiting-on"), list)
 }
 
 export function paintChildren(item, pool) {
@@ -513,13 +519,13 @@ export function paintChildren(item, pool) {
   const list = el("ul", "focus-detail-list")
   for (const id of kids) {
     const kid = rows.find((entry) => entry !== null && typeof entry === "object" && entry.id === id)
-    const state = kid === undefined ? "不在这一页" : kid.state
+    const state = kid === undefined ? t("focus.not-on-this-page") : kid.state
     const text = kid === undefined ? "" : ` · ${clip(kid.text, FOCUS_DETAIL_TITLE_CHARS)}`
     const row = el("li", "focus-detail-child", `${id} · ${state}${text}`)
     row.dataset.id = String(id)
     list.append(row)
   }
-  return sectionNode("子项", list)
+  return sectionNode(t("focus.sub-items"), list)
 }
 
 export function paintJobs(item) {
@@ -535,11 +541,11 @@ export function paintJobs(item) {
     open.dataset.jobId = String(job.id)
     open.title = String(job.task)
     const fold = el("details", "focus-detail-job-full")
-    fold.append(el("summary", null, "任务全文"), el("p", "focus-detail-job-task", String(job.task ?? "")))
+    fold.append(el("summary", null, t("focus.full-task-text")), el("p", "focus-detail-job-task", String(job.task ?? "")))
     row.append(open, fold)
     list.append(row)
   }
-  return sectionNode(anyRunning ? "在跑的 job" : "历史 job", list)
+  return sectionNode(anyRunning ? t("focus.running-jobs") : t("focus.job-history"), list)
 }
 
 function revisionRow(revision) {
@@ -564,15 +570,15 @@ export function paintRevisions(item) {
   if (revisions.length === 0) return null
   const list = el("ol", "focus-detail-revisions")
   for (const revision of revisions) list.append(revisionRow(revision))
-  return sectionNode("修订", list)
+  return sectionNode(t("focus.revisions"), list)
 }
 
 function deliveryLine(item) {
   const deliveredAt = typeof item.deliveredAt === "string" ? item.deliveredAt : ""
   if (deliveredAt === "") return ""
-  if (item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) return `未读 · ${deliveredAt}`
+  if (item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) return t("focus.unread-0", [deliveredAt])
   const ackedAt = typeof item.ackedAt === "string" ? item.ackedAt : ""
-  return ackedAt === "" ? `已读 · ${deliveredAt}` : `已读 · ${deliveredAt} · ${ackedAt}`
+  return ackedAt === "" ? t("focus.read-0-2", [deliveredAt]) : t("focus.read-0-1", [deliveredAt, ackedAt])
 }
 
 export function paintDelivery(item) {
@@ -590,13 +596,13 @@ export function paintDelivery(item) {
     box.appendChild(prose)
   }
   if (seq !== null) {
-    const jump = el("button", "c-btn is-secondary focus-detail-jump", `看对话 · seq ${seq}`)
+    const jump = el("button", "c-btn is-secondary focus-detail-jump", t("focus.view-chat-seq-0", [seq]))
     jump.type = "button"
     jump.dataset.seq = String(seq)
     jump.addEventListener("click", () => openTimelineAt(seq))
     box.appendChild(jump)
   }
-  return sectionNode("交付", box)
+  return sectionNode(t("focus.delivery"), box)
 }
 
 export function paintWorkers(item) {
@@ -611,10 +617,10 @@ export function paintWorkers(item) {
   box.dataset.focusId = focusId
   box.dataset.enter = "0"
   const bar = el("div", "focus-detail-workers-bar")
-  bar.append(el("h3", "focus-detail-heading", `worker agent · ${jobs.length} 个`))
+  bar.append(el("h3", "focus-detail-heading", t("focus.worker-agents-0", [jobs.length])))
   const head = el("button", "c-btn is-quiet is-icon focus-detail-workers-toggle")
   head.type = "button"
-  head.setAttribute("aria-label", "展开或收起 worker agent")
+  head.setAttribute("aria-label", t("focus.expand-or-collapse-worker-agent"))
   const chev = el("span", "focus-detail-workers-chev")
   chev.setAttribute("aria-hidden", "true")
   chev.innerHTML = iconMarkup("chevron-down")
@@ -663,7 +669,7 @@ export function detailTextFold(item) {
   const text = typeof item.text === "string" ? item.text : ""
   if (text.trim().length <= FOCUS_DETAIL_FOLD_CHARS) return null
   const fold = el("details", "ui-fold focus-detail-fold")
-  fold.append(el("summary", null, "任务全文"))
+  fold.append(el("summary", null, t("focus.full-task-text")))
   const body = el("div", "ui-fold-body focus-md")
   renderProse(body, text)
   fold.append(body)

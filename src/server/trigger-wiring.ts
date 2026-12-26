@@ -8,6 +8,7 @@ import type { TriggerNotice } from "../triggers/service-types.ts"
 import { usageTimeZone } from "./usage-zone.ts"
 import type { AppContext } from "./route-shared.ts"
 import { errorMessage } from "../shared/strings.ts"
+import { configuredText } from "./server-locale.ts"
 
 function triggerPaused(ctx: AppContext): boolean {
   if (getIntSetting("triggersEnabled") === 0) return true
@@ -27,7 +28,7 @@ function notifyTrigger(ctx: AppContext, notice: TriggerNotice): void {
     {
       focusId: `trigger-${notice.triggerId}`,
       kind: "failed",
-      title: `触发器「${notice.triggerName}」`,
+      title: configuredText(`触发器「${notice.triggerName}」`, "server.trigger-0", [notice.triggerName]),
       summary: notice.summary,
     },
     notice.dedupeKey,

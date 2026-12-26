@@ -1026,15 +1026,17 @@ test("GET /api/settings keeps the full setting shape, the fixed kinds and the fi
   assert.equal(byKey.get("maxWorkers"), undefined, "the old global worker ceiling is gone")
   assert.equal(byKey.get("jobsListLimit")?.block, "jobs")
   assert.equal(byKey.get("jobsListLimit")?.tier, "advanced")
-  assert.deepEqual(settings.filter((entry) => entry.block === "appearance").map((entry) => `${String(entry.key)}:${String(entry.tier)}`), ["theme:basic", "palette:basic"], "外观 is one press away: both its rows ship basic")
+  assert.deepEqual(settings.filter((entry) => entry.block === "appearance").map((entry) => `${String(entry.key)}:${String(entry.tier)}`), ["theme:basic", "palette:basic", "language:basic"], "外观 is one press away: all its rows ship basic")
   assert.equal((await api("PUT", "/api/settings")).status, 405)
 })
 
 test("a config.json model list reaches the dropdown without hiding the builtin models", async () => {
   const previousRoot = process.env.CTRL_ROOT
+  const previousDataDir = process.env.CTRL_DATA_DIR
   const modelsRoot = await mkdtemp(path.join(tmpdir(), "ctrl-contract-models-"))
   const configPath = path.join(modelsRoot, "config.json")
   process.env.CTRL_ROOT = modelsRoot
+  process.env.CTRL_DATA_DIR = modelsRoot
   try {
     await writeFile(configPath, JSON.stringify({ models: ["contract/only"] }), "utf8")
     const reply = await api("GET", "/api/settings")
@@ -1048,6 +1050,8 @@ test("a config.json model list reaches the dropdown without hiding the builtin m
   } finally {
     if (previousRoot === undefined) delete process.env.CTRL_ROOT
     else process.env.CTRL_ROOT = previousRoot
+    if (previousDataDir === undefined) delete process.env.CTRL_DATA_DIR
+    else process.env.CTRL_DATA_DIR = previousDataDir
     await rmTree(modelsRoot)
   }
 })

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { IUI_DANGEROUS_KEYS, iuiClip, iuiFormatNumber, iuiFormatValue } from "./iui-base.js"
 
 const MAX_DEPTH = 40
@@ -17,7 +18,7 @@ export function iuiScope(parent = null) {
 
 export function iuiBind(scope, name, value) {
   if (typeof name !== "string" || name === "" || IUI_DANGEROUS_KEYS.has(name)) {
-    throw new IuiEvalError("变量名无效")
+    throw new IuiEvalError(t("iui.invalid-variable-name"))
   }
   scope.vars[name] = value
 }
@@ -32,7 +33,7 @@ export function iuiLookup(scope, name) {
 }
 
 function guardDepth(depth) {
-  if (depth > MAX_DEPTH) throw new IuiEvalError("表达式嵌套过深")
+  if (depth > MAX_DEPTH) throw new IuiEvalError(t("iui.expression-nested-too-deeply"))
 }
 
 function toNumber(value) {
@@ -49,7 +50,7 @@ function truthy(value) {
 
 function addValues(left, right) {
   const out = typeof left === "string" || typeof right === "string" ? String(left) + String(right) : toNumber(left) + toNumber(right)
-  if (typeof out === "string" && out.length > MAX_STRING) throw new IuiEvalError("字符串过长")
+  if (typeof out === "string" && out.length > MAX_STRING) throw new IuiEvalError(t("iui.string-too-long"))
   return out
 }
 
@@ -68,14 +69,14 @@ function applyBinary(op, left, right) {
   if (op === "<=") return left <= right
   if (op === ">") return left > right
   if (op === ">=") return left >= right
-  throw new IuiEvalError(`未知运算符 ${op}`)
+  throw new IuiEvalError(t("iui.unknown-operator-0", [op]))
 }
 
 function callArgs(node, scope, depth) {
   const args = []
   for (const item of node.args) {
     args.push(evalNode(item, scope, depth + 1))
-    if (args.length > 64) throw new IuiEvalError("参数过多")
+    if (args.length > 64) throw new IuiEvalError(t("iui.too-many-arguments"))
   }
   return args
 }
@@ -93,7 +94,7 @@ function evalMember(node, scope, depth) {
     return undefined
   }
   const name = String(key)
-  if (IUI_DANGEROUS_KEYS.has(name)) throw new IuiEvalError(`禁止访问属性 ${name}`)
+  if (IUI_DANGEROUS_KEYS.has(name)) throw new IuiEvalError(t("iui.access-to-property-0-is-forbidden", [name]))
   if (typeof object === "string") {
     if (name === "length") return object.length
     const index = Number(name)
@@ -142,7 +143,7 @@ function arrayMethod(object, name, args, depth) {
   if (name === "concat") return object.concat(...args).slice(0, MAX_ITEMS)
   if (name === "map" || name === "filter" || name === "some" || name === "every" || name === "find") {
     const fn = args[0]
-    if (typeof fn !== "function" && !(fn && fn.__iuiClosure === true)) throw new IuiEvalError(`${name} 需要函数`)
+    if (typeof fn !== "function" && !(fn && fn.__iuiClosure === true)) throw new IuiEvalError(t("iui.0-requires-a-function", [name]))
     const out = []
     for (let index = 0; index < object.length && index < MAX_ITEMS; index += 1) {
       const value = callValue(fn, [object[index], index], depth + 1)
@@ -157,7 +158,7 @@ function arrayMethod(object, name, args, depth) {
     if (name === "find") return undefined
     return out
   }
-  throw new IuiEvalError(`方法 ${name} 不可用`)
+  throw new IuiEvalError(t("iui.method-0-is-unavailable", [name]))
 }
 
 function stringMethod(object, name, args, depth) {
@@ -173,7 +174,7 @@ function stringMethod(object, name, args, depth) {
   if (name === "replace") return object.replace(String(args[0] ?? ""), String(args[1] ?? ""))
   if (name === "repeat") return iuiClip(object.repeat(Math.min(100, Math.max(0, Number(args[0]) || 0))), MAX_STRING)
   if (name === "toString") return object
-  throw new IuiEvalError(`方法 ${name} 不可用`)
+  throw new IuiEvalError(t("iui.method-0-is-unavailable", [name]))
 }
 
 function numberMethod(object, name, args) {
@@ -182,7 +183,7 @@ function numberMethod(object, name, args) {
     return object.toFixed(digits)
   }
   if (name === "toString") return String(object)
-  throw new IuiEvalError(`方法 ${name} 不可用`)
+  throw new IuiEvalError(t("iui.method-0-is-unavailable", [name]))
 }
 
 function arrayText(value) {
@@ -192,7 +193,7 @@ function arrayText(value) {
 }
 
 function methodCall(object, name, args, depth) {
-  if (IUI_DANGEROUS_KEYS.has(name)) throw new IuiEvalError(`禁止调用 ${name}`)
+  if (IUI_DANGEROUS_KEYS.has(name)) throw new IuiEvalError(t("iui.calling-0-is-forbidden", [name]))
   if (Array.isArray(object)) return arrayMethod(object, name, args, depth)
   if (typeof object === "string") return stringMethod(object, name, args, depth)
   if (typeof object === "number") return numberMethod(object, name, args)
@@ -201,7 +202,7 @@ function methodCall(object, name, args, depth) {
       return object[name](...args)
     }
   }
-  throw new IuiEvalError(`方法 ${name} 不可用`)
+  throw new IuiEvalError(t("iui.method-0-is-unavailable", [name]))
 }
 
 function evalCall(node, scope, depth) {
@@ -209,7 +210,7 @@ function evalCall(node, scope, depth) {
   if (node.callee.type === "member") {
     const object = evalNode(node.callee.object, scope, depth + 1)
     const key = memberKey(node.callee, scope, depth)
-    if (IUI_DANGEROUS_KEYS.has(String(key))) throw new IuiEvalError("禁止调用该属性")
+    if (IUI_DANGEROUS_KEYS.has(String(key))) throw new IuiEvalError(t("iui.access-to-this-property-is-forbidden"))
     return methodCall(object, String(key), args, depth)
   }
   const callee = evalNode(node.callee, scope, depth + 1)
@@ -222,7 +223,7 @@ export function callValue(callee, args, depth = 0) {
     return callClosure(callee, args, depth + 1)
   }
   if (typeof callee === "function") return callee(...args)
-  throw new IuiEvalError("目标不可调用")
+  throw new IuiEvalError(t("iui.target-is-not-callable"))
 }
 
 function evalObject(node, scope, depth) {
@@ -242,7 +243,7 @@ function evalTemplate(node, scope, depth) {
       const value = evalNode(part.expr, scope, depth + 1)
       out += value === null || value === undefined ? "" : iuiFormatValue(value, 400)
     }
-    if (out.length > MAX_STRING) throw new IuiEvalError("字符串过长")
+    if (out.length > MAX_STRING) throw new IuiEvalError(t("iui.string-too-long"))
   }
   return out
 }
@@ -264,7 +265,7 @@ function evalNode(node, scope, depth) {
   if (node.type === "conditional") {
     return evalNode(truthy(evalNode(node.test, scope, depth + 1)) ? node.then : node.else, scope, depth + 1)
   }
-  throw new IuiEvalError(`未知表达式 ${String(node.type)}`)
+  throw new IuiEvalError(t("iui.unknown-expression-0", [String(node.type)]))
 }
 
 function evalUnary(node, scope, depth) {
@@ -273,7 +274,7 @@ function evalUnary(node, scope, depth) {
   if (node.op === "-") return -toNumber(value)
   if (node.op === "+") return toNumber(value)
   if (node.op === "typeof") return typeof value
-  throw new IuiEvalError(`未知运算符 ${node.op}`)
+  throw new IuiEvalError(t("iui.unknown-operator-0", [node.op]))
 }
 
 function evalLogical(node, scope, depth) {
@@ -281,7 +282,7 @@ function evalLogical(node, scope, depth) {
   if (node.op === "&&") return truthy(left) ? evalNode(node.right, scope, depth + 1) : left
   if (node.op === "||") return truthy(left) ? left : evalNode(node.right, scope, depth + 1)
   if (node.op === "??") return left === null || left === undefined ? evalNode(node.right, scope, depth + 1) : left
-  throw new IuiEvalError(`未知运算符 ${node.op}`)
+  throw new IuiEvalError(t("iui.unknown-operator-0", [node.op]))
 }
 
 export function iuiEval(ast, scope) {

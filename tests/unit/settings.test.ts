@@ -76,6 +76,7 @@ const EXPECTED_KEYS = [
   "codemodeMode",
   "theme",
   "palette",
+  "language",
   "timezone",
   "observeMaxWorktrees",
   "observeMaxWorkerTimeoutRatePct",
@@ -84,7 +85,7 @@ const EXPECTED_KEYS = [
   "observeMinPromptTokens",
 ]
 
-const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "codemodeMode", "theme", "palette"])
+const ENUM_KEYS = new Set(["turnModel", "dreamModel", "schedulerModel", "turnEffort", "dreamEffort", "schedulerEffort", "codemodeMode", "theme", "palette", "language"])
 
 const STRING_KEYS = new Set(["modelsUri", "timezone"])
 
@@ -101,7 +102,7 @@ const SETTING_BLOCK_IDS = ["model", "memory", "jobs", "automation", "observe", "
 
 const SETTING_TIERS = ["basic", "advanced"]
 
-const BASIC_SETTING_KEYS = ["focusMaxConcurrent", "focusMaxPerFocus", "workQueueLimit", "turnModel", "turnEffort", "maxSearchChars", "theme", "palette", "observeMaxWorktrees", "observeMaxWorkerTimeoutRatePct", "observeMaxLoopLagP99Ms", "observeMinCacheHitRatePct", "observeMinPromptTokens"]
+const BASIC_SETTING_KEYS = ["focusMaxConcurrent", "focusMaxPerFocus", "workQueueLimit", "turnModel", "turnEffort", "maxSearchChars", "theme", "palette", "language", "observeMaxWorktrees", "observeMaxWorkerTimeoutRatePct", "observeMaxLoopLagP99Ms", "observeMinCacheHitRatePct", "observeMinPromptTokens"]
 
 const OBSERVE_THRESHOLD_SPECS = [
   { key: "observeMaxWorktrees", label: "滞留 worktree 上限", unit: "个", fallback: 10, min: 0, max: 999 },
@@ -212,7 +213,7 @@ test("every setting belongs to exactly one block and one tier", async () => {
     assert.deepEqual(basic, BASIC_SETTING_KEYS, "the basic tier must stay exactly these keys")
     assert.deepEqual(
       settings.filter((entry) => entry.block === "appearance").map((entry) => String(entry.tier)),
-      ["basic", "basic"],
+      ["basic", "basic", "basic"],
       "外观 must never be an empty panel behind 显示高级配置",
     )
     for (const entry of settings) {
@@ -616,8 +617,10 @@ test("a missing config.json answers the builtin models and never throws", () => 
 test("CTRL_MODELS decides what the settings page offers for the model dropdowns", async () => {
   const db = scratchDb()
   const previousRoot = process.env.CTRL_ROOT
+  const previousDataDir = process.env.CTRL_DATA_DIR
   const previousModels = process.env.CTRL_MODELS
   process.env.CTRL_ROOT = MISSING_ROOT
+  process.env.CTRL_DATA_DIR = MISSING_ROOT
   process.env.CTRL_MODELS = "workbuddy/one,workbuddy/two"
   try {
     const reply = await callSettings(db, "GET")
@@ -630,6 +633,8 @@ test("CTRL_MODELS decides what the settings page offers for the model dropdowns"
   } finally {
     if (previousRoot === undefined) delete process.env.CTRL_ROOT
     else process.env.CTRL_ROOT = previousRoot
+    if (previousDataDir === undefined) delete process.env.CTRL_DATA_DIR
+    else process.env.CTRL_DATA_DIR = previousDataDir
     if (previousModels === undefined) delete process.env.CTRL_MODELS
     else process.env.CTRL_MODELS = previousModels
     db.close()

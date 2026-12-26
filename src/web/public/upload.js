@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { FILES_API } from "./constants.js"
 
 const KILOBYTE = 1024
@@ -16,9 +17,9 @@ export function uploadErrorMessage(error) {
         ? error.message
         : String(error)
   const lower = raw.toLowerCase()
-  if (lower.includes("unsupported video")) return "不支持的视频格式（支持 mp4、mov、m4v、webm、3gp、ogv）"
-  if (lower.includes("invalid video")) return "视频文件无效或已损坏"
-  if (lower.includes("too large")) return "文件超过大小限制"
+  if (lower.includes("unsupported video")) return t("upload.unsupported-video-format-supported-mp4-mov-m")
+  if (lower.includes("invalid video")) return t("upload.video-file-is-invalid-or-corrupted")
+  if (lower.includes("too large")) return t("upload.file-exceeds-size-limit")
   return raw
 }
 
@@ -52,7 +53,7 @@ export function createProgress(nodes) {
   }
   return {
     begin(name) {
-      if (text) text.textContent = `${String(name || "文件")} 0%`
+      if (text) text.textContent = `${String(name || t("composer.file"))} 0%`
       if (bar) bar.style.width = "0%"
       if (box) box.hidden = false
     },
@@ -89,14 +90,14 @@ export function uploadAttachment(file, onProgress) {
         return
       }
       if (!data || typeof data.path !== "string") {
-        reject(new Error("上传响应缺少文件路径"))
+        reject(new Error(t("upload.upload-response-is-missing-a-file-path")))
         return
       }
       resolve(data)
     })
-    request.addEventListener("error", () => reject(new Error("网络异常")))
-    request.addEventListener("timeout", () => reject(new Error("上传超时，请检查网络后重试")))
-    request.addEventListener("abort", () => reject(new Error("上传已取消")))
+    request.addEventListener("error", () => reject(new Error(t("preview.network-error"))))
+    request.addEventListener("timeout", () => reject(new Error(t("upload.upload-timed-out-check-your-network-and-try"))))
+    request.addEventListener("abort", () => reject(new Error(t("upload.upload-canceled"))))
     request.timeout = Math.max(UPLOAD_TIMEOUT_MS, Math.floor((Number(file.size) || 0) / 100))
     request.send(file)
   })

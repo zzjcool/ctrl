@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { state, els } from "./store.js"
 import { el, oneLine } from "./web-utils.js"
 import { placeQuoteClock } from "./row-quote.js"
@@ -64,7 +65,7 @@ function bindCallId(entry, callId) {
 }
 
 function labelText(name) {
-  return name ? `正在调用 ${name}…` : "正在调用工具…"
+  return name ? t("tools.calling-0", [name]) : t("tools.calling-tool")
 }
 
 function entryQuoteText(entry) {
@@ -76,9 +77,9 @@ function syncCard(entry) {
   entry.card.root.dataset.streamState = entry.done ? "ready" : "streaming"
   const executed = entry.card.phase === "execute"
   entry.card.root.dataset.phase = executed ? "execute" : entry.done ? "prepare" : "streaming"
-  entry.card.stateEl.textContent = executed ? "运行中" : entry.done ? "准备中" : "生成中"
+  entry.card.stateEl.textContent = executed ? t("tools.running") : entry.done ? t("tools.preparing") : t("tools.generating")
   entry.label.textContent = labelText(entry.name)
-  entry.note.textContent = executed ? "正在执行…" : entry.done ? "参数已生成，等待执行…" : "正在生成参数…"
+  entry.note.textContent = executed ? t("tools.running-2") : entry.done ? t("tools.arguments-generated-waiting-to-run") : t("tools.generating-arguments")
   const preview = entry.args ? entry.args.slice(-480) : "…"
   if (entry.fade) entry.fade.setText(preview)
   else entry.argsEl.textContent = preview

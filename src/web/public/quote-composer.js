@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { setQuoteFormatter } from "./composer-attach.js"
 import {
   appendQuoteContext,
@@ -365,7 +366,7 @@ function quoteNormalizeRef(ref) {
     const id = String(ref.id ?? "").trim()
     const title = quoteLineText(ref.title ?? ref.name ?? ref.label ?? "")
     const label = quoteFocusLabel(title)
-    return { kind: "focus", id, title, label, display: `@focus 【${label}】` }
+    return { kind: "focus", id, title, label, display: t("quote.focusToken", [label]) }
   }
   if (ref.kind === "message") {
     const seqValue = ref.seq === null || ref.seq === undefined || ref.seq === "" ? Number.NaN : Number(ref.seq)
@@ -374,7 +375,7 @@ function quoteNormalizeRef(ref) {
     const role = /^[a-z][a-z-]{0,15}$/.test(rawRole) ? rawRole : "user"
     const text = String(ref.text ?? ref.label ?? "")
     const label = quoteMessageLabel(text)
-    return { kind: "message", seq, role, text, label, display: `@message 【${label}】` }
+    return { kind: "message", seq, role, text, label, display: t("quote.messageToken", [label]) }
   }
   return null
 }

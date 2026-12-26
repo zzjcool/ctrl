@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { oneLine } from "./web-utils.js"
 
 const MEMORIES_API = "/api/v1/memories?limit=50"
@@ -57,7 +58,7 @@ function navItems() {
     const name = oneLine(button.querySelector(".side-name")?.textContent || button.getAttribute("data-label") || "")
     if (!name) continue
     items.push({
-      type: "导航",
+      type: t("app.navigation"),
       title: name,
       hint: button.getAttribute("data-work-open") || "",
       run: () => button.click(),
@@ -93,7 +94,7 @@ function timelineItems() {
     if (!text) continue
     const time = oneLine(row.querySelector(".row-time")?.textContent || "")
     items.push({
-      type: "对话",
+      type: t("focus.chat"),
       title: text,
       hint: time,
       run: () => locateRow(row),
@@ -114,7 +115,7 @@ function memoryItems() {
     const text = clipText(memory?.text || "", 72)
     if (!text) continue
     items.push({
-      type: "记忆",
+      type: t("observe.memory-2"),
       title: text,
       hint: oneLine(memory?.kind || ""),
       run: () => openMemoryPanel(),
@@ -161,15 +162,15 @@ function ensurePalette() {
   palette = element("div", "rv-palette")
   palette.setAttribute("role", "dialog")
   palette.setAttribute("aria-modal", "true")
-  palette.setAttribute("aria-label", "命令面板")
+  palette.setAttribute("aria-label", t("palette.command-palette"))
 
   const head = element("div", "rv-palette-head")
   const glyph = element("span", "rv-palette-glyph")
   glyph.append(svgGlyph())
   paletteInput = element("input", "rv-palette-input")
   paletteInput.type = "text"
-  paletteInput.placeholder = "搜索页面、focus、记忆、对话…"
-  paletteInput.setAttribute("aria-label", "搜索")
+  paletteInput.placeholder = t("palette.search-pages-focus-memory-chats")
+  paletteInput.setAttribute("aria-label", t("palette.search"))
   paletteInput.addEventListener("input", () => {
     paletteState.index = 0
     renderPalette()
@@ -181,7 +182,7 @@ function ensurePalette() {
   paletteList = element("div", "rv-palette-list")
 
   const foot = element("div", "rv-palette-foot")
-  foot.append(element("span", "", "↑ ↓ 选择"), element("span", "", "Enter 打开"), element("span", "", "Esc 关闭"))
+  foot.append(element("span", "", t("palette.select")), element("span", "", t("palette.enter-to-open")), element("span", "", t("palette.esc-to-close")))
 
   palette.append(head, paletteList, foot)
   document.body.append(palette)
@@ -200,7 +201,7 @@ function renderPalette() {
   const items = filteredItems()
   paletteList.textContent = ""
   if (items.length === 0) {
-    paletteList.append(element("p", "rv-palette-empty", "没有匹配的结果"))
+    paletteList.append(element("p", "rv-palette-empty", t("palette.no-matching-results")))
     return
   }
   if (paletteState.index >= items.length) paletteState.index = 0
@@ -280,20 +281,20 @@ function ensureShortcuts() {
   shortcuts = element("div", "rv-shortcuts")
   shortcuts.setAttribute("role", "dialog")
   shortcuts.setAttribute("aria-modal", "true")
-  shortcuts.setAttribute("aria-label", "快捷键")
+  shortcuts.setAttribute("aria-label", t("palette.shortcuts"))
   const head = element("div", "rv-shortcuts-head")
-  head.append(element("h2", "rv-shortcuts-title", "快捷键"))
+  head.append(element("h2", "rv-shortcuts-title", t("palette.shortcuts")))
   const close = element("button", "rv-palette-kbd", "Esc")
   close.type = "button"
   close.addEventListener("click", () => closeOverlays())
   head.append(close)
   const list = element("ul", "rv-shortcuts-list")
   const rows = [
-    ["发送消息", "Enter"],
-    ["换行", "Shift + Enter"],
-    ["打开命令面板", "Ctrl + K"],
-    ["显示快捷键", "?"],
-    ["关闭浮层", "Esc"],
+    [t("palette.send-message"), "Enter"],
+    [t("palette.new-line"), "Shift + Enter"],
+    [t("palette.open-command-palette"), "Ctrl + K"],
+    [t("palette.show-shortcuts"), "?"],
+    [t("palette.close-overlay"), "Esc"],
   ]
   for (const [label, keys] of rows) {
     const row = element("li", "rv-shortcuts-row")
@@ -350,15 +351,26 @@ function mountBarHint() {
   if (!bar || bar.querySelector(".rv-hint-btn")) return
   const button = element("button", "rv-hint-btn")
   button.type = "button"
-  button.setAttribute("aria-label", "打开命令面板（Ctrl K）")
-  button.setAttribute("title", "搜索 · Ctrl K")
+  button.setAttribute("aria-label", t("palette.open-command-palette-ctrl-k"))
+  button.setAttribute("title", t("palette.search-ctrl-k"))
   const glyph = element("span", "rv-hint-glyph")
   glyph.setAttribute("aria-hidden", "true")
   glyph.append(svgGlyph())
-  button.append(glyph, element("span", "rv-hint-label", "搜索"), element("span", "rv-hint-key", "Ctrl K"))
+  button.append(glyph, element("span", "rv-hint-label", t("palette.search")), element("span", "rv-hint-key", "Ctrl K"))
   button.addEventListener("click", () => openPalette())
   bar.append(button)
 }
+
+function syncBarHintLocale() {
+  const button = document.querySelector(".rv-hint-btn")
+  if (!button) return
+  button.setAttribute("aria-label", t("palette.open-command-palette-ctrl-k"))
+  button.setAttribute("title", t("palette.search-ctrl-k"))
+  const label = button.querySelector(".rv-hint-label")
+  if (label) label.textContent = t("palette.search")
+}
+
+onLocaleChange(syncBarHintLocale)
 
 function mountProgress() {
   if (document.querySelector(".rv-progress")) return
@@ -382,10 +394,10 @@ function mountProgress() {
 function copyCode(pre, button) {
   const text = pre.innerText || pre.textContent || ""
   const done = () => {
-    button.textContent = "已复制"
+    button.textContent = t("tools.copied")
     button.classList.add("is-done")
     window.setTimeout(() => {
-      button.textContent = "复制"
+      button.textContent = t("tools.copy")
       button.classList.remove("is-done")
     }, 1500)
   }
@@ -403,7 +415,7 @@ function enhanceCodeBlocks() {
     if (typeof pre.querySelector === "function" && pre.querySelector(".rv-code-copy") !== null) continue
     pre.dataset.rvCopy = "1"
     pre.classList.add("rv-code-host")
-    const button = element("button", "rv-code-copy", "复制")
+    const button = element("button", "rv-code-copy", t("tools.copy"))
     button.type = "button"
     button.addEventListener("click", (event) => {
       event.preventDefault()

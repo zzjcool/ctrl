@@ -1,10 +1,10 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { FOCUS_API } from "./constants.js"
 import { state, els } from "./store.js"
 import { request } from "./api.js"
 import { readFocus } from "./focus-read.js"
 import { FOCUS_STATE_LABEL } from "./focus-status.js"
 import { syncFocusList } from "./focus-sync.js"
-
 const FOCUS_SEARCH_DEBOUNCE_MS = 280
 const FOCUS_SEARCH_HISTORY_LIMIT = 200
 const FOCUS_SEARCH_HISTORY_INITIAL_PAGES = 2
@@ -12,19 +12,32 @@ const FOCUS_SEARCH_HISTORY_ARCHIVED_MAX = 999
 const FOCUS_SEARCH_RENDER_WINDOW = 24
 const FOCUS_SEARCH_RENDER_STEP = 24
 const FOCUS_SEARCH_ROW_CACHE_LIMIT = 240
-const FOCUS_SEARCH_STATE_WORDS = {
-  open: "待做 open",
-  queued: "排队 queued",
-  waiting: "等待 等待中 waiting",
-  doing: "在跑 正在 doing",
-  blocked: "等你处理 阻塞 等待 blocked",
-  review: "待复核 复核 review",
-  done: "已完成 完成 done",
-  dropped: "已放弃 放弃 dropped",
-  failed: "已失败 失败 failed",
-  unread: "未读 刚交付 unread",
-  archived: "已归档 归档 archive archived",
+let FOCUS_SEARCH_STATE_WORDS = {
+  open: t("focus.to-do-open"),
+  queued: t("focus.queued"),
+  waiting: t("focus.waiting-pending-waiting"),
+  doing: t("focus.running-in-progress-doing"),
+  blocked: t("focus.waiting-for-you-blocked-pending-blocked"),
+  review: t("focus.needs-review-pending-review-review"),
+  done: t("focus.done"),
+  dropped: t("focus.dropped-2"),
+  failed: t("focus.failed-failed-failure"),
+  unread: t("focus.unread-just-delivered"),
+  archived: t("focus.archived-archive-archived"),
 }
+onLocaleChange(() => { FOCUS_SEARCH_STATE_WORDS = {
+  open: t("focus.to-do-open"),
+  queued: t("focus.queued"),
+  waiting: t("focus.waiting-pending-waiting"),
+  doing: t("focus.running-in-progress-doing"),
+  blocked: t("focus.waiting-for-you-blocked-pending-blocked"),
+  review: t("focus.needs-review-pending-review-review"),
+  done: t("focus.done"),
+  dropped: t("focus.dropped-2"),
+  failed: t("focus.failed-failed-failure"),
+  unread: t("focus.unread-just-delivered"),
+  archived: t("focus.archived-archive-archived"),
+} })
 let renderFocusHook = () => {}
 let searchTimer = null
 let pendingInput = ""
@@ -109,7 +122,7 @@ export function focusSearchText(item) {
     pushParts(parts, job.id)
     pushParts(parts, job.task)
     pushParts(parts, job.state)
-    pushParts(parts, job.state === "running" ? "在跑" : "")
+    pushParts(parts, job.state === "running" ? t("focus.running") : "")
   }
   const blocked = Array.isArray(item.blockedBy) ? item.blockedBy : []
   for (const ref of blocked) {
@@ -167,13 +180,11 @@ export function createFocusSearchContext(query) {
     },
   }
 }
-
 function focusAsksUser(item) {
   if (!item || item.state !== "blocked") return false
   const refs = Array.isArray(item.blockedBy) ? item.blockedBy : []
   return refs.some((ref) => ref && ref.met !== true && ref.kind === "user" && ref.question)
 }
-
 export function focusSearchView(state) {
   const query = typeof state?.focusQuery === "string" ? state.focusQuery.trim() : ""
   if (query === "") return null
@@ -202,7 +213,6 @@ export function focusSearchView(state) {
   const archived = pick(state.focusSearchArchived)
   return { query, live, waiting, unread, finished, archived, total: live.length + finished.length + archived.length }
 }
-
 export function hideFocusDoneControls() {
   if (els.focusDoneHead) els.focusDoneHead.hidden = true
   if (els.focusDoneList) els.focusDoneList.hidden = true
@@ -210,15 +220,12 @@ export function hideFocusDoneControls() {
   if (els.focusDoneEnd) els.focusDoneEnd.hidden = true
   if (els.focusDoneSentinel) els.focusDoneSentinel.hidden = true
 }
-
 function historyHasMore() {
   return finishedCursor !== null || archivedHasMore === true
 }
-
 function removeMoreButton() {
   if (moreButton !== null && typeof moreButton.remove === "function") moreButton.remove()
 }
-
 function searchRowSignature(item, origin) {
   let serialized = ""
   try {
@@ -228,7 +235,6 @@ function searchRowSignature(item, origin) {
   }
   return `${origin}\u0001${serialized}`
 }
-
 function searchRowFor(list, item, origin, cardFor) {
   if (!item || typeof item !== "object") return item
   const id = item.id === undefined || item.id === null ? "" : String(item.id)
@@ -258,7 +264,6 @@ function searchRowFor(list, item, origin, cardFor) {
   }
   return row
 }
-
 function windowCounts(finishedCount, archivedCount, limit) {
   const counts = { finished: 0, archived: 0 }
   let remaining = Math.max(0, limit)
@@ -274,19 +279,17 @@ function windowCounts(finishedCount, archivedCount, limit) {
   }
   return counts
 }
-
 function moreButtonEl() {
   if (moreButton !== null) return moreButton
   if (typeof document === "undefined" || typeof document.createElement !== "function") return null
   const button = document.createElement("button")
   button.type = "button"
   button.className = "focus-search-more"
-  button.textContent = "加载更多"
+  button.textContent = t("focus.load-more")
   button.addEventListener("click", onSearchMoreClick)
   moreButton = button
   return button
 }
-
 function syncMoreButton(host, visible) {
   if (!host) return
   if (!visible) {
@@ -297,13 +300,11 @@ function syncMoreButton(host, visible) {
   if (!button) return
   if (button.parentElement !== host) host.appendChild(button)
 }
-
 function onSearchMoreClick() {
   renderWindow += FOCUS_SEARCH_RENDER_STEP
   if (renderWindow > lastLoadedMatches && historyHasMore()) void loadMoreFocusSearchHistory()
   renderFocusHook()
 }
-
 export function paintFocusSearch(options) {
   const source = options && typeof options === "object" ? options : {}
   const query = typeof source.query === "string" ? source.query.trim() : ""
@@ -360,12 +361,12 @@ export function paintFocusSearch(options) {
   const showMore = rendered < loadedMatches || incompleteHistory
   if (els.focusSearchDoneHead) {
     els.focusSearchDoneHead.hidden = finished.length === 0
-    els.focusSearchDoneHead.textContent = finished.length === 0 ? "" : `已完成 · 匹配 ${finished.length}`
+    els.focusSearchDoneHead.textContent = finished.length === 0 ? "" : t("focus.done-0-matches", [finished.length])
   }
   put(els.focusSearchDoneList, finishedShown, "finished")
   if (els.focusSearchArchiveHead) {
     els.focusSearchArchiveHead.hidden = archived.length === 0
-    els.focusSearchArchiveHead.textContent = archived.length === 0 ? "" : `已归档 · 匹配 ${archived.length}`
+    els.focusSearchArchiveHead.textContent = archived.length === 0 ? "" : t("focus.archived-0-matches", [archived.length])
   }
   put(els.focusSearchArchiveList, archivedShown, "archive")
   if (els.focusSearchHistory) els.focusSearchHistory.hidden = finished.length === 0 && archived.length === 0 && !showMore
@@ -373,17 +374,16 @@ export function paintFocusSearch(options) {
   if (els.focusSearchSummary) {
     const historyLoading = searching && state.focusSearchHistoryLoading === true && state.focusSearchHistoryLoaded !== true
     els.focusSearchSummary.hidden = false
-    els.focusSearchSummary.textContent = historyLoading ? `匹配 ${total} 条 · 正在读取历史…` : `匹配 ${total} 条`
+    els.focusSearchSummary.textContent = historyLoading ? t("focus.0-matches-loading-history", [total]) : t("focus.0-matches", [total])
   }
   if (els.focusEmpty) els.focusEmpty.hidden = true
   if (els.focusSearchEmpty) {
     const historyLoading = searching && state.focusSearchHistoryLoading === true && state.focusSearchHistoryLoaded !== true
     const noMatch = source.loaded === true && source.error !== true && !historyLoading && total === 0 && !historyHasMore()
     els.focusSearchEmpty.hidden = !noMatch
-    if (noMatch && els.focusSearchEmptyText) els.focusSearchEmptyText.textContent = `没有匹配“${query}”的 Focus`
+    if (noMatch && els.focusSearchEmptyText) els.focusSearchEmptyText.textContent = t("focus.no-focus-matches-0", [query])
   }
 }
-
 function uniqueFocusItems(items) {
   const seen = new Set()
   const out = []

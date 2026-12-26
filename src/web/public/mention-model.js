@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { FOCUS_STATE_LABEL } from "./focus-status.js"
 import {
   makeFocusQuoteRef,
@@ -164,7 +165,7 @@ function messageCandidate(row) {
     kind: "message",
     seq,
     role,
-    roleLabel: role === "assistant" ? "助手" : "我",
+    roleLabel: role === "assistant" ? t("mention-model.assistant") : t("mention-model.me"),
     text,
     label: quoteMessageLabel(text),
     preview: quoteClip(quoteLineText(text), MENTION_PREVIEW_CHARS),
@@ -276,7 +277,7 @@ export function mentionCandidates(options) {
   }
   const groups = []
   if (focusItems.length > 0) groups.push({ key: "focus", label: "Focus", items: focusItems.map((entry) => entry.candidate) })
-  if (messageItems.length > 0) groups.push({ key: "message", label: "消息", items: messageItems.map((entry) => entry.candidate) })
+  if (messageItems.length > 0) groups.push({ key: "message", label: t("mention-model.messages"), items: messageItems.map((entry) => entry.candidate) })
   const total = focusScored.length + messageScored.length
   const shown = focusItems.length + messageItems.length
   return { groups, total, shown, hidden: Math.max(0, total - shown), query: needle, mode }

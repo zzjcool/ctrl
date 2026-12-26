@@ -1,6 +1,6 @@
+import { t } from "./i18n.js"
 import { FOCUS_API } from "./constants.js"
 import { subscribeTime, syncedNow } from "./time-sync.js"
-
 const STATS_TIP_ID = "focus-card-stats-tip"
 const TITLE_TIP_ID = "focus-card-title-tip"
 const TEXT_TIP_ID = "focus-card-text-tip"
@@ -98,20 +98,20 @@ function statsRows(item) {
   const stats = statsOf(item)
   if (mode === "running") {
     return [
-      { label: "当前速率", value: formatStatsRate(stats.tps) },
-      { label: "已消耗", value: formatStatsTokens(stats.tokens) },
-      { label: "已执行", value: formatStatsDuration(stats.durationMs) },
+      { label: t("focus.current-rate"), value: formatStatsRate(stats.tps) },
+      { label: t("focus.consumed-2"), value: formatStatsTokens(stats.tokens) },
+      { label: t("focus.executed"), value: formatStatsDuration(stats.durationMs) },
     ]
   }
   if (mode === "finished") {
     return [
-      { label: "总消耗", value: formatStatsTokens(stats.tokens) },
-      { label: "总耗时", value: formatStatsDuration(stats.durationMs) },
+      { label: t("focus.total-consumed"), value: formatStatsTokens(stats.tokens) },
+      { label: t("focus.total-time"), value: formatStatsDuration(stats.durationMs) },
     ]
   }
   if (!(stats.tokens > 0)) return []
-  const rows = [{ label: "已消耗", value: formatStatsTokens(stats.tokens) }]
-  if (stats.durationMs !== null) rows.push({ label: "已用时", value: formatStatsDuration(stats.durationMs) })
+  const rows = [{ label: t("focus.consumed-2"), value: formatStatsTokens(stats.tokens) }]
+  if (stats.durationMs !== null) rows.push({ label: t("focus.elapsed"), value: formatStatsDuration(stats.durationMs) })
   return rows
 }
 function rememberFocusStats(item) {
@@ -436,10 +436,10 @@ function onPointerOut(event) {
 }
 
 function statKeyOf(label) {
-  if (label === "当前速率") return "rate"
-  if (label === "已消耗" || label === "总消耗") return "tokens"
-  if (label === "已执行") return "elapsed"
-  if (label === "总耗时" || label === "已用时") return "duration"
+  if (label === t("focus.current-rate")) return "rate"
+  if (label === t("focus.consumed-2") || label === t("focus.total-consumed")) return "tokens"
+  if (label === t("focus.executed")) return "elapsed"
+  if (label === t("focus.total-time") || label === t("focus.elapsed")) return "duration"
   return ""
 }
 
@@ -490,7 +490,7 @@ function updateStatsValues(rows) {
     const node = statsActive.rowEls.get(row.label)
     if (!node) continue
     let text = row.value
-    if (statsActive.mode === "running" && row.label === "已执行" && statsActive.elapsedBase !== null) text = formatStatsDuration(statsElapsedValue())
+    if (statsActive.mode === "running" && row.label === t("focus.executed") && statsActive.elapsedBase !== null) text = formatStatsDuration(statsElapsedValue())
     if (node.textContent !== text) node.textContent = text
   }
 }
@@ -543,7 +543,7 @@ function tickStats() {
     return
   }
   if (statsActive.mode !== "running") return
-  const node = statsActive.rowEls.get("已执行")
+  const node = statsActive.rowEls.get(t("focus.executed"))
   if (!node) return
   const text = statsActive.elapsedBase === null ? formatStatsDuration(null) : formatStatsDuration(statsElapsedValue())
   if (node.textContent !== text) {

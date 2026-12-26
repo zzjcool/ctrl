@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 export const PASTE_PREVIEW_MODE = "paste"
 
 const PASTE_PREVIEW_KIND = "data-preview-kind"
@@ -8,11 +9,14 @@ const PASTE_PREVIEW_META = "data-preview-meta"
 
 const PASTE_PREVIEW_TITLE = "data-preview-title"
 
-const COPY_LABEL = "复制全文"
+let COPY_LABEL = t("preview-paste.copy-full-text")
+onLocaleChange(() => { COPY_LABEL = t("preview-paste.copy-full-text") })
 
-const COPIED_LABEL = "已复制"
+let COPIED_LABEL = t("tools.copied")
+onLocaleChange(() => { COPIED_LABEL = t("tools.copied") })
 
-const COPY_FAILED_LABEL = "复制失败"
+let COPY_FAILED_LABEL = t("focus.copy-failed")
+onLocaleChange(() => { COPY_FAILED_LABEL = t("focus.copy-failed") })
 
 const COPY_RESET_MS = 1200
 
@@ -30,7 +34,7 @@ function triggerText(trigger) {
 function metaText(text) {
   const chars = [...String(text ?? "")].length
   const lines = String(text ?? "").split(/\r\n|\r|\n/u).length
-  return `${chars} 字 · ${lines} 行`
+  return t("composer.0-chars-1-lines", [chars, lines])
 }
 
 export function pastePreviewAttachment(trigger) {
@@ -42,7 +46,7 @@ export function pastePreviewAttachment(trigger) {
 export function pastePreviewTitle(trigger, fallback) {
   if (!isPasteTrigger(trigger)) return fallback
   const title = trigger.getAttribute(PASTE_PREVIEW_TITLE)
-  return typeof title === "string" && title !== "" ? title : `粘贴文本 · ${metaText(triggerText(trigger))}`
+  return typeof title === "string" && title !== "" ? title : t("composer.pasted-text-0", [metaText(triggerText(trigger))])
 }
 
 export function pastePreviewChrome(doc, trigger) {
@@ -116,7 +120,7 @@ export function pastePreviewMount(doc, body, trigger) {
   copy.type = "button"
   copy.className = "preview-copy"
   copy.textContent = COPY_LABEL
-  copy.setAttribute("aria-label", "复制粘贴文本全文")
+  copy.setAttribute("aria-label", t("preview-paste.copy-full-pasted-text"))
   copy.setAttribute("aria-live", "polite")
   bindCopy(copy, trigger, doc)
   bar.appendChild(count)

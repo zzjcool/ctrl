@@ -1,3 +1,4 @@
+import { t, onLocaleChange } from "./i18n.js"
 import { refreshAnswered, refreshFocus } from "./focus.js"
 import { toast } from "./api.js"
 import { loadCapabilitiesDetail, loadFocusAgent, loadFocusDetail, loadJobDetail, loadMachines, loadRolesDetail, loadTriggers } from "./lazy-views.js"
@@ -5,12 +6,18 @@ import { legacyHash, parseHash } from "./route.js"
 import { state } from "./store.js"
 import { addressState, adoptHistory, closeDetail, closeWork, detailOpen, ensureWorkCss, hideWorkLoading, holdAddress, openWork, routeNote, settleAddress, showWorkLoading, workOpen } from "./work.js"
 
-const ADDRESS_UNKNOWN = "无法识别当前地址，已返回列表。"
-const ADDRESS_FOCUS_GONE = "未找到对应的 focus（可能已被删除），已返回列表。"
-const ADDRESS_FOCUS_OFFLINE = "focus 列表加载失败，当前地址已保留，请稍后重试。"
-const ADDRESS_JOB_GONE = "未找到对应的 job（可能已被清理），已返回列表。"
-const ADDRESS_TRIGGER_GONE = "未找到对应的触发器，已返回列表。"
-const ADDRESS_MACHINE_GONE = "未找到对应的机器，已返回列表。"
+let ADDRESS_UNKNOWN = t("router.unrecognized-address-returned-to-the-list")
+onLocaleChange(() => { ADDRESS_UNKNOWN = t("router.unrecognized-address-returned-to-the-list") })
+let ADDRESS_FOCUS_GONE = t("router.the-focus-could-not-be-found-it-may-have-bee")
+onLocaleChange(() => { ADDRESS_FOCUS_GONE = t("router.the-focus-could-not-be-found-it-may-have-bee") })
+let ADDRESS_FOCUS_OFFLINE = t("router.failed-to-load-focus-list-your-current-addre")
+onLocaleChange(() => { ADDRESS_FOCUS_OFFLINE = t("router.failed-to-load-focus-list-your-current-addre") })
+let ADDRESS_JOB_GONE = t("router.the-job-could-not-be-found-it-may-have-been")
+onLocaleChange(() => { ADDRESS_JOB_GONE = t("router.the-job-could-not-be-found-it-may-have-been") })
+let ADDRESS_TRIGGER_GONE = t("router.trigger-not-found-returned-to-list")
+onLocaleChange(() => { ADDRESS_TRIGGER_GONE = t("router.trigger-not-found-returned-to-list") })
+let ADDRESS_MACHINE_GONE = t("router.machine-not-found-returned-to-the-list")
+onLocaleChange(() => { ADDRESS_MACHINE_GONE = t("router.machine-not-found-returned-to-the-list") })
 const FOCUS_SETTLE_MS = 2000
 const FOCUS_SETTLE_STEP_MS = 60
 const REPLAY_DEDUPE_MS = 1200

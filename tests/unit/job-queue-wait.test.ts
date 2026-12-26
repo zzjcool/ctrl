@@ -24,6 +24,8 @@ import { appSources } from "./app-source.ts"
 import { rmTree } from "../support/scratch.ts"
 import { fakeLauncher } from "./jobs-runner-harness.ts"
 import type { JobWorkerStartSpec } from "../../src/jobs/worker-handle.ts"
+import { installSnippetT } from "./i18n-snippet.ts"
+installSnippetT()
 
 const scratch: string[] = []
 async function scratchDir(prefix: string): Promise<string> {
@@ -366,7 +368,7 @@ test("the drawer says how long the job waited, in seconds under a minute and in 
   assert.equal(waitFormat.queueWaitLabel({ state: "exited", queuedMs: 0 }), "排队 1 秒")
   assert.equal(waitFormat.queueWaitLabel({ state: "exited" }), "—")
   assert.equal(waitFormat.queueWaitLabel({ state: "running", queuedMs: null }), "—", "a null wait renders nothing")
-  assert.ok(appJs.includes('["排队", queueWaitLabel(job)]'), "the drawer rows carry the queue wait")
+  assert.ok(appJs.includes('[t("job.queue"), queueWaitLabel(job)]'), "the drawer rows carry the queue wait")
 })
 
 test("a delegated job still runs to exited and a failing one still ends failed", async () => {

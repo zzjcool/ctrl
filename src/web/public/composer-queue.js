@@ -1,3 +1,4 @@
+import { t } from "./i18n.js"
 import { api, messageOf, toast } from "./api.js"
 import { scheduleTaskMeasure } from "./cards.js"
 import { absorbMarkers } from "./composer-attach.js"
@@ -110,8 +111,8 @@ function queueRow(item) {
   row.appendChild(el("span", "queue-item-text", item.text))
   const drop = el("button", "queue-item-drop")
   drop.type = "button"
-  drop.title = "移出队列"
-  drop.setAttribute("aria-label", `移出队列：${item.text}`)
+  drop.title = t("composer.remove-from-queue")
+  drop.setAttribute("aria-label", t("composer.remove-from-queue-0", [item.text]))
   drop.innerHTML = iconMarkup("x")
   drop.addEventListener("click", () => {
     void cancelInboxItem(item.seq)
@@ -147,7 +148,7 @@ function queueFocusRestore(seq) {
 function renderQueue() {
   const items = inboxItems()
   if (els.queueBar) els.queueBar.hidden = items.length === 0
-  if (els.queueCount) els.queueCount.textContent = items.length ? `排队 ${items.length} 条` : ""
+  if (els.queueCount) els.queueCount.textContent = items.length ? t("composer.0-queued", [items.length]) : ""
   const signature = items.map((item) => `${item.seq}\u0000${item.text}`).join("\u0001")
   if (!els.queueText || signature === queueRenderSignature) return
   const focusSeq = queueFocusKey()
@@ -160,7 +161,7 @@ async function cancelInboxItem(seq) {
   try {
     await api(`${INBOX_PATH}/${seq}`, { method: "DELETE" })
   } catch (error) {
-    toast(`撤销失败：${messageOf(error)}`)
+    toast(t("composer.failed-to-cancel-0", [messageOf(error)]))
     void refreshInbox()
     return false
   }
@@ -244,7 +245,7 @@ function markUnconfirmedUser(entry) {
   entry.timer = 0
   const node = entry.record.el
   node.dataset.unconfirmed = "true"
-  node.title = "未确认：这条消息还没收到服务端确认。服务端补上就转为正常，确认丢失才移出时间线"
+  node.title = t("composer.unconfirmed-this-message-has-not-been-acknow")
   invalidatePillAnchor()
   scheduleTaskMeasure()
   return true
