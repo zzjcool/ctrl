@@ -219,7 +219,7 @@ test("the rail carries a 能力 entry and the capabilities page before 设置", 
   assert.match(html, /id="capabilities-detail"/)
   assert.match(html, /id="capabilities-tabs"/)
   assert.match(html, /id="capabilities-warnings"[^>]*hidden/)
-  assert.equal((html.match(/role="dialog"/g) ?? []).length, 2)
+  assert.equal((html.match(/role="dialog"/g) ?? []).length, 3)
   assert.match(revamp, /\.cap-card:focus-visible\s*\{[^}]*outline: 2px solid var\(--accent\)/)
   assert.match(revamp, /@media \(max-width: 919px\)[\s\S]*?\.cap-input\s*\{[^}]*min-height: 44px/)
 })

@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/zzjcool/ctrl/main/scripts/install.s
 curl -fsSL https://raw.githubusercontent.com/zzjcool/ctrl/main/scripts/install.sh | CTRL_HOST=100.64.0.7 sh
 ```
 
-装好之后侧栏会显示当前版本。有新版本时可以在那里直接安装，也可以 `ctrl update --yes`。`ctrl update` 不带 `--yes` 只提示，不下载。
+装好之后侧栏会显示当前版本。全新安装首次打开页面会进入首次安装引导：确认数据目录与持久化提示、配置模型并测试连接、发送第一条消息；老用户（已有数据或模型配置）不会被引导打扰，也可以在 设置 → 重新查看引导 手动重看。有新版本时可以在侧栏直接安装，也可以 `ctrl update --yes`。`ctrl update` 不带 `--yes` 只提示，不下载。
 
 更新装好之后 ctrl 会自己重启：macOS 走 launchd，Linux 走 `systemctl --user restart ctrl.service`。**换成别的部署方式**（裸 supervisor、docker、runit……）时，用 `CTRL_SERVICE_RESTART` 告诉它怎么重启，命令会经 `sh -c` 执行：
 
@@ -76,7 +76,7 @@ docker compose up -d
 
 - **数据**：单卷 `/data` 保存全部持久状态，目录布局见上一节（`agents/`、`config.json`、`providers.json`、`auth-token`、`pi-agent/`、`secrets/`、`capabilities/`、`backups/`、`preview/`、`trash/` 等）；`cache/` 可随时清空，`tmp` 用临时目录，`logs/` 可选。首次启动会初始化统一目录布局并写入 marker，已有卷不会被重置；同一个数据卷同时只运行一个 ctrl 容器。`secrets/`、`auth-token` 等包含凭据，注意备份与权限。
 - **环境变量**：默认监听 `0.0.0.0:7333`，`CTRL_PORT` 可改端口；`CTRL_HOST` 可设外部访问域名以放行 Host 白名单；`CTRL_AGENT` 默认 `main`；`CTRL_WORKSPACE` 默认 `/workspace`（挂载项目目录用 `-v "$PWD:/workspace"`，容器内为非 root 的 uid 1000，写权限按需 `chown`）；`TZ` 默认 `Asia/Shanghai`，可覆盖；`CTRL_DATA_DIR` 默认 `/data`；`CTRL_AUTH_TOKEN` 可选预置认证 token，未设置时首次启动会自动生成到卷内 `/data/auth-token`（权限 `0600`，不打印到日志）。
-- **首次使用**：浏览器打开 `http://localhost:7333`。非 loopback 监听默认强制认证，查看 token 用 `docker exec ctrl cat /data/auth-token`（不要贴到公开地方），或在启动时传 `CTRL_AUTH_TOKEN`。`docker exec -it ctrl ctrl auth login` 可生成配对链接。空卷首次启动会自动完成数据目录初始化，随后即可打开页面。
+- **首次使用**：浏览器打开 `http://localhost:7333`。非 loopback 监听默认强制认证，查看 token 用 `docker exec ctrl cat /data/auth-token`（不要贴到公开地方），或在启动时传 `CTRL_AUTH_TOKEN`。`docker exec -it ctrl ctrl auth login` 可生成配对链接。空卷首次启动会自动完成数据目录初始化，随后打开页面会进入首次安装引导：确认数据卷位置、配置模型（支持 OpenAI 兼容/中转、Anthropic、Gemini 等）、测试连接并发送第一条消息；已有数据或配置的老用户不会看到引导，也可以在 设置 → 重新查看引导 手动打开。升级或重建容器时继续挂同一个卷（`-v ctrl-data:/data`）即可保留对话、记忆与配置。
 - **升级**：只换镜像 tag 并复用同一个 `ctrl-data` 卷（重新 `docker run`，或改 compose 里的 tag 后 `docker compose up -d`）。容器内代码在 `/app`，不会把发布版写进卷里的 `versions/`；不要运行 `install.sh`，也不建议在容器内自更新。
 
 - **备份**：直接快照数据卷即可，例如：

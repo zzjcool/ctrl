@@ -5,6 +5,7 @@ import type { LlmClient } from "../engine/types.ts"
 import type { UsageKind } from "../memory/usage.ts"
 import { getSetting, isOverridden } from "../settings/settings.ts"
 import { knownModels } from "../settings/models.ts"
+import { providerConnection } from "../settings/providers.ts"
 
 const MODEL_SETTING_BY_KIND: Readonly<Record<UsageKind, string>> = {
   turn: "turnModel",
@@ -53,6 +54,12 @@ export function compactingLlm(source: CompactionLlmSource): LlmClient {
 
 export const MAX_CACHED_CLIENTS = 8
 
+export interface DynamicClientResolution {
+  signature: string
+  model?: string
+  options: Partial<ChatCompletionsClientOptions>
+}
+
 interface SettingLlmFactoryOptions {
   baseModel: string
   baseEffort?: string
@@ -60,8 +67,27 @@ interface SettingLlmFactoryOptions {
   maxTokens: number
   agent?: string
   clientOptions?: Partial<ChatCompletionsClientOptions>
+  resolveClient?: () => DynamicClientResolution | undefined
   cache?: Map<string, LlmClient>
   wrap?: (client: LlmClient, kind: UsageKind) => LlmClient
+}
+
+export function providerClientResolver(input: { root: string; env: NodeJS.ProcessEnv; explicitModel?: string }): () => DynamicClientResolution | undefined {
+  const explicit = input.explicitModel?.trim() ?? ""
+  return () => {
+    const current = providerConnection(input)
+    if (current === undefined) return undefined
+    const signature = [current.providerId, current.baseUrl, current.apiKey ?? "", JSON.stringify(current.headers), current.model].join("\u0000")
+    return {
+      signature,
+      ...(explicit !== "" || current.model === "" ? {} : { model: current.model }),
+      options: {
+        baseUrl: current.baseUrl,
+        ...(current.apiKey === undefined ? {} : { apiKey: current.apiKey }),
+        headers: current.headers,
+      },
+    }
+  }
 }
 
 export type SettingLlmFactory = (requested: string, kind?: UsageKind) => LlmClient
@@ -69,8 +95,12 @@ export type SettingLlmFactory = (requested: string, kind?: UsageKind) => LlmClie
 export function createSettingLlmFactory(opts: SettingLlmFactoryOptions): SettingLlmFactory {
   const clients = opts.cache ?? new Map<string, LlmClient>()
   return (requested: string, kind: UsageKind = "turn"): LlmClient => {
-    const model = resolveModelSetting(kind, requested === "" ? opts.baseModel : requested)
-    const cacheKey = `${kind}\u0000${model}`
+    const resolved = opts.resolveClient?.()
+    const baseModel = resolved?.model ?? opts.baseModel
+    const asked = requested === "" || requested === opts.baseModel ? baseModel : requested
+    const model = resolveModelSetting(kind, asked)
+    const signature = resolved?.signature ?? ""
+    const cacheKey = signature === "" ? `${kind}\u0000${model}` : `${kind}\u0000${signature}\u0000${model}`
     const cached = clients.get(cacheKey)
     if (cached !== undefined) {
       clients.delete(cacheKey)
@@ -79,6 +109,7 @@ export function createSettingLlmFactory(opts: SettingLlmFactoryOptions): Setting
     }
     const built = createChatCompletionsClient({
       ...opts.clientOptions,
+      ...(resolved?.options ?? {}),
       model,
       env: opts.env,
       maxTokens: opts.maxTokens,

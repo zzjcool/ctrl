@@ -178,7 +178,7 @@ test("clicking the link switches the work column to the agent conversation", asy
   assert.deepEqual(work.addressState(), { page: "focus", id: FOCUS_ID, sub: "agent" })
   assert.equal(nodes("focus-agent").getAttribute("role"), null, "the agent view is a page, never a dialog")
   const html = readFileSync(new URL("../../src/web/public/index.html", import.meta.url), "utf8")
-  assert.equal((html.match(/role="dialog"/g) ?? []).length, 2, "still only the unlock gate and the preview are dialogs")
+  assert.equal((html.match(/role="dialog"/g) ?? []).length, 3, "still only the unlock gate, preview and onboarding are dialogs")
   agent.closeFocusAgent()
 })
 

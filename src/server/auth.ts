@@ -232,6 +232,7 @@ const PUBLIC_PATHS = new Set([
   "/logo.svg",
   "/logo-dark.svg",
   "/styles.css",
+  "/onboarding.css",
   "/work-critical.css",
   "/notice.css",
   "/panel.css",

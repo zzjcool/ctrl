@@ -80,7 +80,7 @@ test("the unlock gate is the one focusable shell; the detail views are pages, no
     assert.doesNotMatch(tag, /role="dialog"/, `#${id} is a page inside the column, not a dialog`)
     assert.doesNotMatch(tag, /tabindex="-1"/, `#${id} takes no opening focus of its own`)
   }
-  assert.equal((html.match(/role="dialog"/g) ?? []).length, 2, "two modals are left: the unlock gate and the preview")
+  assert.equal((html.match(/role="dialog"/g) ?? []).length, 3, "three modals are left: the unlock gate, the preview and onboarding")
   assert.equal(html.includes('id="drawer"'), false, "the memory overlay is gone")
   for (const id of ["focus-detail-backdrop", "job-detail-backdrop"]) {
     assert.equal(html.includes(`id="${id}"`), false, `no ${id}: a detail view raises no scrim`)

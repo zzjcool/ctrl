@@ -25,6 +25,7 @@ ENV NODE_ENV=production \
     CTRL_AGENT=main \
     CTRL_PORT=7333 \
     CTRL_BIND_HOST=0.0.0.0 \
+    CTRL_CONTAINER=1 \
     PI_OFFLINE=1
 
 RUN apt-get update \

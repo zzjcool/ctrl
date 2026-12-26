@@ -69,7 +69,7 @@ import {
 } from "./heartbeat.ts"
 import type { Heartbeat, ProposalSummary } from "./heartbeat.ts"
 import { installTriggerRuntime, startTriggerLoop } from "./trigger-wiring.ts"
-import { createSettingLlmFactory } from "./llm-factory.ts"
+import { createSettingLlmFactory, providerClientResolver } from "./llm-factory.ts"
 import { applySecurityHeaders, hostNamesAllowed, refuseUnsafeRequest, sendJson, serveStatic } from "./http.ts"
 import { createServerFocusActors } from "./focus-runtime-wiring.ts"
 import type { FocusActorService } from "../focus/service.ts"
@@ -337,7 +337,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   const llmOptions = { baseModel: model, baseEffort: reasoningEffort, env, maxTokens, agent: agentName, clientOptions }
   const settingsLlm = createSettingLlmFactory({
     ...llmOptions,
-    wrap: (client, kind) =>
+    resolveClient: providerClientResolver({ root, env, explicitModel: config.model?.trim() || env.PI_DURABLE_MODEL || "" }), wrap: (client, kind) =>
       kind === "compaction"
         ? createAttachmentLlm(client, { env })
         : createRecordingLlm(createAttachmentLlm(client, { env }), { db: () => memory.handle(), kind }),

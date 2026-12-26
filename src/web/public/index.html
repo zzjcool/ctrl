@@ -50,6 +50,7 @@
     <link rel="stylesheet" href="/tool-duration.css" />
     <link rel="stylesheet" href="/tool-stream.css" />
     <link rel="stylesheet" href="/triggers.css" />
+    <link rel="stylesheet" href="/onboarding.css" />
   </head>
   <body>
     <div class="page" id="page" data-rail-open="false">
@@ -681,6 +682,7 @@
                     <span class="autonomy-label" id="autonomy-label">冻结自治</span>
                     <span class="autonomy-mark" aria-hidden="true"></span>
                   </button>
+                  <button class="settings-reopen" id="onboarding-reopen" type="button"><span>重新查看引导</span></button>
                 </section>
                 <section class="settings-about" id="settings-version" aria-label="关于" hidden>
                   <h3 class="settings-group-title">
@@ -1074,5 +1076,161 @@
     </div>
     <script type="module" src="/app.js"></script>
     <script type="module" src="/revamp.js"></script>
+    <div class="onboarding-scrim" id="onboarding-scrim" hidden></div>
+    <div
+      class="onboarding"
+      id="onboarding"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="onboarding-title"
+      tabindex="-1"
+      hidden
+    >
+      <div class="onboarding-panel">
+        <header class="onboarding-head">
+          <span class="onboarding-brand">ctrl</span>
+          <button class="onboarding-skip" id="onboarding-skip" type="button">跳过引导</button>
+        </header>
+        <ol class="onboarding-steps" id="onboarding-steps" aria-label="设置进度">
+          <li class="onboarding-step" data-onboarding-step="welcome"><span class="onboarding-step-num">1</span><span class="onboarding-step-label">欢迎</span></li>
+          <li class="onboarding-step" data-onboarding-step="provider"><span class="onboarding-step-num">2</span><span class="onboarding-step-label">模型</span></li>
+          <li class="onboarding-step" data-onboarding-step="preferences"><span class="onboarding-step-num">3</span><span class="onboarding-step-label">偏好</span></li>
+          <li class="onboarding-step" data-onboarding-step="first-message"><span class="onboarding-step-num">4</span><span class="onboarding-step-label">消息</span></li>
+        </ol>
+        <div class="onboarding-content">
+          <h1 class="onboarding-title" id="onboarding-title" tabindex="-1">欢迎使用 ctrl</h1>
+          <p class="onboarding-alert" id="onboarding-global-error" role="alert" hidden></p>
+          <p class="onboarding-status" id="onboarding-global-status" role="status" hidden></p>
+          <section class="onboarding-view" data-onboarding-view="welcome">
+            <p class="onboarding-copy">ctrl 是一个常驻本机的代理工作台。完成几步简单设置后，就可以开始派发任务。</p>
+            <div class="onboarding-card">
+              <h2 class="onboarding-card-title">数据持久化</h2>
+              <p class="onboarding-copy" id="onboarding-data-note"></p>
+              <p class="onboarding-copy">数据目录：<code class="onboarding-path" id="onboarding-data-dir">—</code></p>
+              <p class="onboarding-hint" id="onboarding-container-hint" hidden></p>
+              <p class="onboarding-hint" id="onboarding-local-hint" hidden></p>
+            </div>
+            <div class="onboarding-actions">
+              <button class="onboarding-btn onboarding-btn-primary" id="onboarding-start" type="button">开始设置</button>
+            </div>
+          </section>
+          <section class="onboarding-view" data-onboarding-view="provider" hidden>
+            <p class="onboarding-copy">连接一个模型接入点，ctrl 才能开始工作。密钥只会提交给本地 provider API。</p>
+            <p class="onboarding-alert" id="onboarding-provider-error" role="alert" hidden></p>
+            <div class="onboarding-summary" id="onboarding-provider-summary">
+              <p class="onboarding-status" id="onboarding-summary-note" role="status" hidden></p>
+              <dl class="onboarding-summary-list">
+                <div class="onboarding-summary-row"><dt>名称</dt><dd id="onboarding-summary-name">—</dd></div>
+                <div class="onboarding-summary-row"><dt>Base URL</dt><dd class="onboarding-path" id="onboarding-summary-baseurl">—</dd></div>
+                <div class="onboarding-summary-row"><dt>密钥</dt><dd class="onboarding-path" id="onboarding-summary-key">—</dd></div>
+              </dl>
+              <div class="onboarding-actions">
+                <button class="onboarding-btn onboarding-btn-ghost" id="onboarding-provider-back" type="button">返回</button>
+                <button class="onboarding-btn" id="onboarding-provider-new" type="button">配置新的接入点</button>
+                <button class="onboarding-btn onboarding-btn-primary" id="onboarding-provider-continue" type="button">继续</button>
+              </div>
+            </div>
+            <form class="onboarding-form" id="onboarding-provider-form" novalidate hidden>
+              <div class="onboarding-field">
+                <label class="onboarding-label" for="onboarding-protocol">协议</label>
+                <select class="onb-select" id="onboarding-protocol">
+                  <option value="openai-completions">OpenAI 兼容（openai-completions）</option>
+                  <option value="openai-responses">OpenAI Responses（openai-responses）</option>
+                  <option value="anthropic-messages">Anthropic Messages（anthropic-messages）</option>
+                  <option value="google-generative-ai">Google Generative AI（google-generative-ai）</option>
+                </select>
+              </div>
+              <div class="onboarding-field">
+                <label class="onboarding-label" for="onboarding-baseurl">Base URL</label>
+                <input class="onb-input" id="onboarding-baseurl" type="url" value="https://api.openai.com/v1" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false" />
+              </div>
+              <div class="onboarding-field">
+                <label class="onboarding-label" for="onboarding-apikey">API Key</label>
+                <div class="onboarding-key-row">
+                  <input class="onb-input" id="onboarding-apikey" type="password" placeholder="粘贴 API Key" autocomplete="off" spellcheck="false" />
+                  <button class="onboarding-key-toggle" id="onboarding-key-toggle" type="button" aria-pressed="false" aria-label="显示密钥">显示</button>
+                </div>
+              </div>
+              <div class="onboarding-field">
+                <label class="onboarding-label" for="onboarding-model">模型</label>
+                <div class="onboarding-inline-row">
+                  <input class="onb-input" id="onboarding-model" type="text" list="onboarding-model-list" placeholder="例如 gpt-4o-mini" autocomplete="off" spellcheck="false" />
+                  <button class="onboarding-btn" id="onboarding-discover" type="button">获取模型列表</button>
+                </div>
+                <datalist id="onboarding-model-list"></datalist>
+              </div>
+              <p class="onboarding-status" id="onboarding-test-result" role="status" hidden></p>
+              <p class="onboarding-status" id="onboarding-discover-result" role="status" hidden></p>
+              <p class="onboarding-status" id="onboarding-provider-save-status" role="status" hidden></p>
+              <div class="onboarding-actions">
+                <button class="onboarding-btn onboarding-btn-ghost" id="onboarding-provider-form-back" type="button">返回</button>
+                <button class="onboarding-btn" id="onboarding-test" type="button">测试连接</button>
+                <button class="onboarding-btn" id="onboarding-provider-later" type="button">稍后配置</button>
+                <button class="onboarding-btn onboarding-btn-primary" id="onboarding-provider-save" type="button">保存并继续</button>
+              </div>
+            </form>
+          </section>
+          <section class="onboarding-view" data-onboarding-view="preferences" hidden>
+            <p class="onboarding-copy">选择界面主题，并确认工作区已就绪。</p>
+            <p class="onboarding-alert" id="onboarding-preferences-error" role="alert" hidden></p>
+            <p class="onboarding-status" id="onboarding-preferences-status" role="status" hidden></p>
+            <p class="onboarding-notice" id="onboarding-provider-skip-note" role="status" hidden></p>
+            <fieldset class="onboarding-fieldset">
+              <legend class="onboarding-label">主题</legend>
+              <div class="onboarding-theme-group" role="group" aria-label="主题">
+                <button class="onboarding-theme" id="onboarding-theme-auto" type="button" data-theme-choice="auto" aria-pressed="false">跟随系统</button>
+                <button class="onboarding-theme" id="onboarding-theme-light" type="button" data-theme-choice="light" aria-pressed="false">浅色</button>
+                <button class="onboarding-theme" id="onboarding-theme-dark" type="button" data-theme-choice="dark" aria-pressed="false">深色</button>
+              </div>
+            </fieldset>
+            <div class="onboarding-card">
+              <p class="onboarding-copy">工作区：<code class="onboarding-path" id="onboarding-workspace">—</code></p>
+              <p class="onboarding-copy">默认角色 main 已就绪，进入主界面后就可以开始派发任务。</p>
+            </div>
+            <div class="onboarding-actions">
+              <button class="onboarding-btn onboarding-btn-ghost" id="onboarding-preferences-back" type="button">返回</button>
+              <button class="onboarding-btn onboarding-btn-primary" id="onboarding-preferences-continue" type="button">继续</button>
+            </div>
+          </section>
+          <section class="onboarding-view" data-onboarding-view="first-message" hidden>
+            <p class="onboarding-alert" id="onboarding-message-error" role="alert" hidden></p>
+            <p class="onboarding-status" id="onboarding-message-status" role="status" hidden></p>
+            <div class="onboarding-unconfigured" id="onboarding-first-unconfigured" hidden>
+              <p class="onboarding-copy">还没有配置模型，暂时无法发送消息。你可以先返回配置模型，或先进入主界面，稍后在设置里配置。</p>
+              <div class="onboarding-actions">
+                <button class="onboarding-btn" id="onboarding-first-configure" type="button">返回配置模型</button>
+                <button class="onboarding-btn onboarding-btn-primary" id="onboarding-first-enter" type="button">先进入主界面</button>
+              </div>
+            </div>
+            <div class="onboarding-configured" id="onboarding-first-configured" hidden>
+              <p class="onboarding-copy">选一个示例任务，或直接写下你想让 ctrl 做的事。</p>
+              <div class="onboarding-examples" id="onboarding-examples" role="group" aria-label="示例任务">
+                <button class="onboarding-example" type="button">帮我总结一下这个项目的结构和启动方式</button>
+                <button class="onboarding-example" type="button">列出当前仓库最近的改动和待办事项</button>
+                <button class="onboarding-example" type="button">写一个脚本检查所有测试并汇报失败项</button>
+              </div>
+              <div class="onboarding-field">
+                <label class="onboarding-label" for="onboarding-message">第一条消息</label>
+                <textarea class="onb-textarea" id="onboarding-message" rows="5" placeholder="描述你想让 ctrl 做的事…"></textarea>
+              </div>
+              <div class="onboarding-actions">
+                <button class="onboarding-btn onboarding-btn-ghost" id="onboarding-first-back" type="button">返回</button>
+                <button class="onboarding-btn onboarding-btn-primary" id="onboarding-send" type="button">发送并完成</button>
+                <button class="onboarding-btn" id="onboarding-retry-save" type="button" hidden>重试保存</button>
+              </div>
+            </div>
+          </section>
+          <section class="onboarding-view" data-onboarding-view="done" hidden>
+            <p class="onboarding-copy">回复会出现在主界面。之后可以在设置里的「重新查看引导」再看一遍。</p>
+            <div class="onboarding-actions">
+              <button class="onboarding-btn onboarding-btn-primary" id="onboarding-done-enter" type="button">进入主界面</button>
+              <button class="onboarding-btn" id="onboarding-done-settings" type="button">打开设置</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+    <button class="onboarding-banner" id="onboarding-banner" type="button" hidden>还没有配置模型 · 去设置配置</button>
+    <script type="module" src="/onboarding.js"></script>
   </body>
 </html>

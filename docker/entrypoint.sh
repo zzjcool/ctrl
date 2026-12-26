@@ -8,6 +8,7 @@ export CTRL_WORKSPACE="${CTRL_WORKSPACE:-/workspace}"
 export CTRL_AGENT="${CTRL_AGENT:-main}"
 export CTRL_PORT="${CTRL_PORT:-7333}"
 export CTRL_BIND_HOST="${CTRL_BIND_HOST:-0.0.0.0}"
+export CTRL_CONTAINER="${CTRL_CONTAINER:-1}"
 export PI_OFFLINE="${PI_OFFLINE:-1}"
 
 CLI="/app/dist/cli/index.js"
@@ -87,7 +88,7 @@ fi
 
 marker="$data_dir/.ctrl-layout.json"
 if [ ! -f "$marker" ]; then
-  log "first start: initializing data layout in $data_dir"
+  log "first start: initializing data layout in $data_dir (mount a volume at $data_dir to keep data across container replacement)"
   node "$CLI" data migrate
 else
   log "using existing data directory $data_dir"
@@ -100,7 +101,7 @@ if [ -n "${CTRL_AUTH_TOKEN:-}" ]; then
 else
   log "auth: token is in $data_dir/auth-token (mode 0600; read it with: docker exec <container> cat $data_dir/auth-token)"
 fi
-log "first use: open http://localhost:$port and sign in with that token"
+log "first use: open http://localhost:$port, sign in with that token, then follow the setup guide"
 
 exec node "$CLI" \
   --agent "$agent" \

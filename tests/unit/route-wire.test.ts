@@ -129,7 +129,7 @@ test("a detail reports whether it really opened, so the address can tell the tru
 })
 
 test("the address never adds a second navigation surface", () => {
-  assert.equal((html.match(/role="dialog"/g) ?? []).length, 2, "only the unlock gate and the preview are dialogs")
+  assert.equal((html.match(/role="dialog"/g) ?? []).length, 3, "only the unlock gate, preview and onboarding are dialogs")
   assert.doesNotMatch(moduleText("route.js") + moduleText("router.js") + work, /role="dialog"|createOverlay|aria-modal|z-index/, "routing never mounts a surface of its own")
   assert.doesNotMatch(moduleSlice("router.js", "export async function applyAddress(", "export function wireAddress("), /createOverlay|aria-modal/, "a replay only drives the navigation that already exists")
   const pages = (html.match(/data-work-page="/g) ?? []).length
