@@ -29,6 +29,8 @@ import {
 interface Plan {
   content: string[]
   delayMs: number
+  slowIndex?: number
+  slowMs?: number
 }
 
 interface PlanLlm {
@@ -68,10 +70,11 @@ function writePlan(response: ServerResponse, plan: Plan, id: number, timers: Set
     const delta = index === 0 ? { role: "assistant", content: text } : { content: text }
     response.write(frame(id, delta))
     index += 1
+    const wait = index - 1 === plan.slowIndex ? (plan.slowMs ?? plan.delayMs) : plan.delayMs
     const timer = setTimeout(() => {
       timers.delete(timer)
       next()
-    }, plan.delayMs)
+    }, wait)
     timers.add(timer)
   }
   next()
@@ -216,6 +219,7 @@ const INSTALL_PROBE = `(() => {
         gap: timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop,
         partial: Boolean(partial),
         partialLen: partial ? (partial.textContent || '').length : 0,
+        strongs: partial ? partial.querySelectorAll('strong').length : 0,
         batches: document.querySelectorAll('.ink-batch').length,
         animations: document.getAnimations().length,
       })
@@ -237,25 +241,48 @@ const INSTALL_PROBE = `(() => {
   return true
 })()`
 
-function analyzeFrames(frames: Array<Record<string, number>>): { normalCount: number; maxDelta: number; jumps: number; translateMin: number } {
+interface FrameStats {
+  normalCount: number
+  maxDelta: number
+  jumps: number
+  translateMin: number
+  strongFrames: number
+  partialDrops: number
+  maxGap: number
+}
+
+function analyzeFrames(frames: Array<Record<string, number>>): FrameStats {
   let normalCount = 0
   let maxDelta = 0
   let jumps = 0
   let translateMin = 0
+  let strongFrames = 0
+  let partialDrops = 0
+  let maxGap = 0
+  let lastLen = 0
+  let previousPartial = false
   for (let index = 1; index < frames.length; index += 1) {
     const previous = frames[index - 1]!
     const current = frames[index]!
-    if (!previous.partial || !current.partial) continue
+    if (!previous.partial || !current.partial) {
+      previousPartial = false
+      continue
+    }
     const dt = current.t - previous.t
     const delta = Math.abs(current.F - previous.F)
     if (current.translateY < translateMin) translateMin = current.translateY
+    if (Number(current.strongs) > 0) strongFrames += 1
+    if (previousPartial && Number(current.partialLen) < lastLen - 1) partialDrops += 1
+    lastLen = Number(current.partialLen)
+    previousPartial = true
+    if (dt > maxGap) maxGap = dt
     if (delta >= 28) jumps += 1
     if (dt >= 10 && dt <= 25) {
       normalCount += 1
       if (delta > maxDelta) maxDelta = delta
     }
   }
-  return { normalCount, maxDelta, jumps, translateMin }
+  return { normalCount, maxDelta, jumps, translateMin, strongFrames, partialDrops, maxGap }
 }
 
 async function readPosition(running: RunningServer): Promise<Record<string, unknown>> {
@@ -559,6 +586,363 @@ test("manual wheel up detaches smooth follow mid-stream and jump pill restores t
       await assertDetachedHoldAndRestore(page, fixture, detached)
       await clickJumpPill(page)
       assert.deepEqual(consoleErrors(browser.devtools.events, from), [], "no console errors during manual interrupt")
+    } finally {
+      await page.close()
+    }
+  } finally {
+    await browser.close()
+    await fixture.close()
+  }
+})
+
+const BOLD_CHUNKS = [
+  "列表说明：\n\n- **持久化",
+  "具体已读锚点**：记录每行的读取位置。\n",
+  "- __粗体下划线__ 与 **中文标点：**，后接普通文字。\n",
+  "- **粗体 *斜体*** 与 `行内代码` 以及 [**链接**](https://example.com/bold)。\n",
+  "- **a**和**b** 两个相邻粗体。\n",
+  "\n| 表头 | 值 |\n",
+  "| --- | --- |\n",
+  "| **表格粗体** | 普通 |\n\n",
+  "- 未闭合 **暂存",
+  "文本** 闭合后加粗。\n\n",
+  "尾声 " + END,
+]
+
+const BOLD_SCENARIOS: Array<{ label: string; viewport: Viewport; scheme: "light" | "dark" }> = [
+  { label: "mobile-dpr3-light", viewport: { ...MOBILE, dpr: 3 }, scheme: "light" },
+  { label: "mobile-dpr3-dark", viewport: { ...MOBILE, dpr: 3 }, scheme: "dark" },
+  { label: "desktop-light", viewport: DESKTOP, scheme: "light" },
+  { label: "desktop-dark", viewport: DESKTOP, scheme: "dark" },
+]
+
+const BOLD_MID_STRONGS = ["持久化具体已读锚点", "粗体下划线", "中文标点：", "粗体 斜体", "链接", "a", "b"]
+
+const BOLD_SNAPSHOT_JS = `(() => {
+  const row = document.querySelector('.row-partial')
+  if (!row) return { partial: false }
+  const clone = row.cloneNode(true)
+  for (const code of Array.from(clone.querySelectorAll('code'))) code.remove()
+  const plain = clone.textContent || ''
+  const strongs = Array.from(row.querySelectorAll('strong')).map((node) => ({
+    text: node.textContent || '',
+    weight: Number(getComputedStyle(node).fontWeight),
+    inCode: Boolean(node.closest('code')),
+    inLink: Boolean(node.closest('a')),
+  }))
+  const ems = Array.from(row.querySelectorAll('em')).map((node) => node.textContent || '')
+  const code = Array.from(row.querySelectorAll('code')).map((node) => node.textContent || '')
+  const links = Array.from(row.querySelectorAll('a')).map((node) => ({
+    href: node.getAttribute('href'),
+    text: node.textContent || '',
+  }))
+  const lis = Array.from(row.querySelectorAll('li')).map((node) => node.textContent || '')
+  const range = document.createRange()
+  range.selectNodeContents(row)
+  const selection = window.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
+  const selected = String(selection)
+  selection.removeAllRanges()
+  return {
+    partial: true,
+    text: row.textContent || '',
+    plain,
+    strongs,
+    ems,
+    code,
+    links,
+    lis,
+    selected,
+    batches: document.querySelectorAll('.ink-batch').length,
+    tableRows: row.querySelectorAll('table tbody tr').length,
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  }
+})()`
+
+interface BoldSnapshot {
+  partial: boolean
+  text?: string
+  plain?: string
+  strongs?: Array<{ text: string; weight: number; inCode: boolean; inLink: boolean }>
+  ems?: string[]
+  code?: string[]
+  links?: Array<{ href: string | null; text: string }>
+  lis?: string[]
+  selected?: string
+  batches?: number
+  tableRows?: number
+  overflow?: number
+}
+
+async function boldSnapshot(page: PageContext): Promise<BoldSnapshot> {
+  return await page.evaluate<BoldSnapshot>(BOLD_SNAPSHOT_JS)
+}
+
+async function captureBold(page: PageContext, label: string, phase: string): Promise<void> {
+  const dir = process.env.STREAM_BOLD_SHOTS
+  if (!dir) return
+  const prefix = process.env.STREAM_BOLD_PREFIX || "after"
+  await page.screenshot(path.join(dir, `${prefix}-${label}-${phase}.png`))
+}
+
+function assertBoldStrongs(snapshot: BoldSnapshot, expected: string[]): void {
+  const strongs = snapshot.strongs || []
+  for (const text of expected) {
+    const hits = strongs.filter((entry) => entry.text === text)
+    assert.equal(hits.length, 1, `exactly one strong for ${text}, saw ${JSON.stringify(strongs)}`)
+    assert.ok(hits[0]!.weight >= 600, `strong ${text} computed weight is ${hits[0]!.weight}`)
+    assert.equal(hits[0]!.inCode, false, `strong ${text} is not inside code`)
+  }
+}
+
+function assertBoldInline(snapshot: BoldSnapshot, expected: string[]): void {
+  assert.equal(snapshot.partial, true, "stream is still partial before done")
+  assert.equal(/\*\*|__/.test(snapshot.plain || ""), false, `raw delimiters leaked: ${snapshot.plain}`)
+  assert.equal(/\*\*|__/.test(snapshot.selected || ""), false, "copied text contains no markdown delimiters")
+  assertBoldStrongs(snapshot, expected)
+  assert.ok((snapshot.ems || []).includes("斜体"), "nested italic rendered during streaming")
+  assert.ok((snapshot.code || []).includes("行内代码"), "inline code rendered during streaming")
+  assert.deepEqual(snapshot.links, [{ href: "https://example.com/bold", text: "链接" }])
+  assert.ok((snapshot.lis || []).some((item) => item.includes("持久化具体已读锚点：")), "list item keeps rendered bold prefix")
+  assert.ok((snapshot.lis || []).some((item) => item.includes("__") === false && item.includes("粗体下划线")), "underscore bold rendered in list")
+  assert.equal(snapshot.overflow, 0, "no horizontal overflow during bold streaming")
+}
+
+const BOLD_SETTLED_JS = `(() => {
+  const marker = ${JSON.stringify(END)}
+  const row = Array.from(document.querySelectorAll('.row-agent:not(.row-partial)')).find((item) => (item.textContent || '').includes(marker))
+  if (!row) return { partial: false }
+  const clone = row.cloneNode(true)
+  for (const code of Array.from(clone.querySelectorAll('code'))) code.remove()
+  const plain = clone.textContent || ''
+  const strongs = Array.from(row.querySelectorAll('strong')).map((node) => ({
+    text: node.textContent || '',
+    weight: Number(getComputedStyle(node).fontWeight),
+    inCode: Boolean(node.closest('code')),
+    inLink: Boolean(node.closest('a')),
+  }))
+  const range = document.createRange()
+  range.selectNodeContents(row)
+  const selection = window.getSelection()
+  selection.removeAllRanges()
+  selection.addRange(range)
+  const selected = String(selection)
+  selection.removeAllRanges()
+  return {
+    partial: false,
+    text: row.textContent || '',
+    plain,
+    strongs,
+    ems: Array.from(row.querySelectorAll('em')).map((node) => node.textContent || ''),
+    code: Array.from(row.querySelectorAll('code')).map((node) => node.textContent || ''),
+    links: Array.from(row.querySelectorAll('a')).map((node) => ({ href: node.getAttribute('href'), text: node.textContent || '' })),
+    lis: Array.from(row.querySelectorAll('li')).map((node) => node.textContent || ''),
+    selected,
+    batches: document.querySelectorAll('.ink-batch').length,
+    tableRows: row.querySelectorAll('table tbody tr').length,
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  }
+})()`
+
+async function assertBoldMid(page: PageContext, label: string, captureOnly: boolean): Promise<void> {
+  await captureBold(page, label, "mid")
+  if (captureOnly) return
+  const mid = await boldSnapshot(page)
+  assertBoldInline(mid, BOLD_MID_STRONGS)
+}
+
+async function assertBoldUnclosed(page: PageContext): Promise<void> {
+  await page.waitFor(`(() => { const p = document.querySelector('.row-partial'); const t = p ? p.textContent || '' : ''; return Boolean(p && t.includes('暂存') && !t.includes('暂存文本')) })()`, 8_000)
+  const open = await boldSnapshot(page)
+  assert.equal(open.partial, true)
+  assert.equal(/\*\*|__/.test(open.plain || ""), false, "unclosed opening marker stays hidden")
+  assert.equal((open.strongs || []).some((entry) => entry.text === "暂存文本"), false, "unclosed bold is not strong yet")
+  assert.ok((open.plain || "").includes("暂存"), "unclosed bold text remains visible")
+  assertBoldStrongs(open, ["表格粗体"])
+  assert.equal(open.tableRows, 1, "streamed table row keeps bold cell")
+  await page.waitFor(`(() => { const p = document.querySelector('.row-partial'); return Boolean(p && Array.from(p.querySelectorAll('strong')).some((node) => node.textContent === '暂存文本')) })()`, 8_000)
+  const closed = await boldSnapshot(page)
+  assertBoldStrongs(closed, ["暂存文本"])
+}
+
+async function assertBoldDone(page: PageContext, label: string): Promise<void> {
+  await captureBold(page, label, "done")
+  const done = await page.evaluate<BoldSnapshot>(BOLD_SETTLED_JS)
+  assert.equal(done.partial, false, "settled row found")
+  assert.equal(/\*\*|__/.test(done.plain || ""), false, "final prose has no raw delimiters")
+  assert.equal(/\*\*|__/.test(done.selected || ""), false, "final copy has no raw delimiters")
+  assertBoldStrongs(done, [...BOLD_MID_STRONGS, "暂存文本", "表格粗体"])
+  assert.equal(done.tableRows, 1, "settled table keeps its row")
+  assert.ok((done.ems || []).includes("斜体"))
+  assert.ok((done.code || []).includes("行内代码"))
+  assert.deepEqual(done.links, [{ href: "https://example.com/bold", text: "链接" }])
+  assert.equal(done.batches, 0)
+  assert.equal(done.overflow, 0)
+}
+
+async function assertInkNoReplay(page: PageContext): Promise<void> {
+  const result = await page.evaluate<Record<string, unknown>>(`(async () => {
+    const host = document.createElement('div')
+    host.className = 'row-body'
+    const mount = document.createElement('div')
+    host.appendChild(mount)
+    document.body.appendChild(host)
+    const ink = await import('/ink-prose.js')
+    ink.paintInkProse(mount, '前缀**粗体', { animate: true, final: false })
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    const before = Array.from(mount.querySelectorAll('.ink-batch')).pop()
+    const animBefore = before && before.getAnimations()[0]
+    const timeBefore = animBefore ? animBefore.currentTime : null
+    const opacityBefore = before ? Number(getComputedStyle(before).opacity) : null
+    ink.paintInkProse(mount, '前缀**粗体**', { animate: true, final: false })
+    const strong = mount.querySelector('strong')
+    const after = strong && strong.querySelector('.ink-batch')
+    const animAfter = after && after.getAnimations()[0]
+    const timeAfter = animAfter ? animAfter.currentTime : null
+    const opacityAfter = after ? Number(getComputedStyle(after).opacity) : null
+    ink.resetInkProse(mount)
+    host.remove()
+    return {
+      strong: Boolean(strong),
+      text: strong ? strong.textContent : null,
+      retained: Boolean(before && after && before === after),
+      timeBefore,
+      timeAfter,
+      opacityBefore,
+      opacityAfter,
+    }
+  })()`)
+  assert.equal(result.strong, true, "closing delimiter wraps existing content into strong")
+  assert.equal(result.text, "粗体")
+  assert.equal(result.retained, true, "existing ink span is moved into strong, not recreated")
+  assert.ok(Number(result.timeAfter) >= Number(result.timeBefore), "animation time did not restart on wrap")
+  assert.ok(Number(result.opacityAfter) >= Number(result.opacityBefore) - 0.03, "opacity did not dip on wrap")
+}
+
+async function runBoldScenario(devtools: Devtools, fixture: Fixture, scenario: { label: string; viewport: Viewport; scheme: "light" | "dark" }): Promise<void> {
+  const page = await openTimeline(devtools, fixture.running, scenario.viewport, scenario.scheme)
+  const captureOnly = process.env.STREAM_BOLD_CAPTURE_ONLY === "1"
+  try {
+    fixture.llm.push({ content: BOLD_CHUNKS, delayMs: 160, slowIndex: 8, slowMs: 1200 })
+    await sendFromUi(page, "请流式输出内联加粗测试")
+    await page.waitFor(`(() => { const p = document.querySelector('.row-partial'); return Boolean(p && (p.textContent || '').includes('相邻粗体')) })()`, 12_000)
+    await assertBoldMid(page, scenario.label, captureOnly)
+    if (captureOnly) {
+      await waitStreamSettled(page)
+      await sleep(900)
+      await captureBold(page, scenario.label, "done")
+      return
+    }
+    await assertBoldUnclosed(page)
+    await waitStreamSettled(page)
+    await sleep(900)
+    await assertBoldDone(page, scenario.label)
+    if (scenario.label === "mobile-dpr3-light") await assertInkNoReplay(page)
+  } finally {
+    await page.close()
+  }
+}
+
+test("streaming inline bold renders before completion across viewports and themes", { timeout: 180_000 }, async () => {
+  const fixture = await startFixture()
+  const browser = await bootBrowser(fixture.scratch)
+  try {
+    const from = browser.devtools.events.length
+    const only = process.env.BOLD_SCENARIO
+    const scenarios = only ? BOLD_SCENARIOS.filter((item) => item.label === only) : BOLD_SCENARIOS
+    for (const scenario of scenarios) await runBoldScenario(browser.devtools, fixture, scenario)
+    assert.deepEqual(consoleErrors(browser.devtools.events, from), [], "no console errors during bold streaming")
+  } finally {
+    await browser.close()
+    await fixture.close()
+  }
+})
+
+function boldFrameChunks(): string[] {
+  const chunks: string[] = []
+  for (let index = 0; index < 48; index += 1) {
+    chunks.push(`第${index}段 **跨块粗`)
+    chunks.push(`体${index}** 与普通流式文字继续输出。`)
+  }
+  chunks.push(END)
+  return chunks
+}
+
+async function installBoldFrameProbe(page: PageContext): Promise<void> {
+  await page.evaluate(INSTALL_PROBE)
+  await page.evaluate(`(() => {
+    window.__inkLongTasks = []
+    try {
+      const observer = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) window.__inkLongTasks.push(entry.duration)
+      })
+      observer.observe({ entryTypes: ['longtask'] })
+    } catch {}
+    return true
+  })()`)
+  await page.evaluate(`window.__inkProbe.start()`)
+}
+
+async function assertBoldFrameMid(page: PageContext): Promise<void> {
+  await page.waitFor(`(() => {
+    const partial = document.querySelector('.row-partial')
+    if (!partial) return false
+    return partial.querySelectorAll('strong').length >= 2 && (partial.textContent || '').includes('跨块粗体0')
+  })()`, 12_000)
+  const mid = await boldSnapshot(page)
+  assert.equal(mid.partial, true, "bold frames sampled before done")
+  assert.equal(/\*\*|__/.test(mid.plain || ""), false, `frame mid leaked delimiters: ${mid.plain}`)
+  const strongs = mid.strongs || []
+  assert.ok(strongs.length >= 2, "streamed strong nodes present mid-flight")
+  assert.ok(strongs.every((entry) => entry.weight >= 600 && entry.inCode === false), "streamed strongs are bold")
+  assert.ok(strongs.some((entry) => entry.text.startsWith("跨块粗体")), "cross-chunk bold rendered")
+}
+
+async function assertBoldFrameDone(page: PageContext): Promise<void> {
+  const done = await page.evaluate<BoldSnapshot>(BOLD_SETTLED_JS)
+  assert.equal(done.partial, false, "settled row found after bold frames")
+  assert.equal(/\*\*|__/.test(done.plain || ""), false, "settled bold frames have no raw delimiters")
+  const strongs = done.strongs || []
+  assert.equal(strongs.length, 48, `all 48 cross-chunk strongs survived, saw ${strongs.length}`)
+  assert.ok(strongs.every((entry) => entry.weight >= 600), "all settled strongs keep bold weight")
+  assert.equal(done.batches, 0)
+  assert.equal(done.overflow, 0)
+}
+
+async function collectBoldFrameStats(page: PageContext): Promise<{ stats: FrameStats; longTasks: number[] }> {
+  const frames = await page.evaluate<Array<Record<string, number>>>(`window.__inkProbe.stop()`)
+  const longTasks = await page.evaluate<number[]>(`window.__inkLongTasks || []`)
+  return { stats: analyzeFrames(frames), longTasks }
+}
+
+function assertBoldFrameStats(result: { stats: FrameStats; longTasks: number[] }): void {
+  const { stats, longTasks } = result
+  assert.ok(stats.normalCount >= 60, `captured ${stats.normalCount} normal frames at 300 tok/s`)
+  assert.ok(stats.maxDelta <= 19.5, `bold stream frame delta stayed bounded at ${stats.maxDelta}px`)
+  assert.equal(stats.jumps, 0, "no full-line jumps while bold paragraphs stream")
+  assert.ok(stats.strongFrames >= 20, `strong frames sampled midstream: ${stats.strongFrames}`)
+  assert.equal(stats.partialDrops, 0, "partial text length never dropped during bold streaming")
+  assert.ok(stats.maxGap <= 120, `max frame gap ${stats.maxGap}ms stayed reasonable`)
+  assert.equal(longTasks.filter((duration) => duration >= 100).length, 0, `long tasks: ${JSON.stringify(longTasks)}`)
+}
+
+test("300 tok/s cross-chunk bold keeps smooth subpixel follow without flicker or long tasks", { timeout: 120_000 }, async () => {
+  const fixture = await startFixture()
+  const browser = await bootBrowser(fixture.scratch)
+  try {
+    const from = browser.devtools.events.length
+    const page = await openTimeline(browser.devtools, fixture.running, { ...MOBILE, dpr: 3 }, "light")
+    try {
+      await installBoldFrameProbe(page)
+      fixture.llm.push({ content: boldFrameChunks(), delayMs: 45 })
+      await sendFromUi(page, "请以三百 tok 每秒流式输出跨块加粗段落")
+      await assertBoldFrameMid(page)
+      await waitStreamSettled(page)
+      await sleep(900)
+      await assertBoldFrameDone(page)
+      assertBoldFrameStats(await collectBoldFrameStats(page))
+      assert.deepEqual(consoleErrors(browser.devtools.events, from), [], "no console errors during bold frame sampling")
     } finally {
       await page.close()
     }

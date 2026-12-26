@@ -1,21 +1,11 @@
 import { renderProse } from "./prose.js"
 import { createInkTable, inkTableFinishRow, inkTableLineIsSeparator, inkTablePipe, inkTableStartRow } from "./ink-table.js"
+import { feedInlineText, inkUsesRichFence, quoteContentStart } from "./ink-inline.js"
 const INK_CLASS = "ink-batch"
 const INK_BATCH_MS = 30
 const INK_BATCH_CHARS = 28
 const INK_CLEANUP_MS = 640
-const INK_RICH_LANGS = ["intelligent-ui", "card", "html", "preview", "mermaid"]
 const inkStates = new WeakMap()
-function inkUsesRichFence(text) {
-  const re = /(?:^|\n)[ \t]{0,3}(?:`{3,}|~{3,})([^\n]*)/g
-  let match = re.exec(text)
-  while (match) {
-    const lang = match[1].trim().toLowerCase()
-    if (lang !== "" && INK_RICH_LANGS.some((name) => name.startsWith(lang) || lang.startsWith(name))) return true
-    match = re.exec(text)
-  }
-  return false
-}
 function inkNow() {
   return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()
 }
@@ -221,7 +211,7 @@ function flushSegment(state) {
   if (typeof doc.createTextNode === "function") span.appendChild(doc.createTextNode(seg.text))
   else span.textContent = String(span.textContent ?? "") + seg.text
 }
-function queueText(state, block, text) {
+function queueRawText(state, block, text) {
   if (!text || !block) return
   const seg = state.segment
   if (seg && seg.block === block && seg.host === block.host && seg.animate === state.animate && seg.flushId === state.flushId) {
@@ -230,6 +220,16 @@ function queueText(state, block, text) {
   }
   flushSegment(state)
   state.segment = { block, host: block.host, text, animate: state.animate, flushId: state.flushId }
+}
+function inlineBreakBatch(state, block) {
+  flushSegment(state)
+  block.batch = null
+}
+const INLINE_OPS = { raw: queueRawText, breakBatch: inlineBreakBatch }
+function queueText(state, block, text) {
+  if (!text || !block) return
+  if (block.kind !== "code" && block.host && feedInlineText(state, block, text, INLINE_OPS)) return
+  queueRawText(state, block, text)
 }
 function prepareLineContent(state) {
   if (!state.pendingNewline) return
@@ -280,11 +280,6 @@ function createListBlock(state, cls, rawLine) {
   block.host = li
   queueText(state, block, rawLine.slice(cls.markerLen))
   return block
-}
-function quoteContentStart(rawLine) {
-  const at = rawLine.indexOf(">")
-  if (at < 0) return 0
-  return rawLine[at + 1] === " " ? at + 2 : at + 1
 }
 function createQuoteBlock(state, rawLine) {
   const el = state.doc.createElement("blockquote")
