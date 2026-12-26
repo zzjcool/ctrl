@@ -39,7 +39,7 @@ import { OBSERVE_API, OBSERVE_POLL_MS, observeView, observeModules, readObserve,
 import { buildThinking, discardThinking, setThinkingOpen, syncThinking, wireThinking } from "./thinking.js"
 import { applyJobToCard, applyToolExecutionFrame, cardOf, createCard, createJobCard, fillJobCall, registerJob, scheduleTaskMeasure, toggleJobTask, wireCards } from "./cards.js"
 import { badgeText, scheduleJobRefresh, refreshJobs, wireJobs } from "./jobs.js"
-import { TURN_PHASES, syncRunPanel, wirePending } from "./pending.js"
+import { TURN_PHASES, syncRunPanel as syncRunPanelBase, wirePending } from "./pending.js"
 import { applyTokenSpeed } from "./speed.js"
 import { wireStatusDigits } from "./status-digits.js"
 import { attachRollingText } from "./rolling-text.js"
@@ -487,6 +487,19 @@ syncRailToggle()
 const narrowViewport = window.matchMedia("(max-width: 620px)")
 
 const composerShape = mountComposerShape(els, revealReducedMotion, { onToggle: scheduleStickToBottom })
+
+let runPanelShown = false
+
+function syncRunPanel() {
+  const next = Boolean(state.turn && state.turn.running)
+  const changed = next !== runPanelShown
+  const before = changed ? composerShape.snapshot() : null
+  if (before) composerShape.guard(before)
+  syncRunPanelBase()
+  if (!changed) return
+  runPanelShown = next
+  composerShape.refit(before)
+}
 
 narrowViewport.addEventListener("change", () => {
   updateComposer()

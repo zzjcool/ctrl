@@ -5,12 +5,14 @@
 
 .row-body td code,
 .row-body th code,
-.row-body :not(pre) > code {
+.row-body :not(pre) > code,
+.row-body .ink-code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.row-body :not(pre) > code {
+.row-body :not(pre) > code,
+.row-body .ink-code {
   word-break: break-word;
 }
 

@@ -1,6 +1,8 @@
 interface ShapeAnimation {
   finished: Promise<unknown>
   cancel: () => void
+  playState?: string
+  effect?: { setKeyframes?: (keyframes: Array<Record<string, string>>) => void }
 }
 
 interface ShapeOptions {
@@ -20,18 +22,25 @@ export interface ShapeRest {
   attach: ShapeRect
   expand?: ShapeRect | null
   send: ShapeRect
+  pad?: number | null
+  panel?: number | null
 }
 
 interface ComposerShape {
   sync: (held?: ShapeRest) => boolean
+  refit: (before: ShapeRest) => boolean
+  guard: (before: ShapeRest) => void
   release: () => void
   snapshot: () => ShapeRest
   isWide: () => boolean
 }
 
 interface ShapeNode {
-  offsetHeight: number
-  getBoundingClientRect: () => { left: number; top: number }
+  nodeType?: number
+  offsetHeight?: number
+  scrollHeight?: number
+  style?: { paddingBottom?: string }
+  getBoundingClientRect?: () => { left: number; top: number }
   animate?: (keyframes: Record<string, string>[], options: ShapeOptions) => ShapeAnimation
 }
 
@@ -42,6 +51,8 @@ interface ComposerShapeDeps {
   attach: ShapeNode
   expand?: ShapeNode
   send: ShapeNode
+  rows?: ShapeNode
+  panel?: ShapeNode
   input: { value: string }
   desktop: () => boolean
   reducedMotion: () => boolean
@@ -67,6 +78,7 @@ interface ShapeEls {
   attach: ShapeNode
   expand: ShapeNode
   send: ShapeNode
+  runPanel?: ShapeNode
   input: { value: string }
 }
 

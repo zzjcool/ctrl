@@ -462,6 +462,12 @@
 .row-partial,
 .row-partial-frozen {
   padding-bottom: calc(var(--space-6) + var(--space-1));
+  animation: none;
+}
+
+.row-thinking,
+.row-tool-stream {
+  animation: none;
 }
 
 .row-thinking:has(+ .row-partial),

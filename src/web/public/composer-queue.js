@@ -2,6 +2,7 @@ import { api, messageOf, toast } from "./api.js"
 import { scheduleTaskMeasure } from "./cards.js"
 import { absorbMarkers } from "./composer-attach.js"
 import { syncQuoteComposerFromValue } from "./quote-composer.js"
+import { rememberQuotableMessage } from "./quote-model.js"
 import { OPTIMISTIC_USER_TTL_MS } from "./constants.js"
 import { iconMarkup } from "./icons.js"
 import { createPartialHold } from "./partial-hold.js"
@@ -290,12 +291,51 @@ function claimOptimisticUser(event, record) {
     if (sep && sep.parentNode === els.rows && !sep.nextElementSibling) sep.remove()
     return false
   }
+  const oldRow = entry.record.el
+  let handoff = null
+  if (typeof getComputedStyle === "function" && typeof oldRow.getAnimations === "function") {
+    const style = getComputedStyle(oldRow)
+    const running = oldRow.getAnimations().find((item) => item.playState !== "finished" && item.playState !== "idle")
+    if (style && style.transform && style.transform !== "none" && running) {
+      const timing = running.effect && typeof running.effect.getTiming === "function" ? running.effect.getTiming() : null
+      const total = timing && typeof timing.duration === "number" ? timing.duration : 420
+      const easing = timing && typeof timing.easing === "string" && timing.easing !== "" && timing.easing !== "linear" ? timing.easing : "cubic-bezier(0.33, 1, 0.68, 1)"
+      const current = Number(running.currentTime) || 0
+      handoff = { transform: style.transform, remaining: Math.max(0, total - current), easing }
+    }
+  }
   if (at >= 0) state.rows.splice(at, 0, record)
   else state.rows.push(record)
-  els.rows.insertBefore(node, entry.record.el)
-  orderSeq(state, node, record.seq)
-  orderDropNode(state, entry.record.el)
-  entry.record.el.remove()
+  record.el = oldRow
+  orderDropNode(state, oldRow)
+  oldRow.classList.remove("row-optimistic")
+  if (oldRow.style) oldRow.style.animation = "none"
+  if (oldRow.dataset) {
+    delete oldRow.dataset.unconfirmed
+    if (node.dataset) {
+      for (const key of ["seq", "type", "quoteRow"]) {
+        if (node.dataset[key] !== undefined) oldRow.dataset[key] = node.dataset[key]
+      }
+    }
+  }
+  if (typeof oldRow.removeAttribute === "function") oldRow.removeAttribute("title")
+  oldRow.title = ""
+  for (const key of Object.keys(node)) {
+    if (key.startsWith("__quote")) oldRow[key] = node[key]
+  }
+  if (typeof record.day === "string") oldRow.__timelineDay = record.day
+  oldRow.__timelineDate = record.date
+  const oldTime = typeof oldRow.querySelector === "function" ? oldRow.querySelector("time.row-time") : null
+  const newTime = typeof node.querySelector === "function" ? node.querySelector("time.row-time") : null
+  if (oldTime && newTime) {
+    if (newTime.dateTime !== undefined) oldTime.dateTime = newTime.dateTime
+    if (typeof newTime.textContent === "string") oldTime.textContent = newTime.textContent
+  }
+  if (typeof rememberQuotableMessage === "function") rememberQuotableMessage(oldRow, { seq: record.seq, role: "user", text })
+  orderSeq(state, oldRow, record.seq)
+  if (handoff && handoff.remaining > 1 && typeof oldRow.animate === "function") {
+    oldRow.animate([{ transform: handoff.transform }, { transform: "none" }], { duration: handoff.remaining, easing: handoff.easing, fill: "none" })
+  }
   invalidatePillAnchor()
   scheduleTaskMeasure()
   scheduleStickToBottom()

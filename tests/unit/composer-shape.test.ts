@@ -42,7 +42,7 @@ interface FakeNode {
   expanded: () => boolean
   flights: Flight[]
   getBoundingClientRect: () => { left: number; top: number }
-  animate: (keyframes: Array<Record<string, string>>, options: { duration: number; easing: string }) => { finished: Promise<unknown>; cancel: () => void }
+  animate: (keyframes: Array<Record<string, string>>, options: { duration: number; easing: string }) => { finished: Promise<unknown>; cancel: () => void; playState: string; effect: { setKeyframes: (next: Array<Record<string, string>>) => void } }
 }
 
 function node(): FakeNode {
@@ -55,9 +55,18 @@ function node(): FakeNode {
     animate: (keyframes: Array<Record<string, string>>, options: { duration: number; easing: string }) => {
       const flight: Flight = { keyframes, options, cancelled: 0 }
       fake.flights.push(flight)
-      return { finished: Promise.resolve(), cancel: () => {
-        flight.cancelled += 1
-      } }
+      return {
+        finished: Promise.resolve(),
+        playState: "running",
+        effect: {
+          setKeyframes: (next: Array<Record<string, string>>) => {
+            flight.keyframes = next
+          },
+        },
+        cancel: () => {
+          flight.cancelled += 1
+        },
+      }
     },
   } as unknown as FakeNode
   Object.defineProperty(fake, "offsetHeight", {
@@ -89,6 +98,27 @@ function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
   const attach = node()
   const expand = node()
   const send = node()
+  const panelState = { height: 0 }
+  const panel = {
+    get offsetHeight(): number {
+      return panelState.height
+    },
+  }
+  const rows = node() as FakeNode & { style: { paddingBottom: string }; writes: string[] }
+  let rowPad = "56px"
+  const rowWrites: string[] = []
+  Object.defineProperty(rows, "style", {
+    value: {
+      get paddingBottom() {
+        return rowPad
+      },
+      set paddingBottom(value: string) {
+        rowPad = value
+        rowWrites.push(value)
+      },
+    },
+  })
+  rows.writes = rowWrites
   for (const target of [box, line, attach, expand, send]) target.expanded = expanded
   box.heightOf = (open) => (open ? 98 : 64)
   line.heightOf = (open) => (open ? 84 : 50)
@@ -104,6 +134,8 @@ function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
     attach,
     expand,
     send,
+    rows,
+    panel,
     input,
     desktop: () => options.desktop !== false,
     reducedMotion: () => options.reduced === true,
@@ -118,7 +150,7 @@ function harness(options: { desktop?: boolean; reduced?: boolean } = {}) {
     },
     onToggle: (next) => toggles.push(next),
   })
-  return { form, input, box, line, attach, expand, send, shape, toggles, watcher: () => watcher }
+  return { form, input, box, line, attach, expand, send, rows, panel: panelState, shape, toggles, watcher: () => watcher }
 }
 
 test("the composer is expanded by focus, text, a drag or an upload, and folds when all are gone", () => {
@@ -440,6 +472,80 @@ test("a rectangle measured before the field grew is spent by the one flight it w
   ui.input.value = ""
   ui.shape.sync()
   assert.deepEqual(ui.attach.flights[1]?.keyframes, [{ transform: "translate(-448px, 48px)" }, { transform: "none" }], "folding back measures again, so a held rectangle cannot outlive the fold it was taken for")
+})
+
+test("the rows counter-pad every box height flight so the timeline scroll height holds still", () => {
+  const ui = harness()
+  ui.shape.sync()
+  ui.input.value = "你"
+  assert.equal(ui.shape.sync(), true)
+  const rowFlight = ui.rows.flights[0]
+  assert.deepEqual(rowFlight?.keyframes, [{ paddingBottom: "56px" }, { paddingBottom: "22px" }], "the rows give back exactly the 42px the box gains, on the same keyframes as the box")
+  assert.deepEqual(rowFlight?.options, ui.box.flights[0]?.options, "the padding rides the box's own segment and easing, never a second clock")
+  assert.equal(ui.rows.style.paddingBottom, "22px", "the resting inline value is the compensated one, so cancellation cannot snap back to the old gap")
+  assert.deepEqual(ui.rows.writes, ["376px", "22px"], "a tall guard padding is written before layout is measured, so the browser cannot clamp scrollTop during the un-compensated frame")
+})
+
+test("a run panel change refits the rows padding instantly and guards layout before measuring the new box", () => {
+  const ui = harness()
+  ui.shape.sync()
+  const before = ui.shape.snapshot()
+  const seen: string[] = []
+  ui.box.heightOf = () => {
+    seen.push(ui.rows.style.paddingBottom)
+    return 34
+  }
+  assert.equal(ui.shape.refit(before), true)
+  assert.deepEqual(ui.box.flights, [], "a panel toggle does not take over the composer box's own shape flight")
+  assert.deepEqual(ui.rows.flights, [], "the rows counter-pad in one step, so no fresh animation overlaps a pending stream settle")
+  assert.equal(ui.rows.style.paddingBottom, "86px")
+  assert.deepEqual(seen, ["376px"], "the new box height is measured only while the guard padding is still holding, never after the clamp-prone resting value")
+  assert.equal(ui.rows.writes[0], "376px")
+  assert.equal(ui.rows.writes.at(-1), "86px")
+})
+
+test("a panel refit during a live shape flight leaves that flight and its rows target untouched", () => {
+  const ui = harness()
+  ui.shape.sync()
+  ui.input.value = "你"
+  assert.equal(ui.shape.sync(), true)
+  const before = ui.shape.snapshot()
+  const flightsBefore = ui.box.flights.length
+  assert.equal(ui.shape.refit(before), false)
+  assert.equal(ui.box.flights.length, flightsBefore)
+  assert.ok(ui.box.flights.every((flight) => flight.cancelled === 0), "the closing shape flight is not cancelled by a run panel toggle")
+  assert.equal(ui.rows.style.paddingBottom, "22px", "the rows keep the target written by the shape flight")
+})
+
+test("a run panel appearing during a live shape flight retargets the box and rows keyframes", () => {
+  const ui = harness()
+  ui.shape.sync()
+  ui.input.value = "你"
+  assert.equal(ui.shape.sync(), true)
+  ui.input.value = ""
+  assert.equal(ui.shape.sync(), true)
+  const before = ui.shape.snapshot()
+  assert.deepEqual(ui.box.flights.at(-1)?.keyframes, [{ height: "98px" }, { height: "64px" }])
+  assert.deepEqual(ui.rows.flights.at(-1)?.keyframes, [{ paddingBottom: "22px" }, { paddingBottom: "56px" }])
+  ui.panel.height = 28
+  assert.equal(ui.shape.refit(before), true)
+  assert.deepEqual(ui.box.flights.at(-1)?.keyframes, [{ height: "98px" }, { height: "92px" }], "the box flight ends at the folded height plus the 28px run panel instead of jumping when the flight completes")
+  assert.deepEqual(ui.rows.flights.at(-1)?.keyframes, [{ paddingBottom: "22px" }, { paddingBottom: "28px" }], "the rows give back the panel height on the same flight")
+  assert.equal(ui.rows.style.paddingBottom, "28px")
+  assert.equal(ui.box.flights.at(-1)?.cancelled, 0, "the active box flight keeps running, so the composer transition never restarts")
+  assert.equal(ui.rows.flights.at(-1)?.cancelled, 0)
+})
+
+test("reduced motion refits the rows padding in one step and flies nothing", () => {
+  const ui = harness({ reduced: true })
+  ui.shape.sync()
+  const before = ui.shape.snapshot()
+  ui.box.heightOf = () => 34
+  assert.equal(ui.shape.refit(before), true)
+  assert.deepEqual(ui.box.flights, [])
+  assert.deepEqual(ui.rows.flights, [])
+  assert.equal(ui.rows.style.paddingBottom, "86px")
+  assert.equal(ui.rows.writes[0], "376px")
 })
 
 test("the desktop score runs 140 + 256 + 244 = 640ms in one order", () => {

@@ -784,12 +784,14 @@ async function assertBoldDone(page: PageContext, label: string): Promise<void> {
 async function assertInkNoReplay(page: PageContext): Promise<void> {
   const result = await page.evaluate<Record<string, unknown>>(`(async () => {
     const host = document.createElement('div')
-    host.className = 'row-body'
+    host.className = 'row-body row-agent'
     const mount = document.createElement('div')
     host.appendChild(mount)
     document.body.appendChild(host)
     const ink = await import('/ink-prose.js')
     ink.paintInkProse(mount, '前缀**粗体', { animate: true, final: false })
+    const openBold = mount.querySelector('.ink-strong')
+    const openBoldWeight = openBold ? Number(getComputedStyle(openBold).fontWeight) : null
     await new Promise((resolve) => setTimeout(resolve, 120))
     const before = Array.from(mount.querySelectorAll('.ink-batch')).pop()
     const animBefore = before && before.getAnimations()[0]
@@ -801,6 +803,18 @@ async function assertInkNoReplay(page: PageContext): Promise<void> {
     const animAfter = after && after.getAnimations()[0]
     const timeAfter = animAfter ? animAfter.currentTime : null
     const opacityAfter = after ? Number(getComputedStyle(after).opacity) : null
+    const closedBoldWeight = strong ? Number(getComputedStyle(strong).fontWeight) : null
+    ink.resetInkProse(mount)
+    ink.paintInkProse(mount, '前缀\`inline_co', { animate: true, final: false })
+    const openCode = mount.querySelector('.ink-code')
+    const openCodeStyle = openCode ? getComputedStyle(openCode) : null
+    const openCodeBox = openCode ? openCode.getBoundingClientRect() : null
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    ink.paintInkProse(mount, '前缀\`inline_co\`', { animate: true, final: false })
+    const code = mount.querySelector('code')
+    const closedCodeStyle = code ? getComputedStyle(code) : null
+    const closedCodeBox = code ? code.getBoundingClientRect() : null
+    const stalePending = mount.querySelectorAll('code .ink-code, code .ink-code-start, code .ink-code-end').length
     ink.resetInkProse(mount)
     host.remove()
     return {
@@ -811,6 +825,19 @@ async function assertInkNoReplay(page: PageContext): Promise<void> {
       timeAfter,
       opacityBefore,
       opacityAfter,
+      openBoldClass: Boolean(openBold && openBold.classList.contains('ink-strong')),
+      openBoldWeight,
+      closedBoldWeight,
+      openCodeClass: Boolean(openCode),
+      openCodeFamily: openCodeStyle ? openCodeStyle.fontFamily : null,
+      closedCodeFamily: closedCodeStyle ? closedCodeStyle.fontFamily : null,
+      openCodeSize: openCodeStyle ? openCodeStyle.fontSize : null,
+      closedCodeSize: closedCodeStyle ? closedCodeStyle.fontSize : null,
+      openCodePad: openCodeStyle ? openCodeStyle.padding : null,
+      closedCodePad: closedCodeStyle ? closedCodeStyle.padding : null,
+      openCodeW: openCodeBox ? openCodeBox.width : null,
+      closedCodeW: closedCodeBox ? closedCodeBox.width : null,
+      stalePending,
     }
   })()`)
   assert.equal(result.strong, true, "closing delimiter wraps existing content into strong")
@@ -818,6 +845,45 @@ async function assertInkNoReplay(page: PageContext): Promise<void> {
   assert.equal(result.retained, true, "existing ink span is moved into strong, not recreated")
   assert.ok(Number(result.timeAfter) >= Number(result.timeBefore), "animation time did not restart on wrap")
   assert.ok(Number(result.opacityAfter) >= Number(result.opacityBefore) - 0.03, "opacity did not dip on wrap")
+  assert.equal(result.openBoldClass, true, "unclosed bold carries its pending ink-strong class")
+  assert.equal(result.openBoldWeight, result.closedBoldWeight, "unclosed bold has the same weight as the wrapped strong, so closing cannot reflow")
+  assert.equal(result.openCodeClass, true, "unclosed inline code carries its pending ink-code class")
+  assert.equal(result.openCodeFamily, result.closedCodeFamily, "pending code uses the final monospace family")
+  assert.equal(result.openCodeSize, result.closedCodeSize, "pending code uses the final small font size")
+  assert.equal(result.openCodePad, result.closedCodePad, "pending code carries the final padding")
+  assert.ok(Math.abs(Number(result.openCodeW) - Number(result.closedCodeW)) <= 0.5, `closing code keeps its width, got ${result.openCodeW} to ${result.closedCodeW}`)
+  assert.equal(result.stalePending, 0, "closing code removes the pending class inside the code element")
+}
+
+async function assertSplitPendingCode(page: PageContext): Promise<void> {
+  const result = await page.evaluate<any>(`(async () => {
+    const host = document.createElement('div')
+    host.className = 'row-body row-agent'
+    const mount = document.createElement('div')
+    host.appendChild(mount)
+    document.body.appendChild(host)
+    const ink = await import('/ink-prose.js')
+    ink.paintInkProse(mount, '前缀\`内', { animate: true, final: false })
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    ink.paintInkProse(mount, '前缀\`内代', { animate: true, final: false })
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    const spans = Array.from(mount.querySelectorAll('.ink-code'))
+    const boxes = spans.map((node) => node.getBoundingClientRect())
+    const start = boxes.length ? Math.min(...boxes.map((box) => box.left)) : 0
+    const right = boxes.length ? Math.max(...boxes.map((box) => box.right)) : 0
+    const classes = spans.map((node) => ({ start: node.classList.contains('ink-code-start'), end: node.classList.contains('ink-code-end') }))
+    ink.paintInkProse(mount, '前缀\`内代\`', { animate: true, final: false })
+    const code = mount.querySelector('code')
+    const codeBox = code ? code.getBoundingClientRect() : null
+    const stale = mount.querySelectorAll('code .ink-code, code .ink-code-start, code .ink-code-end').length
+    ink.resetInkProse(mount)
+    host.remove()
+    return { count: spans.length, start, right, classes, closedW: codeBox ? codeBox.width : null, stale }
+  })()`)
+  assert.ok(Number(result.count) >= 2, "pending code split across batches stays in separate ink spans")
+  assert.deepEqual(result.classes, [{ start: true, end: false }, { start: false, end: true }], "split pending code marks only the outer edges of the run")
+  assert.equal(result.stale, 0, "closing split code strips the edge classes from the wrapped spans")
+  assert.ok(Math.abs((Number(result.right) - Number(result.start)) - Number(result.closedW)) <= 0.75, `split pending code matches the final code box width, got ${Number(result.right) - Number(result.start)} to ${Number(result.closedW)}`)
 }
 
 async function runBoldScenario(devtools: Devtools, fixture: Fixture, scenario: { label: string; viewport: Viewport; scheme: "light" | "dark" }): Promise<void> {
@@ -838,7 +904,10 @@ async function runBoldScenario(devtools: Devtools, fixture: Fixture, scenario: {
     await waitStreamSettled(page)
     await sleep(900)
     await assertBoldDone(page, scenario.label)
-    if (scenario.label === "mobile-dpr3-light") await assertInkNoReplay(page)
+    if (scenario.label === "mobile-dpr3-light") {
+      await assertInkNoReplay(page)
+      await assertSplitPendingCode(page)
+    }
   } finally {
     await page.close()
   }

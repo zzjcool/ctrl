@@ -1,5 +1,5 @@
 import { renderProse } from "./prose.js"
-import { createInkTable, inkTableApplyAlignments, inkTableFinishRow, inkTableLineIsSeparator, inkTablePipe, inkTableStartRow } from "./ink-table.js"
+import { createInkTable, inkTableApplyAlignments, inkTableCommitHeader, inkTableFinishRow, inkTableLineIsSeparator, inkTablePipe, inkTableStartRow } from "./ink-table.js"
 import { feedInlineText, flushInlineText, inkUsesRichFence, quoteContentStart } from "./ink-inline.js"
 import { classifyLead } from "./ink-block.js"
 const INK_CLASS = "ink-batch"
@@ -71,7 +71,8 @@ function cleanupSpan(span) {
   const live = span.isConnected !== false
   const selection = live ? selectionOf() : null
   const selected = Boolean(selection && typeof selection.containsNode === "function" && selection.isCollapsed !== true && selection.containsNode(span, true))
-  if (live && !selected) {
+  const styled = Boolean(span.classList && (span.classList.contains("ink-strong") || span.classList.contains("ink-em") || span.classList.contains("ink-del") || span.classList.contains("ink-code")))
+  if (live && !selected && !styled) {
     const text = typeof span.textContent === "string" ? span.textContent : ""
     const prev = span.previousSibling
     if (prev && prev.nodeType === 3) {
@@ -82,6 +83,8 @@ function cleanupSpan(span) {
       const node = doc && typeof doc.createTextNode === "function" ? doc.createTextNode(text) : null
       if (node) span.replaceWith(node)
     }
+  } else if (styled && span.classList) {
+    span.classList.remove(INK_CLASS)
   }
   maybeFinalize(block)
 }
@@ -184,28 +187,57 @@ function appendTextNode(host, text) {
   if (!host || !doc || typeof doc.createTextNode !== "function") return
   host.appendChild(doc.createTextNode(text))
 }
+function pendingClasses(block) {
+  const inline = block && block.inline
+  if (!inline) return ""
+  const names = []
+  if (Array.isArray(inline.stack)) {
+    for (const entry of inline.stack) {
+      const name = entry && entry.kind === "strong" ? "ink-strong" : entry && entry.kind === "em" ? "ink-em" : entry && entry.kind === "del" ? "ink-del" : ""
+      if (name !== "" && !names.includes(name)) names.push(name)
+    }
+  }
+  if (inline.code && !names.includes("ink-code")) names.push("ink-code")
+  return names.join(" ")
+}
+function markPendingCode(span) {
+  if (!span || !span.classList || !span.classList.contains("ink-code")) return
+  const prev = span.previousElementSibling
+  const joined = prev && prev.classList && prev.classList.contains("ink-code")
+  if (joined) prev.classList.remove("ink-code-end"); else span.classList.add("ink-code-start")
+  span.classList.add("ink-code-end")
+}
 function flushSegment(state) {
   const seg = state.segment
   state.segment = null
   if (!seg || seg.text === "" || !seg.block || seg.block.closed === true) return
   const host = seg.host
   if (!host) return
+  const block = seg.block
+  const doc = block.doc
   if (!seg.animate) {
+    if (seg.cls && doc && typeof doc.createElement === "function" && typeof doc.createTextNode === "function") {
+      const styled = doc.createElement("span")
+      styled.className = seg.cls
+      styled.appendChild(doc.createTextNode(seg.text))
+      host.appendChild(styled)
+      markPendingCode(styled)
+      return
+    }
     appendTextNode(host, seg.text)
     return
   }
-  const block = seg.block
-  const doc = block.doc
   let batch = block.batch
-  if (!batch || batch.id !== seg.flushId || batch.el.parentNode !== host) {
+  if (!batch || batch.id !== seg.flushId || batch.el.parentNode !== host || batch.cls !== seg.cls) {
     const span = doc.createElement("span")
-    span.className = INK_CLASS
+    span.className = seg.cls === "" ? INK_CLASS : `${INK_CLASS} ${seg.cls}`
     span.__inkBlock = block
     span.__inkState = state
     span.__inkDone = false
-    block.batch = { id: seg.flushId, el: span }
+    block.batch = { id: seg.flushId, el: span, cls: seg.cls }
     block.active += 1
     host.appendChild(span)
+    markPendingCode(span)
     scheduleSpanFallback(state, span)
     batch = block.batch
   }
@@ -216,18 +248,24 @@ function flushSegment(state) {
 function queueRawText(state, block, text) {
   if (!text || !block) return
   const seg = state.segment
-  if (seg && seg.block === block && seg.host === block.host && seg.animate === state.animate && seg.flushId === state.flushId) {
+  const cls = pendingClasses(block)
+  if (seg && seg.block === block && seg.host === block.host && seg.animate === state.animate && seg.flushId === state.flushId && seg.cls === cls) {
     seg.text += text
     return
   }
   flushSegment(state)
-  state.segment = { block, host: block.host, text, animate: state.animate, flushId: state.flushId }
+  state.segment = { block, host: block.host, text, animate: state.animate, flushId: state.flushId, cls }
 }
 function inlineBreakBatch(state, block) {
   flushSegment(state)
   block.batch = null
 }
-const INLINE_OPS = { raw: queueRawText, breakBatch: inlineBreakBatch }
+function clearPendingStyles(state, block) {
+  const host = block && block.host
+  if (!host || typeof host.querySelectorAll !== "function") return
+  for (const name of ["ink-strong", "ink-em", "ink-del", "ink-code", "ink-code-start", "ink-code-end"]) for (const node of host.querySelectorAll(`.${name}`)) if (node && node.classList) node.classList.remove(name)
+}
+const INLINE_OPS = { raw: queueRawText, breakBatch: inlineBreakBatch, clearPendingStyles }
 function queueText(state, block, text) {
   if (!text || !block) return
   if (block.kind !== "code" && block.host && feedInlineText(state, block, text, INLINE_OPS)) return
@@ -628,6 +666,7 @@ function finishNonCodeLine(state) {
       state.lineStart = true
       return
     }
+    inkTableCommitHeader(state.table)
     inkTableStartRow(state.doc, state.table)
     for (const ch of raw) feedTableChar(state, block, ch)
     finishTableLine(state, block)

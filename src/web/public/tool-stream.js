@@ -217,6 +217,7 @@ export function upgradeToolStreamCard(card, data, ts) {
   card.root.classList.remove("is-streaming")
   delete card.root.dataset.streamState
   entry.row.classList.remove("row-tool-stream")
+  if (entry.row.style) entry.row.style.animation = "none"
   delete card.streamEntry
   callInto(card, data, ts)
   invalidatePillAnchor()

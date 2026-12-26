@@ -378,6 +378,7 @@ export function appendEvents(events, options) {
   noteCursors(ordered)
   if (!records.length) return
   const streamed = Boolean(state.partialEl)
+  if (streamed || (typeof partialHold !== "undefined" && partialHold && typeof partialHold.text === "function" && partialHold.text() !== "") || (Array.isArray(state.frozenPartials) && state.frozenPartials.length > 0)) for (const record of records) { const node = record && record.el; if (node && node.classList && (node.classList.contains("row-agent") || node.classList.contains("row-tool")) && node.style) node.style.animation = "none" }
   const settled = records.some((record) => record.el && record.el.dataset && record.el.dataset.type === "assistant_message")
   if (settled) {
     const activeText = state.partialEl && typeof partialText === "function" ? partialText() : ""

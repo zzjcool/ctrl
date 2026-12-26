@@ -117,6 +117,14 @@ function wrapRange(anchor, tagName, attrs, block) {
   for (const child of nodes) wrapper.appendChild(child)
   parent.removeChild(anchor)
   restoreAnimations(saved)
+  if (tagName === "code" && typeof wrapper.querySelectorAll === "function") {
+    for (const node of wrapper.querySelectorAll(".ink-code")) {
+      if (!node.classList) continue
+      node.classList.remove("ink-code")
+      node.classList.remove("ink-code-start")
+      node.classList.remove("ink-code-end")
+    }
+  }
   return wrapper
 }
 function pushFormat(inline, state, block, ops, kind, char, len) {
@@ -754,6 +762,7 @@ function flushInlineText(state, block, ops) {
       inline.prev = "`"
     }
   }
+  if (typeof ops.clearPendingStyles === "function") ops.clearPendingStyles(state, block)
   return true
 }
 export { feedInlineText, flushInlineText, inkUsesRichFence, quoteContentStart }

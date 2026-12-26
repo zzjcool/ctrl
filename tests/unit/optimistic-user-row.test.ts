@@ -334,8 +334,10 @@ test("a sent message is already on the timeline before the server copy exists", 
 test("the server copy replaces the optimistic row instead of adding a second one", () => {
   const page = ui()
   page.insert("只留一条")
+  const drawn = page.node.children[1]
   page.append([{ seq: 7, type: "user_message", data: { text: "只留一条" } }])
 
+  assert.equal(page.node.children[1], drawn, "the confirmed copy keeps the drawn row node, so row-in is never replayed")
   assert.deepEqual(page.classes(), ["sep", "row row-user"], "one sent line stays one line once the log carries it")
   assert.equal(page.node.children[1]?.dataset.seq, "7", "the row left in place is the confirmed one")
   assert.equal(page.queued(), 0, "a reconciled entry may not stay queued and wait to eat a later message")

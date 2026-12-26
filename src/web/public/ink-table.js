@@ -1,12 +1,13 @@
 export function createInkTable(doc, container) {
   const wrap = doc.createElement("div")
   wrap.className = "table-wrap"
+  wrap.hidden = true
   const table = doc.createElement("table")
   const thead = doc.createElement("thead")
   table.appendChild(thead)
   wrap.appendChild(table)
   container.appendChild(wrap)
-  return { el: wrap, table, thead, tbody: null, row: null, cell: null, cells: [], labels: [], headerCells: [], aligns: [], leading: true, spaces: "", phase: "header" }
+  return { el: wrap, table, thead, tbody: null, row: null, cell: null, cells: [], labels: [], headerCells: [], aligns: [], pendingHeader: null, leading: true, spaces: "", phase: "header" }
 }
 
 export function inkTableStartRow(doc, table) {
@@ -51,7 +52,7 @@ export function inkTableFinishRow(doc, table) {
   if (table.phase === "header") {
     table.labels = cells.map((cell) => String(cell.textContent ?? "").trim())
     table.headerCells = cells.slice()
-    table.thead.appendChild(row)
+    table.pendingHeader = row
     table.phase = "need-separator"
   } else {
     if (!table.tbody) {
@@ -86,6 +87,13 @@ function tableAlignments(line) {
   })
 }
 
+export function inkTableCommitHeader(table) {
+  if (!table || !table.pendingHeader) return
+  if (table.thead) table.thead.appendChild(table.pendingHeader)
+  table.pendingHeader = null
+  if (table.el) table.el.hidden = false
+}
+
 export function inkTableApplyAlignments(table, line) {
   if (!table) return
   table.aligns = tableAlignments(line)
@@ -94,4 +102,5 @@ export function inkTableApplyAlignments(table, line) {
     const align = table.aligns[index]
     if (align && cells[index]) cells[index].setAttribute("style", `text-align:${align}`)
   }
+  inkTableCommitHeader(table)
 }

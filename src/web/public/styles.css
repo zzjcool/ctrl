@@ -583,6 +583,7 @@ body.is-splitting .preview-panel-body .html-frame { pointer-events: none; }
 .row-body {
   min-width: 0;
   font-size: var(--text-read);
+  letter-spacing: -0.001em;
 }
 
 .row-optimistic {
@@ -752,6 +753,7 @@ body.is-splitting .preview-panel-body .html-frame { pointer-events: none; }
 
 .row-body table {
   border-collapse: collapse;
+  table-layout: fixed;
   width: 100%;
   margin: 8px 0;
   font-size: inherit;
@@ -3674,9 +3676,27 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   margin-top: 0;
 }
 
-.row-agent .prose strong {
+.row-agent .prose strong,
+.row-body .prose .ink-strong {
   color: var(--fg);
   font-weight: 640;
+}
+
+.row-body .ink-strong {
+  color: var(--fg);
+  font-weight: 700;
+}
+
+.row-body .ink-em {
+  font-style: italic;
+}
+
+.row-body .ink-del {
+  text-decoration: line-through;
+}
+
+.row-body .ink-code {
+  font-family: monospace;
 }
 
 .row-agent .prose em {
@@ -3717,7 +3737,8 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   border-top: 1px solid var(--line);
 }
 
-.row-body p > code {
+.row-body p > code,
+.row-body p > .ink-code {
   padding: 4px 8px;
   border-radius: var(--radius-xs);
   background: var(--panel-2);
@@ -3725,6 +3746,11 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
   font-family: var(--font-mono);
   font-size: var(--text-small);
 }
+
+.row-body p > .ink-code.ink-code { padding-left: 0; padding-right: 0; border-radius: 0; }
+.row-body p > .ink-code.ink-code-start { padding-left: 8px; border-radius: var(--radius-xs) 0 0 var(--radius-xs); }
+.row-body p > .ink-code.ink-code-end { padding-right: 8px; border-radius: 0 var(--radius-xs) var(--radius-xs) 0; }
+.row-body p > .ink-code.ink-code-start.ink-code-end { border-radius: var(--radius-xs); }
 
 .job-detail-badge {
   flex: none;
