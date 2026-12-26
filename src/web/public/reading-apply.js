@@ -218,6 +218,7 @@ export function clampPendingUnread() {
   if (unreadSeenSeq === null || restoring || state.stickToBottom) return
   if (!els.timeline || !els.rows) return
   hideUnreadRows(els.timeline, els.rows, unreadSeenSeq, null)
+  adoptViewportAnchor()
 }
 
 export function applyPositionToTimeline(position, options) {
