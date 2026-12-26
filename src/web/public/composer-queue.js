@@ -5,6 +5,9 @@ import { syncQuoteComposerFromValue } from "./quote-composer.js"
 import { rememberQuotableMessage } from "./quote-model.js"
 import { OPTIMISTIC_USER_TTL_MS } from "./constants.js"
 import { iconMarkup } from "./icons.js"
+import { timeLabel, toDate } from "./time-format.js"
+import { syncedNow } from "./time-sync.js"
+import { placeQuoteClock } from "./row-quote.js"
 import { createPartialHold } from "./partial-hold.js"
 import { revealReset, revealPush, revealShowAll, revealText } from "./reveal.js"
 import { invalidatePillAnchor, scheduleStickToBottom, updateJumpPill } from "./scroll.js"
@@ -342,10 +345,24 @@ function claimOptimisticUser(event, record) {
   return true
 }
 
+function partialClockDate() {
+  const started = state && state.turn ? toDate(state.turn.startedAt) : null
+  return started || new Date(typeof syncedNow === "function" ? syncedNow() : Date.now())
+}
+
 function buildPartial() {
   const row = el("div", "row row-agent row-partial")
   const body = el("div", "row-body")
   row.appendChild(body)
+  const date = partialClockDate()
+  const time = document.createElement("time")
+  time.className = "row-time"
+  time.dateTime = date.toISOString()
+  time.textContent = timeLabel(date)
+  placeQuoteClock(row, time, {
+    role: "assistant",
+    getText: () => partialText() || revealText,
+  })
   return { row, body }
 }
 

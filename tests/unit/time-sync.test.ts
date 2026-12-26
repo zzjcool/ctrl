@@ -136,9 +136,32 @@ test("ntp formula stores half-rtt offset and uncertainty", async () => {
   assert.equal(state.uncertaintyMs, rtt / 2)
   assert.equal(state.targetOffsetMs, skew)
   assert.equal(state.monoLocked, true)
+  assert.equal(state.ramp, null, "the first sync snaps to server time instead of ramping from the unsynced local clock")
+  assert.ok(Math.abs(sync.state().offsetMs - skew) < 0.001)
+  assert.ok(Math.abs(sync.now() - (clock.wall + skew)) < 0.001)
   clock.advance(2_000)
   assert.ok(Math.abs(sync.state().offsetMs - skew) < 0.001)
   assert.ok(Math.abs(sync.now() - (clock.wall + skew)) < 0.001)
+})
+
+test("a first sync with a large behind skew and RTT immediately reports authoritative server time", async () => {
+  const clock = makeClock()
+  const fetch = makeFetch()
+  const sync = createTimeSync({ now: () => clock.wall, mono: () => clock.mono, fetch: fetch.fetchFn, jitterMs: 0, intervalMs: 30_000 })
+  const run = sync.syncNow({ force: true, reschedule: false })
+  const t0 = clock.wall
+  clock.advance(160)
+  fetch.calls[0].resolve(replyWith(t0 + 80 + 5_000))
+  assert.equal(await run, true)
+  const state = sync.state()
+  assert.equal(state.ramp, null)
+  assert.equal(state.rttMs, 160)
+  assert.ok(Math.abs(state.targetOffsetMs - 5_000) < 0.001)
+  assert.ok(Math.abs(state.offsetMs - 5_000) < 0.001)
+  assert.ok(Math.abs(sync.now() - (clock.wall + 5_000)) < 0.001, "the server clock is already usable for elapsed timers")
+  const before = sync.now()
+  clock.advance(1_000)
+  assert.ok(Math.abs(sync.now() - before - 1_000) < 0.001, "a synced clock advances at real time without a calibration jump")
 })
 
 test("a later sync ramps toward a changed offset without a jump and converges inside one calibration window", async () => {

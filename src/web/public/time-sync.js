@@ -296,7 +296,7 @@ function applySample(core, sample) {
     core.monoLocked = true
     core.syncCount += 1
     core.lastSyncAt = nowOf(core)
-    setOffsetTarget(core, sample.offset, sample.rtt, false)
+    setOffsetTarget(core, sample.offset, sample.rtt, true)
     return true
   }
   const previous = targetOffset(core)

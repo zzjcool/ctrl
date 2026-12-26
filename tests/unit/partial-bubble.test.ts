@@ -202,8 +202,7 @@ interface Harness {
 }
 
 function harness(): Harness {
-  const rows = fakeNode("div")
-  const composerBox = fakeNode("div")
+  const rows = fakeNode("div"), composerBox = fakeNode("div")
   const state = {
     turn: { running: false } as Turn,
     pendingEl: null as FakeNode | null,
@@ -232,8 +231,7 @@ function harness(): Harness {
       return fragment
     },
   }
-  const frames: Array<() => void> = []
-  const timers = new Map<number, { at: number; handler: () => void }>()
+  const frames: Array<() => void> = [], timers = new Map<number, { at: number; handler: () => void }>()
   let clock = 0
   let nextTimer = 1
   const fakeWindow = {
@@ -271,7 +269,7 @@ function harness(): Harness {
     "ResizeObserver",
     "document",
     "el",
-    "timeLabel",
+    "timeLabel", "toDate", "syncedNow",
     "renderProse",
     "recordOf",
     "separator",
@@ -288,7 +286,7 @@ function harness(): Harness {
     ResizeObserver: unknown,
     document: unknown,
     el: unknown,
-    timeLabel: unknown,
+    timeLabel: unknown, toDate: unknown, syncedNow: unknown,
     renderProse: unknown,
     recordOf: unknown,
     separator: unknown,
@@ -316,6 +314,8 @@ function harness(): Harness {
     document,
     el,
     () => "12:00",
+    (value: unknown) => { const ms = typeof value === "number" ? value : Date.parse(String(value ?? "")); return Number.isFinite(ms) ? new Date(ms) : null },
+    () => 0,
     (container: FakeNode, text: string) => {
       container.rendered = String(text)
     },
@@ -330,7 +330,7 @@ function harness(): Harness {
     () => {},
     () => {},
     (name: string, className?: string) =>
-      `<span class="icon ${className ?? ""}" data-icon-name="${name}" aria-hidden="true"></span>`, (options?: unknown) => (createDisclosure as (input?: unknown) => any)(options), () => {}, (row: FakeNode, time: FakeNode) => { row.appendChild(time); return time },
+      `<span class="icon ${className ?? ""}" data-icon-name="${name}" aria-hidden="true"></span>`, (options?: unknown) => (createDisclosure as (input?: unknown) => any)(options), () => {}, (row: FakeNode, time: FakeNode) => { const meta = el("div", "row-meta"); meta.appendChild(time); meta.appendChild(el("button", "row-quote-btn")); row.appendChild(meta); row.dataset.quoteRow = "true"; return meta },
   )
 
   return {
@@ -389,19 +389,19 @@ test("a running turn shows one partial bubble under the last row and keeps the r
   assert.equal(ui.partialText(), "half an ")
 })
 
-test("a partial bubble carries no clock cell, so its body has the row to itself", () => {
+test("a partial bubble carries its clock and quote line from the first frame", () => {
   const ui = harness()
   ui.state.turn = { running: true, partial: "half an " }
   ui.syncPanel()
 
   const [row] = ui.partialRows()
   assert.ok(row !== undefined, "the bubble is drawn")
-  assert.deepEqual(row.children.map((node) => node.className), ["row-body"], "the bubble holds its body and nothing else")
-  assert.equal(
-    row.children.some((node) => node.tag === "time"),
-    false,
-    "an answer in progress draws no timestamp, so the body must not be placed in the clock column",
-  )
+  assert.deepEqual(row.children.map((node) => node.className), ["row-body", "row-meta"], "the bubble carries its body and meta line")
+  const meta = row.children[1]
+  assert.ok(meta)
+  assert.deepEqual(meta.children.map((node) => node.className), ["row-time", "row-quote-btn"], "time and quote control share one line")
+  assert.equal(meta.children[0]?.textContent, "12:00", "the elapsed label renders before the logged event arrives")
+  assert.equal(row.dataset.quoteRow, "true", "the streaming message is immediately quotable")
 })
 
 test("the partial bubble grows in place instead of stacking copies", () => {

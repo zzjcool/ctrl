@@ -148,12 +148,12 @@ async function verifyCalibration(page: PageContext): Promise<Array<Record<string
     const pending = await import('/pending.js')
     const realFetch = window.fetch.bind(window)
     let probes = 0
+    let skew = 500
     window.fetch = (input, init) => {
       const url = typeof input === 'string' ? input : (input && input.url) || ''
       if (url.includes('/api/v1/time')) {
         probes += 1
         const now = Date.now()
-        const skew = 500
         return Promise.resolve(new Response(JSON.stringify({ serverNow: new Date(now + skew).toISOString(), nowMs: now + skew }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
@@ -163,11 +163,19 @@ async function verifyCalibration(page: PageContext): Promise<Array<Record<string
     }
     time.resetTimeSync()
     time.startTimeSync()
-    const started = new Date(Date.now() + 500 - 2000).toISOString()
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      if (time.timeState().synced && time.timeState().syncCount > 0) break
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    const first = time.timeState()
+    const firstSnap = { offset: first.offsetMs, rampRemaining: first.ramp ? first.ramp.remainingMs : 0 }
+    skew = 1000
+    const started = new Date(Date.now() + 1000 - 2000).toISOString()
     store.state.turn = { running: true, startedAt: started, phase: 'writing' }
     pending.syncRunPanel()
     const samples = []
     const begin = performance.now()
+    void time.syncTimeNow({ force: true })
     await new Promise((resolve) => {
       const tick = () => {
         const state = time.timeState()
@@ -187,9 +195,11 @@ async function verifyCalibration(page: PageContext): Promise<Array<Record<string
     store.state.turn = { running: false }
     pending.syncRunPanel()
     window.fetch = realFetch
-    return { probes, samples }
+    return { probes, samples, firstSnap }
   })()`)
-  assert.ok(frames.probes >= 1, "calibration begins with a time request")
+  assert.ok(frames.probes >= 2, "calibration begins with time requests")
+  assert.ok(Math.abs(frames.firstSnap.offset - 500) <= 5, `the first sync snaps to the server offset immediately, got ${frames.firstSnap.offset}`)
+  assert.equal(frames.firstSnap.rampRemaining, 0, "the first sync never ramps the clock while timers already need it")
   const samples = frames.samples as Array<Record<string, any>>
   assert.ok(samples.length >= 12, `frame sampling captured ${samples.length} frames`)
   let lastOffset = samples[0].offset
@@ -207,11 +217,11 @@ async function verifyCalibration(page: PageContext): Promise<Array<Record<string
     }
     lastOffset = sample.offset
   }
-  assert.ok(Math.abs(samples.at(-1)!.offset - 500) <= 5, `offset converges to 500ms, got ${samples.at(-1)!.offset}`)
+  assert.ok(Math.abs(samples.at(-1)!.offset - 1000) <= 5, `offset converges to 1000ms, got ${samples.at(-1)!.offset}`)
   const final = samples.at(-1)!
   const expectedSeconds = (final.now - final.started) / 1000
   assert.ok(Math.abs(parseTimerSeconds(final.timer) - expectedSeconds) <= 1.2, "final run panel time matches calibrated server elapsed")
-  assert.ok(samples.some((sample) => sample.rampRemaining > 0), "calibration uses a visible ramp window rather than an instant jump")
+  assert.ok(samples.some((sample) => sample.rampRemaining > 0), "later calibration uses a visible ramp window rather than an instant jump")
   return samples
 }
 

@@ -133,7 +133,8 @@ test("the streaming state and phone breakpoint keep the same fixed frame", () =>
 
   const reserve = ruleBody(frameCss, ".row-time-reserve")
   assert.ok(has(reserve, "visibility", "hidden"), `reserved clock got ${reserve}`)
-  assert.match(frameCss, /\.row-partial,\s*\.row-partial-frozen\s*\{[^}]*padding-bottom:\s*calc\(var\(--space-6\) \+ var\(--space-1\)\)/u)
+  assert.match(frameCss, /\.row-partial,\s*\.row-partial-frozen\s*\{[^}]*animation:\s*none/u, "partial rows stay still")
+  assert.equal(/\.row-partial,\s*\.row-partial-frozen\s*\{[^}]*padding-bottom/u.test(frameCss), false, "the real footer meta replaces the reserved padding")
 
   assert.equal(frameCss.includes(".has-media"), false, "media cards no longer leave the fixed frame")
   assert.equal(frameCss.includes("data-detail-open"), false, "the detail modal no longer grows the card")

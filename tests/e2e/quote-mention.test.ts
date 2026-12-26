@@ -480,7 +480,7 @@ function assertMessageRow(facts: Record<string, any>, desktop: boolean, label: s
   assert.equal(facts.aria, "引用这条消息", `${label} quote control carries the accessible name`)
   assert.equal(facts.border, "0px", `${label} quote icon has no outlined button chrome`)
   assert.equal(facts.background, "rgba(0, 0, 0, 0)", `${label} quote icon rests transparent`)
-  assert.ok(facts.opacity > 0.4 && facts.opacity < 1, `${label} quote icon rests quietly visible`)
+  assert.equal(facts.opacity, 1, `${label} quote icon is fully visible without waiting for hover`)
   assert.equal(facts.boxShadow, "none", `${label} quote icon never adds a shadow`)
   assert.equal(facts.transform, "none", `${label} quote icon never moves on hover`)
   assert.equal(facts.metaDisplay, "flex", `${label} time and quote control sit on one flex line`)

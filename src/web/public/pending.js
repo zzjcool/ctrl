@@ -31,6 +31,12 @@ const PENDING_RATE_PHASES = ["thinking", "writing"]
 
 let pendingTicker = 0
 
+let pendingTickTimer = 0
+
+let pendingTickKey = ""
+
+const PENDING_TICK_SLOP_MS = 8
+
 function turnPhaseOf(turn) {
   const phase = turn && typeof turn.phase === "string" ? turn.phase : ""
   return typeof TURN_PHASES[phase] === "object" ? phase : "waiting"
@@ -200,6 +206,11 @@ function stopPendingTicker() {
     pendingTickUnsubscribe()
     pendingTickUnsubscribe = null
   }
+  if (pendingTickTimer) {
+    if (typeof window.clearTimeout === "function") window.clearTimeout(pendingTickTimer)
+    pendingTickTimer = 0
+  }
+  pendingTickKey = ""
   if (!pendingTicker) return
   window.clearInterval(pendingTicker)
   pendingTicker = 0
@@ -214,13 +225,42 @@ function tickPendingElapsed() {
   paintRunPanel(state.turn, nowSource())
 }
 
+function pendingTickDelay(turn, now) {
+  const started = typeof turn.startedAt === "string" && turn.startedAt !== "" ? Date.parse(turn.startedAt) : Number.NaN
+  if (!Number.isFinite(started)) return PENDING_TICK_MS
+  const elapsed = now - started
+  const remainder = ((elapsed % PENDING_TICK_MS) + PENDING_TICK_MS) % PENDING_TICK_MS
+  return Math.max(16, PENDING_TICK_MS - remainder + PENDING_TICK_SLOP_MS)
+}
+
+function schedulePendingTick() {
+  if (pendingTickTimer) return
+  if (typeof window.setTimeout !== "function") return
+  const turn = state.turn
+  if (!(turn && turn.running)) return
+  pendingTickTimer = window.setTimeout(() => {
+    pendingTickTimer = 0
+    tickPendingElapsed()
+    if (state.turn && state.turn.running) schedulePendingTick()
+  }, pendingTickDelay(turn, nowSource()))
+}
+
 function syncPendingTicker(running) {
   if (!running) {
     stopPendingTicker()
     return
   }
-  if (pendingTickSource) {
-    if (!pendingTickUnsubscribe) pendingTickUnsubscribe = pendingTickSource.subscribe(tickPendingElapsed, { fast: false })
+  const key = state.turn && typeof state.turn.startedAt === "string" ? state.turn.startedAt : ""
+  if (key !== pendingTickKey) {
+    if (pendingTickTimer) {
+      if (typeof window.clearTimeout === "function") window.clearTimeout(pendingTickTimer)
+      pendingTickTimer = 0
+    }
+    pendingTickKey = key
+  }
+  if (pendingTickSource && !pendingTickUnsubscribe) pendingTickUnsubscribe = pendingTickSource.subscribe(tickPendingElapsed, { fast: false })
+  if (typeof window.setTimeout === "function") {
+    schedulePendingTick()
     return
   }
   if (pendingTicker) return

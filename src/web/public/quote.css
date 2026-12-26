@@ -140,10 +140,9 @@
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   cursor: pointer;
-  opacity: 0.62;
-  transition: background var(--motion-fast) ease, color var(--motion-fast) ease, opacity var(--motion-fast) ease;
+  transition: background var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
 .row-quote-btn .icon {
@@ -206,10 +205,6 @@
 
   .row[data-quote-row="true"].is-swipe-open > .row-body {
     transform: translateX(calc(-1 * var(--space-8)));
-  }
-
-  .row-quote-btn {
-    opacity: 0.72;
   }
 
   .row-quote-btn::after {

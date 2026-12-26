@@ -461,7 +461,6 @@
 
 .row-partial,
 .row-partial-frozen {
-  padding-bottom: calc(var(--space-6) + var(--space-1));
   animation: none;
 }
 
