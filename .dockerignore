@@ -25,3 +25,4 @@ docker-compose.yml
 .env.*
 *.pem
 *.key
+apple

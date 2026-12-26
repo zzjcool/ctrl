@@ -1,0 +1,47 @@
+{
+  "events": [
+    {
+      "id": "evt-fixture-1",
+      "seq": 1,
+      "ts": "2026-01-02T03:04:05.000Z",
+      "type": "session_created",
+      "v": 1,
+      "data": {
+        "cwd": "/tmp/ctrl-fixture",
+        "model": "fixture-model"
+      }
+    },
+    {
+      "id": "evt-fixture-2",
+      "seq": 2,
+      "ts": "2026-01-02T03:04:06.000Z",
+      "type": "user_message",
+      "v": 1,
+      "data": {
+        "text": "fixture focus"
+      }
+    },
+    {
+      "id": "evt-fixture-3",
+      "seq": 3,
+      "ts": "2026-01-02T03:04:07.000Z",
+      "type": "assistant_message",
+      "v": 1,
+      "data": {
+        "text": "fixture answer"
+      }
+    }
+  ],
+  "total": 3,
+  "since": 1,
+  "turn": {
+    "running": false,
+    "rev": 1,
+    "startedAt": "2026-01-02T03:04:05.000Z",
+    "phase": "done",
+    "endedAt": "2026-01-02T03:04:07.000Z",
+    "durationMs": 2000
+  },
+  "read": "hit",
+  "media": {}
+}

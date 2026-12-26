@@ -1,0 +1,65 @@
+{
+  "items": [
+    {
+      "id": "foc-fixture-0001",
+      "text": "fixture focus",
+      "state": "doing",
+      "actorState": "active",
+      "actorStatus": "running",
+      "deployRequired": false,
+      "key": "fixture-focus",
+      "roleId": "role-fixture",
+      "roleName": "Fixture Role",
+      "stageSummary": "fixture stage summary",
+      "stages": [
+        "fixture stage"
+      ],
+      "stageCurrent": "fixture stage",
+      "usage": {
+        "calls": 1,
+        "promptTokens": 10,
+        "completionTokens": 5,
+        "cachedTokens": 0,
+        "steps": 1,
+        "cacheRate": 0,
+        "totalTokens": 15,
+        "durationMs": 1000,
+        "avgMs": 1000,
+        "ttftMs": 100,
+        "okCalls": 1,
+        "errorCalls": 0
+      },
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "stats": {
+        "tokens": 15,
+        "startedAt": "2026-01-02T03:04:05.000Z",
+        "endedAt": null,
+        "durationMs": 1000,
+        "tps": 15
+      },
+      "seq": null,
+      "unread": true,
+      "parent": null,
+      "source": "focus_actor",
+      "children": [],
+      "title": "Fixture focus",
+      "ready": true,
+      "asking": false,
+      "originSeqs": [],
+      "blockedBy": [],
+      "jobs": [
+        {
+          "id": "job-fixture-0001",
+          "state": "running",
+          "task": "fixture job",
+          "startedAt": "2026-01-02T03:04:05.000Z",
+          "elapsedMs": 1000
+        }
+      ],
+      "proposals": []
+    }
+  ],
+  "unreadCount": 1,
+  "finishedTotal": 0,
+  "workQueueLimit": 50
+}

@@ -1,0 +1,756 @@
+{
+  "version": 1,
+  "apiVersion": "v1",
+  "supportedApiVersions": [
+    "v1"
+  ],
+  "apiRoot": "/api/v1",
+  "authNotes": {
+    "sessionCookie": "ctrl_session",
+    "schemes": [
+      "Authorization: Bearer <token>",
+      "Cookie: ctrl_session=<session>"
+    ],
+    "meEndpoint": null,
+    "identityProbe": "authStatus",
+    "note": "No /auth/me or /api/v1/auth/me endpoint exists. GET /api/v1/auth/status is the session/identity probe and returns {required, authenticated}. Source routes under /api/auth/* are reached through unversion(); /api/v1/auth/status is the canonical public path and /api/auth/status is its unversioned alias."
+  },
+  "endpoints": [
+    {
+      "id": "authStatus",
+      "method": "GET",
+      "path": "/api/v1/auth/status",
+      "sourcePath": "/api/auth/status",
+      "auth": "public",
+      "requestFields": [],
+      "responseFields": [
+        "required",
+        "authenticated"
+      ],
+      "statusCodes": [
+        200,
+        405
+      ],
+      "notes": "Session/identity probe. Returns {required, authenticated}. No /auth/me or /api/v1/auth/me exists. Alias: source route is unversioned /api/auth/status; unversion('/api/v1/auth/status') maps the canonical public path to it, and /api/auth/status is also accepted. When auth is required, unauthenticated callers get authenticated=false with HTTP 200."
+    },
+    {
+      "id": "authLogin",
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "sourcePath": "/api/auth/login",
+      "auth": "public",
+      "requestFields": [
+        "token"
+      ],
+      "responseFields": [
+        "ok",
+        "required"
+      ],
+      "responseHeaders": [
+        "set-cookie"
+      ],
+      "statusCodes": [
+        200,
+        401,
+        405
+      ],
+      "notes": "JSON body {token}. On success returns {ok: true, required} and sets Set-Cookie ctrl_session=<session>; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000. Invalid or empty token returns 401 {error: 'invalid token'}. Source route is unversioned /api/auth/login, reached through unversion()."
+    },
+    {
+      "id": "time",
+      "method": "GET",
+      "path": "/api/v1/time",
+      "sourcePath": "/api/time",
+      "auth": "public",
+      "requestFields": [],
+      "responseFields": [
+        "serverNow",
+        "nowMs"
+      ],
+      "statusCodes": [
+        200,
+        405
+      ],
+      "notes": "Public time sync endpoint. serverNow is an ISO8601 UTC string and nowMs is the same instant in Unix epoch milliseconds. Source route constant TIME_PATH is /api/time; public path is unversion('/api/v1/time').pathname."
+    },
+    {
+      "id": "stream",
+      "method": "GET",
+      "path": "/api/v1/stream",
+      "sourcePath": "/api/stream",
+      "auth": "bearer-or-session",
+      "requestFields": [],
+      "responseFields": [
+        "hello.ok",
+        "hello.at",
+        "hello.heartbeatMs",
+        "hello.topics",
+        "hello.logId",
+        "snapshot.turn",
+        "snapshot.speed",
+        "snapshot.readingPosition",
+        "snapshot.jobs",
+        "snapshot.now",
+        "snapshot.toolExecutions",
+        "snapshot.toolStreams",
+        "bus.topic",
+        "bus.at",
+        "bus.data"
+      ],
+      "statusCodes": [
+        200,
+        401,
+        405,
+        503
+      ],
+      "notes": "Global SSE stream. Canonical public path /api/v1/stream is unversioned by the server to source SSE_PATH /api/stream; both /api/v1/stream and unversioned /api/stream route to the same handler. Content-Type is text/event-stream; charset=utf-8. Server sends retry, event hello, event snapshot, then bus topic events and heartbeat comments. See sse section for frames, topics, fields, retry and heartbeat."
+    },
+    {
+      "id": "agentEvents",
+      "method": "GET",
+      "path": "/api/v1/agent/events",
+      "sourcePath": "/api/agent/events",
+      "auth": "bearer-or-session",
+      "requestFields": [],
+      "queryParams": [
+        "since?",
+        "tail?",
+        "before?",
+        "around?",
+        "view?"
+      ],
+      "responseFields": [
+        "events",
+        "total",
+        "since",
+        "turn",
+        "read",
+        "media",
+        "cards?"
+      ],
+      "eventFields": [
+        "id",
+        "seq",
+        "ts",
+        "type",
+        "v",
+        "data"
+      ],
+      "turnFields": [
+        "running",
+        "rev?",
+        "startedAt?",
+        "requestStartedAt?",
+        "phase?",
+        "tool?",
+        "detail?",
+        "step?",
+        "contextTokens?",
+        "partial?",
+        "thinking?",
+        "usage?",
+        "error?",
+        "aborted?",
+        "endedAt?",
+        "durationMs?"
+      ],
+      "statusCodes": [
+        200,
+        401,
+        405
+      ],
+      "notes": "JSON event page, not SSE. Returns {events, total, since, turn, read, media} with optional cards when view=cards. read is one of hit, full, incr, window. Each event has envelope fields id, seq, ts, type, v, data. Query: since, tail, before, around, view=conversation|cards. Events are capped at MAX_EVENTS_PER_CALL=200. media maps media file path to {width, height}."
+    },
+    {
+      "id": "agentMessages",
+      "method": "POST",
+      "path": "/api/v1/agent/messages",
+      "sourcePath": "/api/agent/messages",
+      "auth": "bearer-or-session",
+      "requestFields": [
+        "text",
+        "idempotencyKey?"
+      ],
+      "responseFields": [
+        "accepted",
+        "seq",
+        "pending",
+        "running",
+        "deduped"
+      ],
+      "statusCodes": [
+        202,
+        400,
+        401,
+        405,
+        429
+      ],
+      "notes": "JSON body {text, idempotencyKey?}. Returns 202 {accepted, seq, pending, running, deduped}. Empty or whitespace-only text returns 400. Duplicate idempotencyKey returns deduped=true with the original seq. Inbox backpressure returns 429 with error body including pending and limit."
+    },
+    {
+      "id": "agents",
+      "method": "GET",
+      "path": "/api/v1/agents",
+      "sourcePath": "/api/agents",
+      "auth": "bearer-or-session",
+      "requestFields": [],
+      "responseFields": [
+        "agents"
+      ],
+      "agentFields": [
+        "name",
+        "model",
+        "running",
+        "lastActiveAt?"
+      ],
+      "statusCodes": [
+        200,
+        401,
+        405
+      ],
+      "notes": "Returns {agents: [{name, model, running, lastActiveAt?}]}. GET is the roster read; the same route also supports POST to create an agent, but Swift Phase 0 only needs GET. lastActiveAt is omitted when the agent has no recorded activity."
+    },
+    {
+      "id": "focusList",
+      "method": "GET",
+      "path": "/api/v1/focus",
+      "sourcePath": "/api/focus",
+      "auth": "bearer-or-session",
+      "requestFields": [],
+      "queryParams": [
+        "view?",
+        "finished?",
+        "all?",
+        "unread?",
+        "state?",
+        "limit?",
+        "cursor?",
+        "archived?"
+      ],
+      "responseFields": [
+        "items",
+        "unreadCount?",
+        "finishedTotal?",
+        "workQueueLimit?",
+        "total?",
+        "nextCursor?"
+      ],
+      "itemFields": [
+        "id",
+        "text",
+        "state",
+        "actorState?",
+        "actorStatus?",
+        "deployRequired?",
+        "key?",
+        "dependsOn?",
+        "waitingOn?",
+        "waitingOnFocus?",
+        "queuedAt?",
+        "queuePosition?",
+        "roleId?",
+        "roleName?",
+        "triggerId?",
+        "triggerName?",
+        "stageSummary?",
+        "stages?",
+        "stageCurrent?",
+        "tokenBudget?",
+        "maxSteps?",
+        "usage?",
+        "updatedAt",
+        "stats",
+        "seq",
+        "unread",
+        "deliveredAt?",
+        "ackedAt?",
+        "ackedBy?",
+        "noticeSeq?",
+        "noticeSummary?",
+        "parent",
+        "source",
+        "children",
+        "kind?",
+        "title?",
+        "deliverable?",
+        "childProgress?",
+        "evidence?",
+        "accept?",
+        "checks?",
+        "why?",
+        "reason?",
+        "ready",
+        "asking",
+        "originSeqs",
+        "blockedBy",
+        "questions?",
+        "jobs",
+        "proposals"
+      ],
+      "statusCodes": [
+        200,
+        400,
+        401,
+        405,
+        503
+      ],
+      "notes": "Default list returns {items, unreadCount}. view=panel&finished=0 returns {items, unreadCount, finishedTotal, workQueueLimit} with trimmed panel items. view=finished returns {items, total, nextCursor}. archived=1 returns archived items. Item fields include live actor fields when present and stats {tokens, startedAt, endedAt, durationMs, tps}; usage is the FocusActorUsage object; jobs are [{id, state, task, startedAt, elapsedMs}]; proposals are [{id, status}]."
+    },
+    {
+      "id": "focusDetail",
+      "method": "GET",
+      "path": "/api/v1/focus/:id",
+      "sourcePath": "/api/focus/:id",
+      "auth": "bearer-or-session",
+      "requestFields": [],
+      "responseFields": [
+        "item"
+      ],
+      "itemFields": [
+        "id",
+        "text",
+        "state",
+        "actorState?",
+        "actorStatus?",
+        "deployRequired?",
+        "key?",
+        "dependsOn?",
+        "waitingOn?",
+        "waitingOnFocus?",
+        "queuedAt?",
+        "queuePosition?",
+        "roleId?",
+        "roleName?",
+        "triggerId?",
+        "triggerName?",
+        "stageSummary?",
+        "stages?",
+        "stageCurrent?",
+        "tokenBudget?",
+        "maxSteps?",
+        "usage?",
+        "updatedAt",
+        "stats",
+        "seq",
+        "unread",
+        "deliveredAt?",
+        "ackedAt?",
+        "ackedBy?",
+        "noticeSeq?",
+        "noticeSummary?",
+        "parent",
+        "source",
+        "children",
+        "kind?",
+        "title?",
+        "deliverable?",
+        "childProgress?",
+        "evidence?",
+        "accept?",
+        "checks?",
+        "why?",
+        "reason?",
+        "ready",
+        "asking",
+        "originSeqs",
+        "blockedBy",
+        "questions?",
+        "jobs",
+        "proposals"
+      ],
+      "statusCodes": [
+        200,
+        401,
+        404,
+        405,
+        503
+      ],
+      "notes": "Returns {item} for an active or archived focus item; missing id returns 404 {error: 'focus item not found'}. Source route /api/focus/:id is reached through unversion()."
+    },
+    {
+      "id": "focusStream",
+      "method": "GET",
+      "path": "/api/v1/focus/:id/stream",
+      "sourcePath": "/api/focus/:id/stream",
+      "auth": "bearer-or-session",
+      "requestFields": [],
+      "responseFields": [
+        "focus.update",
+        "focus.actor.event"
+      ],
+      "statusCodes": [
+        200,
+        401,
+        404,
+        405,
+        503
+      ],
+      "notes": "Per-focus SSE stream. Content-Type is text/event-stream; charset=utf-8. Only bus frames whose topic is focus.update or focus.actor.event and whose payload focusId or id equals :id are forwarded, using the standard bus envelope. Heartbeat comment ': heartbeat\n\n' every SSE_HEARTBEAT_MS (25000ms). This route does not emit a retry frame. Unknown focus returns 404; missing event bus returns 503."
+    },
+    {
+      "id": "settings",
+      "method": "GET|POST|DELETE",
+      "path": "/api/v1/settings",
+      "sourcePath": "/api/settings",
+      "auth": "bearer-or-session",
+      "requestFields": [
+        "values (POST)"
+      ],
+      "queryParams": [
+        "key? (DELETE)"
+      ],
+      "responseFields": [
+        "settings",
+        "clamped?"
+      ],
+      "settingFields": [
+        "key",
+        "group",
+        "block",
+        "tier",
+        "kind",
+        "value",
+        "fallback",
+        "min?",
+        "max?",
+        "options?",
+        "unit?",
+        "label",
+        "notes",
+        "overridden",
+        "valueUnknown?",
+        "restartRequired?"
+      ],
+      "statusCodes": [
+        200,
+        400,
+        401,
+        405,
+        503
+      ],
+      "notes": "GET returns {settings: SettingView[]}. POST body {values} returns {settings, clamped}; values must be an object mapping setting keys to values; unknown key/type returns 400; DB unavailable returns 503. DELETE with ?key= deletes one override and returns {settings}; DELETE without key resets all and returns {settings}. Source constant SETTINGS_PATH is /api/settings."
+    },
+    {
+      "id": "uploadFile",
+      "method": "POST",
+      "path": "/api/v1/agent/files",
+      "sourcePath": "/api/agent/files",
+      "auth": "bearer-or-session",
+      "requestFields": [
+        "body",
+        "Content-Type",
+        "X-File-Name"
+      ],
+      "requestHeaders": [
+        "content-type",
+        "x-file-name (percent-encoded)"
+      ],
+      "responseFields": [
+        "id",
+        "path",
+        "bytes",
+        "kind",
+        "width?",
+        "height?"
+      ],
+      "statusCodes": [
+        200,
+        400,
+        401,
+        405,
+        413,
+        415
+      ],
+      "notes": "Raw request body (not multipart). X-File-Name is percent-encoded; malformed encoding returns 400. kind is one of image, video, text, binary. Response is {id, path, bytes, kind} plus width/height when kind=image and dimensions can be probed. Limits: image 5MiB, video 100MiB, text/binary 25MiB (FILE_MAX_BYTES). Video extensions: mp4, m4v, mov, webm, 3gp, ogv; image extensions: png, jpg, jpeg, webp. Empty body returns 400; oversized returns 413; unsupported video/content returns 415."
+    },
+    {
+      "id": "uploadImage",
+      "method": "POST",
+      "path": "/api/v1/agent/images",
+      "sourcePath": "/api/agent/images",
+      "auth": "bearer-or-session",
+      "requestFields": [
+        "body",
+        "Content-Type"
+      ],
+      "requestHeaders": [
+        "content-type (image/png, image/jpeg, image/webp)"
+      ],
+      "responseFields": [
+        "id",
+        "path",
+        "bytes",
+        "width?",
+        "height?"
+      ],
+      "statusCodes": [
+        200,
+        400,
+        401,
+        405,
+        413,
+        415
+      ],
+      "notes": "Raw image body with Content-Type image/png, image/jpeg, or image/webp. Returns {id, path, bytes} plus width/height when probeImageDimensions succeeds; unlike uploadFile this endpoint does not include a kind field. Limit is MAX_IMAGE_BYTES (5MiB). Empty body returns 400; bad content-type or over-limit returns 415/413 as implemented."
+    },
+    {
+      "id": "mediaServe",
+      "method": "GET|HEAD",
+      "path": "/media/{name}",
+      "sourcePath": "/media/{name}",
+      "auth": "bearer-or-session",
+      "requestFields": [
+        "Range?",
+        "If-None-Match?",
+        "If-Modified-Since?"
+      ],
+      "responseFields": [
+        "body",
+        "content-type",
+        "content-length",
+        "accept-ranges",
+        "etag",
+        "cache-control",
+        "content-disposition",
+        "last-modified",
+        "content-range?",
+        "x-content-type-options",
+        "content-security-policy"
+      ],
+      "statusCodes": [
+        200,
+        206,
+        304,
+        400,
+        404,
+        405,
+        416
+      ],
+      "notes": "Media serving outside /api; prefix MEDIA_PREFIX is /media/. Range bytes=start-end returns 206 with Content-Range and Accept-Ranges: bytes; invalid range returns 416; conditional If-None-Match/If-Modified-Since returns 304. Accept-Ranges: bytes, ETag, Cache-Control, Content-Disposition and Content-Length are sent. Images/videos are inline; text/binary are attachments. See mediaRange section for full header and status contract."
+    }
+  ],
+  "sse": {
+    "transport": "text/event-stream; charset=utf-8",
+    "method": "GET",
+    "path": "/api/v1/stream",
+    "sourcePath": "/api/stream",
+    "pathNote": "SSE_PATH is the unversioned source constant /api/stream. The canonical public path is /api/v1/stream; unversion('/api/v1/stream') maps to /api/stream during API routing, and unversioned /api/stream is also accepted.",
+    "headers": {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "x-accel-buffering": "no"
+    },
+    "events": [
+      "hello",
+      "snapshot",
+      "turn.delta",
+      "turn.state",
+      "tool.execution",
+      "job.update",
+      "focus.update",
+      "focus.actor.event",
+      "proposal.update",
+      "events.append",
+      "preview.show",
+      "inbox.update",
+      "speed.update",
+      "reading.position",
+      "reading.owner"
+    ],
+    "topics": [
+      "turn.delta",
+      "turn.state",
+      "tool.execution",
+      "job.update",
+      "focus.update",
+      "focus.actor.event",
+      "proposal.update",
+      "events.append",
+      "preview.show",
+      "inbox.update",
+      "speed.update",
+      "reading.position",
+      "reading.owner"
+    ],
+    "envelope": {
+      "fields": [
+        "topic",
+        "at",
+        "data"
+      ],
+      "topic": "string, one of topics",
+      "at": "ISO8601 string",
+      "data": "topic-specific JSON value",
+      "frame": "event: <topic>\ndata: <JSON envelope>\n\n",
+      "id": "optional id only for reading.position frames, set to reading position revision; replay supported from Last-Event-ID header or ?lastEventId= query"
+    },
+    "helloFields": [
+      "ok",
+      "at",
+      "heartbeatMs",
+      "topics",
+      "logId"
+    ],
+    "snapshotFields": [
+      "turn",
+      "speed",
+      "readingPosition",
+      "jobs",
+      "now",
+      "toolExecutions",
+      "toolStreams"
+    ],
+    "toolTiming": {
+      "source": "toolTimingSnapshot",
+      "spread": true,
+      "fields": [
+        "now",
+        "toolExecutions",
+        "toolStreams"
+      ],
+      "note": "toolTimingSnapshot spreads its fields directly into snapshot: now, toolExecutions, toolStreams. There is no literal toolTiming key in the live snapshot payload."
+    },
+    "retryMs": 3000,
+    "heartbeatMs": 25000,
+    "retryFrame": "retry: 3000\n\n",
+    "heartbeatFrame": ": heartbeat\n\n",
+    "reconnect": {
+      "retryMs": 3000,
+      "heartbeatMs": 25000,
+      "retryFrame": "retry: 3000\n\n",
+      "heartbeatFrame": ": heartbeat\n\n",
+      "lastEventIdHeader": "Last-Event-ID",
+      "lastEventIdQuery": "lastEventId"
+    },
+    "focusStream": {
+      "path": "/api/v1/focus/:id/stream",
+      "sourcePath": "/api/focus/:id/stream",
+      "transport": "text/event-stream; charset=utf-8",
+      "events": [
+        "focus.update",
+        "focus.actor.event"
+      ],
+      "filter": "payload focusId or id must equal :id",
+      "heartbeatMs": 25000,
+      "heartbeatFrame": ": heartbeat\n\n",
+      "retryFrame": null
+    }
+  },
+  "mediaRange": {
+    "path": "/media/{name}",
+    "methods": [
+      "GET",
+      "HEAD"
+    ],
+    "requestHeader": "Range",
+    "rangeSyntax": [
+      "bytes=start-end",
+      "bytes=start-",
+      "bytes=-suffix"
+    ],
+    "rangeUnit": "bytes",
+    "acceptRanges": "bytes",
+    "successStatus": 200,
+    "partialStatus": 206,
+    "invalidRangeStatus": 416,
+    "notModifiedStatus": 304,
+    "rangeStatusCodes": [
+      206,
+      416,
+      304
+    ],
+    "statusCodes": [
+      200,
+      206,
+      304,
+      400,
+      404,
+      405,
+      416
+    ],
+    "etag": "weak ETag W/\"<sizeHex>-<mtimeMsHex>\"",
+    "cacheControl": "public, max-age=31536000, immutable",
+    "contentDisposition": "inline; filename=\"<name>\" for images/videos; attachment; filename=\"<name>\" for text/binary; filename is sanitized basename",
+    "contentRangeFormat": "bytes <start>-<end>/<size>",
+    "invalidContentRangeFormat": "bytes */<size>",
+    "conditionalHeaders": [
+      "If-None-Match",
+      "If-Modified-Since"
+    ],
+    "responseHeaders": {
+      "200": [
+        "content-type",
+        "content-disposition",
+        "content-length",
+        "accept-ranges",
+        "etag",
+        "cache-control",
+        "last-modified",
+        "x-content-type-options",
+        "content-security-policy"
+      ],
+      "206": [
+        "content-type",
+        "content-disposition",
+        "content-length",
+        "content-range",
+        "accept-ranges",
+        "etag",
+        "cache-control",
+        "last-modified",
+        "x-content-type-options",
+        "content-security-policy"
+      ],
+      "304": [
+        "accept-ranges",
+        "cache-control",
+        "etag",
+        "last-modified",
+        "x-content-type-options",
+        "content-security-policy"
+      ],
+      "416": [
+        "content-range",
+        "accept-ranges",
+        "cache-control",
+        "etag",
+        "last-modified",
+        "x-content-type-options",
+        "content-security-policy"
+      ]
+    },
+    "notModifiedHeaders": [
+      "accept-ranges",
+      "cache-control",
+      "etag",
+      "last-modified"
+    ],
+    "videoExtensions": [
+      "mp4",
+      "m4v",
+      "mov",
+      "webm",
+      "3gp",
+      "ogv"
+    ],
+    "imageExtensions": [
+      "png",
+      "jpg",
+      "jpeg",
+      "webp"
+    ],
+    "uploadLimitsBytes": {
+      "text": 26214400,
+      "binary": 26214400,
+      "image": 5242880,
+      "video": 104857600
+    },
+    "uploadMaxBytes": {
+      "file": 26214400,
+      "image": 5242880,
+      "video": 104857600
+    },
+    "notes": "Range requests return 206 with Content-Range: bytes start-end/size and Content-Length equal to the returned slice. An invalid/unsatisfiable Range returns 416 with Content-Range: bytes */size. If-None-Match or If-Modified-Since returns 304 with no body. HEAD returns the same status and headers with no body. Uploads: POST /api/v1/agent/files uses X-File-Name percent-encoded raw body with text/binary limit 25MiB, image limit 5MiB, video limit 100MiB; POST /api/v1/agent/images accepts raw image/png, image/jpeg, image/webp up to 5MiB."
+  }
+}

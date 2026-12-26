@@ -1,0 +1,80 @@
+{
+  "settings": [
+    {
+      "key": "workQueueLimit",
+      "group": "core",
+      "block": "jobs",
+      "tier": "basic",
+      "kind": "int",
+      "value": 50,
+      "fallback": 50,
+      "min": 1,
+      "max": 999,
+      "unit": "items",
+      "label": "Fixture work queue limit",
+      "notes": "fixture setting",
+      "overridden": false
+    },
+    {
+      "key": "turnModel",
+      "group": "core",
+      "block": "model",
+      "tier": "basic",
+      "kind": "enum",
+      "value": "inherit",
+      "fallback": "inherit",
+      "options": [
+        "inherit",
+        "fixture-model"
+      ],
+      "label": "Fixture turn model",
+      "notes": "fixture setting",
+      "overridden": false
+    },
+    {
+      "key": "modelsUri",
+      "group": "core",
+      "block": "model",
+      "tier": "advanced",
+      "kind": "string",
+      "value": "",
+      "fallback": "",
+      "label": "Fixture models URI",
+      "notes": "fixture setting",
+      "overridden": false
+    },
+    {
+      "key": "dreamModel",
+      "group": "core",
+      "block": "model",
+      "tier": "advanced",
+      "kind": "enum",
+      "value": "retired/fixture-model",
+      "fallback": "inherit",
+      "options": [
+        "inherit",
+        "fixture-model"
+      ],
+      "label": "Fixture dream model",
+      "notes": "fixture setting",
+      "overridden": false,
+      "valueUnknown": true
+    },
+    {
+      "key": "heartbeatTickMs",
+      "group": "core",
+      "block": "automation",
+      "tier": "advanced",
+      "kind": "int",
+      "value": 60000,
+      "fallback": 60000,
+      "min": 1000,
+      "max": 2147483647,
+      "unit": "ms",
+      "label": "Fixture heartbeat tick",
+      "notes": "fixture setting",
+      "overridden": false,
+      "restartRequired": true
+    }
+  ]
+}

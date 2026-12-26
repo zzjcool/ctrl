@@ -1,0 +1,19 @@
+retry: 3000
+
+event: hello
+data: {"ok":true,"at":"2026-01-02T03:04:05.000Z","heartbeatMs":25000,"topics":["turn.delta","turn.state","tool.execution","job.update","focus.update","focus.actor.event","proposal.update","events.append","preview.show","inbox.update","speed.update","reading.position","reading.owner"],"logId":"fixture"}
+
+event: snapshot
+data: {"turn":{"running":false,"rev":1,"startedAt":"2026-01-02T03:04:05.000Z","phase":"done","endedAt":"2026-01-02T03:04:06.000Z","durationMs":1000},"speed":0,"readingPosition":null,"jobs":[{"id":"job-fixture-0001","state":"running","focusId":"foc-fixture-0001"}],"now":"2026-01-02T03:04:06.000Z","toolExecutions":[],"toolStreams":[]}
+
+event: events.append
+data: {"topic":"events.append","at":"2026-01-02T03:04:06.000Z","data":{"seq":3}}
+
+event: focus.update
+data: {"topic":"focus.update","at":"2026-01-02T03:04:06.000Z","data":{"id":"foc-fixture-0001","state":"doing"}}
+
+event: reading.position
+id: 1
+data: {"topic":"reading.position","at":"2026-01-02T03:04:06.000Z","data":{"sessionId":"fixture","revision":1}}
+
+: heartbeat

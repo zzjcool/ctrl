@@ -57,6 +57,7 @@ jobs:
             --exclude .pi \
             --exclude .pi-subagents \
             --exclude .ctrl \
+            --exclude apple \
             -cf - . | tar -C "$stage/$name" -xf -
           rm -rf "$stage/$name/.git"
           tar -C "$stage" -czf "$name.tar.gz" "$name"
