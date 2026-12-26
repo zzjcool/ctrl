@@ -80,7 +80,7 @@ export const GRANDFATHERED_SIZES = new Map<string, number>([
   ["src/web/public/styles.css height 5px", 1],
   ["src/web/public/styles.css height 6px", 5],
   ["src/web/public/styles.css max-width 18ch", 1],
-  ["src/web/public/styles.css min-height 30px", 3],
+  ["src/web/public/styles.css min-height 30px", 2],
   ["src/web/public/styles.css min-height 42px", 1],
   ["src/web/public/styles.css min-width 2.5em", 1],
   ["src/web/public/styles.css width 18px", 1],
@@ -94,7 +94,7 @@ export const GRANDFATHERED_SIZES = new Map<string, number>([
 ])
 
 export const GRANDFATHERED_SIZE_ENTRIES = 16
-export const GRANDFATHERED_SIZE_TOTAL = 29
+export const GRANDFATHERED_SIZE_TOTAL = 28
 
 function measuredSizes(): Map<string, number> {
   const measured = new Map<string, number>()

@@ -324,9 +324,10 @@ test("nothing draws a rule between the panel and the input; space and the phone 
   assert.equal(declaredValue(".run-panel", "min-height"), "var(--space-run-row-height)", "the row keeps the same floor")
   assert.equal(declaredValue(".run-panel", "line-height"), "var(--space-run-row-line)", "the row consumes the shared line box")
   assert.equal(declaredValue(".run-panel", "padding"), "var(--space-run-row-pad-y) var(--space-run-row-pad-x)")
-  assert.equal(declaredValue(".stop-button", "min-height"), "30px")
-  assert.equal(declaredValue(".status-clock", "margin-left"), undefined, "the compact row never stretches a gap before the clock")
-  assert.equal(declaredValue(".stop-button", "margin-left"), "0", "the stop control hugs the clock")
+  assert.equal(declaredValue(".stop-button", "min-height"), "32px")
+  assert.equal(declaredValue(".stop-button", "width"), "32px")
+  assert.equal(declaredValue(".stop-button", "margin-left"), "auto", "the stop control is pinned to the row's right end")
+  assert.equal(declaredValue(".status-clock", "margin-left"), undefined, "the status cells never stretch a gap")
   assert.equal(declaredValue(".timer", "width"), "var(--space-run-time-width)", "one fixed clock slot absorbs every duration length")
   assert.equal(declaredValue(".run-panel", "gap"), "var(--space-run-row-gap)")
   assert.match(declaredValue(".composer-box", "border-radius") ?? "", /var\(--radius-lg\)/, "the fused box takes the panel radius")
@@ -510,7 +511,7 @@ test("DESIGN.md says the queue is the server's inbox", () => {
 
 test("the stop button is its own control in the panel, wired to the abort", () => {
   const box = composerBox()
-  assert.match(box, /id="run-panel"[\s\S]*id="stop-button"[^>]*>停止</, "the panel carries a text stop control")
+  assert.match(box, /id="run-panel"[\s\S]*id="stop-button"[^>]*aria-label="停止"[^>]*title="停止"[^>]*><span class="icon" data-icon="stop"/, "the panel carries a fixed icon stop control with an accessible name and tooltip")
   assert.equal(box.indexOf('id="stop-button"') < box.indexOf('class="composer-line"'), true, "it sits above the input, not in the send button")
   assert.match(appJs, /els\.stopButton\.addEventListener\("click", \(\) => \{\s*stopFromComposer\(\)/, "the click runs the composer's own stop path")
   assert.equal(appJs.includes('"stop-mark"'), false, "the send button no longer carries a stop mark")

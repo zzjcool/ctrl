@@ -225,7 +225,7 @@ test("the phone run panel keeps title, detail, clock and stop on one compact lin
   assert.match(base.declarations, /display:\s*flex/)
   assert.match(base.declarations, /height:\s*var\(--space-run-row-height\)/)
   assert.match(stripComments(styles), /@media \(max-width:\s*620px\) \{\s*:root \{[^}]*--space-run-row-height:\s*32px;[^}]*--space-run-row-pad-x:\s*var\(--space-2\);/)
-  assert.match(stripComments(styles), /@media \(max-width:\s*620px\) \{[\s\S]*?\.stop-button \{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/)
+  assert.match(stripComments(styles), /@media \(max-width:\s*620px\) \{[\s\S]*?\.stop-button \{[^}]*width:\s*44px;[^}]*height:\s*44px;[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/)
   const detail = rules(withoutMediaBlocks(stripComments(compact))).find((rule) => rule.selectors.includes(".status-detail"))
   assert.ok(detail, "composer.css carries the detail rule")
   assert.match(detail.declarations, /flex:\s*0 1 auto/)
@@ -239,7 +239,7 @@ test("the phone run panel keeps title, detail, clock and stop on one compact lin
   assert.doesNotMatch(clock.declarations, /margin-left:\s*auto/, "no auto margin opens a hole before the clock")
   const stop = rules(withoutMediaBlocks(stripComments(styles))).find((rule) => rule.selectors.includes(".stop-button"))
   assert.ok(stop, "styles.css carries the base stop rule")
-  assert.match(stop.declarations, /margin-left:\s*0/)
+  assert.match(stop.declarations, /margin-left:\s*auto/)
 })
 
 test("DESIGN.md states the phone composer's corner rule this change implements", () => {

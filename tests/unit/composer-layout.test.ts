@@ -203,11 +203,13 @@ test("the send control is a labeled button floored at 76px, carrying one mark an
 
   const stop = declared(".stop-button")
   assert.ok(stop.length > 0, ".stop-button has no base rule")
-  assert.equal(pixels(stop, "min-height"), 30, "the stop control is the 30px the panel's arithmetic is built on")
-  assert.equal(valueOf(stop, "margin-left"), "0", "it hugs the clock in the compact row")
+  assert.equal(pixels(stop, "width"), 32, "the stop icon button is a 32px square on the 4px grid")
+  assert.equal(pixels(stop, "height"), 32, "the stop icon button is a 32px square on the 4px grid")
+  assert.equal(valueOf(stop, "margin-left"), "auto", "it is pinned to the row's right end")
   const clock = declared(".status-clock")
-  assert.equal(valueOf(clock, "margin-left"), undefined, "the clock and stop group follows the detail without stretching a gap")
-  assert.match(html, /id="run-panel"[\s\S]*?id="stop-button"[^>]*>停止</, "the stop control lives in the run panel as words")
+  assert.equal(valueOf(clock, "margin-left"), undefined, "the status cells keep their compact left flow")
+  assert.match(html, /id="stop-button"[^>]*aria-label="停止"[^>]*title="停止"[^>]*><span class="icon" data-icon="stop"/, "the stop control is an icon button with an accessible name and no visible word")
+  assert.equal(/>停止</.test(html.slice(html.indexOf('id="stop-button"'), html.indexOf('id="stop-button"') + 180)), false, "the icon button carries no visible 停止 text")
   assert.equal(/is-stop/.test(styles), false, "nothing switches the send button into a stop any more")
 })
 

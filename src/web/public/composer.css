@@ -153,10 +153,6 @@
 }
 
 @media (max-width: 620px) {
-  .stop-button {
-    padding: 0 var(--space-2);
-  }
-
   .status-rate {
     display: none;
   }

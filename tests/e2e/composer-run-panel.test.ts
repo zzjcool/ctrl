@@ -81,6 +81,12 @@ interface PanelSnap {
   turnTimer: Box | null
   rate: Box | null
   stop: Box | null
+  stopIcon: Box | null
+  stopGlyph: Box | null
+  stopIconSvg: boolean
+  stopText: string
+  stopAria: string | null
+  stopTitle: string
   titleText: string
   detailText: string
   contextText: string
@@ -187,6 +193,7 @@ const HARNESS_SCRIPT = `(async () => {
       const timer = window.__id('timer')
       const rate = window.__id('status-rate')
       const stop = window.__id('stop-button')
+      const stopIcon = stop ? stop.querySelector('.icon') : null
       const rollingCells = panel ? Array.from(panel.querySelectorAll('.num-cell.is-rolling')) : []
       const allCells = panel ? Array.from(panel.querySelectorAll('.num-cell')) : []
       const panelStyle = panel ? getComputedStyle(panel) : null
@@ -220,6 +227,12 @@ const HARNESS_SCRIPT = `(async () => {
         turnTimer: window.__box(window.__id('turn-timer')),
         rate: window.__box(rate),
         stop: window.__box(stop),
+        stopIcon: window.__box(stopIcon),
+        stopGlyph: window.__box(stop ? stop.querySelector('.icon svg rect') : null),
+        stopIconSvg: Boolean(stop && stop.querySelector('.icon svg rect')),
+        stopText: stop ? stop.textContent : '',
+        stopAria: stop ? stop.getAttribute('aria-label') : null,
+        stopTitle: stop ? stop.title : '',
         titleText: title ? title.textContent : '',
         detailText: detail ? detail.textContent : '',
         contextText: context ? context.textContent : '',
@@ -410,6 +423,29 @@ function assertBoxStable(frames: PanelSnap[], keys: Array<keyof PanelSnap>, labe
   }
 }
 
+function assertStopButton(frame: PanelSnap, label: string, mobile: boolean): void {
+  assert.ok(frame.panel)
+  assert.ok(frame.stop)
+  const stop = frame.stop
+  const panel = frame.panel
+  const size = mobile ? 44 : 32
+  assert.ok(Math.abs(stop.w - size) <= 0.05 && Math.abs(stop.h - size) <= 0.05, `${label}: stop icon control is ${size}×${size}`)
+  const overhang = mobile ? 6.05 : 2.05
+  assert.ok(stop.y >= panel.y - overhang && stop.y + stop.h <= panel.y + panel.h + overhang, `${label}: the ${size}px control stays within its ${mobile ? 6 : 2}px overhang`)
+  const rightInset = mobile ? 8 : 12
+  assert.ok(Math.abs(stop.x + stop.w - (panel.x + panel.w - rightInset)) <= 0.5, `${label}: stop stays anchored to the panel's right padding`)
+  assert.equal(frame.stopText.trim(), "", `${label}: stop button shows no visible word`)
+  assert.equal(frame.stopAria, "停止", `${label}: stop aria-label is 停止`)
+  assert.equal(frame.stopTitle, "停止", `${label}: stop tooltip is 停止`)
+  assert.equal(frame.stopIconSvg, true, `${label}: stop button carries the hydrated stop-square svg`)
+  assert.ok(frame.stopIcon && Math.abs(frame.stopIcon.w - 24) <= 0.05 && Math.abs(frame.stopIcon.h - 24) <= 0.05, `${label}: stop icon box is 24px`)
+  assert.ok(frame.stopGlyph && Math.abs(frame.stopGlyph.w - 14) <= 0.1 && Math.abs(frame.stopGlyph.h - 14) <= 0.1, `${label}: stop glyph renders a 14px rounded square`)
+  assert.ok(frame.stopGlyph && Math.abs(frame.stopGlyph.x + frame.stopGlyph.w / 2 - (stop.x + stop.w / 2)) <= 0.6 && Math.abs(frame.stopGlyph.y + frame.stopGlyph.h / 2 - (stop.y + stop.h / 2)) <= 0.6, `${label}: stop icon is centered in its button`)
+  assert.equal(frame.stopTag, "BUTTON", `${label}: stop remains a button`)
+  assert.equal(frame.stopType, "button", `${label}: stop remains type button`)
+  assert.ok(frame.stopTabIndex >= 0, `${label}: stop remains keyboard focusable`)
+}
+
 function assertPanelRow(frame: PanelSnap, label: string, mobile: boolean): void {
   assert.ok(frame.panel)
   assert.ok(frame.panelStyle)
@@ -457,12 +493,6 @@ function assertPanelRow(frame: PanelSnap, label: string, mobile: boolean): void 
     assert.ok(box.x >= frame.panel.x - 0.5 && box.x + box.w <= frame.panel.x + frame.panel.w + 0.5, `${label}: ${name} stays inside the row`)
   }
   assert.ok(visibleCount >= 4, `${label}: row keeps its cells visible`)
-  if (mobile) {
-    assert.ok(frame.stop && Math.abs(frame.stop.w - 44) <= 0.05 && Math.abs(frame.stop.h - 44) <= 0.05, `${label}: stop keeps a 44px touch target`)
-    assert.ok(frame.stop.y >= frame.panel.y - 6.05 && frame.stop.y + frame.stop.h <= frame.panel.y + frame.panel.h + 6.05, `${label}: the 44px touch target only overhangs the 32px row by 6px`)
-  } else {
-    assert.ok(frame.stop && Math.abs(frame.stop.h - 30) <= 0.05 && frame.stop.w >= 32, `${label}: desktop stop keeps its 30px control`)
-  }
   const ordered: Array<[string, Box | null]> = [
     ["spinner", frame.spinner],
     ["title", frame.title],
@@ -470,7 +500,6 @@ function assertPanelRow(frame: PanelSnap, label: string, mobile: boolean): void 
     ["context", frame.contextDisplay === "none" || !frame.context || frame.context.w < 6 ? null : frame.context],
     ["clock", frame.clock],
     ["rate", frame.rateDisplay === "none" ? null : frame.rate],
-    ["stop", frame.stop],
   ]
   const visible = ordered.filter((item): item is [string, Box] => Boolean(item[1] && item[1].w > 0 && item[1].h > 0))
   for (let i = 1; i < visible.length; i += 1) {
@@ -480,9 +509,9 @@ function assertPanelRow(frame: PanelSnap, label: string, mobile: boolean): void 
     assert.ok(gap >= -0.5, `${label}: ${name} never overlaps ${prevName}`)
     assert.ok(gap <= 4.6, `${label}: ${prevName} and ${name} sit on the 4px gap, got ${gap.toFixed(2)}`)
   }
-  assert.equal(frame.stopTag, "BUTTON", `${label}: stop remains a button`)
-  assert.equal(frame.stopType, "button", `${label}: stop remains type button`)
-  assert.ok(frame.stopTabIndex >= 0, `${label}: stop remains keyboard focusable`)
+  const lastLeft = visible[visible.length - 1]?.[1] ?? null
+  assert.ok(frame.stop && (!lastLeft || lastLeft.x + lastLeft.w <= frame.stop.x - 0.5), `${label}: left content never overlaps the fixed stop slot`)
+  assertStopButton(frame, label, mobile)
   assert.ok(frame.composer && frame.input, `${label}: composer stays measurable`)
   assert.ok(frame.panel.x >= frame.composer.x - 0.5 && frame.panel.x + frame.panel.w <= frame.composer.x + frame.composer.w + 0.5, `${label}: run panel aligns with the composer box`)
   assert.ok(frame.input.y >= frame.panel.y + frame.panel.h - 0.5, `${label}: field stays below the run row`)
@@ -566,7 +595,7 @@ async function checkToolStates(page: PageContext, entry: (typeof CASES)[number])
   assert.ok(long.title && long.title.w > 40, `${label}: long tool keeps readable room`)
   assert.ok(long.detail && long.detail.w >= 16, `${label}: long detail keeps its step stub readable`)
   assert.ok(long.clock && Math.abs(long.clock.w - 56.36) <= 0.05, `${label}: long text never shrinks the fixed clock slot`)
-  assert.ok(long.stop && Math.abs(long.stop.w - (mobile ? 44 : 40.02)) <= 0.3, `${label}: long text never shrinks the stop control`)
+  assert.ok(long.stop && normal.stop && Math.abs(long.stop.x - normal.stop.x) <= 0.05 && Math.abs(long.stop.y - normal.stop.y) <= 0.05 && Math.abs(long.stop.w - normal.stop.w) <= 0.05 && Math.abs(long.stop.h - normal.stop.h) <= 0.05, `${label}: long text never moves or shrinks the fixed stop control`)
   if (!mobile) {
     assert.ok(long.context && long.context.w > 24, `${label}: desktop shows the context cell`)
     assert.ok(long.context.x >= (long.detail ? long.detail.x + long.detail.w : 0) - 0.5, `${label}: context follows the detail cell`)
@@ -703,12 +732,75 @@ async function checkWritingState(page: PageContext, entry: (typeof CASES)[number
 }
 
 
-async function checkStopAction(page: PageContext, entry: (typeof CASES)[number]): Promise<void> {
+async function checkStopStability(page: PageContext, entry: (typeof CASES)[number]): Promise<void> {
   const mobile = entry.viewport.mobile
+  const label = entry.label
+  const iso = (ms: number): string => new Date(ms).toISOString()
+  const cases: Array<{ name: string; now: number; turn: Record<string, unknown> }> = [
+    { name: "waiting", now: BASE + 5000, turn: { running: true, startedAt: iso(BASE), phase: "waiting", step: 1 } },
+    { name: "thinking", now: BASE + 30500, turn: { running: true, startedAt: iso(BASE), requestStartedAt: iso(BASE + 30000), phase: "thinking", step: 2, contextTokens: 205_000, thinking: "x", usage: { outputTokens: 141, generatingMs: 1000, steps: 1, live: true } } },
+    { name: "writing", now: BASE + 30500, turn: { running: true, startedAt: iso(BASE), requestStartedAt: iso(BASE + 30000), phase: "writing", step: 2, contextTokens: 205_000, usage: { outputTokens: 999, generatingMs: 1000, steps: 1, live: true } } },
+    { name: "tool", now: BASE + 15000, turn: { running: true, startedAt: iso(BASE), phase: "tool", tool: "focus_message", step: 1 } },
+    { name: "tool-long", now: BASE + 15000, turn: { running: true, startedAt: iso(BASE), phase: "tool", tool: "focus_message_with_a_very_long_tool_name_abcdefghijklmnopqrstuvwxyz", step: 123, detail: "准备上下文一段很长的说明文字", contextTokens: 205_000 } },
+    { name: "long-time", now: BASE + 5_025_000, turn: { running: true, startedAt: iso(BASE), phase: "tool", tool: "focus_message", step: 123, detail: "准备上下文", contextTokens: 205_000 } },
+    { name: "compacting", now: BASE + 12000, turn: { running: true, startedAt: iso(BASE), phase: "compacting", step: 4 } },
+    { name: "retrying", now: BASE + 12000, turn: { running: true, startedAt: iso(BASE), phase: "retrying", step: 4 } },
+  ]
+  const stops: Box[] = []
+  for (const item of cases) {
+    await setTurn(page, item.now, item.turn)
+    await settle(page)
+    const frame = await snap(page)
+    assertPanelRow(frame, `${label} stop ${item.name}`, mobile)
+    assert.ok(frame.stop)
+    stops.push(frame.stop)
+  }
+  for (const field of ["x", "y", "w", "h"] as const) {
+    const delta = spread(stops.map((box) => box[field]))
+    assert.ok(delta <= 0.05, `${label}: stop ${field} stays fixed across all states, drifted ${delta.toFixed(3)}px`)
+  }
+}
+
+
+async function checkStopAction(devtools: Devtools, page: PageContext, entry: (typeof CASES)[number]): Promise<void> {
   const label = entry.label
   const iso = (ms: number): string => new Date(ms).toISOString()
   await setTurn(page, BASE + 15000, { running: true, startedAt: iso(BASE), phase: "tool", tool: "focus_message", step: 10 })
   await settle(page)
+  const button = await page.evaluate<{ text: string; aria: string | null; title: string; icon: boolean; tag: string; type: string }>(`(() => {
+    const node = document.getElementById('stop-button')
+    return { text: node.textContent, aria: node.getAttribute('aria-label'), title: node.title, icon: Boolean(node.querySelector('.icon svg rect')), tag: node.tagName, type: node.type }
+  })()`)
+  assert.equal(button.text.trim(), "", `${label}: stop button has no visible text`)
+  assert.equal(button.aria, "停止", `${label}: stop aria-label reads 停止`)
+  assert.equal(button.title, "停止", `${label}: stop title reads 停止`)
+  assert.equal(button.icon, true, `${label}: stop icon svg is present`)
+  assert.equal(button.tag, "BUTTON", `${label}: stop is a button`)
+  assert.equal(button.type, "button", `${label}: stop is type button`)
+  await page.evaluate("document.getElementById('stop-button').focus()")
+  const focus = await page.evaluate<{ active: boolean; visible: boolean; outlineStyle: string; outlineWidth: string }>(`(() => {
+    const node = document.getElementById('stop-button')
+    const style = getComputedStyle(node)
+    return { active: document.activeElement === node, visible: node.matches(':focus-visible'), outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth }
+  })()`)
+  assert.equal(focus.active, true, `${label}: stop takes keyboard focus`)
+  assert.equal(focus.visible, true, `${label}: stop shows focus-visible chrome`)
+  assert.equal(focus.outlineStyle, "solid", `${label}: stop focus ring is drawn`)
+  assert.equal(focus.outlineWidth, "2px", `${label}: stop focus ring is 2px`)
+  await page.evaluate("window.__aborts = []")
+  await devtools.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r", unmodifiedText: "\r", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, page.sessionId)
+  await devtools.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, page.sessionId)
+  await wait(page, 140)
+  const enterCalls = await page.evaluate<Array<{ url: string; method: string }>>("window.__aborts")
+  assert.equal(enterCalls.length, 1, `${label}: Enter on stop calls abort once`)
+  assert.match(enterCalls[0].url, /\/abort$/, `${label}: Enter reaches the abort endpoint`)
+  await page.evaluate("window.__aborts = []")
+  await devtools.send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", text: " ", unmodifiedText: " ", windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 }, page.sessionId)
+  await devtools.send("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 }, page.sessionId)
+  await wait(page, 140)
+  const spaceCalls = await page.evaluate<Array<{ url: string; method: string }>>("window.__aborts")
+  assert.equal(spaceCalls.length, 1, `${label}: Space on stop calls abort once`)
+  await page.evaluate("window.__aborts = []")
   await page.evaluate("document.getElementById('stop-button').click()")
   await wait(page, 140)
   const abortCalls = await page.evaluate<Array<{ url: string; method: string }>>("window.__aborts")
@@ -717,12 +809,13 @@ async function checkStopAction(page: PageContext, entry: (typeof CASES)[number])
   assert.match(abortCalls[0].url, /\/abort$/, `${label}: stop reaches the abort endpoint`)
 }
 
-async function runPanelChecks(page: PageContext, entry: (typeof CASES)[number]): Promise<void> {
+async function runPanelChecks(devtools: Devtools, page: PageContext, entry: (typeof CASES)[number]): Promise<void> {
   await checkToolStates(page, entry)
   await checkStepRolling(page, entry)
   await checkTimerRolling(page, entry)
   await checkWritingState(page, entry)
-  await checkStopAction(page, entry)
+  await checkStopStability(page, entry)
+  await checkStopAction(devtools, page, entry)
 }
 
 async function statusBarChecks(page: PageContext, entry: (typeof CASES)[number]): Promise<void> {
@@ -824,7 +917,7 @@ async function verifyCase(devtools: Devtools, url: string, entry: (typeof CASES)
     )
     await page.waitFor(`Boolean(document.getElementById('composer') && document.getElementById('input')) && !document.getElementById('timeline').classList.contains('is-booting')`, 20_000)
     assert.equal(await installHarness(page), true)
-    await runPanelChecks(page, entry)
+    await runPanelChecks(devtools, page, entry)
     await statusBarChecks(page, entry)
     if (entry.label === "390 light") await reducedMotionChecks(devtools, page)
     assert.equal(await noOverflow(page), true, `${entry.label}: no horizontal overflow`)

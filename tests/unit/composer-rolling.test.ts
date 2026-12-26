@@ -189,10 +189,10 @@ test("run panel stylesheet keeps one nowrap flex row with fixed numeric slots an
   assert.doesNotMatch(composer, /grid-template-areas:\s*"spin title clock rate stop"/)
   assert.doesNotMatch(composer, /@media \(max-width:\s*620px\) \{[\s\S]*?\.run-panel \{/)
   assert.match(composer, /@media \(max-width:\s*620px\) \{[\s\S]*?\.status-rate \{[^}]*display:\s*none;/)
-  assert.match(styles, /@media \(max-width:\s*620px\) \{[\s\S]*?\.stop-button \{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/)
+  assert.match(styles, /@media \(max-width:\s*620px\) \{[\s\S]*?\.stop-button \{[^}]*width:\s*44px;[^}]*height:\s*44px;[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/)
   assert.match(styles, /\.timer \{[^}]*justify-content:\s*flex-end;[^}]*width:\s*var\(--space-run-time-width\);/)
   assert.doesNotMatch(styles, /\.status-clock \{[^}]*margin-left:\s*auto;/)
-  assert.match(styles, /\.stop-button \{[^}]*margin-left:\s*0;/)
+  assert.match(styles, /\.stop-button \{[^}]*margin-left:\s*auto;[^}]*width:\s*32px;[^}]*height:\s*32px;[^}]*min-width:\s*32px;[^}]*min-height:\s*32px;/)
   assert.doesNotMatch(styles, /\.turn-timer\[data-labeled="true"\]/)
   assert.doesNotMatch(styles, /\.status-detail\[hidden\] \+ \.status-clock/)
   const runSpeed = speed.slice(speed.indexOf(".run-panel .status-roll"))
@@ -218,7 +218,7 @@ test("run panel stylesheet keeps one nowrap flex row with fixed numeric slots an
   assert.match(pending, /els\.statusDetail\.title = full/)
   assert.match(pending, /element\.title = text/)
   assert.match(app, /attachRollingText\(els\.statusContext\)/)
-  assert.match(html, /id="run-panel"[\s\S]*?id="status-title" aria-live="polite"[\s\S]*?id="status-detail"[\s\S]*?id="status-context"[\s\S]*?id="stop-button"[^>]*>停止/)
+  assert.match(html, /id="run-panel"[\s\S]*?id="status-title" aria-live="polite"[\s\S]*?id="status-detail"[\s\S]*?id="status-context"[\s\S]*?id="stop-button"[^>]*aria-label="停止"[^>]*title="停止"[^>]*><span class="icon" data-icon="stop"/)
 })
 
 test("time rolling text animates digits, preserves padded seconds, and rolls format changes with the shared mask", () => {
