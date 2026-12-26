@@ -56,6 +56,36 @@ CTRL_SERVICE_RESTART='ctrl-serve respawn' ctrl update --yes
 
 升级或改布局前用 `ctrl data status [--root <dir>] [--json]` 查看根解析、各目录与旧布局残留；`ctrl data migrate [--root <dir>] [--dry-run] [--json]` 会把旧的 `agents/<agent>/media-thumbs` 等迁到 `cache/` / `logs/`，发现活跃 agent 锁会拒绝执行（先停服务）。备份用 `ctrl backup` 生成 agent 归档到 `backups/`（只含 agent home 内的持久条目，不含全局配置/密钥），完整备份请直接快照整个数据卷；恢复时保持目录结构与权限。
 
+## 容器（Docker / GHCR）
+
+镜像托管在 `ghcr.io/zzjcool/ctrl`，支持 `linux/amd64` 和 `linux/arm64`，提供 `latest` 与版本 tag（`vX.Y.Z`，以及对应的 semver 数字 tag）。
+
+```bash
+docker run -d --name ctrl \
+  -p 7333:7333 \
+  -v ctrl-data:/data \
+  ghcr.io/zzjcool/ctrl:latest
+```
+
+也可以直接用仓库根目录的 `docker-compose.yml`：
+
+```bash
+docker compose up -d
+```
+
+- **数据**：单卷 `/data` 保存全部持久状态，目录布局见上一节（`agents/`、`config.json`、`providers.json`、`auth-token`、`pi-agent/`、`secrets/`、`capabilities/`、`backups/`、`preview/`、`trash/` 等）；`cache/` 可随时清空，`tmp` 用临时目录，`logs/` 可选。首次启动会初始化统一目录布局并写入 marker，已有卷不会被重置；同一个数据卷同时只运行一个 ctrl 容器。`secrets/`、`auth-token` 等包含凭据，注意备份与权限。
+- **环境变量**：默认监听 `0.0.0.0:7333`，`CTRL_PORT` 可改端口；`CTRL_HOST` 可设外部访问域名以放行 Host 白名单；`CTRL_AGENT` 默认 `main`；`CTRL_WORKSPACE` 默认 `/workspace`（挂载项目目录用 `-v "$PWD:/workspace"`，容器内为非 root 的 uid 1000，写权限按需 `chown`）；`TZ` 默认 `Asia/Shanghai`，可覆盖；`CTRL_DATA_DIR` 默认 `/data`；`CTRL_AUTH_TOKEN` 可选预置认证 token，未设置时首次启动会自动生成到卷内 `/data/auth-token`（权限 `0600`，不打印到日志）。
+- **首次使用**：浏览器打开 `http://localhost:7333`。非 loopback 监听默认强制认证，查看 token 用 `docker exec ctrl cat /data/auth-token`（不要贴到公开地方），或在启动时传 `CTRL_AUTH_TOKEN`。`docker exec -it ctrl ctrl auth login` 可生成配对链接。空卷首次启动会自动完成数据目录初始化，随后即可打开页面。
+- **升级**：只换镜像 tag 并复用同一个 `ctrl-data` 卷（重新 `docker run`，或改 compose 里的 tag 后 `docker compose up -d`）。容器内代码在 `/app`，不会把发布版写进卷里的 `versions/`；不要运行 `install.sh`，也不建议在容器内自更新。
+
+- **备份**：直接快照数据卷即可，例如：
+
+  ```bash
+  docker run --rm -v ctrl-data:/data -v "$PWD":/backup alpine tar czf /backup/ctrl-data.tar.gz -C /data .
+  ```
+
+- **镜像内容**：内置 git、bash、rg、fd 等常用工具；不包含 ffmpeg 与 Chromium，缩略图生成和 self-edit 的浏览器验证会相应降级。
+
 ## 它解决什么
 
 - **记忆不丢**：对话写在本地的 append-only 日志里，进程崩了、标签页关了，回来接着说。

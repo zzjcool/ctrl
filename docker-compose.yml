@@ -1,0 +1,19 @@
+services:
+  ctrl:
+    image: ghcr.io/zzjcool/ctrl:latest
+    container_name: ctrl
+    ports:
+      - "7333:7333"
+    volumes:
+      - ctrl-data:/data
+    environment:
+      TZ: Asia/Shanghai
+      CTRL_DATA_DIR: /data
+      CTRL_PORT: "7333"
+      CTRL_WORKSPACE: /workspace
+    restart: unless-stopped
+    stop_grace_period: 30s
+    # 镜像自带 HEALTHCHECK，无需在此重复定义。
+
+volumes:
+  ctrl-data:
