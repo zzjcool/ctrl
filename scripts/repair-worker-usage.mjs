@@ -14,7 +14,7 @@ const USAGE = [
   "",
   "  node --experimental-strip-types scripts/repair-worker-usage.mjs [options]",
   "",
-  "  --home <dir>   agent home (default $CTRL_HOME/agents/$CTRL_AGENT, else ~/.ctrl/agents/scout)",
+  "  --home <dir>   agent home (default $CTRL_DATA_DIR/agents/$CTRL_AGENT, else ~/.ctrl/agents/scout)",
   "  --db <file>    memory.db (default <home>/memory.db)",
   "  --apply        write the corrections after backing the database up",
   "  --help         print this text",
@@ -46,8 +46,16 @@ function parseArgs(argv) {
   return opts
 }
 
+function defaultRoot() {
+  for (const key of ["CTRL_DATA_DIR", "CTRL_ROOT", "CTRL_HOME"]) {
+    const value = process.env[key]
+    if (value !== undefined && value.trim() !== "") return value
+  }
+  return join(homedir(), ".ctrl")
+}
+
 function defaultHome() {
-  const root = process.env.CTRL_HOME !== undefined && process.env.CTRL_HOME !== "" ? process.env.CTRL_HOME : join(homedir(), ".ctrl")
+  const root = defaultRoot()
   const agent = process.env.CTRL_AGENT !== undefined && process.env.CTRL_AGENT !== "" ? process.env.CTRL_AGENT : "scout"
   return join(root, "agents", agent)
 }

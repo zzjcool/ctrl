@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
+import { resolveDataDir } from "../shared/data-dirs.ts"
 import { oneLine } from "../shared/strings.ts"
 
 export const DEFAULT_API_HOST = "127.0.0.1"
@@ -10,8 +11,6 @@ export const DEFAULT_API_PORT = 7333
 export const API_TIMEOUT_MS = 30_000
 
 const TOKEN_ENV = "CTRL_TOKEN"
-
-const TOKEN_DIR = ".ctrl"
 
 const TOKEN_FILENAMES = ["auth-token", "token"] as const
 
@@ -61,22 +60,23 @@ export function baseUrl(flags: ConnectionFlags = {}, env: NodeJS.ProcessEnv = pr
   return `http://${hostPart(host)}:${port}`
 }
 
+function tokenRoot(env: NodeJS.ProcessEnv, home: string): string {
+  return resolveDataDir({ env, home }).root
+}
+
 export function readToken(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string | undefined {
   const fromEnv = (env[TOKEN_ENV] ?? "").trim()
   if (fromEnv !== "") return fromEnv
+  const root = tokenRoot(env, home)
   for (const name of TOKEN_FILENAMES) {
-    const token = readTokenFile(join(home, TOKEN_DIR, name))
+    const token = readTokenFile(join(root, name))
     if (token !== undefined) return token
   }
   return undefined
 }
 
-function authTokenFile(home: string = homedir()): string {
-  return join(home, TOKEN_DIR, TOKEN_FILENAMES[0])
-}
-
-export function writeAuthToken(token: string, home: string = homedir()): string {
-  const file = authTokenFile(home)
+export function writeAuthToken(token: string, home: string = homedir(), env: NodeJS.ProcessEnv = process.env): string {
+  const file = join(tokenRoot(env, home), TOKEN_FILENAMES[0])
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
   writeFileSync(file, `${token}\n`, { mode: 0o600 })
   chmodSync(file, 0o600)

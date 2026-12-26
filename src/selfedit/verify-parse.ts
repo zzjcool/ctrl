@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { NO_CHANGES_ERROR, reasonFor, testsGreen } from "../memory/proposals.ts"
+import { resolveTmpDir } from "../shared/data-dirs.ts"
 import type { Proposal, ProposalReason, ProposalStatus, ProposalTests } from "../memory/proposals.ts"
 import { EXPERIENCE_URL_ENV, readAutoApplyConfig } from "../server/auto-apply.ts"
 import { clip, errorMessage } from "../shared/strings.ts"
@@ -176,7 +176,7 @@ async function runExperience(repoRoot: string): Promise<ExperienceRun> {
   if (url === "") return { ok: false, reason: `set ${EXPERIENCE_URL_ENV} to run the experience script before an auto-merge` }
   let out: string
   try {
-    out = mkdtempSync(join(tmpdir(), "ctrl-auto-apply-"))
+    out = mkdtempSync(join(resolveTmpDir(), "ctrl-auto-apply-"))
   } catch (error) {
     return { ok: false, reason: `could not create the experience output dir: ${errorMessage(error)}` }
   }

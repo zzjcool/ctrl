@@ -82,6 +82,9 @@ function runCli(args: string[], home: string): CliRun {
     env: {
       ...process.env,
       HOME: home,
+      CTRL_DATA_DIR: "",
+      CTRL_ROOT: "",
+      CTRL_HOME: "",
       CTRL_HOST: "127.0.0.1",
       CTRL_PORT: String(running.port),
       CTRL_TOKEN: "",

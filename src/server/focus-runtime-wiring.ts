@@ -341,7 +341,7 @@ function resolveParts(input: ServerFocusActorsInput): WiringParts {
   const workspace = input.workspace ?? ctx?.workspace ?? process.cwd()
   const daemonEnv = ctx === undefined
     ? undefined
-    : { ...ctx.env, CTRL_ROOT: ctx.root, [SHARED_MEMORY_ENV_DB]: memoryDbPath(agentHome) }
+    : { ...ctx.env, CTRL_DATA_DIR: ctx.root, CTRL_ROOT: ctx.root, [SHARED_MEMORY_ENV_DB]: memoryDbPath(agentHome) }
   const runtime =
     input.runtime ??
     input.focusRuntime ??

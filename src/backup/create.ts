@@ -1,7 +1,7 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { snapshotDatabase } from "../memory/store-sqlite.ts"
+import { resolveTmpDir } from "../shared/data-dirs.ts"
 import { agentHome } from "../server/agents.ts"
 import { archiveBytes, archiveMembers, fileMembers, writeArchive, type ArchiveGroup } from "./archive.ts"
 import { countEventLines } from "./inspect.ts"
@@ -32,13 +32,16 @@ export async function createBackup(options: BackupOptions): Promise<BackupResult
       ? resolve(options.out)
       : defaultArchivePath(options.root, options.agent, options.now ?? new Date())
   mkdirSync(dirname(archive), { recursive: true })
-  const stage = mkdtempSync(join(tmpdir(), "ctrl-backup-"))
+  const stage = mkdtempSync(join(resolveTmpDir(), "ctrl-backup-"))
   try {
     const snapshots = SQLITE_FILES.filter((name) => existsSync(join(home, name)))
     const staged = stagedEntries(home, stage)
     const groups: ArchiveGroup[] = [{ dir: stage, names: staged }]
     if (existsSync(join(home, MEDIA_DIR))) groups.push({ dir: home, names: [MEDIA_DIR] })
     await writeArchive(archive, groups)
+    try {
+      chmodSync(archive, 0o600)
+    } catch {}
     const members = await archiveMembers(archive)
     return {
       agent: options.agent,

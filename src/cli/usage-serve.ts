@@ -14,7 +14,8 @@ import { REASONING_EFFORT_VALUES } from "../engine/llm.ts"
 export const SERVE_OPTIONS_DOC = `Serve options:
   --agent <name>     the agent to serve (default ${DEFAULT_AGENT}); its directory
                      is created on first start
-  --root <dir>       where agents live (default $CTRL_ROOT or ~/.ctrl)
+  --root <dir>       data root (default $CTRL_DATA_DIR, then legacy $CTRL_ROOT or
+                     $CTRL_HOME, then ~/.ctrl)
   --workspace <dir>  directory the agent works in (default: current directory)
   --job-timeout <m>  kill a worker that has run longer than m minutes, and report it
                      (default ${DEFAULT_JOB_TIMEOUT_MINUTES}; 0 = no limit; settings win)

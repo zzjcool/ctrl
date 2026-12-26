@@ -96,7 +96,7 @@ export function resolveAuthToken(opts: {
     return { token: stored, source: "file", path }
   }
   const generated = randomBytes(32).toString("hex")
-  mkdirSync(opts.root, { recursive: true })
+  mkdirSync(opts.root, { recursive: true, mode: 0o700 })
   writeFileSync(path, `${generated}\n`, { mode: 0o600 })
   try {
     chmodSync(path, 0o600)

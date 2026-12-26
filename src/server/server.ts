@@ -20,6 +20,7 @@ import {
 } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
 import { createSqliteAgentMemory } from "../memory/agent-memory.ts"
+import { migrateLayoutOnBoot } from "./data-layout.ts"
 import { readAutonomyPaused, readMeta, writeMeta } from "../memory/db.ts"
 import { getPendingEdit } from "../memory/pending-edits.ts"
 import { oneLine } from "../shared/strings.ts"
@@ -302,6 +303,10 @@ function prepareCtrlPi(root: string, env: NodeJS.ProcessEnv): string {
   return location.agentDir
 }
 
+function runBootLayoutMigration(root: string, agent: string, env: NodeJS.ProcessEnv): void {
+  for (const line of migrateLayoutOnBoot(root, agent, env)) process.stderr.write(`ctrl: ${line}\n`)
+}
+
 export function buildContext(config: ServerConfig = {}): AppContext {
   bootTrace("context:start")
   refuseOutOfRangeSeeds(cliSeeds(config))
@@ -339,6 +344,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
   })
   acquireAgentLock(agentHome(root, agentName), "server")
   const ensured = ensureAgent({ root, name: agentName, cwd: workspace, model })
+  runBootLayoutMigration(root, agentName, env)
   bootTrace("context:agent")
   const authHost = config.host?.trim() || DEFAULT_HOST
   const authRequired = config.requireAuth === true || config.authToken !== undefined || !isLoopbackHost(authHost)
@@ -528,7 +534,6 @@ export function buildContext(config: ServerConfig = {}): AppContext {
 
   const hasPendingEdit = (jobId: string): boolean =>
     withDb(memory, false, (db) => getPendingEdit(db, jobId) !== undefined)
-
   void ctx.selfEdit.reconcilePending().then(
     (reconciled) => {
       if (reconciled.cleared.length > 0 || reconciled.settled.length > 0) {
@@ -970,7 +975,7 @@ async function handleRequest(
     if (await handleApiRequest(request, response, ctx)) return
 
     if (pathname.startsWith(MEDIA_PREFIX)) {
-      await serveMedia(request, response, pathname, ctx.agentHome)
+      await serveMedia(request, response, pathname, ctx.agentHome, ctx.env)
       return
     }
 

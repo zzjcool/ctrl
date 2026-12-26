@@ -7,6 +7,8 @@ export type Mode =
   | "compaction"
   | "backup"
   | "restore"
+  | "data-status"
+  | "data-migrate"
   | "status"
   | "log"
   | "attach"
@@ -78,6 +80,8 @@ export interface Flags {
   json: boolean
 
   purge: boolean
+
+  dryRun?: boolean
 
   force: boolean
 

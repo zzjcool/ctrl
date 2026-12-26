@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
 import path from "node:path"
 import type { ToolResultEvent, ToolResultEventResult } from "@earendil-works/pi-coding-agent"
+import { resolveTmpDir } from "../shared/data-dirs.ts"
 
 export const BASH_RESULT_MAX_CHARS = 24_000
 const BASH_RESULT_HEAD_CHARS = 9_600
-const BASH_RESULT_OUTPUT_DIR = path.join(tmpdir(), "ctrl-bash-output")
+const BASH_RESULT_OUTPUT_DIR = path.join(resolveTmpDir(), "ctrl-bash-output")
 
 interface BashResultTruncationOptions {
   maxChars?: number

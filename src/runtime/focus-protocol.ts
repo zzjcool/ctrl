@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { resolveTmpDir } from "../shared/data-dirs.ts"
 import { parseRoleSnapshot } from "../shared/role-types.ts"
 import type { RoleSnapshot } from "../shared/role-types.ts"
 import {
@@ -23,11 +24,10 @@ import type {
 } from "../ports/focus-actor.ts"
 import { isSettledOutcome, splitFrames } from "../ports/worker.ts"
 import type { SettledFrame, SplitFrames, WorkerUsage } from "../ports/worker.ts"
-
 export const FOCUS_SOCKET_FILENAME = "focus-runtime.sock"
 const FOCUS_PID_FILENAME = "focus-runtime.pid"
 export const FOCUS_SOCKET_BUDGET_BYTES = 96
-export const FOCUS_SOCKET_DIR = "/tmp/ctrl-focus"
+export const FOCUS_SOCKET_DIR = path.join(resolveTmpDir(), "ctrl-focus")
 const FOCUS_DAEMON_OPS = [
   "open",
   "attach",

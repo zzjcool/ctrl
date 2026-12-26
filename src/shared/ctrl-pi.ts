@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
+import { resolveDataDir } from "./data-dirs.ts"
 
 export const CTRL_PI_PROVIDER_ID = "any-endpoint"
 
@@ -105,8 +106,7 @@ export interface CtrlPiLocation {
 export function resolveCtrlPiLocation(opts: CtrlPiLocationOptions = {}): CtrlPiLocation {
   const env = opts.env ?? process.env
   const home = path.resolve(opts.homeDir ?? homedir())
-  const explicitRoot = nonEmpty(opts.ctrlRoot) ?? nonEmpty(env.CTRL_ROOT)
-  const ctrlRoot = path.resolve(explicitRoot === undefined ? path.join(home, ".ctrl") : expandHome(explicitRoot, home))
+  const ctrlRoot = resolveDataDir({ root: nonEmpty(opts.ctrlRoot), env, home }).root
   const agentDir = path.join(ctrlRoot, "pi-agent")
   const defaultRoot = path.join(home, ".ctrl")
   const explicitSource = nonEmpty(opts.sourceDir) ?? nonEmpty(env.CTRL_PI_SOURCE_DIR)

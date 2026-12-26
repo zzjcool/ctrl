@@ -20,6 +20,7 @@ import { describeRunningTasks, startLoopLagMonitor } from "../server/loop-lag.ts
 import { runCompactionCommand } from "./compaction.ts"
 import { UsageError, checkClientArguments, triggerFlagOptions, triggerValueOptions, word } from "./commands/args.ts"
 import { runBackupCommand, runRestoreCommand } from "./commands/backup.ts"
+import { formatServeDataLines, runDataCommand } from "./commands/data.ts"
 import { isClientMode, runClientCommand } from "./commands/dispatch.ts"
 import type { CommandIo } from "./commands/dispatch.ts"
 import { AGENT_SUBCOMMANDS, CLIENT_COMMANDS, GROUP_SUBCOMMANDS, JOB_SUBCOMMANDS, LOCAL_COMMANDS } from "./commands/table.ts"
@@ -142,6 +143,9 @@ function flagOptions(flags: Flags): Record<string, () => void> {
     "--yes": () => {
       flags.yes = true
     },
+    "--dry-run": () => {
+      flags.dryRun = true
+    },
     "--follow-up": () => {
       flags.followUp = true
     },
@@ -259,6 +263,7 @@ function readOptions(rest: readonly string[], flags: Flags): ReadOptions {
 }
 
 function checkArguments(flags: Flags, positional: readonly string[]): void {
+  if (flags.dryRun && flags.mode !== "data-migrate") throw new UsageError("--dry-run is only for ctrl data migrate")
   if (isClientMode(flags.mode)) {
     checkClientArguments(flags, positional)
     return
@@ -380,6 +385,9 @@ export async function runCommand(flags: Flags, io: CommandIo = {}): Promise<numb
         ...(io.out === undefined ? {} : { write: io.out }),
         ...(io.err === undefined ? {} : { fail: io.err }),
       })
+    case "data-status":
+    case "data-migrate":
+      return runDataCommand(flags, io)
     case "restore":
       return await runRestoreCommand({
         root: flags.root,
@@ -744,6 +752,7 @@ async function serveCommand(flags: Flags): Promise<number> {
       `  stall guard: ${running.ctx.jobs.stallMinutes > 0 ? `${running.ctx.jobs.stallMinutes}m without new output (swept every ${Math.round(DEFAULT_SWEEP_INTERVAL_MS / 1000)}s)` : "off"}\n` +
       `  heartbeat: ${heartbeatLine(running.ctx.heartbeat)}\n` +
       authLine(running.ctx.auth) +
+      formatServeDataLines(running.ctx.root, process.env) +
       `  directory: ${running.ctx.agentHome}\n`,
   )
 

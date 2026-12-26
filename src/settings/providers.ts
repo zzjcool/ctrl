@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import path from "node:path"
+import { resolveDataDir } from "../shared/data-dirs.ts"
 import { DEFAULT_LLM_BASE_URL } from "../shared/llm-defaults.ts"
 import { CTRL_PI_MODEL, CTRL_PI_PROVIDER_ID, readJsonRecordFile, syncCtrlPiCompactionSettings } from "../shared/ctrl-pi.ts"
 
@@ -148,8 +148,7 @@ export interface LoadedProviders {
 }
 
 function ctrlRoot(env: NodeJS.ProcessEnv): string {
-  const explicit = (env.CTRL_ROOT ?? "").trim()
-  return explicit === "" ? path.join(homedir(), ".ctrl") : path.resolve(explicit)
+  return resolveDataDir({ env }).root
 }
 
 export function providerContext(options: ProviderStoreOptions): ProviderContext {

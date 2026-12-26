@@ -13,8 +13,8 @@ import {
   writeFileSync,
 } from "node:fs"
 import type { Stats } from "node:fs"
-import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
+import { resolveDataDir } from "../shared/data-dirs.ts"
 import type {
   EventEnvelope,
   EventOf,
@@ -92,7 +92,7 @@ export interface DurablePaths {
   metaFile: (sessionId: string) => string
 }
 export function resolvePaths(home?: string): DurablePaths {
-  const root = home ?? process.env.PI_DURABLE_HOME ?? join(homedir(), ".ctrl")
+  const root = home ?? nonEmptyHome(process.env.PI_DURABLE_HOME) ?? resolveDataDir({ env: process.env }).root
   const sessions = join(root, "sessions")
   return {
     home: root,
@@ -117,6 +117,11 @@ export function appendRecord(file: string, record: unknown): void {
   appendFileSync(file, endsWithNewline(file) ? line : `\n${line}`, { flag: "a" })
   fsyncFile(file)
 }
+function nonEmptyHome(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed === undefined || trimmed === "" ? undefined : trimmed
+}
+
 function endsWithNewline(file: string): boolean {
   let size: number
   try {

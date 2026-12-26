@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { createSession, openSession, resolvePaths } from "../engine/durable.ts"
 import type { Session } from "../engine/durable.ts"
+import { resolveDataDir } from "../shared/data-dirs.ts"
 import { isProcessAlive, readAgentLock } from "./agent-lock.ts"
 
 export const LOG_ID = "main"
@@ -66,11 +66,7 @@ export function isAgentName(value: unknown): value is string {
 }
 
 export function resolveRoot(root?: string, env: NodeJS.ProcessEnv = process.env): string {
-  const explicit = root?.trim()
-  if (explicit !== undefined && explicit !== "") return expandHome(explicit)
-  const fromEnv = env.CTRL_ROOT?.trim()
-  if (fromEnv !== undefined && fromEnv !== "") return expandHome(fromEnv)
-  return join(homedir(), ".ctrl")
+  return resolveDataDir({ root, env }).root
 }
 
 export function agentHome(root: string, name: string): string {
@@ -117,7 +113,7 @@ export function readAgentMeta(home: string): AgentMeta | undefined {
 
 export function writeAgentMeta(home: string, meta: AgentMetaInput): AgentMeta {
   const record: AgentMeta = { v: agentVersionOf(meta), name: meta.name, model: meta.model, createdAt: meta.createdAt }
-  mkdirSync(home, { recursive: true })
+  mkdirSync(home, { recursive: true, mode: 0o700 })
   writeFileSync(agentFilePath(home), `${JSON.stringify(record, null, 2)}\n`, "utf8")
   return record
 }
@@ -269,12 +265,6 @@ export function listAgents(root: string): AgentSummary[] {
     .map((name) => agentSummary(root, name))
     .filter((summary): summary is AgentSummary => summary !== undefined)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.name.localeCompare(b.name))
-}
-
-function expandHome(value: string): string {
-  if (value === "~") return homedir()
-  if (value.startsWith("~/")) return join(homedir(), value.slice(2))
-  return value
 }
 
 function uniquePath(dir: string, base: string): string {

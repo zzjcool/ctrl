@@ -24,6 +24,7 @@ import {
 import type { WorktreeEntry } from "../selfedit/git.ts"
 import { containedStrict, sameDirectory } from "../util/path.ts"
 import { clip } from "../shared/strings.ts"
+import { resolveTmpDir } from "../shared/data-dirs.ts"
 import { cwdHeldByProcess, hasGitMetadata, ignoredLeftovers, isWarmFocusSlot, pidAlive, stumpEntries, stumpEntryAllowed, unsettledFocusCwds } from "./worktree-gc-guards.ts"
 
 const WORKTREE_GC_LAST_AT = "worktree_gc_last_at"
@@ -141,6 +142,8 @@ export function agentScratchRoots(agentHome: string): string[] {
 
 export function worktreeGcRoots(agentHome: string | undefined): string[] {
   const roots: string[] = [...WORKTREE_GC_ROOTS]
+  const configuredTmp = resolveTmpDir()
+  if (!roots.includes(configuredTmp)) roots.push(configuredTmp)
   if (agentHome === undefined) return roots
   for (const subdir of WORKTREE_GC_AGENT_SUBDIRS) roots.push(join(agentHome, subdir))
   return roots

@@ -270,7 +270,7 @@ opening link stays the original `/media/<name>`. The media route streams its byt
 `If-None-Match`/`If-Modified-Since` with `304`, carries `ETag`, `Last-Modified` and
 `Cache-Control: public, max-age=31536000, immutable`, and keeps `nosniff`, the media CSP and the
 content disposition; a `?w=386|772` thumbnail is generated as WebP on demand under
-`<agentHome>/media-thumbs` and falls back to the original `200` when the tool is unavailable, fails or
+`<data root>/cache/media-thumbs/<agent>` (override with `CTRL_CACHE_DIR`) and falls back to the original `200` when the tool is unavailable, fails or
 the picture is animated. `GET /api/v1/agent/events` carries a `media` map of `{width, height}` for the
 `/media` images that page references, cached by path, mtime and size; uploads answer `width` and
 `height` too. Markdown pictures carry `loading="lazy"` and `decoding="async"`.
@@ -332,7 +332,7 @@ own `.row-user` bubble and its `.user-images` strip; a legacy log row that holds
 `view_image` receipt is served under the same kind, and the same sentence is put beside it on the wire.
 
 A document always fills the panel's own width (`width: 100%`), so its own breakpoints decide the layout: a phone-width panel gets the phone-width page at the page's own type size, and the panel never widens the frame to the content's drawn width, shrinks it to fit, or scales it. Content wider than the frame stays inside the frame's own viewport rather than pushing the frame past the panel; the wrapper stays `.html-embed`, `position: relative; overflow: auto`. The panel re-measures when its own width or height moves by more than 40px. The fit is never animated. The panel fetches `GET /api/preview?path=<name>`, reading
-`~/.ctrl/preview/<name>`: relative paths only, `.html` / `.htm` only, 1MB ceiling, a `realpath`
+`<data root>/preview/<name>` (default `~/.ctrl/preview/<name>`): relative paths only, `.html` / `.htm` only, 1MB ceiling, a `realpath`
 under the root, `GET` only, `no-store`, §10.2's CSP as a header with `sandbox allow-scripts` ahead of
 it. The client sends the basename of
 the path in the fence and nothing else.

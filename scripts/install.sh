@@ -2,7 +2,13 @@
 set -eu
 
 REPO="${CTRL_RELEASE_REPO:-zzjcool/ctrl}"
-HOME_DIR="${CTRL_HOME:-$HOME/.ctrl}"
+HOME_DIR="${CTRL_DATA_DIR:-${CTRL_ROOT:-${CTRL_HOME:-$HOME/.ctrl}}}"
+case "$HOME_DIR" in
+  "~") HOME_DIR="$HOME" ;;
+  "~/"*) HOME_DIR="$HOME/${HOME_DIR#\~/}" ;;
+  /*) ;;
+  *) HOME_DIR="$PWD/$HOME_DIR" ;;
+esac
 BIN_DIR="${CTRL_BIN_DIR:-$HOME/.local/bin}"
 NODE_MIN="22.19.0"
 NODE_WANT="${CTRL_NODE_VERSION:-22.22.3}"
@@ -58,6 +64,7 @@ pick_node() {
   fi
   dest="$HOME_DIR/node"
   mkdir -p "$dest"
+  chmod 700 "$dest"
   if [ ! -x "$dest/bin/node" ]; then
     tarball="node-v${NODE_WANT}-${os}-${arch}.tar.gz"
     url="https://nodejs.org/dist/v${NODE_WANT}/${tarball}"
@@ -133,6 +140,7 @@ write_wrapper() {
   cat >"$BIN_DIR/ctrl" <<EOF
 #!/bin/sh
 set -eu
+export CTRL_DATA_DIR="\${CTRL_DATA_DIR:-${HOME_DIR}}"
 LINK="${HOME_DIR}/current"
 ROOT=\$(readlink "\$LINK" 2>/dev/null || true)
 [ -n "\$ROOT" ] || { echo "ctrl: \$LINK is not installed" >&2; exit 1; }
@@ -148,6 +156,7 @@ write_supervisor() {
 #!/bin/sh
 set -u
 HOME_DIR="${HOME_DIR}"
+export CTRL_DATA_DIR="\${CTRL_DATA_DIR:-\$HOME_DIR}"
 ROOT=\$(readlink "\$HOME_DIR/current" 2>/dev/null || true)
 [ -n "\$ROOT" ] || { echo "ctrl: \$HOME_DIR/current is not installed" >&2; exit 1; }
 NODE="${node}"
@@ -190,6 +199,7 @@ install_service() {
     <key>CTRL_PORT</key><string>${port}</string>
     <key>CTRL_AGENT</key><string>${agent}</string>
     <key>CTRL_HOME</key><string>${HOME_DIR}</string>
+    <key>CTRL_DATA_DIR</key><string>${HOME_DIR}</string>
     <key>PATH</key><string>${BIN_DIR}:/usr/local/bin:/usr/bin:/bin</string>
   </dict>
 </dict></plist>
@@ -218,6 +228,7 @@ Environment=CTRL_HOST=${host}
 Environment=CTRL_PORT=${port}
 Environment=CTRL_AGENT=${agent}
 Environment=CTRL_HOME=${HOME_DIR}
+Environment=CTRL_DATA_DIR=${HOME_DIR}
 Environment=CTRL_LOG=%h/.local/state/ctrl-serve.log
 
 [Install]
@@ -231,6 +242,7 @@ EOF
 link_current() {
   dest="$1"
   mkdir -p "$HOME_DIR"
+  chmod 700 "$HOME_DIR"
   ln -sfn "$dest" "$HOME_DIR/current"
 }
 
@@ -243,4 +255,5 @@ write_supervisor "$node"
 install_service
 echo "ctrl: installed $dest"
 echo "ctrl: command is ${BIN_DIR}/ctrl (add ${BIN_DIR} to PATH if it is not already)"
-echo "ctrl: data stays in ${HOME_DIR}/agents; re-running this script upgrades in place"
+echo "ctrl: data root is ${HOME_DIR} (override with CTRL_DATA_DIR; default ~/.ctrl); re-running this script upgrades in place"
+echo "ctrl: consider setting CTRL_LOG inside ${HOME_DIR}/logs so logs stay on the data volume"

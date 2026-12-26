@@ -42,6 +42,7 @@ import type { SettledFrame } from "../ports/worker.ts"
 import { DeferredHibernateScopes } from "./focus-tool-bridge.ts"
 import type { RemoteToolExecutor } from "./focus-tool-bridge.ts"
 import { resolveFocusDaemonBuildId } from "./focus-build.ts"
+import { focusDaemonLogPath } from "../shared/data-dirs.ts"
 import { RemoteFocusHandle, mergeEvents } from "./focus-client-handle.ts"
 import { parsePingData, probeFocusDaemon, rawFocusDaemonRequest } from "./focus-client-transport.ts"
 import type { DaemonProbe, FocusDaemonPing } from "./focus-client-transport.ts"
@@ -519,7 +520,9 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     let stderrFd: number | undefined
     try {
       mkdirSync(this.agentHome, { recursive: true })
-      stderrFd = openSync(path.join(this.agentHome, "focus-daemon.log"), "a")
+      const logFile = focusDaemonLogPath(this.agentHome, this.options.env ?? process.env)
+      mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 })
+      stderrFd = openSync(logFile, "a")
     } catch {
       stderrFd = undefined
     }

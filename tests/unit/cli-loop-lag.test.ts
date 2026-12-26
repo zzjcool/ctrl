@@ -35,7 +35,7 @@ test("loopLagEnabled turns off for 0, false and off regardless of case and paddi
 
 test("the login unlock hint points at the real auth-token path", () => {
   const source = readFileSync(publicIndex, "utf8")
-  assert.match(source, /token 在服务器的 ~\/\.ctrl\/auth-token 文件里/u)
+  assert.match(source, /token 在服务器的数据根 auth-token 文件里（默认 ~\/\.ctrl\/auth-token）/u)
   assert.doesNotMatch(source, /state\/auth-token/u)
   assert.doesNotMatch(source, /token 在服务器的 state\//u)
 })

@@ -19,13 +19,13 @@
 
 ## 安装
 
-macOS 或 Linux，复制这一条。不需要 sudo。装到 `~/.ctrl`，命令是 `~/.local/bin/ctrl`，对话和记忆留在 `~/.ctrl/agents`。再跑一次是升级，不会清掉已有的 agent。
+macOS 或 Linux，复制这一条。不需要 sudo。数据根默认是 `~/.ctrl`（可用 `CTRL_DATA_DIR` 改），命令是 `~/.local/bin/ctrl`，对话和记忆留在 `agents/`。再跑一次是升级，不会清掉已有的 agent。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/zzjcool/ctrl/main/scripts/install.sh | sh
 ```
 
-本机没有 Node 22.19 或更新的，脚本会自己装一份到 `~/.ctrl/node`。页面要给别的机器开，安装时带上那个地址（不带则只听 `127.0.0.1`）：
+本机没有 Node 22.19 或更新的，脚本会自己装一份到数据根下的 `node`（默认 `~/.ctrl/node`）。页面要给别的机器开，安装时带上那个地址（不带则只听 `127.0.0.1`）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/zzjcool/ctrl/main/scripts/install.sh | CTRL_HOST=100.64.0.7 sh
@@ -41,6 +41,21 @@ CTRL_SERVICE_RESTART='ctrl-serve respawn' ctrl update --yes
 
 没设这个变量、launchd 和 systemd 也都不在的时候，更新不会假称重启过——命令会直说 `service was not restarted; set CTRL_SERVICE_RESTART …`，面板也会提示手动重启。
 
+## 数据目录与持久化
+
+数据根由 `CTRL_DATA_DIR` 指定，未设置时依次回退到 `CTRL_ROOT`、`CTRL_HOME`、`~/.ctrl`；命令行 `--root` 优先级最高。已有 `~/.ctrl` 布局保持兼容，从 7333 升级不需要搬数据。
+
+持久化布局（`<root>` 默认为 `~/.ctrl`）：
+
+- **必须持久化**：`agents/`、`config.json`、`providers.json`、`auth-token`、`pi-agent/`、`secrets/`、`capabilities/`、`backups/`、`preview/`、`trash/`，以及已安装发布版的 `versions/` 与 `current` 软链。
+- **`cache/`**：可重建缓存（媒体缩略图在 `cache/media-thumbs/<agent>`），可用 `CTRL_CACHE_DIR` 改位置。
+- **`logs/`**：ctrl 自己的日志（focus daemon 日志在 `logs/<agent>-focus-daemon.log`），可用 `CTRL_LOG_DIR` 改位置。
+- **`tmp`**：临时 staging / worktree / bash 输出，默认系统临时目录，可用 `CTRL_TMP_DIR` 改位置，不要当持久数据。
+
+容器部署只挂一个卷在数据根上；`cache/` 可随时清空，`tmp` 用临时目录，`logs/` 可选（建议把 `CTRL_LOG` 指向卷内 `logs/` 以便保留日志）。`secrets/`、`pi-agent/`、`auth-token` 等敏感目录/文件保持 `0700`/`0600` 权限，不要提交进 git，也不要打印到日志或终端。
+
+升级或改布局前用 `ctrl data status [--root <dir>] [--json]` 查看根解析、各目录与旧布局残留；`ctrl data migrate [--root <dir>] [--dry-run] [--json]` 会把旧的 `agents/<agent>/media-thumbs` 等迁到 `cache/` / `logs/`，发现活跃 agent 锁会拒绝执行（先停服务）。备份用 `ctrl backup` 生成 agent 归档到 `backups/`（只含 agent home 内的持久条目，不含全局配置/密钥），完整备份请直接快照整个数据卷；恢复时保持目录结构与权限。
+
 ## 它解决什么
 
 - **记忆不丢**：对话写在本地的 append-only 日志里，进程崩了、标签页关了，回来接着说。
@@ -51,7 +66,7 @@ CTRL_SERVICE_RESTART='ctrl-serve respawn' ctrl update --yes
 ## 一个 agent = 一个目录
 
 ```
-~/.ctrl/agents/builder/
+<data root>/agents/builder/          # 默认 ~/.ctrl/agents/builder/
   agent.json                  名字、模型、出生时间
   memory.db                   它自己的记忆与事件索引（SQLite + FTS5）
   sessions/main/events.jsonl  它的一生
@@ -152,7 +167,7 @@ launchctl bootout   gui/$(id -u)/dev.ctrl.serve      # 停
 ## 启动自检
 
 `node scripts/verify-boot.mjs` 是晋升门禁：只有它全绿，才允许把当前 HEAD 晋升成
-`~/.ctrl/known-good`。只读，不写任何服务端状态。六项按序跑，任一项失败立即停：
+`<data root>/known-good`（默认 `~/.ctrl/known-good`）。只读，不写任何服务端状态。六项按序跑，任一项失败立即停：
 
 | 检查 | 打哪个接口 | 判据 |
 | --- | --- | --- |

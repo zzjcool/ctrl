@@ -1,6 +1,6 @@
-import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { existsSync } from "node:fs"
+import { resolveDataDir } from "../shared/data-dirs.ts"
 import {
   applyEventsArchive,
   planEventsArchive,
@@ -22,7 +22,7 @@ interface ArchiveArgs {
 }
 
 function agentsRoot(): string {
-  return join(homedir(), ".ctrl", "agents")
+  return join(resolveDataDir({ env: process.env }).root, "agents")
 }
 
 export function parseArchiveArgs(argv: readonly string[]): ArchiveArgs {

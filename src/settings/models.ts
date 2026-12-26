@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
+import { resolveDataDir } from "../shared/data-dirs.ts"
 import { MODEL_CHOICES, MODEL_INHERIT } from "../shared/llm-defaults.ts"
 import { remoteModels } from "./remote-models.ts"
 import { providerModelNames } from "./providers.ts"
@@ -79,8 +79,7 @@ export function knownModels(env: NodeJS.ProcessEnv = process.env, root?: string)
 }
 
 function ctrlRoot(env: NodeJS.ProcessEnv): string {
-  const explicit = (env.CTRL_ROOT ?? "").trim()
-  return explicit === "" ? join(homedir(), ".ctrl") : explicit
+  return resolveDataDir({ env }).root
 }
 
 function configModels(root: string): readonly string[] {

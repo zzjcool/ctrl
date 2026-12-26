@@ -75,7 +75,11 @@ function parsePositiveInt(text) {
 }
 
 function stateDir() {
-  const configured = String(process.env.CTRL_STATE ?? "").trim() || String(process.env.CTRL_ROOT ?? "").trim()
+  const configured =
+    String(process.env.CTRL_DATA_DIR ?? "").trim() ||
+    String(process.env.CTRL_STATE ?? "").trim() ||
+    String(process.env.CTRL_ROOT ?? "").trim() ||
+    String(process.env.CTRL_HOME ?? "").trim()
   return configured === "" ? path.join(homedir(), ".ctrl") : configured
 }
 

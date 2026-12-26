@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto"
 import { spawn } from "node:child_process"
 import { mkdir, readFile, readlink, rename, rm, symlink, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { isNewerVersion, parseVersion } from "./version.ts"
+import { resolveDataDir } from "../shared/data-dirs.ts"
 import { errorMessage } from "../shared/strings.ts"
 
 const DEFAULT_REPO = "zzjcool/ctrl"
@@ -100,9 +100,7 @@ function releaseRepo(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 function installHome(env: NodeJS.ProcessEnv = process.env): string {
-  const raw = env.CTRL_HOME?.trim()
-  if (raw !== undefined && raw !== "") return expandHome(raw)
-  return path.join(homedir(), ".ctrl")
+  return resolveDataDir({ env }).root
 }
 
 function versionsDir(home: string): string {
@@ -253,7 +251,7 @@ export function __expireUpdateCacheForTests(): void {
 export async function applyUpdate(env: NodeJS.ProcessEnv = process.env, fetchImpl: typeof fetch = fetch): Promise<UpdateApplyResult> {
   const layout = await readInstalledLayout(env)
   if (!layout.installed) {
-    throw new UpdateError("this checkout is not an installed release; updates only run from ~/.ctrl/current", 409)
+    throw new UpdateError("this checkout is not an installed release; updates only run from the current symlink under the data root", 409)
   }
   const repo = releaseRepo(env)
   const release = await fetchLatestRelease(repo, env, fetchImpl)
@@ -396,12 +394,6 @@ async function readPackageVersion(root: string): Promise<string> {
   } catch {
     return "unknown"
   }
-}
-
-function expandHome(value: string): string {
-  if (value === "~") return homedir()
-  if (value.startsWith("~/")) return path.join(homedir(), value.slice(2))
-  return value
 }
 
 function run(command: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Promise<void> {

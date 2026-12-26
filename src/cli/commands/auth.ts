@@ -53,7 +53,7 @@ export async function runAuthStatusCommand(options: ClientOptions): Promise<numb
 export function formatAuthStatus(status: CliAuthStatus): string {
   if (status.required !== true) return "auth: not required (this server only listens on loopback)"
   if (status.authenticated === true) return "auth: required, this token is accepted"
-  return "auth: required, no valid token — set CTRL_TOKEN or write ~/.ctrl/auth-token"
+  return "auth: required, no valid token — set CTRL_TOKEN or write auth-token in the data root (~/.ctrl by default)"
 }
 
 export async function runAuthLoginCommand(options: AuthLoginOptions): Promise<number> {
@@ -76,7 +76,7 @@ export async function runAuthLoginCommand(options: AuthLoginOptions): Promise<nu
     err(`ctrl: ${polled.failure}`)
     return 1
   }
-  const file = writeAuthToken(polled.token, options.home ?? homedir())
+  const file = writeAuthToken(polled.token, options.home ?? homedir(), options.env ?? process.env)
   out(options.json ? JSON.stringify({ status: "approved", code, url, tokenFile: file }, null, 2) : `approved — wrote ${file}`)
   return 0
 }

@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite"
 import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { resolveTmpDir } from "../shared/data-dirs.ts"
 import { basename, join, resolve } from "node:path"
 import { countRunning, readJobLog, readJobMeta } from "../jobs/store.ts"
 import { SELF_EDIT_FOCUS_REFUSAL, resolveDelegateFocus } from "../jobs/tools.ts"
@@ -1011,7 +1011,7 @@ export class SelfEditGate {
       throw new GateError(409, `cannot compare ${proposal.branch} with ${this.baseBranch}`)
     }
     if (ancestor) return {}
-    const dir = mkdtempSync(join(tmpdir(), "ctrl-merge-queue-"))
+    const dir = mkdtempSync(join(resolveTmpDir(), "ctrl-merge-queue-"))
     const root = join(dir, "tree")
     try {
       const added = await gitWorktreeAddDetached(this.repoRoot, root, this.baseBranch)
@@ -1377,7 +1377,7 @@ export class SelfEditGate {
 
   private worktreeRoot(): string {
     if (this.agentHome !== undefined) return join(this.agentHome, "worktrees")
-    return join(tmpdir(), "ctrl-worktrees", basename(this.repoRoot))
+    return join(resolveTmpDir(), "ctrl-worktrees", basename(this.repoRoot))
   }
 
   private linkSupport(worktree: string): void {
@@ -1630,7 +1630,7 @@ export class SelfEditGate {
   private async verifyBranchDetached(
     branch: string,
   ): Promise<{ ok: true; tests: ProposalTests; head?: string } | { ok: false; reason: string }> {
-    const dir = mkdtempSync(join(tmpdir(), "ctrl-rework-"))
+    const dir = mkdtempSync(join(resolveTmpDir(), "ctrl-rework-"))
     const root = join(dir, "tree")
     try {
       const added = await gitWorktreeAddDetached(this.repoRoot, root, branch)
@@ -1688,7 +1688,7 @@ export class SelfEditGate {
     if (status.stdout.trim() !== "") {
       throw new GateError(409, "the workspace is not clean — commit or stash the changes before reverify")
     }
-    const dir = mkdtempSync(join(tmpdir(), "ctrl-reverify-"))
+    const dir = mkdtempSync(join(resolveTmpDir(), "ctrl-reverify-"))
     const root = join(dir, "tree")
     try {
       const added = await gitWorktreeAddDetached(this.repoRoot, root, proposal.branch)

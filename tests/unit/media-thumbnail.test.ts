@@ -74,7 +74,7 @@ before(async () => {
   server = app.server
   closeContext = () => app.ctx.memory.close()
   mediaHome = path.join(app.ctx.agentHome, "media")
-  thumbsHome = path.join(app.ctx.agentHome, "media-thumbs")
+  thumbsHome = path.join(home, "cache", "media-thumbs", "main")
   mkdirSync(mediaHome, { recursive: true })
   writeFileSync(path.join(mediaHome, NAMES.valid), PNG_16_12)
   writeFileSync(path.join(mediaHome, NAMES.fallbackTool), PNG_16_12)

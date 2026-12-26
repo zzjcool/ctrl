@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { EXPERIENCE_SCRIPT, EXPERIENCE_TIMEOUT_MS, EXPERIENCE_URL_ENV } from "../selfedit/gate.ts"
+import { resolveTmpDir } from "../shared/data-dirs.ts"
 import type { ExperienceRun, ExperienceRunner } from "../selfedit/gate.ts"
 import { errorMessage, runCommand } from "../selfedit/git.ts"
 import type { CommandOptions, CommandResult } from "../selfedit/git.ts"
@@ -31,7 +31,7 @@ export function createExperienceRunner(
     }
     let out: string
     try {
-      out = mkdtempSync(join(tmpdir(), "ctrl-experience-"))
+      out = mkdtempSync(join(resolveTmpDir(env), "ctrl-experience-"))
     } catch (error) {
       return { ok: false, reason: `could not create the experience output dir: ${errorMessage(error)}` }
     }

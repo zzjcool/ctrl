@@ -55,6 +55,8 @@ Usage:
   ctrl compaction [--force] [--json] [--agent <name>] [--root <dir>]
   ctrl backup [--out <file>] [--json] [--agent <name>] [--root <dir>]
   ctrl restore <archive> [--force] [--json] [--agent <name>] [--root <dir>]
+  ctrl data status [--json] [--root <dir>]
+  ctrl data migrate [--dry-run] [--json] [--root <dir>]
   ctrl update [--yes] [--json]
   ctrl --help | --version
 
@@ -163,21 +165,29 @@ Backup commands:
                      refuses while a writer holds the home, and replaces a home
                      that is not empty only with --force
 
+Data commands:
+  status             show the resolved data root, layout directories and which ones
+                     must persist across a single volume mount (cache/tmp rebuildable)
+  migrate            move legacy media-thumbs into cache/ and legacy focus daemon logs
+                     into logs/ (idempotent, refuses while a server holds an agent lock;
+                     --dry-run prints the plan without touching files)
+
 Doctor command:
   doctor             the read-only diagnostic snapshot: workers, flakes, prompt
                      cache, git hygiene, loop lag, slow ops and event reads
 
 Auth command:
   login              print a one-time pairing link, wait for a signed-in browser to
-                     approve it, then write the long-term token to ~/.ctrl/auth-token
+                     approve it, then write the long-term token to <data root>/auth-token
+                     (default ~/.ctrl/auth-token)
   status             whether this server wants a token, and whether this one
                      is accepted (exit 1 when it is required and this one is not)
 
 Where the server commands point:
   --host <addr>      the server to talk to (default $CTRL_HOST, else 127.0.0.1)
   --port <n>         its port (default $CTRL_PORT, else ${DEFAULT_PORT})
-  CTRL_TOKEN         bearer token; failing that ~/.ctrl/auth-token（兼容 ~/.ctrl/token）; with neither the
-                     request goes out anonymous
+  CTRL_TOKEN         bearer token; failing that <data root>/auth-token（默认 ~/.ctrl/auth-token，
+                     兼容 ~/.ctrl/token）; with neither the request goes out anonymous
   --json             print the endpoint's response unchanged, instead of a summary
 
 ${SERVE_OPTIONS_DOC}${AGENT_COMMANDS_DOC}${COMPACTION_DOC}`

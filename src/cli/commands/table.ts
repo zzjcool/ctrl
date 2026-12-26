@@ -5,6 +5,7 @@ export const AGENT_SUBCOMMANDS = ["list", "new", "rm"] as const
 export const JOB_SUBCOMMANDS = ["ls", "show", "stop", "steer"] as const
 
 export const GROUP_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = {
+  data: ["status", "migrate"],
   focus: ["ls", "show", "done", "amend", "ack", "say", "logs", "drop", "reopen"],
   mem: ["search", "ls"],
   proposals: ["ls", "show", "apply", "discard"],

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto"
 import { existsSync, mkdirSync, symlinkSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
+import { resolveTmpDir } from "../shared/data-dirs.ts"
 import type { CommandResult, RunCommandFn } from "../selfedit/git.ts"
 import { errorMessage, git, gitWorktreeAdd, gitWorktreeRemove } from "../selfedit/git.ts"
 import { checkoutRefusal, checkoutRemovalNote } from "./checkout-removal.ts"
@@ -69,7 +69,7 @@ function delegateWorktreeRoot(agentHome: string | undefined, repoRoot: string): 
   const base =
     agentHome !== undefined
       ? join(agentHome, "worktrees")
-      : join(tmpdir(), "ctrl-worktrees", basename(repoRoot))
+      : join(resolveTmpDir(), "ctrl-worktrees", basename(repoRoot))
   return join(base, DELEGATE_WORKTREE_DIRNAME)
 }
 

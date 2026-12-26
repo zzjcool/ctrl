@@ -1,5 +1,5 @@
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { DatabaseSync } from "node:sqlite"
@@ -11,7 +11,16 @@ import { MAX_SEARCH_CHARS } from "../src/settings/defaults.ts"
 import { oneLine } from "../src/shared/strings.ts"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const LIVE_HOME = "/root/.ctrl/agents/main"
+
+function defaultDataRoot() {
+  for (const key of ["CTRL_DATA_DIR", "CTRL_ROOT", "CTRL_HOME"]) {
+    const value = process.env[key]
+    if (value !== undefined && value.trim() !== "") return value
+  }
+  return path.join(homedir(), ".ctrl")
+}
+
+const LIVE_HOME = path.join(defaultDataRoot(), "agents", "main")
 const LIVE_DB = path.join(LIVE_HOME, "memory.db")
 const LIVE_EVENTS = path.join(LIVE_HOME, "sessions", "main", "events.jsonl")
 const DEFAULT_DATASET = path.join(here, "memory-eval.json")
@@ -24,7 +33,7 @@ function usage() {
     "usage: node --experimental-strip-types scripts/memory-eval.mjs [options]",
     "  --dataset <file>   dataset path (default scripts/memory-eval.json)",
     "  --result <file>    result path (default scripts/memory-eval-result.json)",
-    "  --db <file>        memory.db source (default live /root/.ctrl/agents/main/memory.db if present)",
+    "  --db <file>        memory.db source (default $CTRL_DATA_DIR/agents/main/memory.db if present)",
     "  --events <file>    events.jsonl source (default live main events if present)",
     "  --offline          ignore live files and reproduce from dataset sourceText",
     "  --help             show this help",

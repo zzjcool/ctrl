@@ -7,6 +7,7 @@ import path from "node:path"
 import { mediaContentType, mediaDisposition } from "../media/files.ts"
 import { inspectImage } from "../media/image-probe.ts"
 import { IMAGE_CACHE_CONTROL, imageMimeType, mediaPath } from "../media/images.ts"
+import { mediaThumbsDirForAgent } from "../shared/data-dirs.ts"
 import { etagMatches, sendText, weakEtag } from "./http.ts"
 import { sendErrno } from "./preview-routes.ts"
 
@@ -143,8 +144,9 @@ async function generateThumbnail(
   agentHome: string,
   name: string,
   width: number,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<string | undefined> {
-  const directory = path.join(agentHome, MEDIA_THUMBS_DIR)
+  const directory = mediaThumbsDirForAgent(agentHome, env)
   const output = path.join(directory, `${name}.${width}.webp`)
   try {
     const cached = await stat(output)
@@ -183,6 +185,7 @@ async function resolveThumbnail(
   agentHome: string,
   name: string,
   width: number,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<string | undefined> {
   if (imageMimeType(target) === undefined) return undefined
   let bytes: Buffer
@@ -193,7 +196,7 @@ async function resolveThumbnail(
   }
   const info = inspectImage(bytes)
   if (info === undefined || info.animated) return undefined
-  return await generateThumbnail(target, sourceInfo, agentHome, name, width)
+  return await generateThumbnail(target, sourceInfo, agentHome, name, width, env)
 }
 
 function modifiedSince(request: IncomingMessage, mtimeMs: number): boolean {
@@ -259,11 +262,12 @@ async function resolveServedMedia(
   agentHome: string,
   decoded: string,
   request: IncomingMessage,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ served: string; servedInfo: Stats }> {
   let served = target
   const width = requestedThumbWidth(request)
   if (width !== undefined) {
-    const thumbnail = await resolveThumbnail(target, info, agentHome, decoded, width)
+    const thumbnail = await resolveThumbnail(target, info, agentHome, decoded, width, env)
     if (thumbnail !== undefined) served = thumbnail
   }
   if (served === target) return { served, servedInfo: info }
@@ -279,6 +283,7 @@ export async function serveMedia(
   response: ServerResponse,
   pathname: string,
   agentHome: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   applyMediaHeaders(response)
   const method = request.method ?? "GET"
@@ -303,7 +308,7 @@ export async function serveMedia(
     return
   }
   if (!info.isFile()) { sendText(response, 404, "not found"); return }
-  const { served, servedInfo } = await resolveServedMedia(target, info, agentHome, decoded, request)
+  const { served, servedInfo } = await resolveServedMedia(target, info, agentHome, decoded, request, env)
   const etag = weakEtag(servedInfo.size, servedInfo.mtimeMs)
   const lastModified = servedInfo.mtime.toUTCString()
   const baseHeaders: Record<string, string | number> = {
