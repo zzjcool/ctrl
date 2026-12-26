@@ -6,7 +6,7 @@ export function createInkTable(doc, container) {
   table.appendChild(thead)
   wrap.appendChild(table)
   container.appendChild(wrap)
-  return { el: wrap, table, thead, tbody: null, row: null, cell: null, cells: [], labels: [], phase: "header" }
+  return { el: wrap, table, thead, tbody: null, row: null, cell: null, cells: [], labels: [], headerCells: [], aligns: [], leading: true, spaces: "", phase: "header" }
 }
 
 export function inkTableStartRow(doc, table) {
@@ -18,10 +18,13 @@ export function inkTableStartRow(doc, table) {
 
 function inkTableCell(doc, table, header) {
   const cell = doc.createElement(header ? "th" : "td")
+  const index = table.cells.length
   if (!header) {
-    const label = table.labels[table.cells.length]
+    const label = table.labels[index]
     if (label) cell.setAttribute("data-label", label)
   }
+  const align = table.aligns[index]
+  if (align) cell.setAttribute("style", `text-align:${align}`)
   if (table.row) table.row.appendChild(cell)
   table.cells.push(cell)
   table.cell = cell
@@ -47,6 +50,7 @@ export function inkTableFinishRow(doc, table) {
   const row = table.row
   if (table.phase === "header") {
     table.labels = cells.map((cell) => String(cell.textContent ?? "").trim())
+    table.headerCells = cells.slice()
     table.thead.appendChild(row)
     table.phase = "need-separator"
   } else {
@@ -69,4 +73,25 @@ export function inkTableLineIsSeparator(line) {
   const cells = body.split("|").map((cell) => cell.trim()).filter((cell) => cell !== "")
   if (cells.length === 0) return false
   return cells.every((cell) => /^:?-+:?$/.test(cell))
+}
+
+function tableAlignments(line) {
+  const body = String(line ?? "").trim().replace(/^\|/, "").replace(/\|$/, "")
+  return body.split("|").map((cell) => {
+    const value = cell.trim()
+    if (value.startsWith(":") && value.endsWith(":")) return "center"
+    if (value.endsWith(":")) return "right"
+    if (value.startsWith(":")) return "left"
+    return ""
+  })
+}
+
+export function inkTableApplyAlignments(table, line) {
+  if (!table) return
+  table.aligns = tableAlignments(line)
+  const cells = table.headerCells || []
+  for (let index = 0; index < cells.length; index += 1) {
+    const align = table.aligns[index]
+    if (align && cells[index]) cells[index].setAttribute("style", `text-align:${align}`)
+  }
 }

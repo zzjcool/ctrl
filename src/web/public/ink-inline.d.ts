@@ -4,5 +4,6 @@ export interface InkInlineOps {
 }
 
 export function feedInlineText(state: unknown, block: unknown, text: string, ops: InkInlineOps): boolean
+export function flushInlineText(state: unknown, block: unknown, ops: InkInlineOps): boolean
 export function inkUsesRichFence(text: string): boolean
 export function quoteContentStart(rawLine: string): number

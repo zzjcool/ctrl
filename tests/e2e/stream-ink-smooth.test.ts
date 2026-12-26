@@ -859,14 +859,53 @@ test("streaming inline bold renders before completion across viewports and theme
   }
 })
 
-function boldFrameChunks(): string[] {
-  const chunks: string[] = []
+function richFrameChunks(): string[] {
+  const chunks: string[] = [
+    "# 样式性能\n\n",
+    "> 引用 ~~删除~~ 与 https://example.com/auto 及 www.example.com\n\n",
+    "- [ ] 待办\n- [x] 完成\n\n",
+    "| 左 | 中 | 右 |\n| :--- | :---: | ---: |\n| A | B | C |\n\n",
+  ]
   for (let index = 0; index < 48; index += 1) {
     chunks.push(`第${index}段 **跨块粗`)
     chunks.push(`体${index}** 与普通流式文字继续输出。`)
   }
   chunks.push(END)
   return chunks
+}
+
+async function richFrameState(page: PageContext, partial: boolean): Promise<Record<string, unknown>> {
+  return page.evaluate(`(() => {
+    const row = ${partial ? 'document.querySelector(\'.row-partial\')' : `Array.from(document.querySelectorAll('.row-agent')).find((item) => (item.textContent || '').includes(${JSON.stringify(END)}))`}
+    if (!row) return { found: false }
+    const table = row.querySelector('table')
+    const cells = table ? Array.from(table.querySelectorAll('tbody td')) : []
+    const tasks = Array.from(row.querySelectorAll('input[type="checkbox"]')).map((item) => ({ checked: item.checked, disabled: item.disabled }))
+    const links = Array.from(row.querySelectorAll('a')).map((item) => item.getAttribute('href'))
+    return {
+      found: true,
+      plain: row.textContent || '',
+      del: row.querySelectorAll('del').length,
+      quotes: row.querySelectorAll('blockquote').length,
+      tasks,
+      links,
+      rows: table ? table.querySelectorAll('tbody tr').length : 0,
+      align: cells.length === 3 ? getComputedStyle(cells[2]).textAlign : '',
+      raw: /\\*\\*|~~|__|!\\[|\\]\\(|<https?:|\\[[ xX]\\]/.test(row.textContent || ''),
+    }
+  })()`)
+}
+
+function assertRichFrameState(state: Record<string, unknown>, partial: boolean): void {
+  const where = partial ? "mid" : "done"
+  assert.equal(state.found, true, `${where}: rich row missing`)
+  assert.equal(state.del, 1, `${where}: strikethrough missing`)
+  assert.equal(state.quotes, 1, `${where}: blockquote missing`)
+  assert.deepEqual(state.tasks, [{ checked: false, disabled: true }, { checked: true, disabled: true }], `${where}: task state`)
+  assert.deepEqual(state.links, ["https://example.com/auto", "http://www.example.com"], `${where}: autolinks`)
+  assert.equal(state.rows, 1, `${where}: table rows`)
+  assert.equal(state.align, "right", `${where}: table right align`)
+  assert.equal(state.raw, false, `${where}: raw markdown leaked`)
 }
 
 async function installBoldFrameProbe(page: PageContext): Promise<void> {
@@ -935,12 +974,14 @@ test("300 tok/s cross-chunk bold keeps smooth subpixel follow without flicker or
     const page = await openTimeline(browser.devtools, fixture.running, { ...MOBILE, dpr: 3 }, "light")
     try {
       await installBoldFrameProbe(page)
-      fixture.llm.push({ content: boldFrameChunks(), delayMs: 45 })
-      await sendFromUi(page, "请以三百 tok 每秒流式输出跨块加粗段落")
+      fixture.llm.push({ content: richFrameChunks(), delayMs: 45 })
+      await sendFromUi(page, "请以三百 tok 每秒流式输出富样式跨块加粗段落")
       await assertBoldFrameMid(page)
+      assertRichFrameState(await richFrameState(page, true), true)
       await waitStreamSettled(page)
       await sleep(900)
       await assertBoldFrameDone(page)
+      assertRichFrameState(await richFrameState(page, false), false)
       assertBoldFrameStats(await collectBoldFrameStats(page))
       assert.deepEqual(consoleErrors(browser.devtools.events, from), [], "no console errors during bold frame sampling")
     } finally {

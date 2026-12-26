@@ -1,6 +1,7 @@
 import { renderProse } from "./prose.js"
-import { createInkTable, inkTableFinishRow, inkTableLineIsSeparator, inkTablePipe, inkTableStartRow } from "./ink-table.js"
-import { feedInlineText, inkUsesRichFence, quoteContentStart } from "./ink-inline.js"
+import { createInkTable, inkTableApplyAlignments, inkTableFinishRow, inkTableLineIsSeparator, inkTablePipe, inkTableStartRow } from "./ink-table.js"
+import { feedInlineText, flushInlineText, inkUsesRichFence, quoteContentStart } from "./ink-inline.js"
+import { classifyLead } from "./ink-block.js"
 const INK_CLASS = "ink-batch"
 const INK_BATCH_MS = 30
 const INK_BATCH_CHARS = 28
@@ -148,6 +149,7 @@ function finalizeBlock(block) {
 }
 function finishBlock(state, block) {
   if (!block || block.closed === true) return
+  if (block.kind !== "code" && block.host) flushInlineText(state, block, INLINE_OPS)
   flushSegment(state)
   block.closed = true
   if (state.active === block) state.active = null
@@ -272,6 +274,7 @@ function createHeading(state, cls, rawLine) {
 }
 function createListBlock(state, cls, rawLine) {
   const el = state.doc.createElement(cls.ordered ? "ol" : "ul")
+  if (cls.ordered && Number(cls.start) > 1) el.setAttribute("start", String(cls.start))
   state.container.appendChild(el)
   const block = newBlock(state, "list", el, null, rawLine)
   block.ordered = cls.ordered === true
@@ -315,66 +318,13 @@ function createCodeBlock(state, cls, rawLine) {
   }
   return block
 }
-function classifyLead(raw, atEnd) {
-  if (raw === "") return { kind: "pending" }
-  let index = 0
-  let spaces = 0
-  while (index < raw.length && raw[index] === " " && spaces < 4) {
-    spaces += 1
-    index += 1
-  }
-  if (index === raw.length) {
-    if (spaces > 3 || atEnd === true) return { kind: "paragraph", markerLen: 0 }
-    return { kind: "pending" }
-  }
-  if (spaces > 3) return { kind: "paragraph", markerLen: 0 }
-  const rest = raw.slice(index)
-  const first = rest[0]
-  if (first === "|") return { kind: "table", markerLen: index }
-  if (first === "#") {
-    let count = 0
-    while (count < rest.length && rest[count] === "#" && count < 7) count += 1
-    if (count > 6) return { kind: "paragraph", markerLen: 0 }
-    if (count === rest.length) {
-      if (atEnd !== true) return { kind: "pending" }
-      return { kind: "heading", level: count, markerLen: index + count }
-    }
-    if (rest[count] === " ") return { kind: "heading", level: count, markerLen: index + count + 1 }
-    return { kind: "paragraph", markerLen: 0 }
-  }
-  if (first === "`" || first === "~") {
-    let count = 0
-    while (count < rest.length && rest[count] === first) count += 1
-    if (count >= 3 && count === rest.length && atEnd !== true) return { kind: "pending" }
-    if (count >= 3) return { kind: "fence", fenceChar: first, fenceLen: count, markerLen: index + count }
-    if (count === rest.length && atEnd !== true) return { kind: "pending" }
-    return { kind: "paragraph", markerLen: 0 }
-  }
-  if (first === "-" || first === "*" || first === "+") {
-    if (rest.length === 1 && atEnd !== true) return { kind: "pending" }
-    if (rest[1] === " " || rest[1] === "\t") return { kind: "list", ordered: false, markerLen: index + 2 }
-    if (rest.length === 1) return { kind: "list", ordered: false, markerLen: index + 1 }
-    return { kind: "paragraph", markerLen: 0 }
-  }
-  if (first >= "0" && first <= "9") {
-    let count = 0
-    while (count < rest.length && rest[count] >= "0" && rest[count] <= "9" && count < 10) count += 1
-    if (count === rest.length && atEnd !== true) return { kind: "pending" }
-    const punct = rest[count]
-    if (punct !== "." && punct !== ")") return { kind: "paragraph", markerLen: 0 }
-    if (count + 1 === rest.length && atEnd !== true) return { kind: "pending" }
-    if (count + 1 === rest.length) return { kind: "list", ordered: true, markerLen: index + count + 1 }
-    if (rest[count + 1] === " " || rest[count + 1] === "\t") return { kind: "list", ordered: true, markerLen: index + count + 2 }
-    return { kind: "paragraph", markerLen: 0 }
-  }
-  if (first === ">") {
-    const take = rest[1] === " " ? 2 : 1
-    return { kind: "quote", markerLen: index + take }
-  }
-  return { kind: "paragraph", markerLen: 0 }
-}
 function dispatchLineStart(state, cls, rawLine) {
   const active = state.active
+  if (cls.kind === "hr") {
+    closeActive(state)
+    state.container.appendChild(state.doc.createElement("hr"))
+    return
+  }
   if (cls.kind === "fence") {
     closeActive(state)
     createCodeBlock(state, cls, rawLine)
@@ -404,6 +354,7 @@ function dispatchLineStart(state, cls, rawLine) {
   }
   if (cls.kind === "list") {
     if (active && active.kind === "list" && active.ordered === (cls.ordered === true)) {
+      flushInlineText(state, active, INLINE_OPS)
       state.pendingNewline = false
       active.raw += rawLine
       const li = state.doc.createElement("li")
@@ -441,19 +392,38 @@ function feedTableChar(state, block, ch) {
   if (!table) return
   block.raw += ch
   if (ch === "|") {
+    if (table.cell) flushInlineText(state, block, INLINE_OPS)
     flushSegment(state)
+    table.spaces = ""
+    table.leading = true
     block.host = inkTablePipe(state.doc, table, table.phase === "header")
     return
   }
   if (!table.cell) {
     flushSegment(state)
+    table.leading = true
+    table.spaces = ""
     block.host = inkTablePipe(state.doc, table, table.phase === "header")
   }
+  if (ch === " " || ch === "\t") {
+    if (!table.leading) table.spaces += ch
+    return
+  }
+  if (table.spaces !== "") {
+    queueText(state, block, table.spaces)
+    table.spaces = ""
+  }
+  table.leading = false
   queueText(state, block, ch)
 }
 function finishTableLine(state, block) {
+  if (state.table && state.table.cell) flushInlineText(state, block, INLINE_OPS)
   flushSegment(state)
-  if (state.table) inkTableFinishRow(state.doc, state.table)
+  if (state.table) {
+    state.table.leading = true
+    state.table.spaces = ""
+    inkTableFinishRow(state.doc, state.table)
+  }
   block.raw += "\n"
   block.host = null
   state.lineStart = true
@@ -653,6 +623,7 @@ function finishNonCodeLine(state) {
     }
     if (inkTableLineIsSeparator(raw)) {
       block.raw += raw + "\n"
+      inkTableApplyAlignments(state.table, raw)
       state.table.phase = "rows"
       state.lineStart = true
       return
