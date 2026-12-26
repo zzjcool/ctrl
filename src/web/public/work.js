@@ -354,6 +354,10 @@ export function openDetail(name, title, onExit, label) {
   list.hidden = true
   box.hidden = false
   if (entering) scrolls.detail.scrollTop = 0
+  if (typeof box.focus === "function") {
+    box.tabIndex = -1
+    box.focus({ preventScroll: true })
+  }
   setDetailTitle(label === undefined ? title : label)
   cancelFocusFlights()
   cancelWorkFlight(box)

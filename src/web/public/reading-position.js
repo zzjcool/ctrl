@@ -358,6 +358,8 @@ function onTimelinePointer(event) {
 function onDocumentKey(event) {
   if (!event || event.isTrusted !== true) return
   if (editingTarget(event.target)) return
+  const target = event.target && typeof event.target.closest === "function" ? event.target : null
+  if (target && target.closest("#work")) return
   if (!NAV_KEYS.has(String(event.key))) return
   if (els.timeline && els.timeline.classList && els.timeline.classList.contains("is-booting")) return
   markInput(event, true)

@@ -203,10 +203,19 @@
     display: flex;
   }
 
-  .aside[data-view="work"] .work-body,
-  .aside[data-view="work"] .work-detail {
+  .aside[data-view="work"] .work-body {
     overflow: visible;
     padding: var(--space-2) var(--space-4) var(--space-4);
+  }
+
+  .aside[data-view="work"] .work-detail {
+    padding: var(--space-2) var(--space-4) var(--space-4);
+  }
+
+  .aside[data-view="work"] .work-detail.is-scroll {
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .aside[data-view="work"] .job-detail-log {

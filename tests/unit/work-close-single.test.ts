@@ -128,7 +128,17 @@ test("on a phone the sheet paints one head: its own X, with the page title and b
   const phone = mediaBlock(workCss, "(max-width: 919px)")
   assert.match(
     phone,
-    /\.aside\[data-view="work"\] \.work-body,\n {2}\.aside\[data-view="work"\] \.work-detail \{\n {4}overflow: visible;\n {4}padding: var\(--space-2\) var\(--space-4\) var\(--space-4\);/,
-    "every page keeps the sheet's one 16px inset instead of a second pad",
+    /\.aside\[data-view="work"\] \.work-body \{\n {4}overflow: visible;\n {4}padding: var\(--space-2\) var\(--space-4\) var\(--space-4\);/,
+    "the page body keeps the sheet's one 16px inset instead of a second pad",
+  )
+  assert.match(
+    phone,
+    /\.aside\[data-view="work"\] \.work-detail \{\n {4}padding: var\(--space-2\) var\(--space-4\) var\(--space-4\);/,
+    "every detail keeps the sheet's one 16px inset instead of a second pad",
+  )
+  assert.match(
+    phone,
+    /\.aside\[data-view="work"\] \.work-detail\.is-scroll \{\n {4}overflow-x: hidden;\n {4}overflow-y: auto;\n {4}overscroll-behavior: contain;/,
+    "the phone sheet scrolls a long detail inside its own viewport instead of clipping its paint-contained content",
   )
 })

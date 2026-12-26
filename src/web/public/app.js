@@ -747,6 +747,7 @@ function wireTimelineEvents() {
     const target = event.target instanceof Element ? event.target : null
     const editing = Boolean(target && target.closest("input, textarea, [contenteditable]"))
     if (editing && !event.metaKey && !event.ctrlKey) return
+    if (target && target.closest("#work")) return
     if (overlayDepth() > 0) return
     event.preventDefault()
     jumpToLatest()
