@@ -563,7 +563,7 @@ async function dockedSendCase(fixture: Fixture, config: Config, page: PageContex
   assert.equal(docked.jumpPillHidden, true, `${label}: docked send keeps the pill hidden`)
   const dockedOwn = await page.evaluate<number>(`Array.from(document.querySelectorAll('#rows .row-user')).filter((row) => (row.textContent || '').includes(${JSON.stringify(dockedText)})).length`)
   assert.equal(dockedOwn, 1, `${label}: docked sent message is visible at the bottom`)
-  const position = await getPosition(fixture.running)
+  const position = await waitPosition(fixture.running, (candidate) => candidate.atBottom === true)
   assert.equal(position.atBottom, true, `${label}: docked send keeps the shared cursor atBottom`)
   await shot(page, `${label}-6-docked-send.png`)
 }
