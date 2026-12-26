@@ -70,6 +70,7 @@ export async function appendDeferredBatch(ordered, options, anchor, ops) {
     state.pendingNewCount += keptCount
     updateJumpPill()
   }
+  if (typeof window !== "undefined" && window && typeof window.__ctrlReadingClampUnread === "function") window.__ctrlReadingClampUnread()
   scheduleTaskMeasure()
   scheduleStickToBottom()
   if (state.turn && state.turn.running === false && anyAssistant) {

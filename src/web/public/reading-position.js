@@ -8,6 +8,7 @@ import { FOLLOW_RETRY_MS, classifyRemotePosition, createBroadcastBridge, editing
 import { READING_POSITION_PATH, POSITION_CACHE_KEY, ensureOrigin, getOrigin, getClientId, readCache, writeCache, createOwnerLink } from "./reading-ownership.js"
 import { appliedKeyValue, baselineKeyValue, setAppliedKey, setBaselineKey, isRestoring, programmaticTopValue, programmaticUntilValue, clearProgrammaticTop, resetProgrammaticInput, noteProgrammaticScroll, applyPositionToTimeline, applyUnreadPosition, ensureReadingAnchorLoaded, finishRestore, clearUnreadLock } from "./reading-apply.js"
 import { bindReadingPosition } from "./reading-wire.js"
+import { configureReadingProgress, evaluateReadingProgress, pauseReadingProgress, queueReadingProgressCheck, readingBaselineSeen, readingProgressSeen, resetReadingProgress, syncReadingProgressSeen } from "./reading-progress.js"
 export { noteProgrammaticScroll }
 export const REPORT_DEBOUNCE_MS = 420
 const RETRY_BASE_MS = 1500
@@ -30,6 +31,8 @@ function ensureOwner() {
 }
 function isLocked() { return Boolean(state.auth && state.auth.locked === true) }
 function isHidden() { return typeof document !== "undefined" && document.hidden === true }
+function isOffline() { return typeof navigator !== "undefined" && navigator.onLine === false }
+function progressGestureActive() { return userIntent || pointerDown || reportTimer !== 0 || autoReport || nowMs() < leaderUntil }
 function isOwnerNow() { return Boolean(owner && owner.isOwner()) }
 function ownerEpoch() { return owner ? owner.state().ownerEpoch : 0 }
 function clearTimerValue(timer) { if (timer && typeof window !== "undefined" && typeof window.clearTimeout === "function") window.clearTimeout(timer) }
@@ -68,13 +71,13 @@ function noteRemoteOwnership(position) {
   if (ownerId === "" || ownerId === getClientId()) { sawRemoteOwner = false; return }
   if (position.ownerActive === true) sawRemoteOwner = true
 }
-function requestGestureOwnership() { if (!ensureOwner().isOwner()) void runClaim() }
+function requestGestureOwnership() { if (needsOwnership() && !ensureOwner().isOwner()) void runClaim() }
 function scheduleClaimRetry(delay) {
   if (claimRetryTimer || typeof window === "undefined" || typeof window.setTimeout !== "function") return
   claimRetryTimer = window.setTimeout(() => { claimRetryTimer = 0; if (needsOwnership()) void runClaim() }, Math.max(0, delay))
 }
 function needsOwnership() {
-  return prepared && state.loaded === true && !isLocked() && !isHidden() && (userIntent || pendingReport || Boolean(desired))
+  return prepared && state.loaded === true && !isLocked() && !isHidden() && !isOffline() && (userIntent || pendingReport || Boolean(desired))
 }
 async function runClaim() {
   const link = ensureOwner()
@@ -97,6 +100,7 @@ function adoptOwnerPosition(position, source) {
   knownRevision = Math.max(knownRevision, position.revision)
   lastRevision = Math.max(lastRevision, position.revision)
   current = withLatest(position)
+  syncReadingProgressSeen(readingBaselineSeen(position))
   if (!desired && !sendInFlight) writeCache(position, false)
   if (source === "claim" || source === "acquire") broadcastPosition(position)
   if (pendingRemote && pendingRemote.ownerEpoch <= position.ownerEpoch && pendingRemote.revision <= position.revision) {
@@ -109,6 +113,7 @@ function handleOwnerState(change) {
   if (change.demoted) {
     if (change.source === "expired" || change.source === "release") clearClaimRetry()
     cancelPendingWrites(change.source)
+    resetReadingProgress(readingBaselineSeen(current))
   }
   if (change.source === "expired" || change.source === "release") sawRemoteOwner = false
   if (change.nowOwner) sawRemoteOwner = false
@@ -120,6 +125,7 @@ function handleOwnerState(change) {
       scheduleReport()
     }
     if (desired && owner && owner.isOwner()) scheduleSend(0)
+    queueReadingProgressCheck()
   }
   if (change.nowOwner && change.position && change.source !== "renew" && change.source !== "write") {
     adoptOwnerPosition(change.position, change.source)
@@ -335,7 +341,9 @@ function onTimelineScroll(event) {
     scrollFrame = 0
     const trustedNow = pendingScrollTrusted
     pendingScrollEvent = null
+    if (trustedNow && (userIntent || pointerDown || nowMs() < leaderUntil)) leaderUntil = extendLeaderUntil(nowMs(), leaderUntil)
     processTimelineScroll({ isTrusted: trustedNow })
+    if (!isRestoring()) evaluateReadingProgress()
   })
 }
 function onTimelineInput(event) {
@@ -404,9 +412,11 @@ function commitCapture() {
   autoReport = false
   pendingReport = false
   const st = link.state()
-  const previousSeen = current ? (effectiveSeenSeq(current) ?? freshSeenFloor(current)) : null
-  const capturedSeen = captured.seenThroughSeq === null ? previousSeen : captured.seenThroughSeq
-  const seenThroughSeq = previousSeen === null ? capturedSeen : capturedSeen === null ? previousSeen : Math.max(previousSeen, capturedSeen)
+  const storedSeen = current ? (effectiveSeenSeq(current) ?? freshSeenFloor(current)) : null
+  const localSeen = readingProgressSeen()
+  const knownSeen = storedSeen === null ? localSeen : localSeen === null ? storedSeen : Math.max(storedSeen, localSeen)
+  const capturedSeen = captured.atBottom === true || knownSeen === null ? captured.seenThroughSeq : null
+  const seenThroughSeq = knownSeen === null ? capturedSeen : capturedSeen === null ? knownSeen : Math.max(knownSeen, capturedSeen)
   const position = {
     sessionId: current ? current.sessionId : "main",
     revision: knownRevision,
@@ -467,6 +477,7 @@ function applySendSuccess(position, sentKey) {
   knownRevision = Math.max(knownRevision, position.revision)
   lastRevision = knownRevision
   current = withLatest(position)
+  syncReadingProgressSeen(readingBaselineSeen(position))
   writeCache(position, false)
   retryStep = 0
   conflictRetries = 0
@@ -673,8 +684,7 @@ export async function resyncReadingPosition(options = {}) {
     const change = link.observe(server, { source: "snapshot" })
     if (change.stale) return false
     const latest = server.latestSeq !== null ? server.latestSeq : maxDurableSeq(els.rows)
-    const ownerFollowing = link.isOwner() && (state.stickToBottom === true || userIntent || pendingReport || reportTimer !== 0 || pointerDown || nowMs() < leaderUntil)
-    if (!ownerFollowing && hasUnreadAfter(server, latest) && (server.anchor || isLegacyAnchorless(server))) {
+    if (!link.isOwner() && hasUnreadAfter(server, latest) && (server.anchor || isLegacyAnchorless(server))) {
       const chosen = chooseReadingPosition(server, readCache(), { selfOrigin: getOrigin(), selfClientId: getClientId() })
       if (chosen.source === "server" || chosen.position.revision > server.revision || (chosen.position.revision === server.revision && chosen.position.anchor === null)) {
         knownRevision = Math.max(knownRevision, server.revision), lastRevision = Math.max(lastRevision, server.revision)
@@ -693,7 +703,7 @@ export async function resyncReadingPosition(options = {}) {
     if (link.isOwner()) {
       if (server.revision >= knownRevision) {
         knownRevision = Math.max(knownRevision, server.revision)
-        current = server
+        current = server, syncReadingProgressSeen(readingBaselineSeen(server))
         writeCache(server, false)
       }
       if (pendingRemote) flushRemote()
@@ -734,9 +744,7 @@ export async function resyncReadingPosition(options = {}) {
 export async function restoreReadingPositionOnReturn() {
   return await resyncReadingPosition({ force: true })
 }
-function retryFollowIfPending() {
-  if (pendingRemote) scheduleFollowRetry(0)
-}
+function retryFollowIfPending() { if (pendingRemote) scheduleFollowRetry(0) }
 function onPointerEnd() {
   if (pointerDown && !pointerMoved) userIntent = false
   pointerDown = false
@@ -745,19 +753,17 @@ function onPointerEnd() {
 function onVisibilityChange() {
   if (typeof document !== "undefined" && document.visibilityState === "hidden") {
     clearReportTimer(); autoReport = false; userIntent = false; sawRemoteOwner = false; leaderUntil = 0; pointerDown = false
+    pauseReadingProgress()
     if (desired) void flushSend(true)
     return
   }
   void resyncReadingPosition({ force: false })
 }
-function onStorageEvent(event) {
-  if (!event || event.key !== POSITION_CACHE_KEY) return
-  const cached = readCache()
-  if (cached) handleRemotePosition(cached, { source: "storage", broadcastAt: Date.now() })
-}
+function onStorageEvent(event) { if (!event || event.key !== POSITION_CACHE_KEY) return; const cached = readCache(); if (cached) handleRemotePosition(cached, { source: "storage", broadcastAt: Date.now() }) }
 export function wireReadingPosition() {
   if (wired) return
   wired = true
+  configureReadingProgress({ canRead: () => prepared && state.loaded === true && !isLocked() && !isHidden() && !isRestoring() && isOwnerNow() && !isOffline() && progressGestureActive() && !selectionActive() && !editingTarget(typeof document !== "undefined" ? document.activeElement : null), onAdvance: () => scheduleReport() })
   ensureOrigin()
   const link = ensureOwner()
   link.start()

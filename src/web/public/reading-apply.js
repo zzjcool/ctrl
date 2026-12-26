@@ -2,6 +2,7 @@ import { els, state } from "./store.js"
 import { scrollToBottom, stopStickToBottom, updateJumpPill } from "./scroll.js"
 import { adoptViewportAnchor, holdEarlierForRestore, loadEarlier, noteProgrammaticTop, releaseEarlierHold } from "./timeline-earlier.js"
 import { countUnreadRows, effectiveSeenSeq, pickRowForAnchor, positionKey, resolveReadingTarget } from "./reading-anchor.js"
+import { readingBaselineSeen, refreshReadingUnreadCount, resetReadingProgress } from "./reading-progress.js"
 
 const RESTORE_KEEPER_MS = 2600
 const PROGRAMMATIC_GUARD_MS = 160
@@ -248,6 +249,7 @@ export function clampPendingUnread() {
 
 export function applyPositionToTimeline(position, options) {
   clearUnreadLock()
+  resetReadingProgress(readingBaselineSeen(position))
   const timeline = els.timeline
   const rows = els.rows
   if (!timeline || !rows) return false
@@ -297,10 +299,12 @@ export function applyUnreadPosition(position, options) {
   state.stickToBottom = false
   const seen = effectiveSeenSeq(position)
   unreadSeenSeq = seen
+  resetReadingProgress(seen)
   unreadClampRetries = 4
   scheduleUnreadClamp(60)
   const unread = countUnreadRows(rows, seen)
   state.pendingNewCount = Math.max(1, unread)
+  refreshReadingUnreadCount()
   appliedKey = positionKey(position)
   updateJumpPill()
   return applied

@@ -685,3 +685,66 @@ test("offline appends grow latestSeq without advancing seenThroughSeq or revisio
     await running.close()
   }
 })
+
+test("progressive non-bottom seen writes keep the anchor, bump revisions and reject follower overwrite", async () => {
+  const running = await boot()
+  const stream = await openStream(running)
+  try {
+    seedEvents(running, 5)
+    await waitFor(() => sseData(stream.text(), "snapshot") !== undefined, "initial snapshot")
+    const origin = originOf("dev-progress", "tab-progress")
+    const anchor = { seq: 1, offsetRatio: 0.5 }
+    const claimed = await call(running, "POST", READING_POSITION_PATH, {
+      action: "claim",
+      ownerId: "owner-progress",
+      anchor,
+      atBottom: false,
+      scrollRatio: 0.2,
+      seenThroughSeq: 1,
+      origin,
+    })
+    assert.equal(claimed.status, 200, claimed.text)
+    let revision = claimed.json.revision
+    for (const seq of [2, 3, 4]) {
+      const written = await call(running, "PUT", READING_POSITION_PATH, {
+        ownerId: "owner-progress",
+        ownerEpoch: claimed.json.ownerEpoch,
+        revision,
+        anchor,
+        atBottom: false,
+        scrollRatio: 0.2,
+        seenThroughSeq: seq,
+        origin,
+      })
+      assert.equal(written.status, 200, written.text)
+      assert.equal(written.json.seenThroughSeq, seq)
+      assert.deepEqual(written.json.anchor, anchor)
+      assert.equal(written.json.atBottom, false)
+      assert.equal(written.json.revision, revision + 1)
+      revision = written.json.revision
+      await waitFor(() => stream.text().includes(`"seenThroughSeq":${seq}`), `reading.position seen ${seq}`)
+      const fetched = await call(running, "GET", READING_POSITION_PATH)
+      assert.equal(fetched.json.seenThroughSeq, seq)
+      assert.deepEqual(fetched.json.anchor, anchor)
+      assert.equal(fetched.json.latestSeq, 5)
+    }
+    const follower = await call(running, "PUT", READING_POSITION_PATH, {
+      ownerId: "follower-attempt",
+      ownerEpoch: claimed.json.ownerEpoch,
+      anchor,
+      atBottom: false,
+      scrollRatio: 0.2,
+      seenThroughSeq: 1,
+      revision,
+      origin: originOf("dev-follower", "tab-follower"),
+    })
+    assert.equal(follower.status, 409, follower.text)
+    const final = await call(running, "GET", READING_POSITION_PATH)
+    assert.equal(final.json.seenThroughSeq, 4)
+    assert.equal(final.json.ownerId, "owner-progress")
+    assert.deepEqual(final.json.anchor, anchor)
+  } finally {
+    stream.close()
+    await running.close()
+  }
+})
