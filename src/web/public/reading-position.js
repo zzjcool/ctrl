@@ -752,7 +752,7 @@ function onPointerEnd() {
 }
 function clearHiddenInput() {
   clearReportTimer(); clearClaimRetry(); autoReport = false; userIntent = false; pendingReport = false
-  leaderUntil = 0; pointerDown = false; pointerMoved = false; localHold = false; pendingScrollUntrusted = false; sawRemoteOwner = false
+  leaderUntil = 0; pointerDown = false; pointerMoved = false; pendingScrollUntrusted = false; sawRemoteOwner = false
 }
 function onVisibilityChange() {
   if (typeof document !== "undefined" && document.visibilityState === "hidden") { clearHiddenInput(); pauseReadingProgress(); if (desired) void flushSend(true); return }
