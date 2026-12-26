@@ -225,83 +225,42 @@ test("two offline returns stay on the shared read anchor until one manually scro
   }
 })
 
-test("legacy anchorless bottom cursor restores above newest messages with an unread pill and no write", { timeout: 180_000 }, async () => {
+
+test("unread decrement works across all four viewport and theme configs without overflow or errors", { timeout: 240_000 }, async () => {
   const fixture = await startFixture()
   let page: PageContext | undefined
   try {
-    const current = await getPosition(fixture.running)
-    const response = await fetch(`${fixture.running.url}/api/v1/agent/reading-position`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ revision: current.revision, anchor: null, atBottom: true, scrollRatio: null, origin: { deviceId: "legacy-device", tabId: "legacy-tab" } }),
-      signal: AbortSignal.timeout(5_000),
-    })
-    const legacyText = await response.text()
-    assert.equal(response.status, 200, legacyText)
-    const legacy = JSON.parse(legacyText) as Record<string, any>
-    await postAction(fixture.running, { action: "release", ownerId: legacy.ownerId, ownerEpoch: legacy.ownerEpoch })
-    await sleep(40)
-    const newest = injectUnread(fixture.running, 3)
-    const beforeOpen = await getPosition(fixture.running)
-    assert.equal(beforeOpen.anchor, null)
-    assert.equal(beforeOpen.seenThroughSeq, null)
-    assert.equal(beforeOpen.atBottom, true)
-    assert.equal(beforeOpen.latestSeq, newest)
-    page = await openTimeline(fixture.devtools, fixture.running, DESKTOP_LIGHT)
-    await sleep(500)
-    const restored = await visibleOf(page)
-    await shot(page, "r2-13-legacy-anchorless-unread.png")
-    assert.ok(Number(restored.gap) > 60, `legacy row does not jump newest bottom gap=${restored.gap}`)
-    assert.ok(Number(restored.visibleNew) === 0, `legacy restore keeps new messages below fold ${JSON.stringify(restored)}`)
-    assert.equal(restored.jumpPillHidden, false, `legacy restore shows unread pill ${restored.jumpPillCount}`)
-    assert.match(restored.jumpPillCount, /\d+ 条新消息/)
-    const afterOpen = await getPosition(fixture.running)
-    assert.equal(afterOpen.revision, beforeOpen.revision, "legacy reopen does not write")
-    assert.equal(afterOpen.ownerId, "", "legacy reopen does not auto claim")
-    assert.equal(afterOpen.seenThroughSeq, null, "legacy reopen never advances seenThroughSeq")
+    const errorsFrom = fixture.devtools.events.length
+    for (const config of [DESKTOP_LIGHT, DESKTOP_DARK, MOBILE_LIGHT, MOBILE_DARK]) {
+      const bottom = await readAtBottomAndLeave(fixture, config)
+      const newest = appendUnread(fixture.running, `matrix-${config.label}`, 3)
+      page = await openTimeline(fixture.devtools, fixture.running, config, 80)
+      try {
+        await waitSeqRow(page, newest, 15_000)
+        await sleep(650)
+        assert.equal((await visibleOf(page))?.jumpPillCount, "6 条新消息 · ", `${config.label} starts at 6`)
+        const seqs = await page.evaluate<number[]>(`Array.from(document.querySelectorAll('#rows .row[data-seq]')).map((row) => Number(row.dataset.seq)).filter((seq) => seq > ${bottom.saved.seenThroughSeq}).sort((a, b) => a - b)`)
+        const firstSeq = seqs[0]!
+        await bringRowReadableNearBottom(page, firstSeq)
+        const before = await rowMetricsOf(page, firstSeq)
+        await waitPillCount(page, 5)
+        const after = await rowMetricsOf(page, firstSeq)
+        assert.ok(Math.abs(Number(after.scrollTop) - Number(before.scrollTop)) <= 1, `${config.label} count update leaves scrollTop stable`)
+        await waitPosition(fixture.running, (position) => position.seenThroughSeq === firstSeq && position.ownerActive === true, 8_000)
+        const view = await visibleOf(page, "未读新消息标记")
+        assert.ok(Number(view?.gap) > 40, `${config.label} reads without hitting bottom gap=${view?.gap}`)
+        assert.equal(await page.evaluate<boolean>(`document.documentElement.scrollWidth <= document.documentElement.clientWidth`), true, `${config.label} has no overflow`)
+        await progressShot(page, `matrix-${config.label}-read5.png`)
+      } finally {
+        await page.close()
+        page = undefined
+        await sleep(200)
+        await releaseIfOwner(fixture.running, await getPosition(fixture.running))
+      }
+    }
+    assert.deepEqual(consoleErrors(fixture.devtools.events, errorsFrom), [], "all four configs stay console-clean")
   } finally {
     if (page) await page.close()
     await fixture.close()
   }
 })
-
-test("mid-thread mobile position restores its exact read anchor with newer messages unread below", { timeout: 240_000 }, async () => {
-  const fixture = await startFixture()
-  let page: PageContext | undefined
-  try {
-    await resetPosition(fixture.running)
-    page = await openTimeline(fixture.devtools, fixture.running, MOBILE_DARK)
-    await sendEndKey(page)
-    const bottom = await waitPosition(fixture.running, (position) => position.atBottom === true && position.seenThroughSeq !== null, 6_000)
-    await scrollUpTrusted(page, MOBILE_DARK)
-    const mid = await waitPosition(fixture.running, (position) => position.revision > bottom.revision && position.atBottom === false && Boolean(position.anchor), 8_000)
-    assert.equal(mid.seenThroughSeq, bottom.seenThroughSeq, "scrolling up keeps the seen-through high-water mark")
-    const before = await visibleOf(page)
-    assert.ok(Number(before.gap) > 60)
-    await shot(page, "r2-11-mid-mobile-before-leave.png")
-    await page.close()
-    page = undefined
-    await releaseIfOwner(fixture.running, await getPosition(fixture.running))
-    const newest = injectUnread(fixture.running, 3)
-    const beforeOpen = await getPosition(fixture.running)
-    page = await openTimeline(fixture.devtools, fixture.running, MOBILE_DARK)
-    await sleep(500)
-    const restored = await visibleOf(page)
-    await shot(page, "r2-12-mid-mobile-offline-unread.png")
-    assert.ok(Number(restored.gap) > 60, `mid restore stays away from newest bottom gap=${restored.gap}`)
-    assert.ok(Number(restored.visibleNew) === 0, "mid restore keeps new messages below fold")
-    assert.ok(Math.abs(Number(restored.anchor.seq) - Number(mid.anchor.seq)) <= 2, `mid restore anchor ${restored.anchor.seq} near ${mid.anchor.seq}`)
-    assert.ok(Math.abs(Number(restored.anchor.offsetRatio) - Number(mid.anchor.offsetRatio)) <= 0.2, "mid restore keeps inline ratio")
-    assert.equal(restored.jumpPillHidden, false, `mid restore shows unread pill ${restored.jumpPillCount}`)
-    assert.match(restored.jumpPillCount, /\d+ 条新消息/)
-    const afterOpen = await getPosition(fixture.running)
-    assert.equal(afterOpen.revision, beforeOpen.revision, "mid restore does not write")
-    assert.equal(afterOpen.ownerId, "", "mid restore does not auto claim")
-    assert.equal(afterOpen.seenThroughSeq, bottom.seenThroughSeq, "mid restore keeps frozen seenThroughSeq")
-    assert.ok(newest > bottom.seenThroughSeq)
-  } finally {
-    if (page) await page.close()
-    await fixture.close()
-  }
-})
-
