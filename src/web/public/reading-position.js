@@ -3,7 +3,7 @@ import { state, els } from "./store.js"
 import { setInitialTimelineAround } from "./timeline.js"
 import { releaseEarlierHold } from "./timeline-earlier.js"
 import { setWorkVisibilityHook } from "./work.js"
-import { captureReadingSnapshot, chooseReadingPosition, effectiveSeenSeq, hasUnreadAfter, isLegacyAnchorless, maxDurableSeq, normalizeReadingPosition, positionKey } from "./reading-anchor.js"
+import { captureReadingSnapshot, freshSeenFloor, chooseReadingPosition, effectiveSeenSeq, hasUnreadAfter, isLegacyAnchorless, maxDurableSeq, normalizeReadingPosition, positionKey } from "./reading-anchor.js"
 import { FOLLOW_RETRY_MS, classifyRemotePosition, createBroadcastBridge, editingTarget, extendLeaderUntil, followBlockedReason, overlaySurfaceOpen, previewSurfaceOpen, selectionActive } from "./reading-follow.js"
 import { READING_POSITION_PATH, POSITION_CACHE_KEY, ensureOrigin, getOrigin, getClientId, readCache, writeCache, createOwnerLink } from "./reading-ownership.js"
 import { appliedKeyValue, baselineKeyValue, setAppliedKey, setBaselineKey, isRestoring, programmaticTopValue, programmaticUntilValue, clearProgrammaticTop, resetProgrammaticInput, noteProgrammaticScroll, applyPositionToTimeline, applyUnreadPosition, ensureReadingAnchorLoaded, finishRestore, clearUnreadLock } from "./reading-apply.js"
@@ -59,6 +59,7 @@ function positionPayload(position) {
   const seenThroughSeq = effectiveSeenSeq(position)
   return { anchor, atBottom: position.atBottom === true, scrollRatio, seenThroughSeq, origin: ensureOrigin() }
 }
+function withLatest(position) { if (!position || !current) return position; if (position.latestSeq !== null && position.latestSeq !== undefined && position.latestAt !== null && position.latestAt !== undefined) return position; return { ...position, latestSeq: position.latestSeq ?? current.latestSeq, latestAt: position.latestAt ?? current.latestAt } }
 function claimPayload() { return positionPayload(current || captureReadingSnapshot(els.timeline, els.rows)) }
 function broadcastPosition(position) { if (broadcastBridge) broadcastBridge.post(position, { broadcastAt: Date.now() }) }
 function noteRemoteOwnership(position) {
@@ -95,7 +96,7 @@ function adoptOwnerPosition(position, source) {
   if (!position) return
   knownRevision = Math.max(knownRevision, position.revision)
   lastRevision = Math.max(lastRevision, position.revision)
-  current = position
+  current = withLatest(position)
   if (!desired && !sendInFlight) writeCache(position, false)
   if (source === "claim" || source === "acquire") broadcastPosition(position)
   if (pendingRemote && pendingRemote.ownerEpoch <= position.ownerEpoch && pendingRemote.revision <= position.revision) {
@@ -143,7 +144,7 @@ function applyRemotePosition(position, options) {
   if (owner && owner.isOwner()) return false
   const key = positionKey(position)
   if (key === appliedKeyValue() && key === baselineKeyValue()) {
-    current = position
+    current = withLatest(position)
     knownRevision = Math.max(knownRevision, position.revision)
     lastRevision = Math.max(lastRevision, position.revision)
     if (!desired && !sendInFlight) writeCache(position, false)
@@ -153,7 +154,7 @@ function applyRemotePosition(position, options) {
   const unread = hasUnreadAfter(position, latest)
   if (unread) {
     applyUnreadPosition(position, { keeper: Boolean(options && options.keeper === true) })
-    current = position
+    current = withLatest(position)
     knownRevision = Math.max(knownRevision, position.revision)
     lastRevision = Math.max(lastRevision, position.revision)
     setBaselineKey(key)
@@ -163,7 +164,7 @@ function applyRemotePosition(position, options) {
   }
   const applied = applyPositionToTimeline(position, options || { keeper: false })
   if (!applied) return false
-  current = position
+  current = withLatest(position)
   knownRevision = Math.max(knownRevision, position.revision)
   lastRevision = Math.max(lastRevision, position.revision)
   setBaselineKey(key)
@@ -215,7 +216,7 @@ function acceptAuthoritative(position, meta = {}) {
   }
   const key = positionKey(position)
   if (key === appliedKeyValue() && key === baselineKeyValue()) {
-    if (position.revision >= (current ? current.revision : 0)) current = position
+    if (position.revision >= (current ? current.revision : 0)) current = withLatest(position)
     if (!desired && !sendInFlight) writeCache(position, false)
     return false
   }
@@ -262,7 +263,7 @@ function handleRemotePosition(raw, meta = {}) {
   if (decision.ownerOnly) {
     const acceptedKey = positionKey(accepted)
     if (acceptedKey === appliedKeyValue() && acceptedKey === baselineKeyValue()) {
-      current = accepted
+      current = withLatest(accepted)
       if (!desired && !sendInFlight) writeCache(accepted, false)
       if (pendingRemote && pendingRemote.revision <= accepted.revision) {
         pendingRemote = null
@@ -403,7 +404,7 @@ function commitCapture() {
   autoReport = false
   pendingReport = false
   const st = link.state()
-  const previousSeen = current ? effectiveSeenSeq(current) : null
+  const previousSeen = current ? (effectiveSeenSeq(current) ?? freshSeenFloor(current)) : null
   const capturedSeen = captured.seenThroughSeq === null ? previousSeen : captured.seenThroughSeq
   const seenThroughSeq = previousSeen === null ? capturedSeen : capturedSeen === null ? previousSeen : Math.max(previousSeen, capturedSeen)
   const position = {
@@ -465,7 +466,7 @@ function applySendSuccess(position, sentKey) {
   const previousKnown = knownRevision
   knownRevision = Math.max(knownRevision, position.revision)
   lastRevision = knownRevision
-  current = { ...position, latestSeq: position.latestSeq ?? (current ? current.latestSeq : null) }
+  current = withLatest(position)
   writeCache(position, false)
   retryStep = 0
   conflictRetries = 0
@@ -500,7 +501,7 @@ function handleSendError(error, sentKey) {
       return
     }
     knownRevision = Math.max(knownRevision, position.revision)
-    current = position
+    current = withLatest(position)
     conflictRetries += 1
     if (desired && conflictRetries <= 2) {
       desired = { ...desired, revision: knownRevision }
@@ -672,7 +673,7 @@ export async function resyncReadingPosition(options = {}) {
     const change = link.observe(server, { source: "snapshot" })
     if (change.stale) return false
     const latest = server.latestSeq !== null ? server.latestSeq : maxDurableSeq(els.rows)
-    const ownerFollowing = link.isOwner() && state.stickToBottom === true
+    const ownerFollowing = link.isOwner() && (state.stickToBottom === true || userIntent || pendingReport || reportTimer !== 0 || pointerDown || nowMs() < leaderUntil)
     if (!ownerFollowing && hasUnreadAfter(server, latest) && (server.anchor || isLegacyAnchorless(server))) {
       const chosen = chooseReadingPosition(server, readCache(), { selfOrigin: getOrigin(), selfClientId: getClientId() })
       if (chosen.source === "server" || chosen.position.revision > server.revision || (chosen.position.revision === server.revision && chosen.position.anchor === null)) {
@@ -743,10 +744,7 @@ function onPointerEnd() {
 }
 function onVisibilityChange() {
   if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-    clearReportTimer()
-    autoReport = false
-    userIntent = false
-    sawRemoteOwner = false
+    clearReportTimer(); autoReport = false; userIntent = false; sawRemoteOwner = false; leaderUntil = 0; pointerDown = false
     if (desired) void flushSend(true)
     return
   }

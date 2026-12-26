@@ -502,4 +502,19 @@ function releaseEarlierHold() {
   scheduleEarlierCheck()
 }
 
-export { loadEarlier, scheduleEarlierCheck, wireEarlier, cancelEarlier, holdEarlierForRestore, releaseEarlierHold }
+function noteProgrammaticTop(top) {
+  expectedTop = typeof top === "number" && Number.isFinite(top) ? top : null
+}
+
+function adoptViewportAnchor() {
+  const box = els.timeline
+  if (!box) {
+    releaseAnchor()
+    return
+  }
+  const anchor = visibleRow(box)
+  if (anchor && box.scrollTop > 0) keeper = { node: anchor.node, top: anchor.top }
+  else releaseAnchor()
+}
+
+export { loadEarlier, scheduleEarlierCheck, wireEarlier, cancelEarlier, holdEarlierForRestore, releaseEarlierHold, noteProgrammaticTop, adoptViewportAnchor }

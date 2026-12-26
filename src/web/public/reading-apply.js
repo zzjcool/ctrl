@@ -1,6 +1,6 @@
 import { els, state } from "./store.js"
 import { scrollToBottom, stopStickToBottom, updateJumpPill } from "./scroll.js"
-import { holdEarlierForRestore, loadEarlier, releaseEarlierHold } from "./timeline-earlier.js"
+import { adoptViewportAnchor, holdEarlierForRestore, loadEarlier, noteProgrammaticTop, releaseEarlierHold } from "./timeline-earlier.js"
 import { countUnreadRows, effectiveSeenSeq, pickRowForAnchor, positionKey, resolveReadingTarget } from "./reading-anchor.js"
 
 const RESTORE_KEEPER_MS = 2600
@@ -81,6 +81,7 @@ export function setTimelineTop(timeline, value) {
   timeline.scrollTop = next
   if (style && typeof style === "object") style.scrollBehavior = previous
   state.lastTimelineScrollTop = programmaticTop = next
+  noteProgrammaticTop(next)
 }
 
 function rectTop(node) {
@@ -236,7 +237,7 @@ export function applyPositionToTimeline(position, options) {
   stopStickToBottom()
   state.pendingNewCount = 0
   updateJumpPill()
-  holdEarlierForRestore()
+  if (keep) holdEarlierForRestore()
   const target = resolveReadingTarget(timeline, rows, position)
   if (target.kind === "bottom") {
     if (detached) {
@@ -249,6 +250,7 @@ export function applyPositionToTimeline(position, options) {
   appliedKey = positionKey(position)
   setTimelineTop(timeline, target.scrollTop)
   if (position.atBottom !== true) hideUnreadBelowFold(timeline, rows, position, target)
+  if (!keep) adoptViewportAnchor()
   if (target.kind === "anchor" && keep) startRestoreKeeper(target)
   else restoring = false
   return true

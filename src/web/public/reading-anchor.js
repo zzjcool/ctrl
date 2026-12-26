@@ -100,6 +100,13 @@ export function isLegacyAnchorless(position) {
   return position.seenThroughSeq === null || position.seenThroughSeq === undefined
 }
 
+export function freshSeenFloor(position) {
+  if (!position || position.atBottom !== true || position.seenThroughSeq !== null) return null
+  if (position.latestSeq === null || position.latestSeq === undefined) return null
+  if (hasUnreadAfter(position, position.latestSeq)) return null
+  return position.latestSeq
+}
+
 function legacyNewerThanSaved(position, latestAt) {
   const raw = latestAt === undefined ? position.latestAt : latestAt
   if (typeof raw !== "string" || raw === "") return true
