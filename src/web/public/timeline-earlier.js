@@ -212,10 +212,10 @@ function scheduleRetry() {
   }, backoffMs)
 }
 
-function scheduleEarlierCheck() {
+function scheduleEarlierCheck(immediate) {
   if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return
   if (checkFrame) return
-  if (typeof document !== "undefined" && document.hidden === true) {
+  if (immediate === true || (typeof document !== "undefined" && document.hidden === true)) {
     checkFrame = window.setTimeout(() => {
       checkFrame = 0
       maybeLoadEarlier()
@@ -360,7 +360,7 @@ function onEarlierScroll(event) {
     }
     if (state.stickToBottom === true && inflight) abortInflight()
   }
-  scheduleEarlierCheck()
+  scheduleEarlierCheck(event && event.isTrusted === false)
 }
 
 function onVisibilityChange() {

@@ -408,8 +408,17 @@ function scheduleStickToBottom() {
   })
 }
 
-function noteTimelineScroll() {
+function noteTimelineScroll(event) {
   scrollEpoch += 1
+  const synthetic = Boolean(event && event.isTrusted === false)
+  if (synthetic) {
+    if (scrollFrame) {
+      window.cancelAnimationFrame(scrollFrame)
+      scrollFrame = 0
+    }
+    processTimelineScroll()
+    return
+  }
   if (typeof document !== "undefined" && document.hidden === true) {
     if (scrollFrame) {
       window.cancelAnimationFrame(scrollFrame)

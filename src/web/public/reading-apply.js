@@ -16,6 +16,8 @@ let restoreObserver = null
 let restoreRaf = 0
 let restoreLoadHandler = null
 let unreadSeenSeq = null
+let unreadClampTimer = 0
+let unreadClampRetries = 0
 
 function nowMs() {
   return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()
@@ -158,7 +160,7 @@ function startRestoreKeeper(target) {
 }
 
 function applyBottom(position) {
-  unreadSeenSeq = null
+  clearUnreadLock()
   releaseEarlierHold()
   state.stickToBottom = true
   state.pendingNewCount = 0
@@ -210,8 +212,29 @@ export async function ensureReadingAnchorLoaded(position) {
   return false
 }
 
+function cancelUnreadClamp() {
+  if (unreadClampTimer && typeof window !== "undefined" && typeof window.clearTimeout === "function") window.clearTimeout(unreadClampTimer)
+  unreadClampTimer = 0
+  unreadClampRetries = 0
+}
+
+function scheduleUnreadClamp(delay) {
+  if (unreadClampTimer || unreadClampRetries <= 0) return
+  if (typeof window === "undefined" || typeof window.setTimeout !== "function") return
+  unreadClampTimer = window.setTimeout(() => {
+    unreadClampTimer = 0
+    unreadClampRetries -= 1
+    if (unreadSeenSeq === null || restoring || state.stickToBottom) return
+    if (!els.timeline || !els.rows) return
+    hideUnreadRows(els.timeline, els.rows, unreadSeenSeq, null)
+    adoptViewportAnchor()
+    scheduleUnreadClamp(140)
+  }, Math.max(0, delay))
+}
+
 export function clearUnreadLock() {
   unreadSeenSeq = null
+  cancelUnreadClamp()
 }
 
 export function clampPendingUnread() {
@@ -219,10 +242,12 @@ export function clampPendingUnread() {
   if (!els.timeline || !els.rows) return
   hideUnreadRows(els.timeline, els.rows, unreadSeenSeq, null)
   adoptViewportAnchor()
+  unreadClampRetries = Math.max(unreadClampRetries, 2)
+  scheduleUnreadClamp(60)
 }
 
 export function applyPositionToTimeline(position, options) {
-  unreadSeenSeq = null
+  clearUnreadLock()
   const timeline = els.timeline
   const rows = els.rows
   if (!timeline || !rows) return false
@@ -272,6 +297,8 @@ export function applyUnreadPosition(position, options) {
   state.stickToBottom = false
   const seen = effectiveSeenSeq(position)
   unreadSeenSeq = seen
+  unreadClampRetries = 4
+  scheduleUnreadClamp(60)
   const unread = countUnreadRows(rows, seen)
   state.pendingNewCount = Math.max(1, unread)
   appliedKey = positionKey(position)
