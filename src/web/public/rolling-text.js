@@ -1,4 +1,5 @@
 import { DIGIT_ROLL_MS, FALLBACK_STEP_PX, attachNumeric, cancelFrame, cellHeightPx, easeOutCubic, makeCell, mountChildren, parseNumberValue, reduceMotion, requestFrame, resolveDocument, resolveWindow, setCellRolling } from "./status-digits.js"
+import { animateStep, cancelRecordAnimations } from "./roll-motion.js"
 
 const rollingRecords = new WeakMap()
 
@@ -75,7 +76,7 @@ function rollingPaddedOf(record, tokens, index) {
 
 function rollingTimeSeconds(text) {
   const core = String(text).replace(/^本轮\s*/, "").trim()
-  if (/^\d+$/.test(core)) return Number(core)
+  if (/^\d+s?$/.test(core)) return Number(core.endsWith("s") ? core.slice(0, -1) : core)
   const body = core.endsWith("s") ? core.slice(0, -1) : core
   const parts = body.split(":")
   if (parts.length < 2 || parts.length > 3) return null
@@ -128,6 +129,7 @@ function rollingHeight(layer) {
 
 function stopRollingMotion(win, record) {
   cancelFrame(win, record)
+  cancelRecordAnimations(record)
   record.rollToken += 1
   record.rolling = false
   record.tweenStart = null
@@ -198,6 +200,21 @@ function startRollingStructureRoll(element, record, oldText, target, doc, win) {
   const token = record.rollToken
   const direction = rollingDirection(record, oldText, target)
   const duration = DIGIT_ROLL_MS
+  if (typeof oldLayer.animate === "function" && typeof newLayer.animate === "function") {
+    const up = direction > 0
+    const motions = [animateStep(oldLayer, 0, up ? -1 : 1, duration), animateStep(newLayer, up ? 1 : -1, 0, duration)].filter(Boolean)
+    if (motions.length === 2) {
+      record.animations = motions
+      Promise.all(motions.map((animation) => animation.finished.catch(() => null))).then(() => {
+        if (token !== record.rollToken || !record.rolling) return
+        cancelRecordAnimations(record)
+        record.rolling = false
+        renderRollingStatic(element, target, record, doc)
+      })
+      return
+    }
+  }
+  const height = rollingHeight(newLayer) > 0 ? rollingHeight(newLayer) : FALLBACK_STEP_PX
   const step = (timestamp) => {
     if (token !== record.rollToken || !record.rolling) return
     if (record.tweenStart === null) record.tweenStart = timestamp
@@ -209,7 +226,6 @@ function startRollingStructureRoll(element, record, oldText, target, doc, win) {
       renderRollingStatic(element, target, record, doc)
       return
     }
-    const height = rollingHeight(newLayer) > 0 ? rollingHeight(newLayer) : FALLBACK_STEP_PX
     const eased = easeOutCubic(elapsed / duration)
     const oldY = direction > 0 ? -height * eased : height * eased
     const newY = direction > 0 ? height * (1 - eased) : -height * (1 - eased)
@@ -297,6 +313,7 @@ export function attachRollingText(element, options = {}) {
     frameId: null,
     frameKind: null,
     frameTick: 0,
+    animations: [],
     rawText: null,
     controller: null,
   }

@@ -1,4 +1,5 @@
 import { SPEED_FORMAT_MS, SPEED_UNIT, assignTimelineDurations, buildSpeedUnits, updateRollFrame } from "./status-speed-roll.js"
+import { cancelRecordAnimations, finishCompositorRecord, startCompositorWheels } from "./roll-motion.js"
 
 const DIGIT_ROLL_MS = 300
 const STATUS_SAMPLE_MS = 1000
@@ -23,23 +24,19 @@ const speedRollKit = {
   fallbackStepPx: FALLBACK_STEP_PX,
 }
 
-function isDigit(char) {
-  return typeof char === "string" && char.length === 1 && char >= "0" && char <= "9"
-}
+function isDigit(char) { return typeof char === "string" && char.length === 1 && char >= "0" && char <= "9" }
 
 const positiveIntOf = (value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 1)
 
 const markVisual = (node, accessible) => { if (accessible && node && typeof node.setAttribute === "function") node.setAttribute("aria-hidden", "true") }
 
 function syncAccessible(element, record, text) {
-  if (!record.accessible || !element || typeof element.setAttribute !== "function") return
-  element.setAttribute("role", "img"); element.setAttribute("aria-label", text)
+  if (record.accessible && element && typeof element.setAttribute === "function") { element.setAttribute("role", "img"); element.setAttribute("aria-label", text) }
 }
 
 function reduceMotion(win) {
   if (!win || typeof win.matchMedia !== "function") return false
-  const query = win.matchMedia("(prefers-reduced-motion: reduce)")
-  return Boolean(query && query.matches === true)
+  return Boolean(win.matchMedia("(prefers-reduced-motion: reduce)")?.matches === true)
 }
 
 const resolveWindow = (options) => (options && options.window ? options.window : typeof window !== "undefined" ? window : globalThis)
@@ -47,8 +44,7 @@ const resolveWindow = (options) => (options && options.window ? options.window :
 function resolveDocument(options, element) {
   if (options && options.document) return options.document
   if (element && element.ownerDocument) return element.ownerDocument
-  if (typeof document !== "undefined") return document
-  return null
+  return typeof document !== "undefined" ? document : null
 }
 
 function rememberTimer(win, record) {
@@ -70,22 +66,13 @@ function cancelFrame(win, record) {
 }
 
 function stopMotion(win, record) {
-  cancelFrame(win, record)
-  rememberTimer(win, record)
-  record.tweenActive = false
-  record.settling = false
-  record.tweenToken += 1
-  record.plan = null
-  record.timeline = null
-  record.activeUnit = null
-  record.rollPlan = null
+  cancelFrame(win, record); rememberTimer(win, record)
+  record.tweenActive = false; record.settling = false
+  record.tweenToken += 1; cancelRecordAnimations(record)
+  record.plan = null; record.timeline = null; record.activeUnit = null; record.rollPlan = null
 }
 
-function nextFallbackTick(record) {
-  const tick = record.frameTick
-  record.frameTick += 1
-  return tick * 16
-}
+function nextFallbackTick(record) { const tick = record.frameTick; record.frameTick += 1; return tick * 16 }
 
 function requestFrame(win, record, callback) {
   if (win && typeof win.requestAnimationFrame === "function") {
@@ -163,7 +150,7 @@ function planDigitCount(mode, fromU, toU) {
 }
 
 function tweenDuration(delta) {
-  const scaled = MIN_TWEEN_MS + Math.log10(1 + Math.max(0, Math.abs(delta))) * 150
+  const scaled = MIN_TWEEN_MS + Math.log10(Math.max(1, Math.abs(delta))) * 150
   return Math.round(Math.min(MAX_TWEEN_MS, Math.max(MIN_TWEEN_MS, scaled)))
 }
 
@@ -228,12 +215,9 @@ function makeCell(doc, char, extraClass) {
 }
 
 function cellHeightPx(cell) {
-  if (cell && typeof cell.getBoundingClientRect === "function") {
-    const rect = cell.getBoundingClientRect()
-    const height = rect ? Number(rect.height) : 0
-    if (Number.isFinite(height) && height > 0) return height
-  }
-  return FALLBACK_STEP_PX
+  const rect = cell && typeof cell.getBoundingClientRect === "function" ? cell.getBoundingClientRect() : null
+  const height = rect ? Number(rect.height) : 0
+  return Number.isFinite(height) && height > 0 ? height : FALLBACK_STEP_PX
 }
 
 function makeWheelCell(doc, direction) {
@@ -249,7 +233,7 @@ function makeWheelCell(doc, direction) {
     wheelEl.appendChild(digitEl)
   }
   cell.appendChild(wheelEl)
-  return { cell, wheelEl, height: cellHeightPx(cell) }
+  return { cell, wheelEl, height: FALLBACK_STEP_PX }
 }
 
 function addTextCell(part, descriptors, doc, char) {
@@ -380,8 +364,12 @@ function updatePlanFrame(element, record, elapsed, doc) {
   if (parsed !== null) record.displayValue = parsed
 }
 
+function measurePlanHeights(record) {
+  for (const desc of record.plan.descriptors) if (desc.kind === "digit" && desc.moving) desc.height = cellHeightPx(desc.cell)
+}
+
 function updateNumericFrame(element, record, elapsed, doc) {
-  if (!record.plan || record.plan.mode !== record.tweenPlanMode) buildPlan(element, record, doc)
+  if (!record.plan || record.plan.mode !== record.tweenPlanMode) { buildPlan(element, record, doc); measurePlanHeights(record) }
   updatePlanFrame(element, record, elapsed, doc)
 }
 
@@ -551,6 +539,20 @@ function startTween(element, record, target, oldText, oldValue, newValue, direct
   record.fromKind = oldKind
   record.toKind = newKind
   record.plan = null
+  if (typeof element.animate === "function") {
+    buildPlan(element, record, doc)
+    updatePlanFrame(element, record, 0, doc)
+    const animations = startCompositorWheels(record)
+    if (animations !== null) {
+      const current = record.tweenToken
+      Promise.all(animations.map((animation) => animation.finished.catch(() => null))).then(() => {
+        if (current !== record.tweenToken || !record.tweenActive) return
+        finishCompositorRecord(record, () => renderStatic(element, record.targetText, record, doc))
+      })
+      return
+    }
+    measurePlanHeights(record)
+  }
   const step = (timestamp) => {
     if (token !== record.tweenToken || !record.tweenActive) return
     if (record.tweenStart === null) record.tweenStart = timestamp
@@ -592,7 +594,7 @@ function applyTarget(element, nextText, record, animate, doc, win) {
     const oldParts = splitText(oldText)
     const newParts = splitText(target)
     record.tweenContext = newParts
-    if (oldParts.unit === SPEED_UNIT && newParts.unit === SPEED_UNIT) {
+    if (oldParts.unit === SPEED_UNIT && newParts.unit === SPEED_UNIT && numberKind(oldParts.number) !== numberKind(newParts.number)) {
       startSpeedTimeline(
         element,
         record,
