@@ -828,7 +828,7 @@ async function boot() {
   updateComposer()
 
   await refreshAuth()
-  if (!state.auth.locked) startTimeSync()
+  if (!state.auth.locked && typeof startTimeSync === "function") startTimeSync()
   if (state.auth.locked) {
     setBooting(false)
     if (state.stickToBottom) scrollToBottom()

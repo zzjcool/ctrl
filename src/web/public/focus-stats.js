@@ -478,14 +478,10 @@ function statsElapsedValue() {
   const stats = statsOf(statsActive.record)
   if (typeof stats.startedAt === "string" && stats.startedAt !== "") {
     const started = Date.parse(stats.startedAt)
-    if (Number.isFinite(started)) {
-      const live = syncedNow() - started
-      if (Number.isFinite(live)) return Math.max(0, live)
-    }
+    if (Number.isFinite(started)) return Math.max(0, syncedNow() - started)
   }
   if (statsActive.elapsedBase === null) return null
-  const delta = Math.max(0, syncedNow() - statsActive.elapsedAnchor)
-  return statsActive.elapsedBase + delta
+  return statsActive.elapsedBase + Math.max(0, syncedNow() - statsActive.elapsedAnchor)
 }
 
 function updateStatsValues(rows) {
@@ -537,10 +533,7 @@ function clearIntervals() {
     disarmInterval(pollTimer)
     pollTimer = null
   }
-  if (tickUnsubscribe !== null) {
-    tickUnsubscribe()
-    tickUnsubscribe = null
-  }
+  if (tickUnsubscribe !== null) { tickUnsubscribe(); tickUnsubscribe = null }
 }
 
 function tickStats() {

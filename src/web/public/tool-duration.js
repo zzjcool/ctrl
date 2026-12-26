@@ -1,11 +1,9 @@
 import { formatDuration } from "./time-format.js"
 import { easeOutCubic, tweenDuration } from "./status-digits.js"
 import { SPEED_FORMAT_MS } from "./status-speed-roll.js"
-
 const TICK_MS = 100
 const WHEEL_DIGITS = "012345678901234567890123456789"
 const CELL_HEIGHT = 18
-
 function formatToolDuration(ms) {
   if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "—"
   return formatDuration(Math.round(ms))
@@ -68,12 +66,7 @@ function cancelTick(record) {
   const handle = record.tickHandle
   if (handle === null || handle === undefined) return
   const win = record.win
-  if (record.tickKind === "ticker") {
-    if (typeof handle === "function") handle()
-    record.tickHandle = null
-    record.tickKind = null
-    return
-  }
+  if (record.tickKind === "ticker") { if (typeof handle === "function") handle(); record.tickHandle = record.tickKind = null; return }
   if (record.tickKind === "interval") {
     if (win && typeof win.clearInterval === "function") win.clearInterval(handle)
     else if (typeof clearInterval === "function") clearInterval(handle)
@@ -114,12 +107,7 @@ function tickValue(record) {
 }
 function scheduleTick(record) {
   if (record.ticker) {
-    record.tickKind = "ticker"
-    record.tickHandle = unrefHandle(
-      record.ticker.subscribe(() => {
-        if (record.running) applyTarget(record, tickValue(record), true)
-      }, { fast: true }),
-    )
+    record.tickKind = "ticker"; record.tickHandle = unrefHandle(record.ticker.subscribe(() => record.running && applyTarget(record, tickValue(record), true), { fast: true }))
     return
   }
   const win = record.win
@@ -741,8 +729,7 @@ function destroyRecord(record) {
 export function createToolDuration(element, options = {}) {
   if (!element) return null
   const nowSource = options && typeof options.now === "function" ? options.now : () => Date.now()
-  const ticker =
-    options && options.ticker && typeof options.ticker.subscribe === "function" ? options.ticker : null
+  const ticker = options?.ticker && typeof options.ticker.subscribe === "function" ? options.ticker : null
   const record = {
     element,
     win: resolveWindow(options),

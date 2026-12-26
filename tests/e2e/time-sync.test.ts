@@ -215,17 +215,7 @@ async function verifyCalibration(page: PageContext): Promise<Array<Record<string
   return samples
 }
 
-async function verifyMainCase(page: PageContext, running: RunningServer, fake: FakeLlm): Promise<void> {
-  const probe = await timeProbe(page)
-  assert.equal(probe.status, 200)
-  assert.equal(probe.cache, "no-store")
-  assert.equal(probe.etag, null)
-  assert.equal(Date.parse(String(probe.serverNow)), Number(probe.nowMs))
-  assert.equal(probe.synced, true)
-  assert.ok(Number.isFinite(probe.rttMs) && probe.rttMs >= 0)
-  assert.ok(Math.abs(probe.uncertaintyMs - probe.rttMs / 2) < 0.001)
-  assert.ok(Math.abs(probe.delta) < 300, `calibrated clock stays close to server, delta ${probe.delta}ms`)
-
+async function verifyToolCard(page: PageContext, running: RunningServer, fake: FakeLlm): Promise<void> {
   fake.push({ toolCalls: [{ name: "timed_probe", arguments: { ms: 420 } }] })
   fake.push({ content: "timed probe complete" })
   const response = await fetch(`${running.url}/api/agent/messages`, {
@@ -272,7 +262,9 @@ async function verifyMainCase(page: PageContext, running: RunningServer, fake: F
   assert.equal(typeof serverCard.endedAt, "string")
   await page.waitFor(`document.getElementById('run-panel').hidden === true`, 15_000)
   await sleep(250)
+}
 
+async function verifyRunPanelClock(page: PageContext): Promise<void> {
   await isolateLocalTurn(page)
   await sleep(350)
   const first = await page.evaluate<Record<string, any>>(FIRST_PAINT)
@@ -284,7 +276,6 @@ async function verifyMainCase(page: PageContext, running: RunningServer, fake: F
   const afterTick = await page.evaluate<Record<string, any>>(TIMER_STATE)
   const ticked = parseTimerSeconds(String(afterTick.timer))
   assert.ok(ticked >= firstSeconds + 1, `run panel clock advances by a second: ${first.timer} -> ${afterTick.timer}`)
-
   await page.evaluate(`(async () => {
     window.__hiddenProbe = false
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__hiddenProbe })
@@ -316,6 +307,20 @@ async function verifyMainCase(page: PageContext, running: RunningServer, fake: F
     return true
   })()`)
   await stopTurn(page)
+}
+
+async function verifyMainCase(page: PageContext, running: RunningServer, fake: FakeLlm): Promise<void> {
+  const probe = await timeProbe(page)
+  assert.equal(probe.status, 200)
+  assert.equal(probe.cache, "no-store")
+  assert.equal(probe.etag, null)
+  assert.equal(Date.parse(String(probe.serverNow)), Number(probe.nowMs))
+  assert.equal(probe.synced, true)
+  assert.ok(Number.isFinite(probe.rttMs) && probe.rttMs >= 0)
+  assert.ok(Math.abs(probe.uncertaintyMs - probe.rttMs / 2) < 0.001)
+  assert.ok(Math.abs(probe.delta) < 300, `calibrated clock stays close to server, delta ${probe.delta}ms`)
+  await verifyToolCard(page, running, fake)
+  await verifyRunPanelClock(page)
 }
 
 async function verifyCalibrationCase(page: PageContext): Promise<void> {

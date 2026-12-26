@@ -115,7 +115,7 @@ function createEntry(tool, callId, index) {
   row.dataset.type = "tool_stream"
   const body = el("div", "row-body")
   body.appendChild(card.root)
-  const reserve = el("time", "row-time row-time-reserve", timeLabel(new Date(syncedNow())))
+  const reserve = el("time", "row-time row-time-reserve", timeLabel(new Date(typeof syncedNow === "function" ? syncedNow() : Date.now())))
   reserve.setAttribute("aria-hidden", "true")
   row.append(body)
   const entry = {

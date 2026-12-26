@@ -68,7 +68,7 @@ function reducedMotionOf(host, options) {
   }
 }
 
-export function createTimeSync(options = {}) {
+function createConfig(options) {
   const host = viewOf(options)
   const doc = documentOf(options)
   const nowSource = typeof options.now === "function" ? options.now : () => Date.now()
@@ -104,399 +104,435 @@ export function createTimeSync(options = {}) {
         : typeof clearTimeout === "function"
           ? clearTimeout
           : null)
-
-  let started = false
-  let destroyed = false
-  let monoLocked = false
-  let monoBase = 0
-  let wallBase = 0
-  let offset = 0
-  let ramp = null
-  let samples = []
-  let outlierStreak = 0
-  let rttMs = null
-  let uncertaintyMs = null
-  let syncCount = 0
-  let failures = 0
-  let lastSyncAt = 0
-  let lastError = ""
-  let pendingSync = null
-  let syncTimer = null
-  let tickTimer = null
-  let tickCount = 0
-  let lastTickAt = 0
-  let nextSubscriberId = 1
-  const subscribers = new Map()
-
-  function monoNow() {
-    const value = Number(monoSource())
-    return Number.isFinite(value) ? value : 0
+  return {
+    options,
+    host,
+    doc,
+    nowSource,
+    monoSource,
+    fetchSource,
+    randomSource,
+    path,
+    syncMs,
+    jitterMs,
+    retryMs,
+    retryMaxMs,
+    timeoutMs,
+    maxRttMs,
+    calibrationMs,
+    setTimer,
+    clearTimer,
   }
+}
 
-  function rawNow() {
-    if (!monoLocked) return nowSource()
-    return wallBase + (monoNow() - monoBase)
+function createCore(config) {
+  return {
+    ...config,
+    started: false,
+    destroyed: false,
+    monoLocked: false,
+    monoBase: 0,
+    wallBase: 0,
+    offset: 0,
+    ramp: null,
+    samples: [],
+    outlierStreak: 0,
+    rttMs: null,
+    uncertaintyMs: null,
+    syncCount: 0,
+    failures: 0,
+    lastSyncAt: 0,
+    lastError: "",
+    pendingSync: null,
+    syncTimer: null,
+    tickTimer: null,
+    tickCount: 0,
+    lastTickAt: 0,
+    nextSubscriberId: 1,
+    subscribers: new Map(),
+    onVisibility: null,
+    onOnline: null,
   }
+}
 
-  function effectiveOffset(monoMs) {
-    if (ramp === null) return offset
-    const span = ramp.end - ramp.start
-    if (span <= 0 || monoMs >= ramp.end) {
-      offset = ramp.to
-      ramp = null
-      return offset
-    }
-    if (monoMs <= ramp.start) return ramp.from
-    const progress = (monoMs - ramp.start) / span
-    return ramp.from + (ramp.to - ramp.from) * progress
+function monoNow(core) {
+  const value = Number(core.monoSource())
+  return Number.isFinite(value) ? value : 0
+}
+
+function rawNow(core) {
+  if (!core.monoLocked) return core.nowSource()
+  return core.wallBase + (monoNow(core) - core.monoBase)
+}
+
+function effectiveOffset(core, monoMs) {
+  if (core.ramp === null) return core.offset
+  const span = core.ramp.end - core.ramp.start
+  if (span <= 0 || monoMs >= core.ramp.end) {
+    core.offset = core.ramp.to
+    core.ramp = null
+    return core.offset
   }
+  if (monoMs <= core.ramp.start) return core.ramp.from
+  const progress = (monoMs - core.ramp.start) / span
+  return core.ramp.from + (core.ramp.to - core.ramp.from) * progress
+}
 
-  function now() {
-    if (!monoLocked) return nowSource()
-    return rawNow() + effectiveOffset(monoNow())
+function nowOf(core) {
+  if (!core.monoLocked) return core.nowSource()
+  return rawNow(core) + effectiveOffset(core, monoNow(core))
+}
+
+function targetOffset(core) {
+  if (core.ramp !== null) return core.ramp.to
+  return core.offset
+}
+
+function hiddenOf(core) {
+  if (!core.doc) return false
+  return core.doc.hidden === true || core.doc.visibilityState === "hidden"
+}
+
+function clearTickTimer(core) {
+  if (core.tickTimer === null || !core.clearTimer) return
+  core.clearTimer(core.tickTimer)
+  core.tickTimer = null
+}
+
+function hasFastSubscriber(core) {
+  for (const entry of core.subscribers.values()) if (entry.fast) return true
+  return false
+}
+
+function emitTick(core, at) {
+  core.tickCount += 1
+  core.lastTickAt = at
+  for (const entry of [...core.subscribers.values()]) {
+    try {
+      entry.fn(at)
+    } catch {}
   }
+}
 
-  function targetOffset() {
-    if (ramp !== null) return ramp.to
-    return offset
+function rescheduleTick(core) {
+  clearTickTimer(core)
+  if (!core.started || core.destroyed || hiddenOf(core) || core.subscribers.size === 0 || !core.setTimer) return
+  const value = nowOf(core)
+  const step = hasFastSubscriber(core) ? FAST_TICK_MS : SECOND_TICK_MS
+  const remainder = ((value % step) + step) % step
+  let delay = step - remainder
+  if (delay < 1) delay = step
+  core.tickTimer = core.setTimer(() => {
+    core.tickTimer = null
+    if (!core.started || core.destroyed || hiddenOf(core)) return
+    emitTick(core, nowOf(core))
+    rescheduleTick(core)
+  }, delay)
+}
+
+function clearSyncTimer(core) {
+  if (core.syncTimer === null || !core.clearTimer) return
+  core.clearTimer(core.syncTimer)
+  core.syncTimer = null
+}
+
+function nextDelay(core) {
+  if (core.failures > 0) {
+    const grown = Math.min(core.retryMaxMs, core.retryMs * 2 ** Math.min(core.failures - 1, 6))
+    return grown + Math.max(0, core.jitterMs * 0.2) * core.randomSource()
   }
-
-  function hidden() {
-    if (!doc) return false
-    return doc.hidden === true || doc.visibilityState === "hidden"
+  const spread = (core.randomSource() * 2 - 1) * core.jitterMs
+  const raw = core.syncMs + spread
+  if (core.syncMs === DEFAULT_SYNC_MS && core.jitterMs === DEFAULT_JITTER_MS) {
+    return Math.min(MAX_SYNC_MS, Math.max(MIN_SYNC_MS, raw))
   }
+  return Math.max(0, raw)
+}
 
-  function rescheduleTick() {
-    if (tickTimer !== null && clearTimer) {
-      clearTimer(tickTimer)
-      tickTimer = null
-    }
-    if (!started || destroyed || hidden() || subscribers.size === 0 || !setTimer) return
-    const value = now()
-    const fast = hasFastSubscriber()
-    const step = fast ? FAST_TICK_MS : SECOND_TICK_MS
-    const remainder = ((value % step) + step) % step
-    let delay = step - remainder
-    if (delay < 1) delay = step
-    tickTimer = setTimer(() => {
-      tickTimer = null
-      if (!started || destroyed || hidden()) return
-      const current = now()
-      emitTick(current)
-      rescheduleTick()
-    }, delay)
+function scheduleSync(core, delay) {
+  clearSyncTimer(core)
+  if (!core.started || core.destroyed || hiddenOf(core) || !core.setTimer) return
+  const wait = Math.max(0, Math.round(delay))
+  core.syncTimer = core.setTimer(() => {
+    core.syncTimer = null
+    void syncNow(core, { force: true, reschedule: false }).finally(() => {
+      if (core.started && !core.destroyed) scheduleSync(core, nextDelay(core))
+    })
+  }, wait)
+}
+
+function setOffsetTarget(core, next, rtt, immediate) {
+  const mono = monoNow(core)
+  const current = effectiveOffset(core, mono)
+  const delta = next - current
+  if (Math.abs(delta) < 0.5) {
+    core.offset = next
+    core.ramp = null
+    rescheduleTick(core)
+    return
   }
-
-  function hasFastSubscriber() {
-    for (const entry of subscribers.values()) if (entry.fast) return true
-    return false
+  const instant = immediate === true || reducedMotionOf(core.host, core.options)
+  const duration = instant ? 0 : Math.abs(delta) <= core.calibrationMs ? core.calibrationMs : Math.abs(delta)
+  if (duration <= 0) {
+    core.offset = next
+    core.ramp = null
+    rescheduleTick(core)
+    return
   }
+  core.offset = current
+  core.ramp = { from: current, to: next, start: mono, end: mono + duration }
+  rescheduleTick(core)
+}
 
-  function emitTick(at) {
-    tickCount += 1
-    lastTickAt = at
-    for (const entry of [...subscribers.values()]) {
-      try {
-        entry.fn(at)
-      } catch {}
-    }
-  }
-
-  function clearSyncTimer() {
-    if (syncTimer !== null && clearTimer) {
-      clearTimer(syncTimer)
-      syncTimer = null
-    }
-  }
-
-  function scheduleSync(delay) {
-    clearSyncTimer()
-    if (!started || destroyed || hidden() || !setTimer) return
-    const wait = Math.max(0, Math.round(delay))
-    syncTimer = setTimer(() => {
-      syncTimer = null
-      void syncNow({ force: true, reschedule: false }).finally(() => {
-        if (started && !destroyed) scheduleSync(nextDelay())
-      })
-    }, wait)
-  }
-
-  function nextDelay() {
-    if (failures > 0) {
-      const grown = Math.min(retryMaxMs, retryMs * 2 ** Math.min(failures - 1, 6))
-      return grown + Math.max(0, jitterMs * 0.2) * randomSource()
-    }
-    const spread = (randomSource() * 2 - 1) * jitterMs
-    const raw = syncMs + spread
-    if (syncMs === DEFAULT_SYNC_MS && jitterMs === DEFAULT_JITTER_MS) {
-      return Math.min(MAX_SYNC_MS, Math.max(MIN_SYNC_MS, raw))
-    }
-    return Math.max(0, raw)
-  }
-
-  function setOffsetTarget(next, rtt, immediate) {
-    const mono = monoNow()
-    const current = effectiveOffset(mono)
-    const delta = next - current
-    if (Math.abs(delta) < 0.5) {
-      offset = next
-      ramp = null
-      rescheduleTick()
-      return
-    }
-    const instant = immediate === true || reducedMotionOf(host, options)
-    const duration = instant ? 0 : Math.abs(delta) <= calibrationMs ? calibrationMs : Math.abs(delta)
-    if (duration <= 0) {
-      offset = next
-      ramp = null
-      rescheduleTick()
-      return
-    }
-    offset = current
-    ramp = { from: current, to: next, start: mono, end: mono + duration }
-    rescheduleTick()
-  }
-
-  function applySample(sample) {
-    if (samples.length === 0) {
-      samples = [sample]
-      outlierStreak = 0
-      rttMs = sample.rtt
-      uncertaintyMs = sample.rtt / 2
-      offset = 0
-      const baseMono = sample.endedMono
-      const baseWall = sample.t0 + sample.rtt
-      monoLocked = true
-      monoBase = baseMono
-      wallBase = baseWall
-      syncCount += 1
-      lastSyncAt = now()
-      setOffsetTarget(sample.offset, sample.rtt, false)
-      return true
-    }
-    const previous = targetOffset()
-    if (Math.abs(sample.offset - previous) > OUTLIER_OFFSET_MS) {
-      outlierStreak += 1
-      if (outlierStreak < 2) return false
-      samples = []
-      outlierStreak = 0
-    } else {
-      outlierStreak = 0
-    }
-    samples.push(sample)
-    while (samples.length > SAMPLE_WINDOW) samples.shift()
-    rttMs = sample.rtt
-    uncertaintyMs = sample.rtt / 2
-    syncCount += 1
-    lastSyncAt = now()
-    setOffsetTarget(sample.offset, sample.rtt, false)
+function applySample(core, sample) {
+  if (core.samples.length === 0) {
+    core.samples = [sample]
+    core.outlierStreak = 0
+    core.rttMs = sample.rtt
+    core.uncertaintyMs = sample.rtt / 2
+    core.offset = 0
+    core.monoBase = sample.endedMono
+    core.wallBase = sample.t0 + sample.rtt
+    core.monoLocked = true
+    core.syncCount += 1
+    core.lastSyncAt = nowOf(core)
+    setOffsetTarget(core, sample.offset, sample.rtt, false)
     return true
   }
+  const previous = targetOffset(core)
+  if (Math.abs(sample.offset - previous) > OUTLIER_OFFSET_MS) {
+    core.outlierStreak += 1
+    if (core.outlierStreak < 2) return false
+    core.samples = []
+    core.outlierStreak = 0
+  } else {
+    core.outlierStreak = 0
+  }
+  core.samples.push(sample)
+  while (core.samples.length > SAMPLE_WINDOW) core.samples.shift()
+  core.rttMs = sample.rtt
+  core.uncertaintyMs = sample.rtt / 2
+  core.syncCount += 1
+  core.lastSyncAt = nowOf(core)
+  setOffsetTarget(core, sample.offset, sample.rtt, false)
+  return true
+}
 
-  async function fetchSample() {
-    if (typeof fetchSource !== "function") throw new Error("time sync fetch unavailable")
-    const t0Mono = monoNow()
-    const t0 = rawNow()
-    let controller = null
-    if (typeof AbortController === "function") {
-      try {
-        controller = new AbortController()
-      } catch {
-        controller = null
+function createTimeoutRace(core, controller) {
+  let timeoutId = null
+  let timedOut = false
+  const timeoutError = new Promise((_, reject) => {
+    if (!core.setTimer) return
+    timeoutId = core.setTimer(() => {
+      timedOut = true
+      if (controller) {
+        try {
+          controller.abort()
+        } catch {}
       }
-    }
-    let timeoutId = null
-    let timedOut = false
-    const timeoutError = new Promise((_, reject) => {
-      if (!setTimer) return
-      timeoutId = setTimer(() => {
-        timedOut = true
-        if (controller) {
-          try {
-            controller.abort()
-          } catch {}
-        }
-        reject(new Error("time sync timeout"))
-      }, timeoutMs)
-    })
-    let response = null
-    let payload = null
+      reject(new Error("time sync timeout"))
+    }, core.timeoutMs)
+  })
+  return {
+    timeoutError,
+    timedOut: () => timedOut,
+    clear: () => {
+      if (timeoutId !== null && core.clearTimer) core.clearTimer(timeoutId)
+    },
+  }
+}
+
+async function readPayload(core, response, timeoutError) {
+  if (typeof response.json === "function") return await Promise.race([response.json(), timeoutError])
+  if (typeof response.text === "function") {
+    const raw = await Promise.race([response.text(), timeoutError])
+    return JSON.parse(raw)
+  }
+  return response
+}
+
+async function fetchSample(core) {
+  if (typeof core.fetchSource !== "function") throw new Error("time sync fetch unavailable")
+  const t0Mono = monoNow(core)
+  const t0 = rawNow(core)
+  let controller = null
+  if (typeof AbortController === "function") {
     try {
-      const init = { cache: "no-store", headers: { accept: "application/json" } }
-      if (controller) init.signal = controller.signal
-      const request = Promise.resolve(fetchSource(path, init))
-      response = await Promise.race([request, timeoutError])
-      if (!response || response.ok === false || (typeof response.status === "number" && response.status >= 400)) {
-        throw new Error(`time sync http ${response && response.status !== undefined ? response.status : "error"}`)
-      }
-      if (typeof response.json === "function") {
-        payload = await Promise.race([response.json(), timeoutError])
-      } else if (typeof response.text === "function") {
-        const raw = await Promise.race([response.text(), timeoutError])
-        payload = JSON.parse(raw)
-      } else {
-        payload = response
-      }
-    } finally {
-      if (timeoutId !== null && clearTimer) clearTimer(timeoutId)
-    }
-    if (timedOut) throw new Error("time sync timeout")
-    const serverMs = parseServerMs(payload)
-    if (serverMs === null) throw new Error("time sync payload missing server time")
-    const endedMono = monoNow()
-    const rtt = Math.max(0, endedMono - t0Mono)
-    if (rtt > maxRttMs) throw new Error(`time sync rtt ${Math.round(rtt)}ms rejected`)
-    const t1 = monoLocked ? rawNow() : t0 + rtt
-    const offsetSample = serverMs - (t0 + t1) / 2
-    return { offset: offsetSample, rtt, t0, endedMono }
-  }
-
-  async function runSync() {
-    try {
-      const sample = await fetchSample()
-      const applied = applySample(sample)
-      if (applied) {
-        failures = 0
-        lastError = ""
-      } else {
-        lastError = "time sync outlier discarded"
-      }
-      return applied
-    } catch (error) {
-      failures += 1
-      lastError = error instanceof Error ? error.message : String(error)
-      return false
+      controller = new AbortController()
+    } catch {
+      controller = null
     }
   }
-
-  function syncNow(syncOptions = {}) {
-    if (destroyed) return Promise.resolve(false)
-    if (hidden() && syncOptions.allowHidden !== true) return Promise.resolve(false)
-    if (pendingSync !== null) return pendingSync
-    const run = runSync().finally(() => {
-      pendingSync = null
-      if (started && !destroyed && syncOptions.reschedule !== false) scheduleSync(nextDelay())
-    })
-    pendingSync = run
-    return run
-  }
-
-  function onVisibilityChange() {
-    if (destroyed) return
-    if (hidden()) {
-      clearSyncTimer()
-      if (tickTimer !== null && clearTimer) {
-        clearTimer(tickTimer)
-        tickTimer = null
-      }
-      return
+  const timeout = createTimeoutRace(core, controller)
+  let payload = null
+  try {
+    const init = { cache: "no-store", headers: { accept: "application/json" } }
+    if (controller) init.signal = controller.signal
+    const request = Promise.resolve(core.fetchSource(core.path, init))
+    const response = await Promise.race([request, timeout.timeoutError])
+    if (!response || response.ok === false || (typeof response.status === "number" && response.status >= 400)) {
+      throw new Error(`time sync http ${response && response.status !== undefined ? response.status : "error"}`)
     }
-    clearSyncTimer()
-    const settle = pendingSync !== null ? pendingSync : syncNow({ force: true, reschedule: false })
-    Promise.resolve(settle).finally(() => {
-      if (destroyed || hidden()) return
-      const current = now()
-      emitTick(current)
-      rescheduleTick()
-      scheduleSync(nextDelay())
-    })
+    payload = await readPayload(core, response, timeout.timeoutError)
+  } finally {
+    timeout.clear()
   }
+  if (timeout.timedOut()) throw new Error("time sync timeout")
+  const serverMs = parseServerMs(payload)
+  if (serverMs === null) throw new Error("time sync payload missing server time")
+  const endedMono = monoNow(core)
+  const rtt = Math.max(0, endedMono - t0Mono)
+  if (rtt > core.maxRttMs) throw new Error(`time sync rtt ${Math.round(rtt)}ms rejected`)
+  const t1 = core.monoLocked ? rawNow(core) : t0 + rtt
+  const offsetSample = serverMs - (t0 + t1) / 2
+  return { offset: offsetSample, rtt, t0, endedMono }
+}
 
-  function onOnline() {
-    if (destroyed) return
-    void syncNow({ force: true })
-  }
-
-  function start() {
-    if (started || destroyed) return api
-    started = true
-    if (doc && typeof doc.addEventListener === "function") doc.addEventListener("visibilitychange", onVisibilityChange)
-    if (host && typeof host.addEventListener === "function") host.addEventListener("online", onOnline)
-    if (!hidden()) {
-      void syncNow({ force: true })
-      rescheduleTick()
+async function runSync(core) {
+  try {
+    const sample = await fetchSample(core)
+    const applied = applySample(core, sample)
+    if (applied) {
+      core.failures = 0
+      core.lastError = ""
+    } else {
+      core.lastError = "time sync outlier discarded"
     }
-    return api
+    return applied
+  } catch (error) {
+    core.failures += 1
+    core.lastError = error instanceof Error ? error.message : String(error)
+    return false
   }
+}
 
-  function stop() {
-    started = false
-    clearSyncTimer()
-    if (tickTimer !== null && clearTimer) {
-      clearTimer(tickTimer)
-      tickTimer = null
-    }
-    if (doc && typeof doc.removeEventListener === "function") doc.removeEventListener("visibilitychange", onVisibilityChange)
-    if (host && typeof host.removeEventListener === "function") host.removeEventListener("online", onOnline)
-    return api
+function syncNow(core, syncOptions = {}) {
+  if (core.destroyed) return Promise.resolve(false)
+  if (hiddenOf(core) && syncOptions.allowHidden !== true) return Promise.resolve(false)
+  if (core.pendingSync !== null) return core.pendingSync
+  const run = runSync(core).finally(() => {
+    core.pendingSync = null
+    if (core.started && !core.destroyed && syncOptions.reschedule !== false) scheduleSync(core, nextDelay(core))
+  })
+  core.pendingSync = run
+  return run
+}
+
+function onVisibilityChange(core) {
+  if (core.destroyed) return
+  if (hiddenOf(core)) {
+    clearSyncTimer(core)
+    clearTickTimer(core)
+    return
   }
+  clearSyncTimer(core)
+  const settle = core.pendingSync !== null ? core.pendingSync : syncNow(core, { force: true, reschedule: false })
+  Promise.resolve(settle).finally(() => {
+    if (core.destroyed || hiddenOf(core)) return
+    emitTick(core, nowOf(core))
+    rescheduleTick(core)
+    scheduleSync(core, nextDelay(core))
+  })
+}
 
-  function subscribe(fn, subscribeOptions = {}) {
-    if (typeof fn !== "function") return () => {}
-    const id = nextSubscriberId
-    nextSubscriberId += 1
-    subscribers.set(id, { fn, fast: subscribeOptions.fast === true })
-    rescheduleTick()
-    return () => {
-      if (!subscribers.has(id)) return
-      subscribers.delete(id)
-      if (subscribers.size === 0 && tickTimer !== null && clearTimer) {
-        clearTimer(tickTimer)
-        tickTimer = null
-      } else if (subscribers.size > 0) {
-        rescheduleTick()
-      }
-    }
+function onOnline(core) {
+  if (core.destroyed) return
+  void syncNow(core, { force: true })
+}
+
+function startSync(core, api) {
+  if (core.started || core.destroyed) return api
+  core.started = true
+  core.onVisibility = () => onVisibilityChange(core)
+  core.onOnline = () => onOnline(core)
+  if (core.doc && typeof core.doc.addEventListener === "function") {
+    core.doc.addEventListener("visibilitychange", core.onVisibility)
   }
-
-  function state() {
-    const mono = monoNow()
-    return {
-      started,
-      synced: monoLocked && syncCount > 0,
-      monoLocked,
-      syncedNow: now(),
-      offsetMs: effectiveOffset(mono),
-      targetOffsetMs: targetOffset(),
-      rttMs,
-      uncertaintyMs,
-      syncCount,
-      failures,
-      lastSyncAt,
-      lastError,
-      syncing: pendingSync !== null,
-      ramp: ramp === null ? null : { fromMs: ramp.from, toMs: ramp.to, remainingMs: Math.max(0, ramp.end - mono) },
-      sampleCount: samples.length,
-      subscribers: subscribers.size,
-      tickCount,
-      lastTickAt,
-    }
+  if (core.host && typeof core.host.addEventListener === "function") core.host.addEventListener("online", core.onOnline)
+  if (!hiddenOf(core)) {
+    void syncNow(core, { force: true })
+    rescheduleTick(core)
   }
+  return api
+}
 
-  function destroy() {
-    stop()
-    destroyed = true
-    subscribers.clear()
-    pendingSync = null
-    samples = []
-    ramp = null
-    monoLocked = false
-    syncCount = 0
-    failures = 0
-    return api
+function stopSync(core, api) {
+  core.started = false
+  clearSyncTimer(core)
+  clearTickTimer(core)
+  if (core.doc && typeof core.doc.removeEventListener === "function" && core.onVisibility) {
+    core.doc.removeEventListener("visibilitychange", core.onVisibility)
   }
+  if (core.host && typeof core.host.removeEventListener === "function" && core.onOnline) {
+    core.host.removeEventListener("online", core.onOnline)
+  }
+  return api
+}
 
+function subscribe(core, fn, subscribeOptions = {}) {
+  if (typeof fn !== "function") return () => {}
+  const id = core.nextSubscriberId
+  core.nextSubscriberId += 1
+  core.subscribers.set(id, { fn, fast: subscribeOptions.fast === true })
+  rescheduleTick(core)
+  return () => {
+    if (!core.subscribers.has(id)) return
+    core.subscribers.delete(id)
+    if (core.subscribers.size === 0) clearTickTimer(core)
+    else rescheduleTick(core)
+  }
+}
+
+function stateOf(core) {
+  const mono = monoNow(core)
+  return {
+    started: core.started,
+    synced: core.monoLocked && core.syncCount > 0,
+    monoLocked: core.monoLocked,
+    syncedNow: nowOf(core),
+    offsetMs: effectiveOffset(core, mono),
+    targetOffsetMs: targetOffset(core),
+    rttMs: core.rttMs,
+    uncertaintyMs: core.uncertaintyMs,
+    syncCount: core.syncCount,
+    failures: core.failures,
+    lastSyncAt: core.lastSyncAt,
+    lastError: core.lastError,
+    syncing: core.pendingSync !== null,
+    ramp: core.ramp === null ? null : { fromMs: core.ramp.from, toMs: core.ramp.to, remainingMs: Math.max(0, core.ramp.end - mono) },
+    sampleCount: core.samples.length,
+    subscribers: core.subscribers.size,
+    tickCount: core.tickCount,
+    lastTickAt: core.lastTickAt,
+  }
+}
+
+function destroy(core, api) {
+  stopSync(core, api)
+  core.destroyed = true
+  core.subscribers.clear()
+  core.pendingSync = null
+  core.samples = []
+  core.ramp = null
+  core.monoLocked = false
+  core.syncCount = 0
+  core.failures = 0
+  return api
+}
+
+export function createTimeSync(options = {}) {
+  const core = createCore(createConfig(options))
   const api = {
-    now,
-    rawNow,
-    start,
-    stop,
-    destroy,
-    syncNow,
-    subscribe,
-    state,
+    now: () => nowOf(core),
+    rawNow: () => rawNow(core),
+    start: () => startSync(core, api),
+    stop: () => stopSync(core, api),
+    destroy: () => destroy(core, api),
+    syncNow: (syncOptions) => syncNow(core, syncOptions),
+    subscribe: (fn, subscribeOptions) => subscribe(core, fn, subscribeOptions),
+    state: () => stateOf(core),
     get synced() {
-      return monoLocked && syncCount > 0
+      return core.monoLocked && core.syncCount > 0
     },
   }
   return api

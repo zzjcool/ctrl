@@ -181,7 +181,7 @@ function sandboxSource(): string {
     "focusBucketRows",
     "renderFocus",
     "renderFocusDoneControls",
-    "refreshFocus",
+    "focusLoadErrorText", "refreshFocus",
   ]
   const consts = [
     "const pad2",

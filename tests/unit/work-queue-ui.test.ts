@@ -98,6 +98,7 @@ const sandboxSource = [
   functionSource("renderFocus"),
   functionSource("renderFocusDoneControls"),
   functionSource("refreshAnswered"),
+  functionSource("focusLoadErrorText"),
   functionSource("refreshFocus"),
   "return { refreshFocus, renderFocus }",
 ].join("\n\n")

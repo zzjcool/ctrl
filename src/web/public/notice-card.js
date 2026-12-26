@@ -48,7 +48,7 @@ export function focusNoticeEntry(event) {
   if (!event || typeof event !== "object") return null
   const fields = noticeFields(event.data)
   if (fields.title === "" && fields.summary === "") return null
-  const date = toDate(event.ts) || new Date(syncedNow())
+  const date = toDate(event.ts) || new Date(typeof syncedNow === "function" ? syncedNow() : Date.now())
   const rawSeq = numberOf(event.seq)
   return {
     seq: rawSeq === null ? null : Math.trunc(rawSeq),
@@ -79,7 +79,7 @@ function noticeChipEl(entry) {
 }
 
 function noticeTimeEl(entry, className) {
-  const date = entry.date instanceof Date ? entry.date : toDate(entry.date) || new Date(syncedNow())
+  const date = entry.date instanceof Date ? entry.date : toDate(entry.date) || new Date(typeof syncedNow === "function" ? syncedNow() : Date.now())
   const time = document.createElement("time")
   time.className = className
   time.dateTime = date.toISOString()

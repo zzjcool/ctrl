@@ -553,7 +553,7 @@ function agentSendBody(session, text) {
 
 function appendSentAgentMessage(session, reply, text) {
   const sent = reply && typeof reply === "object" && reply.message && typeof reply.message === "object" ? normalizeAgentMessage(reply.message) : null
-  const message = sent !== null ? sent : { id: "", seq: null, sender: "human", mode: "normal", text, createdAt: new Date(syncedNow()).toISOString() }
+  const message = sent !== null ? sent : { id: "", seq: null, sender: "human", mode: "normal", text, createdAt: new Date(typeof syncedNow === "function" ? syncedNow() : Date.now()).toISOString() }
   const known = session.messages.some(
     (entry) => (message.id !== "" && entry.id === message.id) || (message.seq !== null && entry.seq === message.seq),
   )

@@ -135,7 +135,7 @@ function liveText(node, fallback) {
 
 export function buildRow(event, options) {
   const callIds = []
-  const date = toDate(event.ts) || new Date(syncedNow())
+  const date = toDate(event.ts) || new Date(typeof syncedNow === "function" ? syncedNow() : Date.now())
   const type = String(event.type || "")
   const data = event.data && typeof event.data === "object" ? event.data : {}
   if (type !== "assistant_message") state.thinkingDedupe = null
@@ -506,7 +506,7 @@ function rebuildTimelineSeparators() {
     if (timelineIsSep(node)) continue
     const day = typeof node.__timelineDay === "string" ? node.__timelineDay : null
     if (day === null) continue
-    if (day !== prev) host.insertBefore(separator(node.__timelineDate || new Date(syncedNow()), day), node)
+    if (day !== prev) host.insertBefore(separator(node.__timelineDate || new Date(typeof syncedNow === "function" ? syncedNow() : Date.now()), day), node)
     prev = day
   }
 }

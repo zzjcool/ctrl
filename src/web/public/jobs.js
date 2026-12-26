@@ -37,7 +37,7 @@ function readJobs(data) {
       focusId: focusId === "" ? null : focusId,
       startedAt,
       elapsedMs,
-      elapsedDrift: started && elapsedMs !== null ? syncedNow() - started.getTime() - elapsedMs : null,
+      elapsedDrift: started && elapsedMs !== null ? (typeof syncedNow === "function" ? syncedNow() : Date.now()) - started.getTime() - elapsedMs : null,
       code: numberOf(item.code),
       model: typeof item.model === "string" ? item.model : "",
       role: typeof item.role === "string" ? item.role : "",
