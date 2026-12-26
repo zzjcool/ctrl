@@ -26,7 +26,6 @@ const SHELL_DEFERRED_CSS = new Set([
   "focus-search.css",
   "focus-stats.css",
   "revamp.css",
-  "sheet.css",
   "preview.css",
   "build-notice.css",
   "focus-skeleton.css",

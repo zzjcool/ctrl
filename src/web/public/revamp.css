@@ -74,10 +74,6 @@ body {
   padding: var(--space-4) var(--space-3);
 }
 
-.side-head {
-  padding: 0 0 var(--space-3);
-}
-
 .side-title {
   position: relative;
   border-radius: var(--radius-xs);
@@ -1206,9 +1202,6 @@ body {
     padding: 0;
   }
 
-  .aside[data-view="work"]:has(.work-page[data-work-page="roles"]:not([hidden])) .work-head {
-    background: var(--bg);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1972,9 +1965,6 @@ textarea.cap-input {
   }
   .aside[data-view="work"] .capabilities-detail {
     padding: 0;
-  }
-  .aside[data-view="work"]:has(.work-page[data-work-page="capabilities"]:not([hidden])) .work-head {
-    background: var(--bg);
   }
 }
 

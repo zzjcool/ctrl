@@ -12,6 +12,7 @@ function read(file: string): string {
 
 const workJs = read("src/web/public/work.js")
 const workCss = read("src/web/public/work.css")
+const sheetCss = read("src/web/public/sheet.css")
 const appJs = read("src/web/public/app.js")
 const html = read("src/web/public/index.html")
 
@@ -103,19 +104,24 @@ test("on a phone the work head stays so the reader can get back to the menu", ()
 })
 
 test("on a phone the sheet paints one head: its own X, with the page title and back in the brand row", () => {
-  const sheet = mediaBlock(workCss, "(max-width: 900px)")
+  const sheet = mediaBlock(sheetCss, "(max-width: 919px)")
   const head = declarations(sheet, '.aside[data-view="work"] .work-head')
+  assert.match(head, /display: flex;/, "the shared head is one row")
   assert.match(head, /position: absolute;/, "the work head leaves the flow instead of stacking a second bar")
-  assert.match(head, /top: var\(--space-4\);/, "it sits on the brand row's own line")
-  assert.match(head, /height: 44px;/, "one 44px line, the drawer's own tap height")
+  assert.match(head, /top: var\(--space-5\);/, "it sits inside the shared 24px handle band")
+  assert.match(head, /height: calc\(var\(--space-7\) - 1px\);/, "one 48px row less its 1px rule")
+  assert.match(head, /padding: 0 var\(--space-4\);/, "the title and back share the 16px edge")
   assert.match(head, /right: calc\(var\(--space-4\) \+ 44px \+ var\(--space-2\)\);/, "the drawer's X keeps the corner to itself")
+  assert.match(head, /border-bottom: 0;/, "the sheet's full-width rule is the only hairline")
+  assert.match(head, /background: transparent;/, "the work head never covers the grip or rule")
   assert.match(
     sheet,
-    /\.aside\[data-view="work"\] \.side-brand \{\n {4}visibility: hidden;/,
+    /\.aside\[data-view="work"\] \.side-head > \.side-brand \{\n {4}display: none;/,
     "the title takes the brand's row, so the two heads never stack",
   )
+  const phoneWork = mediaBlock(workCss, "(max-width: 900px)")
   assert.match(
-    sheet,
+    phoneWork,
     /\.aside\[data-view="work"\] \.aside-scroll \{\n {4}padding-top: 0;/,
     "no 8px band is left between 已连接 and the page",
   )

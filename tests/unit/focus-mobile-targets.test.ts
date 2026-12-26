@@ -47,13 +47,15 @@ test("the phone links and buttons reach a 44px tap target", () => {
   assert.match(rule(memory, ".drawer-state,\n  .memory-write-toggle,\n  .memory-write-rollback"), /min-height: 44px;/)
 })
 
-test("the phone work sheet hides the rail brand and the phone sheet drops the connection row", () => {
-  const sheet = phoneBlock(read("work.css"), "(max-width: 900px)")
-  const head = rule(sheet, '.aside[data-view="work"] .side-head')
-  assert.match(head, /min-height: 44px;/)
-  assert.match(head, /padding: 0;/)
-  assert.match(sheet, /\.aside\[data-view="work"\] \.side-head > \.side-brand \{\n    display: none;/)
-  assert.doesNotMatch(sheet, /\.side-conn \{[^}]*visibility: visible/)
+test("the phone work sheet hides the rail brand and keeps the shared 72px sheet head", () => {
+  const sheetCss = read("sheet.css")
+  const phone = phoneBlock(sheetCss, "(max-width: 919px)")
+  const head = rule(phone, '.aside[data-view="work"] .side-head')
+  assert.match(head, /height: calc\(var\(--space-7\) \+ var\(--space-5\)\);/)
+  assert.match(head, /min-height: calc\(var\(--space-7\) \+ var\(--space-5\)\);/)
+  assert.match(head, /padding: var\(--space-5\) var\(--space-4\) 0;/)
+  assert.match(phone, /\.aside\[data-view="work"\] \.side-head > \.side-brand \{\n    display: none;/)
+  assert.doesNotMatch(phone, /\.side-conn \{[^}]*visibility: visible/)
   assert.equal(read("sheet.css").includes(".side-conn"), false, "the shared sheet carries no header connection row")
   assert.equal(read("index.html").includes("side-conn"), false, "the removed row has no DOM left")
 })

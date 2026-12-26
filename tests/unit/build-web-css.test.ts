@@ -30,7 +30,6 @@ test("build-web splits shell deferred CSS and per-view CSS bundles and keeps fir
       ["focus-search.css", ".focus-search {"],
       ["focus-stats.css", ".focus-stats-tip {"],
       ["preview.css", ".preview-panel-body > .is-leaving {"],
-      ["sheet.css", ".sheet {"],
       ["revamp.css", "--rv-hover:"],
       ["build-notice.css", ".build-banner {"],
       ["focus-skeleton.css", ".focus-skeleton-workers"],
@@ -39,6 +38,7 @@ test("build-web splits shell deferred CSS and per-view CSS bundles and keeps fir
       assert.ok(deferred.includes(marker), `${file} must land in shell deferred.css`)
       assert.equal(critical.includes(marker), false, `${file} must leave critical-css`)
     }
+    for (const marker of [".sheet {", ".sheet-grip {"]) assert.equal(deferred.includes(marker), false, `${marker} must not wait in deferred.css`)
     const viewBundles: Array<[string, string, string]> = [
       ["view-work.css", "work.css", ".work {"],
       ["view-work.css", "memory.css", ".memory-note {"],
@@ -67,18 +67,11 @@ test("build-web splits shell deferred CSS and per-view CSS bundles and keeps fir
       assert.ok(existsSync(path.join(publicDir, `${bundle}.gz`)), `${bundle} must pass through gzip compression`)
     }
     const criticalMarkers = [
-      ".timeline.is-booting {",
-      ".side-logo {",
-      ".jump-pill {",
-      ".composer-field {",
-      ".load-state {",
-      ".boot-skeleton",
-      ".row-body {",
-      ".page.has-work {",
-      ".timeline .sep {",
-      ".rv-hint-btn {",
-      ".rv-code-copy {",
-      '.focus-item[data-notice-count][data-card="large"] {',
+      ".sheet {", ".sheet-grip {", '.aside[data-view="work"] .work-head {',
+      ".timeline.is-booting {", ".side-logo {", ".jump-pill {",
+      ".composer-field {", ".load-state {", ".boot-skeleton", ".row-body {",
+      ".page.has-work {", ".timeline .sep {", ".rv-hint-btn {",
+      ".rv-code-copy {", '.focus-item[data-notice-count][data-card="large"] {',
     ]
     for (const marker of criticalMarkers) {
       assert.ok(critical.includes(marker), `first-screen style ${marker} must stay in critical-css`)

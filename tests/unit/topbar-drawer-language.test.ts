@@ -79,7 +79,7 @@ test("both sheets share one drawer module, grip, backdrop and scrim dismissal", 
   const html = read("src/web/public/index.html")
   assert.equal(html.split('class="sheet-grip"').length - 1, 2, "both sheet heads carry the same grip")
   const sheet = read("src/web/public/sheet.css")
-  assert.match(read("scripts/build-web.mjs"), /"sheet\.css",/, "production keeps sheet.css in the deferred bundle after revamp, preview and work")
+  assert.doesNotMatch(read("scripts/build-web.mjs"), /^\s*"sheet\.css",$/m, "production keeps sheet chrome in critical CSS before the first drawer paint")
   assert.match(sheet, /\.sheet-grip \{\n {4}position: absolute;\n {4}top: var\(--space-4\);\n {4}left: 50%;\n {4}width: 36px;\n {4}height: 4px;/)
   assert.match(sheet, /body\.sheet-open \.panel-backdrop \{\n {4}visibility: visible;\n {4}opacity: 1;\n {4}pointer-events: auto;/)
   assert.match(read("src/web/public/overlay.js"), /if \(topOverlay\(\) !== handle\) return/)

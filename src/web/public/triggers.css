@@ -953,10 +953,6 @@
   .aside[data-view="work"] .triggers-detail {
     padding: 0;
   }
-
-  .aside[data-view="work"]:has(.work-page[data-work-page="triggers"]:not([hidden])) .work-head {
-    background: var(--bg);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

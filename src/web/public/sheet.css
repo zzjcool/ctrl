@@ -1,7 +1,17 @@
+.preview-panel-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg);
+}
+
 @media (min-width: 901px) {
   .work-head,
   .preview-panel-head,
   .bar {
+    display: flex;
     box-sizing: border-box;
     height: var(--space-7);
     min-height: var(--space-7);
@@ -84,7 +94,7 @@
     left: 0;
     width: 100%;
     z-index: 40;
-    background: var(--surface);
+    background: var(--bg);
     padding: 0 0 calc(var(--space-1) + env(safe-area-inset-bottom, 0px));
     visibility: hidden;
     pointer-events: none;
@@ -132,7 +142,7 @@
     background: var(--conn-down);
     transform: translateX(-50%);
     pointer-events: none;
-    z-index: 1;
+    z-index: 3;
   }
 
   body[data-conn="live"] .sheet-grip {
@@ -157,6 +167,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
+    flex: 0 0 auto;
     border-bottom: 1px solid var(--line);
     background: var(--bg);
   }
@@ -177,14 +188,23 @@
     height: calc(var(--space-7) + var(--space-5));
     min-height: calc(var(--space-7) + var(--space-5));
     padding: var(--space-5) var(--space-4) 0;
+    flex: 0 0 auto;
+  }
+
+  .aside[data-view="work"] .side-head > .side-brand {
+    display: none;
   }
 
   .aside[data-view="work"] .work-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
     position: absolute;
     top: var(--space-5);
     left: 0;
     right: calc(var(--space-4) + 44px + var(--space-2));
     z-index: 2;
+    box-sizing: border-box;
     height: calc(var(--space-7) - 1px);
     padding: 0 var(--space-4);
     border-bottom: 0;

@@ -8,6 +8,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 const stripComments = (source: string): string => source.replace(/\/\*[\s\S]*?\*\//g, "")
 const styles = stripComments(readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8"))
 const workCss = stripComments(readFileSync(path.join(repoRoot, "src/web/public/work.css"), "utf8"))
+const sheetCss = stripComments(readFileSync(path.join(repoRoot, "src/web/public/sheet.css"), "utf8"))
 const focusCss = stripComments(readFileSync(path.join(repoRoot, "src/web/public/focus-question.css"), "utf8"))
 const treeCss = stripComments(readFileSync(path.join(repoRoot, "src/web/public/agent-tree.css"), "utf8"))
 const html = readFileSync(path.join(repoRoot, "src/web/public/index.html"), "utf8")
@@ -135,6 +136,8 @@ const base = withoutMedia(styles)
 const baseWork = withoutMedia(workCss)
 const phone = mediaBodies("(max-width: 900px)", styles)
 const sheet = mediaBodies("(max-width: 919px)", workCss)
+const sheetPhone = mediaBodies("(max-width: 919px)", sheetCss)
+const sheetWide = mediaBodies("(min-width: 901px)", sheetCss)
 const phoneWork = mediaBodies("(max-width: 900px)", workCss)
 
 const EDGE = token("--space-4")
@@ -174,8 +177,8 @@ test("the work column nested in the sheet adds no second inset", () => {
 test("the phone work sheet wears the column ground so the card faces read as cards", () => {
   const wide = declared(baseWork, ".work")
   assert.equal(wide.get("background"), "var(--bg)", "above 919px the work column sits on the page ground")
-  const surface = declared(sheet, '.aside[data-view="work"]').get("background")
-  assert.equal(surface, wide.get("background"), "the phone sheet hands the nested column that same ground, not the soft surface the rail wears")
+  const surface = declared(sheetPhone, ".aside.sheet").get("background")
+  assert.equal(surface, wide.get("background"), "every phone sheet shares the same ground so cards read as cards")
   const nested = declared(sheet, '.aside[data-view="work"] .work').get("background")
   assert.equal(nested, "transparent", "the nested column adds no second ground over the sheet")
   for (const [source, selector] of [
@@ -189,25 +192,21 @@ test("the phone work sheet wears the column ground so the card faces read as car
   }
 })
 
-test("the work head's icon box lands on the page edge, not a whole inset inside it", () => {
-  const head = inlinePad(declared(baseWork, ".work-head"))
-  const wide = iconEdge(head.left, Number.parseFloat(String(declared(base, ".icon-btn").get("width"))), iconSize)
-  assert.equal(wide, iconBox, "above 900px the 40px chip holds its 24px icon on the 16px edge")
+test("the work head keeps the shared 16px edge on desktop and in the phone sheet", () => {
+  const wideHead = inlinePad(declared(sheetWide, ".work-head"))
+  assert.equal(wideHead.left, "var(--space-4)", "the desktop work head shares the 16px sheet edge")
+  const wide = iconEdge(`${token("--space-4")}px`, Number.parseFloat(String(declared(base, ".icon-btn").get("width"))), iconSize)
+  assert.equal(wide, 24, "the 40px desktop chip centres its 24px icon on the shared edge")
 
-  const phoneHead = declared(phoneWork, '.aside[data-view="work"] .work-head')
-  assert.equal(
-    phoneHead.get("padding"),
-    "0 0 0 var(--space-2)",
-    "the phone head keeps the one 8px pad instead of taking the page margin a second time",
-  )
-  const phonePad = token("--space-2")
-  assert.equal(sides(String(phoneHead.get("padding"))).left, "var(--space-2)", "the phone head uses the 8px rung")
+  const phoneHead = declared(sheetPhone, '.aside[data-view="work"] .work-head')
+  assert.equal(phoneHead.get("padding"), "0 var(--space-4)", "the phone head keeps the shared 16px pad")
+  assert.equal(sides(String(phoneHead.get("padding"))).left, "var(--space-4)", "the phone head uses the 16px rung")
   const tight = iconEdge(
-    `${phonePad}px`,
+    `${EDGE}px`,
     Number.parseFloat(String(declared(phone, ".icon-btn").get("width"))),
     iconSize,
   )
-  assert.equal(tight, 18, "the 44px touch chip puts the 24px icon box 2px inside the 16px page edge")
+  assert.equal(tight, 26, "the 44px touch chip centres its 24px icon on the shared 16px edge")
 })
 
 test("every second-level page body keeps that 16px left and right edge", () => {
