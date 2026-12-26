@@ -750,14 +750,13 @@ function onPointerEnd() {
   pointerDown = false
   retryFollowIfPending()
 }
+function clearHiddenInput() {
+  clearReportTimer(); clearClaimRetry(); autoReport = false; userIntent = false; pendingReport = false
+  leaderUntil = 0; pointerDown = false; pointerMoved = false; localHold = false; pendingScrollUntrusted = false; sawRemoteOwner = false
+}
 function onVisibilityChange() {
-  if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-    clearReportTimer(); autoReport = false; userIntent = false; sawRemoteOwner = false; leaderUntil = 0; pointerDown = false
-    pauseReadingProgress()
-    if (desired) void flushSend(true)
-    return
-  }
-  void resyncReadingPosition({ force: false })
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") { clearHiddenInput(); pauseReadingProgress(); if (desired) void flushSend(true); return }
+  clearHiddenInput(); void resyncReadingPosition({ force: false })
 }
 function onStorageEvent(event) { if (!event || event.key !== POSITION_CACHE_KEY) return; const cached = readCache(); if (cached) handleRemotePosition(cached, { source: "storage", broadcastAt: Date.now() }) }
 export function wireReadingPosition() {
