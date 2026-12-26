@@ -289,8 +289,9 @@ async function verifyRunPanelClock(page: PageContext): Promise<void> {
   await sleep(1250)
   const hiddenAfter = await page.evaluate<Record<string, any>>(TIMER_STATE)
   const hiddenStateAfter = await page.evaluate<any>("(async () => (await import('/time-sync.js')).timeState())()")
-  assert.equal(hiddenAfter.timer, hiddenBefore.timer, "hidden page pauses the shared ticker")
-  assert.equal(hiddenStateAfter.tickCount, hiddenStateBefore.tickCount, "no ticks fire while hidden")
+  assert.ok(hiddenAfter.timer !== "", "hidden page still shows the elapsed clock")
+  assert.ok(hiddenStateAfter.tickCount > hiddenStateBefore.tickCount, "shared ticker keeps ticking while hidden")
+  assert.equal(hiddenStateAfter.syncCount, hiddenStateBefore.syncCount, "hidden page pauses network sync")
   await page.evaluate(`(async () => {
     window.__hiddenProbe = false
     document.dispatchEvent(new Event('visibilitychange'))
@@ -346,7 +347,7 @@ async function verifyBootCase(page: PageContext): Promise<void> {
   await stopTurn(page)
 }
 
-test("unified clock calibrates smoothly, stays consistent across tool cards and run panel and pauses while hidden", { timeout: 240_000 }, async () => {
+test("unified clock calibrates smoothly, stays consistent across tool cards and run panel and pauses network sync while hidden", { timeout: 240_000 }, async () => {
   const fake = await startFakeLlm()
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-time-sync-root-"))
   const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-time-sync-work-"))

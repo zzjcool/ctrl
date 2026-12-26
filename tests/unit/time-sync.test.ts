@@ -251,7 +251,7 @@ test("concurrent sync calls share one in-flight request", async () => {
   assert.equal(sync.state().syncCount, 1)
 })
 
-test("hidden pages pause timers, visible pages resync before ticking and online resyncs", async () => {
+test("hidden pages pause sync, visible pages resync before ticking and online resyncs", async () => {
   const clock = makeClock()
   const fetch = makeFetch()
   const timers = makeTimers()
@@ -282,7 +282,7 @@ test("hidden pages pause timers, visible pages resync before ticking and online 
   doc.hidden = true
   doc.visibilityState = "hidden"
   doc.fire("visibilitychange")
-  assert.equal(timers.entries.size, 0, "hidden clears sync and tick timers")
+  assert.equal(timers.entries.size, 1, "hidden clears the sync timer but keeps the shared tick timer")
   const callsBefore = fetch.calls.length
   win.fire("online")
   assert.equal(fetch.calls.length, callsBefore, "hidden online does not fire while hidden")
@@ -307,7 +307,7 @@ test("hidden pages pause timers, visible pages resync before ticking and online 
   sync.destroy()
 })
 
-test("a single shared ticker drives every subscriber and pauses when hidden", async () => {
+test("a single shared ticker drives every subscriber and stays active while hidden", async () => {
   const clock = makeClock(1_700_000_000_000, 0)
   const fetch = makeFetch()
   const timers = makeTimers()
@@ -343,11 +343,18 @@ test("a single shared ticker drives every subscriber and pauses when hidden", as
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(a, 1)
   assert.equal(b, 1)
+  doc.hidden = true
+  doc.visibilityState = "hidden"
+  doc.fire("visibilitychange")
+  const hiddenTickIds = [...timers.entries.entries()].filter(([, entry]) => entry.ms <= 1_000).map(([id]) => id)
+  assert.equal(hiddenTickIds.length, 1)
+  timers.fire(hiddenTickIds[0])
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(a, 2)
+  assert.equal(b, 2)
   offA()
   offB()
   assert.equal(sync.state().subscribers, 0)
-  doc.hidden = true
-  doc.fire("visibilitychange")
   sync.destroy()
 })
 

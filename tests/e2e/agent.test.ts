@@ -366,6 +366,7 @@ test("job_status reports what the worker did, and /api/jobs agrees", async () =>
     "branch",
     "code",
     "elapsedMs",
+    "finishedAt",
     "focusId",
     "id", "lastLine",
     "model",

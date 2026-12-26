@@ -216,7 +216,7 @@ function emitTick(core, at) {
 
 function rescheduleTick(core) {
   clearTickTimer(core)
-  if (!core.started || core.destroyed || hiddenOf(core) || core.subscribers.size === 0 || !core.setTimer) return
+  if (!core.started || core.destroyed || core.subscribers.size === 0 || !core.setTimer) return
   const value = nowOf(core)
   const step = hasFastSubscriber(core) ? FAST_TICK_MS : SECOND_TICK_MS
   const remainder = ((value % step) + step) % step
@@ -224,7 +224,7 @@ function rescheduleTick(core) {
   if (delay < 1) delay = step
   core.tickTimer = core.setTimer(() => {
     core.tickTimer = null
-    if (!core.started || core.destroyed || hiddenOf(core)) return
+    if (!core.started || core.destroyed) return
     emitTick(core, nowOf(core))
     rescheduleTick(core)
   }, delay)
@@ -422,7 +422,6 @@ function onVisibilityChange(core) {
   if (core.destroyed) return
   if (hiddenOf(core)) {
     clearSyncTimer(core)
-    clearTickTimer(core)
     return
   }
   clearSyncTimer(core)
@@ -449,10 +448,8 @@ function startSync(core, api) {
     core.doc.addEventListener("visibilitychange", core.onVisibility)
   }
   if (core.host && typeof core.host.addEventListener === "function") core.host.addEventListener("online", core.onOnline)
-  if (!hiddenOf(core)) {
-    void syncNow(core, { force: true })
-    rescheduleTick(core)
-  }
+  if (!hiddenOf(core)) void syncNow(core, { force: true })
+  rescheduleTick(core)
   return api
 }
 
