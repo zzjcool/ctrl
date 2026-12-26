@@ -432,6 +432,7 @@ export function jobSummary(job: JobView, agentHome?: string, cache?: SummaryCach
     startedAt: job.startedAt,
     elapsedMs: job.elapsedMs,
     queuedMs: typeof job.queuedMs === "number" ? job.queuedMs : null,
+    finishedAt: typeof job.exitedAt === "string" && job.exitedAt !== "" ? job.exitedAt : typeof job.settledAt === "string" && job.settledAt !== "" ? job.settledAt : null,
     code: typeof job.code === "number" ? job.code : null,
     focusId: typeof job.focusId === "string" && job.focusId !== "" ? job.focusId : null,
     model: summaryModel(job, live),

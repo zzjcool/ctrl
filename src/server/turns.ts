@@ -35,6 +35,8 @@ interface TurnEntry {
   error?: string
   aborted: boolean
   abortReason: TurnAbortReason
+  endedAt?: string
+  durationMs?: number
   done: Promise<void>
 }
 
@@ -101,6 +103,10 @@ export class TurnRegistry {
 
         entry.error = errorMessage(error)
       } finally {
+        const endedMs = Date.now()
+        entry.endedAt = new Date(endedMs).toISOString()
+        const startedMs = Date.parse(entry.startedAt)
+        if (Number.isFinite(startedMs) && endedMs >= startedMs) entry.durationMs = endedMs - startedMs
         entry.phase = "done"
         entry.tool = ""
         entry.step = 0

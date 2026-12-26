@@ -6,6 +6,7 @@ import { createCard, scheduleTaskMeasure, callInto, setCardStreaming } from "./c
 import { invalidatePillAnchor, scheduleStickToBottom } from "./scroll.js"
 import { orderDropNode, orderLiveNext, orderPlaceRow } from "./timeline-order.js"
 import { timeLabel } from "./time-format.js"
+import { syncedNow } from "./time-sync.js"
 
 let settleTimer = 0
 
@@ -114,7 +115,7 @@ function createEntry(tool, callId, index) {
   row.dataset.type = "tool_stream"
   const body = el("div", "row-body")
   body.appendChild(card.root)
-  const reserve = el("time", "row-time row-time-reserve", timeLabel(new Date()))
+  const reserve = el("time", "row-time row-time-reserve", timeLabel(new Date(syncedNow())))
   reserve.setAttribute("aria-hidden", "true")
   row.append(body)
   const entry = {

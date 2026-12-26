@@ -232,11 +232,35 @@ test("an unknown api version is refused with the versions this server speaks", a
 
 test("the public path set covers the versioned health and auth paths without widening the script whitelist", () => {
   assert.equal(isPublicPath("/api/v1/health"), true)
+  assert.equal(isPublicPath("/api/v1/time"), true)
   assert.equal(isPublicPath("/api/v1/auth/status"), true)
   assert.equal(isPublicPath("/api/v1/jobs"), false)
   assert.equal(isPublicPath("/api/v2/health"), false)
   assert.equal(isPublicPath("/api/v1/bundle.js"), true)
   assert.equal(isPublicPath("/api/v1/bundle.mjs"), true)
+})
+
+test("the time endpoint is public, unversioned, uncached and never answers 304 from an etag", async () => {
+  const before = Date.now()
+  const legacy = await api("GET", "/api/time")
+  const versioned = await api("GET", versionedPath("time"))
+  const after = Date.now()
+  for (const [label, reply] of [["/api/time", legacy], [versionedPath("time"), versioned]] as const) {
+    assert.equal(reply.status, 200, `${label}: ${reply.text}`)
+    assert.match(String(reply.headers["content-type"]), /^application\/json/)
+    assert.equal(reply.headers["cache-control"], "no-store", `${label} is never cached`)
+    assert.equal(reply.headers.etag, undefined, `${label} carries no etag`)
+    const nowMs = Number(reply.json.nowMs)
+    assert.ok(Number.isFinite(nowMs), `${label} carries milliseconds`)
+    assert.equal(Date.parse(String(reply.json.serverNow)), nowMs, `${label} ISO matches milliseconds`)
+    assert.ok(nowMs >= before - 1_000 && nowMs <= after + 1_000, `${label} sits in the request window`)
+  }
+  const conditional = await api("GET", versionedPath("time"), { headers: { "if-none-match": 'W/"stale"' } })
+  assert.equal(conditional.status, 200, "a conditional request still returns fresh time")
+  assert.equal(conditional.headers.etag, undefined)
+  const gated = await send(fixture.gated.port, "GET", versionedPath("time"))
+  assert.equal(gated.status, 200, "time is readable before login")
+  assert.equal((await api("POST", versionedPath("time"), { body: "{}", headers: { "content-type": "application/json" } })).status, 405)
 })
 
 test("the version root describes the protocol it speaks, and legacy /api says the same", async () => {

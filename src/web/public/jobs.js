@@ -1,6 +1,7 @@
 import { JOBS_API } from "./constants.js"
 import { state } from "./store.js"
 import { numberOf, toDate } from "./time-format.js"
+import { syncedNow } from "./time-sync.js"
 import { request } from "./api.js"
 import { applyJobToCard } from "./cards.js"
 
@@ -36,7 +37,7 @@ function readJobs(data) {
       focusId: focusId === "" ? null : focusId,
       startedAt,
       elapsedMs,
-      elapsedDrift: started && elapsedMs !== null ? Date.now() - started.getTime() - elapsedMs : null,
+      elapsedDrift: started && elapsedMs !== null ? syncedNow() - started.getTime() - elapsedMs : null,
       code: numberOf(item.code),
       model: typeof item.model === "string" ? item.model : "",
       role: typeof item.role === "string" ? item.role : "",

@@ -1,5 +1,6 @@
 import { api, toast } from "./api.js"
 import { numberOf, toDate, dayKey, dayLabel, timeLabel } from "./time-format.js"
+import { syncedNow } from "./time-sync.js"
 import { TAIL } from "./constants.js"
 import { state, els } from "./store.js"
 import { invalidatePillAnchor, scheduleStickToBottom, scrollToBottom, stopStickToBottom, updateJumpPill } from "./scroll.js"
@@ -134,7 +135,7 @@ function liveText(node, fallback) {
 
 export function buildRow(event, options) {
   const callIds = []
-  const date = toDate(event.ts) || new Date()
+  const date = toDate(event.ts) || new Date(syncedNow())
   const type = String(event.type || "")
   const data = event.data && typeof event.data === "object" ? event.data : {}
   if (type !== "assistant_message") state.thinkingDedupe = null
@@ -505,7 +506,7 @@ function rebuildTimelineSeparators() {
     if (timelineIsSep(node)) continue
     const day = typeof node.__timelineDay === "string" ? node.__timelineDay : null
     if (day === null) continue
-    if (day !== prev) host.insertBefore(separator(node.__timelineDate || new Date(), day), node)
+    if (day !== prev) host.insertBefore(separator(node.__timelineDate || new Date(syncedNow()), day), node)
     prev = day
   }
 }

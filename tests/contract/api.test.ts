@@ -24,6 +24,7 @@ const JOB_SUMMARY_KEYS = [
   "branch",
   "code",
   "elapsedMs",
+  "finishedAt",
   "focusId",
   "id",
   "lastLine",

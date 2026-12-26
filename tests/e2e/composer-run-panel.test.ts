@@ -143,6 +143,9 @@ interface TransitionCapture<T> {
 const HARNESS_SCRIPT = `(async () => {
     const store = await import('/store.js')
     const pending = await import('/pending.js')
+    const timeSync = await import('/time-sync.js')
+    timeSync.stopTimeSync()
+    timeSync.resetTimeSync()
     const realFetch = window.fetch.bind(window)
     window.__aborts = []
     window.fetch = (input, init) => {

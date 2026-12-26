@@ -264,6 +264,8 @@ interface TurnView {
   usage?: Record<string, unknown>
   error?: string
   aborted?: true
+  endedAt?: string
+  durationMs?: number
 }
 
 function isTurnUsage(usage: unknown): usage is Record<string, unknown> {
@@ -309,6 +311,10 @@ export function turnView(turn: unknown): TurnView {
     ...(running && isTurnUsage(entry.usage) ? { usage: entry.usage } : {}),
     ...(typeof entry.error === "string" && entry.error !== "" ? { error: entry.error } : {}),
     ...(entry.aborted === true ? { aborted: true as const } : {}),
+    ...(!running && typeof entry.endedAt === "string" && entry.endedAt !== "" ? { endedAt: entry.endedAt } : {}),
+    ...(!running && typeof entry.durationMs === "number" && Number.isFinite(entry.durationMs) && entry.durationMs >= 0
+      ? { durationMs: entry.durationMs }
+      : {}),
   }
 }
 

@@ -218,6 +218,7 @@ export function createAuth(opts: {
 
 const PUBLIC_PATHS = new Set([
   "/api/health",
+  "/api/time",
   "/metrics",
   "/api/auth/status",
   "/api/auth/login",

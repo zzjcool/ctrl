@@ -13,6 +13,12 @@ const TURN_PHASES = {
   done: { label: "已完成" },
 }
 
+let nowSource = () => Date.now()
+
+let pendingTickSource = null
+
+let pendingTickUnsubscribe = null
+
 const PENDING_TICK_MS = 1000
 
 const PENDING_RATE_UNIT = "tok/s"
@@ -190,6 +196,10 @@ function isTurnUsage(usage) {
 }
 
 function stopPendingTicker() {
+  if (pendingTickUnsubscribe) {
+    pendingTickUnsubscribe()
+    pendingTickUnsubscribe = null
+  }
   if (!pendingTicker) return
   window.clearInterval(pendingTicker)
   pendingTicker = 0
@@ -201,12 +211,16 @@ function tickPendingElapsed() {
     state.turnStalled = false
     return
   }
-  paintRunPanel(state.turn, Date.now())
+  paintRunPanel(state.turn, nowSource())
 }
 
 function syncPendingTicker(running) {
   if (!running) {
     stopPendingTicker()
+    return
+  }
+  if (pendingTickSource) {
+    if (!pendingTickUnsubscribe) pendingTickUnsubscribe = pendingTickSource.subscribe(tickPendingElapsed, { fast: false })
     return
   }
   if (pendingTicker) return
@@ -264,7 +278,7 @@ function syncRunPanel() {
     syncThinking()
     return
   }
-  paintRunPanel(state.turn, Date.now())
+  paintRunPanel(state.turn, nowSource())
   syncPendingTicker(true)
 }
 
@@ -272,4 +286,6 @@ export { TURN_PHASES, isTurnUsage, syncRunPanel }
 
 export function wirePending(deps) {
   ({ syncPartial } = deps)
+  if (deps && typeof deps.now === "function") nowSource = deps.now
+  if (deps && deps.ticker && typeof deps.ticker.subscribe === "function") pendingTickSource = deps.ticker
 }

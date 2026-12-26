@@ -1,5 +1,6 @@
 import { POLL_CATCHUP_MS, POLL_IDLE_MS, POLL_RUNNING_MS } from "./constants.js"
 import { whenPageLoaded } from "./web-utils.js"
+import { syncedNow } from "./time-sync.js"
 
 export const STREAM_URL = "/api/v1/stream"
 
@@ -146,7 +147,7 @@ export class StreamClient {
   deliver(topic, event) {
     const lastEventId = event && typeof event.lastEventId === "string" ? event.lastEventId : ""
     if (lastEventId !== "") this.lastEventId = lastEventId
-    const frame = { topic, data: parseFrameData(event && event.data), at: Date.now(), ...(lastEventId === "" ? {} : { lastEventId }) }
+    const frame = { topic, data: parseFrameData(event && event.data), at: syncedNow(), ...(lastEventId === "" ? {} : { lastEventId }) }
     try {
       this.onFrame(frame)
     } catch {}

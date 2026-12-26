@@ -68,6 +68,12 @@ function cancelTick(record) {
   const handle = record.tickHandle
   if (handle === null || handle === undefined) return
   const win = record.win
+  if (record.tickKind === "ticker") {
+    if (typeof handle === "function") handle()
+    record.tickHandle = null
+    record.tickKind = null
+    return
+  }
   if (record.tickKind === "interval") {
     if (win && typeof win.clearInterval === "function") win.clearInterval(handle)
     else if (typeof clearInterval === "function") clearInterval(handle)
@@ -107,6 +113,15 @@ function tickValue(record) {
   return Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0
 }
 function scheduleTick(record) {
+  if (record.ticker) {
+    record.tickKind = "ticker"
+    record.tickHandle = unrefHandle(
+      record.ticker.subscribe(() => {
+        if (record.running) applyTarget(record, tickValue(record), true)
+      }, { fast: true }),
+    )
+    return
+  }
   const win = record.win
   if (win && typeof win.setInterval === "function") {
     record.tickKind = "interval"
@@ -726,10 +741,13 @@ function destroyRecord(record) {
 export function createToolDuration(element, options = {}) {
   if (!element) return null
   const nowSource = options && typeof options.now === "function" ? options.now : () => Date.now()
+  const ticker =
+    options && options.ticker && typeof options.ticker.subscribe === "function" ? options.ticker : null
   const record = {
     element,
     win: resolveWindow(options),
     doc: resolveDocument(options, element),
+    ticker,
     now: () => {
       const value = Number(nowSource())
       return Number.isFinite(value) ? value : 0

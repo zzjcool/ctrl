@@ -1,3 +1,5 @@
+import { syncedNow } from "./time-sync.js"
+
 function numberOf(value) {
   return typeof value === "number" && Number.isFinite(value) ? value : null
 }
@@ -15,7 +17,7 @@ function dayKey(date) {
 }
 
 function dayLabel(date) {
-  const now = new Date()
+  const now = new Date(syncedNow())
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
   const day = new Date(date.getFullYear(), date.getMonth(), date.getDate())
   const gap = Math.round((today.getTime() - day.getTime()) / 86_400_000)
@@ -27,7 +29,7 @@ function dayLabel(date) {
 
 function timeLabel(date) {
   const hm = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
-  return dayKey(date) === dayKey(new Date())
+  return dayKey(date) === dayKey(new Date(syncedNow()))
     ? hm
     : `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${hm}`
 }
@@ -35,7 +37,7 @@ function timeLabel(date) {
 function timeAgo(value) {
   const date = toDate(value)
   if (!date) return ""
-  const diff = Date.now() - date.getTime()
+  const diff = syncedNow() - date.getTime()
   if (diff < 0) return timeLabel(date)
   if (diff < 45_000) return "刚刚"
   if (diff < 3_600_000) return `${Math.max(1, Math.floor(diff / 60_000))} 分钟前`

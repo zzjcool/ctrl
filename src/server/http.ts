@@ -143,12 +143,13 @@ function sendJsonNotModified(response: ServerResponse, etag: string): void {
   response.end()
 }
 
-export function sendJson(response: ServerResponse, status: number, value: unknown): void {
+export function sendJson(response: ServerResponse, status: number, value: unknown, options?: { etag?: boolean }): void {
   if (responseClosed(response)) return
   const wire = wireFromResponse(response)
   const text = JSON.stringify(value)
   const body = Buffer.from(text)
-  const conditional = status === 200 && (wire.method === "GET" || wire.method === "HEAD")
+  const etagAllowed = options?.etag !== false
+  const conditional = etagAllowed && status === 200 && (wire.method === "GET" || wire.method === "HEAD")
   if (!conditional) {
     sendDynamicBody(
       response,

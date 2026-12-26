@@ -3,6 +3,7 @@ import { state, els } from "./store.js"
 import { iconMarkup } from "./icons.js"
 import { placeQuoteClock } from "./row-quote.js"
 import { timeLabel } from "./time-format.js"
+import { syncedNow } from "./time-sync.js"
 import { proseArrive } from "./arrival.js"
 import { createDisclosure } from "./disclosure.js"
 import { completeThinkingNode, flushThinkingNode, pendingThinkingReveal, revealThinkingNode, stepThinkingNode } from "./thinking-reveal.js"
@@ -541,7 +542,7 @@ function buildThinking() {
   const row = el("div", "row row-agent row-thinking")
   const time = document.createElement("time")
   time.className = "row-time"
-  time.textContent = timeLabel(new Date())
+  time.textContent = timeLabel(new Date(syncedNow()))
   const body = el("div", "row-body")
   const parts = thinkingBlock("", THINKING_LABEL_SETTLED, true)
   const liveParts = createThinkingLive()

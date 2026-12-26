@@ -673,6 +673,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     ctx.eventBus?.publish("turn.delta", {
       sessionId,
       ...(rev === undefined ? {} : { rev }),
+      serverNow: new Date().toISOString(),
       text,
       kind: info?.kind === "thinking" ? "thinking" : info?.kind === "tool" ? "tool" : "assistant",
       reset: info?.reset === true,
@@ -681,7 +682,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     })
   })
   ctx.turns.onSettled(() => {
-    ctx.eventBus?.publish("turn.state", { turn: ctx.turns.state(defaultLogId) })
+    ctx.eventBus?.publish("turn.state", { turn: ctx.turns.state(defaultLogId), serverNow: new Date().toISOString() })
   })
 
   const retryPendingTurn = (): void => {

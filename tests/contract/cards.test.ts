@@ -316,7 +316,7 @@ test("ctrl log --json reads the cards view and prints the payload unchanged, whi
       ["session", "user", "thinking", "assistant", "tool", "tool", "error", "compaction", "memory", "pending"],
     )
     const tool = payload.cards.find((card: Card) => card.kind === "tool") as ToolCard
-    assert.deepEqual(Object.keys(tool).sort(), ["args", "callId", "durationMs", "kind", "name", "output", "seq", "seqs", "status", "ts"])
+    assert.deepEqual(Object.keys(tool).sort(), ["args", "callId", "durationMs", "endedAt", "kind", "name", "output", "seq", "seqs", "startedAt", "status", "ts"])
     assert.equal(tool.status, "ok")
     assert.deepEqual(tool.args, { cmd: "ls" })
     assert.equal(tool.output, "a.txt")

@@ -65,6 +65,8 @@ export interface ToolCard extends CardBase {
   args?: unknown
   output?: string
   durationMs?: number
+  startedAt?: string
+  endedAt?: string
 }
 
 interface MemoryCard extends CardBase {
@@ -182,9 +184,11 @@ function toolCard(call: SessionEvent, result: ToolResultEvent | undefined): Tool
     return { kind: "tool", seq: call.seq, seqs: [call.seq], ts: call.ts, callId, name, args: callData.args, status: "running" }
   }
   const resultData = dataOf(result)
+  const startedAt = optionalText(resultData.startedAt) ?? call.ts
+  const endedAt = optionalText(resultData.endedAt) ?? result.ts
   const durationMs = typeof resultData.durationMs === "number" && Number.isFinite(resultData.durationMs) && resultData.durationMs >= 0
     ? { durationMs: Math.round(resultData.durationMs) }
-    : durationOf(call.ts, result.ts)
+    : durationOf(startedAt, endedAt)
   return {
     kind: "tool",
     seq: call.seq,
@@ -196,6 +200,8 @@ function toolCard(call: SessionEvent, result: ToolResultEvent | undefined): Tool
     status: resultData.ok === true ? "ok" : "error",
     output: textOf(resultData.output),
     ...durationMs,
+    ...(startedAt !== "" ? { startedAt } : {}),
+    ...(endedAt !== "" ? { endedAt } : {}),
   }
 }
 

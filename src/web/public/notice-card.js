@@ -1,5 +1,6 @@
 import { el } from "./web-utils.js"
 import { dayKey, numberOf, timeLabel, toDate } from "./time-format.js"
+import { syncedNow } from "./time-sync.js"
 import { createChip } from "./chip.js"
 import { placeQuoteClock } from "./row-quote.js"
 
@@ -47,7 +48,7 @@ export function focusNoticeEntry(event) {
   if (!event || typeof event !== "object") return null
   const fields = noticeFields(event.data)
   if (fields.title === "" && fields.summary === "") return null
-  const date = toDate(event.ts) || new Date()
+  const date = toDate(event.ts) || new Date(syncedNow())
   const rawSeq = numberOf(event.seq)
   return {
     seq: rawSeq === null ? null : Math.trunc(rawSeq),
@@ -78,7 +79,7 @@ function noticeChipEl(entry) {
 }
 
 function noticeTimeEl(entry, className) {
-  const date = entry.date instanceof Date ? entry.date : toDate(entry.date) || new Date()
+  const date = entry.date instanceof Date ? entry.date : toDate(entry.date) || new Date(syncedNow())
   const time = document.createElement("time")
   time.className = className
   time.dateTime = date.toISOString()

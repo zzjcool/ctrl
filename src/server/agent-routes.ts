@@ -756,7 +756,7 @@ function phasePublisher(ctx: AppContext): (phase: TurnPhase, tool?: string) => v
 }
 
 function publishTurnState(ctx: AppContext): void {
-  ctx.eventBus?.publish("turn.state", { turn: turnView(ctx.turns.state(LOG_ID)) })
+  ctx.eventBus?.publish("turn.state", { turn: turnView(ctx.turns.state(LOG_ID)), serverNow: new Date().toISOString() })
 }
 
 export {

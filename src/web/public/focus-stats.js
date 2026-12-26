@@ -1,4 +1,5 @@
 import { FOCUS_API } from "./constants.js"
+import { subscribeTime, syncedNow } from "./time-sync.js"
 
 const STATS_TIP_ID = "focus-card-stats-tip"
 const TITLE_TIP_ID = "focus-card-title-tip"
@@ -25,7 +26,7 @@ let hoverPending = null
 let statsActive = null
 let showTimer = null
 let pollTimer = null
-let tickTimer = null
+let tickUnsubscribe = null
 let pollBusy = false
 let generation = 0
 let lastPointerDownAt = -Infinity
@@ -473,8 +474,17 @@ function buildStatsRows(d, rows) {
 }
 
 function statsElapsedValue() {
-  if (statsActive === null || statsActive.elapsedBase === null) return null
-  const delta = Math.max(0, monotonicNow() - statsActive.elapsedAnchor)
+  if (statsActive === null) return null
+  const stats = statsOf(statsActive.record)
+  if (typeof stats.startedAt === "string" && stats.startedAt !== "") {
+    const started = Date.parse(stats.startedAt)
+    if (Number.isFinite(started)) {
+      const live = syncedNow() - started
+      if (Number.isFinite(live)) return Math.max(0, live)
+    }
+  }
+  if (statsActive.elapsedBase === null) return null
+  const delta = Math.max(0, syncedNow() - statsActive.elapsedAnchor)
   return statsActive.elapsedBase + delta
 }
 
@@ -519,7 +529,7 @@ function renderStats(force) {
 function setElapsedBase(record) {
   if (statsActive === null) return
   statsActive.elapsedBase = statsOf(record).durationMs
-  statsActive.elapsedAnchor = monotonicNow()
+  statsActive.elapsedAnchor = syncedNow()
 }
 
 function clearIntervals() {
@@ -527,9 +537,9 @@ function clearIntervals() {
     disarmInterval(pollTimer)
     pollTimer = null
   }
-  if (tickTimer !== null) {
-    disarmInterval(tickTimer)
-    tickTimer = null
+  if (tickUnsubscribe !== null) {
+    tickUnsubscribe()
+    tickUnsubscribe = null
   }
 }
 
@@ -592,7 +602,7 @@ function startTimers() {
   clearIntervals()
   if (statsActive === null || statsActive.mode !== "running") return
   pollTimer = armInterval(pollStats, POLL_MS)
-  tickTimer = armInterval(tickStats, TICK_MS)
+  tickUnsubscribe = subscribeTime(tickStats)
 }
 
 function closeStatsPopover() {

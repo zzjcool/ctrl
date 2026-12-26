@@ -7,11 +7,13 @@ import { previewParse } from "./markdown.js"
 import { openPreview } from "./preview.js"
 import { videoThumb } from "./video-media.js"
 import { createToolDuration, formatToolDuration } from "./tool-duration.js"
+import { syncedNow, timeTicker } from "./time-sync.js"
 import { openToolDetail } from "./tool-card-detail.js"
 import { ARG_PRIORITY, argsLine, fullArgText, valueText, byteLength, formatBytes } from "./tool-card-text.js"
 import {
   elapsedSince,
   startCardTimer,
+  restartCardTimer,
   finalToolDurationMs,
   rememberToolExecution,
   finishToolExecution,
@@ -304,7 +306,7 @@ function createCard(name) {
     live: false,
     timerStarted: false,
     startedWall: null,
-    duration: createToolDuration(shell.durEl),
+    duration: createToolDuration(shell.durEl, { now: syncedNow, ticker: timeTicker }),
   }
   bindCardActions(card, shell)
   cardOf.set(card.root, card)
@@ -385,6 +387,15 @@ function jobDurationOf(card, job) {
   if (card.callTs !== null && card.resultTs !== null && card.resultTs >= card.callTs) return card.resultTs - card.callTs
   return null
 }
+function jobRunningElapsed(job) {
+  const started = typeof job.startedAt === "string" && job.startedAt !== "" ? toDate(job.startedAt) : null
+  if (started) {
+    const elapsed = syncedNow() - started.getTime()
+    if (Number.isFinite(elapsed) && elapsed >= 0) return elapsed
+  }
+  const elapsed = numberOf(job.elapsedMs)
+  return elapsed !== null && elapsed >= 0 ? elapsed : null
+}
 function applyJobToCard(card, job) {
   if (!card || card.kind !== "job") return
   const jobState = job.state || "unknown"
@@ -392,11 +403,12 @@ function applyJobToCard(card, job) {
   paintState(card, mapped)
   card.stateEl.textContent = jobStateWord(jobState)
   if (jobState === "running" || jobState === "queued") {
+    const elapsed = jobRunningElapsed(job)
     if (card.historical !== true || card.phase === "execute") {
-      if (!card.timerStarted) startCardTimer(card)
-    } else {
-      const elapsed = numberOf(job.elapsedMs)
-      if (elapsed !== null && elapsed >= 0) card.duration.set(elapsed)
+      if (!card.timerStarted) startCardTimer(card, elapsed ?? 0)
+      else if (elapsed !== null && card.duration.value !== null && Math.abs(card.duration.value - elapsed) > 1500) restartCardTimer(card, elapsed)
+    } else if (elapsed !== null) {
+      card.duration.set(elapsed)
     }
   } else {
     const finished = jobDurationOf(card, job)
@@ -464,6 +476,7 @@ function finishJobCall(card, data, ts) {
     card.root.dataset.phase = "done"
     card.outStreamingEl.textContent = ""
     const ms = finalToolDurationMs(card, timing, ts)
+    card.timingUncertain = !(timing && (numberOf(timing.durationMs) !== null || numberOf(timing.elapsedMs) !== null))
     card.timerStarted = false
     if (ms === null) card.duration.finish(null, { animate: false })
     else card.duration.finish(ms, { animate: card.historical !== true && card.live })
@@ -511,7 +524,7 @@ function createJobCard(name) {
     live: false,
     timerStarted: false,
     startedWall: null,
-    duration: createToolDuration(shell.durEl),
+    duration: createToolDuration(shell.durEl, { now: syncedNow, ticker: timeTicker }),
   }
   bindCardActions(card, shell)
   cardOf.set(card.root, card)
@@ -571,7 +584,11 @@ function fillCall(card, data, ts) {
     card.root.dataset.phase = "prepare"
     setCardState(card, "streaming", "准备中")
     card.outStreamingEl.textContent = "等待执行…"
-    if (card.resultTs === null && card.historical !== true) startCardTimer(card)
+    if (card.resultTs === null && card.historical !== true) {
+      const started = callDate ? callDate.getTime() : null
+      const elapsed = started !== null ? Math.max(0, syncedNow() - started) : 0
+      startCardTimer(card, Number.isFinite(elapsed) ? elapsed : 0)
+    }
     resumePendingExecution(card)
   }
   refreshMeta(card, args, "")
@@ -673,6 +690,7 @@ function finishCard(card, data, ts) {
     ? { ...data, durationMs: pending.durationMs }
     : data
   const ms = finalToolDurationMs(card, timing, ts)
+  card.timingUncertain = !(timing && (numberOf(timing.durationMs) !== null || numberOf(timing.elapsedMs) !== null))
   const animated =
     card.historical !== true &&
     card.timerStarted === true &&

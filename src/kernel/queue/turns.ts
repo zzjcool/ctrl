@@ -20,6 +20,8 @@ interface TurnEntryView<P extends string> {
   usage?: TurnUsageView
   error?: string
   aborted: boolean
+  endedAt?: string
+  durationMs?: number
 }
 
 export interface TurnStateView<P extends string> {
@@ -37,6 +39,8 @@ export interface TurnStateView<P extends string> {
   usage?: TurnUsageView
   error?: string
   aborted?: boolean
+  endedAt?: string
+  durationMs?: number
 }
 
 export function turnUsageView(usage: TurnUsageView): TurnUsageView | undefined {
@@ -80,5 +84,9 @@ export function turnStateView<P extends string>(entry: TurnEntryView<P> | undefi
     phase: entry.phase,
     ...(entry.error !== undefined ? { error: entry.error } : {}),
     ...(entry.aborted ? { aborted: true } : {}),
+    ...(typeof entry.endedAt === "string" && entry.endedAt !== "" ? { endedAt: entry.endedAt } : {}),
+    ...(typeof entry.durationMs === "number" && Number.isFinite(entry.durationMs) && entry.durationMs >= 0
+      ? { durationMs: entry.durationMs }
+      : {}),
   }
 }

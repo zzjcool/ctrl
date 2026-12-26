@@ -3,6 +3,7 @@ import { MAX_INPUT_HEIGHT, POLL_RUNNING_MS } from "./constants.js"
 import { addAttachment, attachmentList, composeMessage, composeMessageExact, putAttachments, setAttachChange, setAttachNotify, setPasteFormatter, takeAttachments } from "./composer-attach.js"
 import { attachmentMaxBytes, attachmentRejectReason, fileKind, rememberAttachment } from "./images.js"
 import { state, els } from "./store.js"
+import { syncedNow } from "./time-sync.js"
 import { createProgress, uploadAttachment, uploadErrorMessage } from "./upload.js"
 import { setBusy, isComposingEnter } from "./web-utils.js"
 import { captureQuoteComposer, clearQuoteComposer, mountQuoteComposer, restoreQuoteComposer, syncQuoteComposerFromValue } from "./quote-composer.js"
@@ -291,7 +292,7 @@ async function sendMessage() {
     const accepted = await api("/messages", { method: "POST", body: { text, idempotencyKey: key } })
     if (accepted && accepted.running === true) dropOptimisticUser(optimistic)
     retrySend = { key: "", text: "" }
-    state.turn = { running: true, startedAt: new Date().toISOString() }
+    state.turn = { running: true, startedAt: new Date(syncedNow()).toISOString() }
     state.optimisticUntil = Date.now() + 1500
     scheduleStickToBottom()
     syncRunPanel()

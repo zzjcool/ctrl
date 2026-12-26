@@ -1,5 +1,6 @@
 import { state } from "./store.js"
 import { toDate, numberOf } from "./time-format.js"
+import { syncedNow } from "./time-sync.js"
 
 function parseTimeMs(value) {
   if (typeof value === "number" && Number.isFinite(value)) return value
@@ -14,7 +15,7 @@ function elapsedSince(startedAt, serverNow) {
   const startMs = parseTimeMs(startedAt)
   if (startMs === null) return 0
   const nowMs = parseTimeMs(serverNow)
-  return Math.max(0, (nowMs === null ? Date.now() : nowMs) - startMs)
+  return Math.max(0, (nowMs === null ? syncedNow() : nowMs) - startMs)
 }
 
 function startCardTimer(card, initialElapsed = 0) {
@@ -22,7 +23,7 @@ function startCardTimer(card, initialElapsed = 0) {
   const offset = numberOf(initialElapsed) ?? 0
   card.timerStarted = true
   card.live = true
-  card.startedWall = Date.now() - Math.max(0, offset)
+  card.startedWall = syncedNow() - Math.max(0, offset)
   card.duration.start(Math.max(0, offset))
 }
 
@@ -31,7 +32,7 @@ function restartCardTimer(card, initialElapsed = 0) {
   const offset = numberOf(initialElapsed) ?? 0
   card.timerStarted = true
   card.live = true
-  card.startedWall = Date.now() - Math.max(0, offset)
+  card.startedWall = syncedNow() - Math.max(0, offset)
   card.duration.start(Math.max(0, offset))
 }
 
@@ -89,7 +90,7 @@ function applyExecution(card, info) {
     if (shown !== null && Math.abs(offset - shown) > 1000) restartCardTimer(card, offset)
     return true
   }
-  if (card.startedWall !== null) card.prepMs = Math.max(0, Date.now() - card.startedWall)
+  if (card.startedWall !== null) card.prepMs = Math.max(0, syncedNow() - card.startedWall)
   card.phase = "execute"
   card.execStartedAt = startedMs
   card.historical = false

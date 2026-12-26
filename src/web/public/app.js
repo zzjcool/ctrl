@@ -16,6 +16,7 @@ import { wireTimelineSearch } from "./timeline-search.js"
 import { appendEvents, buildRow, jumpToTimelineSeq, loadTail, prependEvents, recordOf, revealTimeline, separator, trimTimeline, wireTimeline } from "./timeline.js"
 import { scheduleEarlierCheck } from "./timeline-earlier.js"
 import { numberOf, pad2, toDate, dayLabel, timeLabel, timeAgo, absoluteTime, formatDuration } from "./time-format.js"
+import { startTimeSync, syncedNow, timeTicker } from "./time-sync.js"
 import { AUTONOMY_API, POLL_RUNNING_MS, POLL_IDLE_MS, POLL_HIDDEN_MS, MEMORY_SEARCH_MS } from "./constants.js"
 import { oneLine } from "./web-utils.js"
 import { noteSkeleton, bootRow, fillBootRows } from "./skeleton.js"
@@ -72,7 +73,7 @@ wireTimeline({ updateHead, showProblem: showTimelineProblem, clearProblem: clear
 wireFocusWorkerNotes(focusWorkersEl)
 wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
 wireJobs({ updateHead, scheduleStickToBottom, renderFocusCards: renderFocus })
-wirePending({ syncPartial })
+wirePending({ syncPartial, now: syncedNow, ticker: timeTicker })
 wireScroll({ scheduleTaskMeasure })
 wireReadingPosition()
 wireFocusDelivery({
@@ -827,6 +828,7 @@ async function boot() {
   updateComposer()
 
   await refreshAuth()
+  if (!state.auth.locked) startTimeSync()
   if (state.auth.locked) {
     setBooting(false)
     if (state.stickToBottom) scrollToBottom()

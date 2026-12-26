@@ -3,6 +3,7 @@ import { request, messageOf } from "./api.js"
 import { state } from "./store.js"
 import { el, isEnterKey, isComposingEnter, setBusy, whenPageLoaded } from "./web-utils.js"
 import { timeLabel, toDate, absoluteTime } from "./time-format.js"
+import { syncedNow } from "./time-sync.js"
 import { renderProse } from "./prose.js"
 import { createCardFor, callInto, resultInto } from "./cards.js"
 import { paintMessage, userLine } from "./timeline.js"
@@ -552,7 +553,7 @@ function agentSendBody(session, text) {
 
 function appendSentAgentMessage(session, reply, text) {
   const sent = reply && typeof reply === "object" && reply.message && typeof reply.message === "object" ? normalizeAgentMessage(reply.message) : null
-  const message = sent !== null ? sent : { id: "", seq: null, sender: "human", mode: "normal", text, createdAt: new Date().toISOString() }
+  const message = sent !== null ? sent : { id: "", seq: null, sender: "human", mode: "normal", text, createdAt: new Date(syncedNow()).toISOString() }
   const known = session.messages.some(
     (entry) => (message.id !== "" && entry.id === message.id) || (message.seq !== null && entry.seq === message.seq),
   )
