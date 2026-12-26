@@ -180,3 +180,7 @@
     opacity: 1;
   }
 }
+
+.prose-task-input {
+  font-size: var(--text-body);
+}

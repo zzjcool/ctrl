@@ -55,6 +55,9 @@ const proseParser = new Marked({
     blockquote({ tokens }) {
       return `<blockquote>${this.parser.parse(tokens)}</blockquote>`
     },
+    checkbox({ checked }) {
+      return `<input ${checked ? 'checked="" ' : ""}disabled="" type="checkbox" class="prose-task-input"> `
+    },
     hr() {
       return "<hr>"
     },

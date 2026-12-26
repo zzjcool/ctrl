@@ -200,6 +200,7 @@ test("streaming task checklist inserts disabled checkboxes and falls back for no
   const checked = makeHarness("li")
   feed(checked, ["[x", "] ", "完成"])
   const box = findTag(checked.block.host, "input")
+  assert.equal(box?.className, "prose-task-input")
   assert.equal(box?.getAttribute("type"), "checkbox")
   assert.equal(box?.getAttribute("disabled"), "")
   assert.equal(box?.getAttribute("checked"), "")

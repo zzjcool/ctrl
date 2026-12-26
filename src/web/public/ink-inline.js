@@ -293,6 +293,7 @@ function feedAfterBracket(inline, state, block, ch, ops) {
 function finishTask(inline, state, block, buf, ops) {
   const checked = buf[1] === "x" || buf[1] === "X"
   const input = block.doc.createElement("input")
+  input.className = "prose-task-input"
   input.setAttribute("type", "checkbox")
   input.setAttribute("disabled", "")
   if (checked) input.setAttribute("checked", "")
