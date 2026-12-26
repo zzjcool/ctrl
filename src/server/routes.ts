@@ -36,6 +36,7 @@ import { handleRoleCapabilityRoutes } from "./capabilities-routes.ts"
 import { resolveFocusPiConfig } from "../runtime/pi-config.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
 import { PROVIDERS_PATH, handleProvidersRoute } from "./providers-routes.ts"
+import { ONBOARDING_PATH, handleOnboardingRoute } from "./onboarding-routes.ts"
 import { toolTimingSnapshot } from "./tool-timing.ts"
 import {
   METRICS_SERIES_PATH,
@@ -229,6 +230,7 @@ export async function handleApiRequest(
       await handleSettingsRoute(request, response, ctx, url, method)
       return true
     }
+    if (url.pathname === ONBOARDING_PATH) { await handleOnboardingRoute(request, response, ctx, method); return true }
     if (url.pathname === PROVIDERS_PATH || url.pathname.startsWith(`${PROVIDERS_PATH}/`)) return await handleProvidersRoute(request, response, ctx, url, method)
 
     if (url.pathname === UPDATE_API_PATH) {
