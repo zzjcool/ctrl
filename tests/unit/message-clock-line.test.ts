@@ -185,7 +185,7 @@ test("the quote control is a small token icon with swipe actions on touch and re
   assert.equal(declared(button, "height"), "var(--space-5)")
   assert.equal(declared(button, "border"), "0")
   assert.equal(declared(button, "background"), "transparent")
-  assert.equal(declared(button, "color"), "var(--fg-faint)")
+  assert.equal(declared(button, "color"), "var(--fg-dim)")
   assert.equal(/box-shadow|transform/.test(button), false, "the desktop icon has no shadow or movement")
   const hover = cssRules(quoteCss).find((rule) => rule.selector === ".row-quote-btn:hover")?.body ?? ""
   assert.match(hover, /background: var\(--accent-soft\)/)

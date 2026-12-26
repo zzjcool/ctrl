@@ -154,10 +154,7 @@ async function verifyCalibration(page: PageContext): Promise<Array<Record<string
       if (url.includes('/api/v1/time')) {
         probes += 1
         const now = Date.now()
-        return Promise.resolve(new Response(JSON.stringify({ serverNow: new Date(now + skew).toISOString(), nowMs: now + skew }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        }))
+        return Promise.resolve(new Response(JSON.stringify({ serverNow: new Date(now + skew).toISOString(), nowMs: now + skew }), { status: 200, headers: { 'content-type': 'application/json' } }))
       }
       return realFetch(input, init)
     }
