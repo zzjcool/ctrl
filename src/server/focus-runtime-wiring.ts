@@ -2,6 +2,7 @@ import { openSession } from "../engine/durable.ts"
 import { FocusGuardrails, SubagentScopeGuard } from "../focus/guardrails.ts"
 import type { SubagentLimits } from "../focus/guardrails.ts"
 import { InProcessWorkers } from "../runtime/inprocess-dispatch.ts"
+import { dataRootOfAgentHome } from "../shared/data-dirs.ts"
 import { memoryDbPath } from "../memory/db.ts"
 import { resolveFocusPiConfig } from "../runtime/pi-config.ts"
 import { SHARED_MEMORY_ENV_DB } from "../memory/shared-memory.ts"
@@ -63,6 +64,7 @@ interface WiringParts {
   jobs: JobRunner | undefined
   guardrails: FocusGuardrails
   runtime: FocusActorRuntime
+  ctrlRoot?: string
 }
 
 function kernelNoticeKind(kind: FocusNoticeKind): KernelFocusNoticeKind | undefined {
@@ -259,6 +261,9 @@ function dispatchInProcess(
     ...(input.role === undefined ? {} : { role: input.role }),
     ...(input.model === undefined ? {} : { model: input.model }),
     ...(input.thinking === undefined ? {} : { thinking: input.thinking }),
+    ...(input.machineId === undefined ? {} : { machineId: input.machineId }),
+    ...(input.machineName === undefined ? {} : { machineName: input.machineName }),
+    ...(input.roleId === undefined ? {} : { roleId: input.roleId }),
   })
 }
 
@@ -297,6 +302,7 @@ function inProcessWorkersFor(parts: WiringParts): InProcessWorkers | undefined {
     jobs,
     agentHome: parts.agentHome,
     memoryDbPath: memoryDbPath(parts.agentHome),
+    ...(parts.ctrlRoot === undefined ? {} : { ctrlRoot: parts.ctrlRoot }),
     timeoutMs: jobs.jobTimeoutMs,
     ...(stallMs > 0 ? { idleTimeoutMs: stallMs + getIntSetting("stallGraceMs") } : {}),
   })
@@ -367,6 +373,7 @@ function resolveParts(input: ServerFocusActorsInput): WiringParts {
     jobs: input.jobs ?? ctx?.jobs,
     guardrails,
     runtime,
+    ctrlRoot: ctx?.root ?? dataRootOfAgentHome(agentHome) ?? agentHome,
   }
 }
 

@@ -33,6 +33,7 @@ import { handleFocusActorRoutes, isFocusActorPath } from "./focus-actor-routes.t
 import { handleTriggerRoutes, isTriggerPath } from "./trigger-routes.ts"
 import { handleJobsRoute } from "./job-routes.ts"
 import { handleRoleCapabilityRoutes } from "./capabilities-routes.ts"
+import { handleMachinesRoutes, isMachinesPath } from "./machines-routes.ts"
 import { resolveFocusPiConfig } from "../runtime/pi-config.ts"
 import { handleMemoryRoutes, isMemoryPath } from "./memory-routes.ts"
 import { PROVIDERS_PATH, handleProvidersRoute } from "./providers-routes.ts"
@@ -121,6 +122,7 @@ export function assembleTools(ctx: AppContext): ToolSpec[] {
     triggers: ctx.triggers,
     onTriggerChange: () => ctx.triggerScheduler?.notify(),
     roleConfig: resolveFocusPiConfig({ ctrlRoot: ctx.root, env: ctx.env }),
+    ctrlRoot: ctx.root,
   })
 }
 
@@ -194,7 +196,6 @@ export async function handleApiRequest(
     }
     if (url.pathname === PREVIEW_PATH) return await handlePreviewRoute(response, url, method, ctx)
     if (url.pathname === IMAGE_PATH) return await handleImageRoute(response, url, method, ctx)
-
     if (segments[0] === "api" && segments[1] === "jobs") {
       await handleJobsRoute(response, ctx, method, segments[2] ?? "", url, segments[3] ?? "", request)
       return true
@@ -203,6 +204,7 @@ export async function handleApiRequest(
     if (isFocusActorPath(url.pathname, segments)) return await handleFocusActorRoutes(request, response, ctx, url, method, segments)
     if (isTriggerPath(url.pathname, segments)) { await handleTriggerRoutes(request, response, ctx, url, method, segments); return true }
     if (await handleRoleCapabilityRoutes(request, response, ctx, url, method, segments)) return true
+    if (isMachinesPath(url.pathname, segments)) return await handleMachinesRoutes(request, response, ctx, url, method, segments)
 
     if (isMemoryPath(url.pathname, segments)) {
       await handleMemoryRoutes(request, response, ctx, url, method, segments)

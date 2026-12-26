@@ -1,11 +1,14 @@
 import { messageOf, request, toast } from "./api.js"
-import { ROLES_API } from "./constants.js"
+import { ROLES_API, MACHINES_API } from "./constants.js"
 import { applyRole, ensureRoleOptions, normalizeRole, removeRole, roleById, setRoleOpener } from "./roles.js"
 import { createRoleFocusesSection } from "./role-focuses.js"
 import { clearLoading } from "./skeleton.js"
 import { paintRoleDetailSkeleton } from "./roles-skeleton.js"
 import { el, fill, retryButton } from "./web-utils.js"
 import { closeDetail, openDetail, setDetailTitle } from "./work.js"
+import { normalizeMachine } from "./machine-common.js"
+import { defaultPolicy, normalizePolicy, payloadPolicy, validatePolicy } from "./roles-policy.js"
+import { buildPolicySections, syncPolicyInputs, updateDerived } from "./role-policy-section.js"
 
 const NEW_LABEL = "新建角色"
 const FIELD_KEYS = [
@@ -67,6 +70,8 @@ function blankRole() {
     skills: [],
     mcpServers: [],
     extensions: [],
+    machinePolicy: defaultPolicy(),
+    legacyPolicy: false,
     createdAt: "",
     updatedAt: "",
   }
@@ -91,6 +96,10 @@ function createState(key, mode, role) {
     optionsError: "",
     form: { name: base.name, description: base.description, workdir: base.workdir, systemPrompt: base.systemPrompt },
     selected: selectedOf(base),
+    policy: normalizePolicy(base.machinePolicy),
+    legacyPolicy: base.legacyPolicy === true || !Object.hasOwn(base, "machinePolicy"),
+    machines: [],
+    machinesError: "",
     refs: { inputs: {}, groups: {} },
     saving: false,
     deleting: false,
@@ -124,6 +133,17 @@ async function loadRole(id) {
   }
 }
 
+async function loadMachinesForPolicy() {
+  try {
+    const data = await request(MACHINES_API)
+    const source = data !== null && typeof data === "object" ? data : {}
+    const rows = Array.isArray(source.machines) ? source.machines.map(normalizeMachine).filter((item) => item.id !== "") : []
+    return { machines: rows, error: "" }
+  } catch (error) {
+    return { machines: [], error: messageOf(error) }
+  }
+}
+
 export async function openRoleDetail(id) {
   const key = String(id ?? "").trim()
   if (key === "") return false
@@ -143,7 +163,8 @@ export async function openRoleDetail(id) {
     .then((options) => ({ options, error: "" }))
     .catch((error) => ({ options: null, error: messageOf(error) }))
   const roleTask = isNew || cached !== null ? Promise.resolve({ role: cached, error: "" }) : loadRole(key)
-  const [optionResult, roleResult] = await Promise.all([optionsTask, roleTask])
+  const machinesTask = loadMachinesForPolicy()
+  const [optionResult, roleResult, machineResult] = await Promise.all([optionsTask, roleTask, machinesTask])
   if (detail !== state) return true
   if (!isNew && roleResult.role === null) {
     const reason = roleResult.error === "" ? "未找到该角色" : `角色详情加载失败：${roleResult.error}`
@@ -155,6 +176,10 @@ export async function openRoleDetail(id) {
   if (!isNew) setDetailTitle(role.name)
   state.options = optionResult.options
   state.optionsError = optionResult.error
+  state.machines = machineResult.machines
+  state.machinesError = machineResult.error
+  state.policy = normalizePolicy(role.machinePolicy !== undefined ? role.machinePolicy : state.policy)
+  state.legacyPolicy = role.legacyPolicy === true || role.machinePolicy === undefined || (role.machinePolicy === null && !isNew)
   state.form = { name: role.name, description: role.description, workdir: role.workdir, systemPrompt: role.systemPrompt }
   state.selected = selectedOf(role)
   clearLoading(host)
@@ -192,6 +217,7 @@ function buildTextInput(state, field, placeholder, maxLength) {
     state.form[field] = input.value
     input.classList.remove("is-invalid")
     clearValidation(state)
+    if (field === "workdir") updateDerived(state)
   })
   state.refs[field] = input
   return input
@@ -428,6 +454,7 @@ function savedRole(state, saved, payload) {
     skills: Array.isArray(raw.skills) ? raw.skills : payload.skills,
     mcpServers: Array.isArray(raw.mcpServers) ? raw.mcpServers : payload.mcpServers,
     extensions: Array.isArray(raw.extensions) ? raw.extensions : payload.extensions,
+    ...(raw.machinePolicy === undefined ? { machinePolicy: payload.machinePolicy } : {}),
   })
 }
 
@@ -444,6 +471,12 @@ async function submitForm(state) {
     }
     return
   }
+  syncPolicyInputs(state)
+  const policyError = validatePolicy(state.policy, state.machines)
+  if (policyError !== "") {
+    setFormError(state, policyError)
+    return
+  }
   setFormError(state, "")
   state.saving = true
   paintBusy(state)
@@ -455,6 +488,7 @@ async function submitForm(state) {
     skills: orderedNames(state, "skills"),
     mcpServers: orderedNames(state, "mcpServers"),
     extensions: orderedNames(state, "extensions"),
+    ...(state.legacyPolicy && state.policy.machines.mode === "local-only" ? {} : { machinePolicy: payloadPolicy(state.policy) }),
   }
   try {
     const saved =
@@ -579,6 +613,12 @@ function buildForm(state) {
   body.append(buildField("默认工作目录", buildTextInput(state, "workdir", "例如：/root/code/mqtt-workspace", 1000)))
   body.append(buildField("系统提示词", buildPromptInput(state)))
   body.append(buildOptionsBlock(state))
+  const rerenderPolicy = () => {
+    syncFields(state)
+    syncSelections(state)
+    renderForm(state)
+  }
+  for (const section of buildPolicySections(state, rerenderPolicy)) body.append(section)
   const foot = buildFoot(state)
   form.append(body, foot)
   form.addEventListener("submit", (event) => {

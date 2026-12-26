@@ -7,6 +7,7 @@ import { acknowledgeUnreadItem, beginFocusAck, openTimelineAt } from "./focus-un
 import { focusStageInfo } from "./focus-stage.js"
 import { FOCUS_STATE_LABEL, focusStatusLabel } from "./focus-status.js"
 import { installFocusCardStats, rememberFocusStats } from "./focus-stats.js"
+import { focusCwdNode, focusMachineNode } from "./focus-machine.js"
 
 const FOCUS_UNREAD_GONE_FALLBACK_MS = 120
 const expandedAnswered = new Set()
@@ -68,6 +69,7 @@ function stripFocusTitles(root) {
     } catch {}
   }
   for (const node of nodes) {
+    if (node && node.classList && typeof node.classList.contains === "function" && node.classList.contains("focus-cwd")) continue
     if (node && typeof node.removeAttribute === "function") node.removeAttribute("title")
   }
 }
@@ -98,6 +100,14 @@ function focusCardChipEl(item, label, tone) {
     const trigger = el("span", "focus-role focus-trigger", `触发器 ${triggerLabel}`)
     if (triggerId !== "") trigger.dataset.triggerId = triggerId
     tags.append(trigger)
+  }
+  if (typeof focusMachineNode === "function") {
+    const machine = focusMachineNode(item, "focus-machine")
+    if (machine !== null) tags.append(machine)
+  }
+  if (typeof focusCwdNode === "function") {
+    const cwd = focusCwdNode(item, "focus-cwd")
+    if (cwd !== null) tags.append(cwd)
   }
   if (chip !== null) {
     chip.tabIndex = 0

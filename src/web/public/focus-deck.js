@@ -7,6 +7,7 @@ import { focusStatusLabel } from "./focus-status.js"
 import { iconMarkup } from "./icons.js"
 import { renderProse } from "./prose.js"
 import { buildFieldsPanel, CANONICAL_FIELD_KEYS, fieldRows } from "./focus-deck-fields.js"
+import { focusMachineMetaRows } from "./focus-machine.js"
 
 const DECK_TABS = ["deliver", "evidence", "talk", "run"]
 const TAB_LABELS = { deliver: "交付", evidence: "证据", talk: "对话", run: "运行" }
@@ -188,6 +189,7 @@ export function buildHeadlineMeta(data) {
   if (source !== "") rows.push(["来源", source, `来源：${source}`])
   const updated = typeof data.updatedAt === "string" ? data.updatedAt : ""
   if (updated !== "") rows.push(["更新", timeAgo(updated) || clockOf(updated), absoluteTime(updated)])
+  rows.push(...focusMachineMetaRows(data))
   const strip = el("div", "focus-deck-meta")
   for (const [key, value, title] of rows) {
     const item = el("span", "focus-deck-meta-item")

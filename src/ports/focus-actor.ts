@@ -125,6 +125,8 @@ export interface FocusActorSpec {
   limits?: FocusActorLimits
   deployRequired?: boolean
   role?: RoleSnapshot
+  machineId?: string
+  machineName?: string
 }
 
 export interface FocusActorEvent {

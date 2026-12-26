@@ -209,6 +209,8 @@ const els = {
   focusDot: document.getElementById("focus-dot"),
   focusForm: document.getElementById("focus-add"),
   focusInput: document.getElementById("focus-input"),
+  focusMachine: document.getElementById("focus-machine"),
+  focusCwd: document.getElementById("focus-cwd"),
   focusList: document.getElementById("focus-list"),
   focusWait: document.getElementById("focus-wait"),
   focusWaitHead: document.getElementById("focus-wait-head"),

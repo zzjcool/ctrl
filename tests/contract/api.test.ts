@@ -502,10 +502,12 @@ test("GET /api/usage only accepts days between 1 and 90", async () => {
   assert.equal((await api("POST", "/api/usage")).status, 405)
 })
 
-test("machines and sessions are always 404", async () => {
-  assert.equal((await api("GET", "/api/machines")).status, 404)
+test("machines are served on the versioned API while sessions are always 404", async () => {
+  const machines = await api("GET", "/api/machines")
+  assert.equal(machines.status, 200)
+  assert.equal(Array.isArray(machines.json.machines), true)
+  assert.equal((await api("GET", "/api/v1/machines")).status, 200)
   assert.equal((await api("GET", "/api/machines/box")).status, 404)
-  assert.equal((await api("POST", "/api/machines", {})).status, 404)
   assert.equal((await api("DELETE", "/api/machines/box")).status, 404)
   assert.equal((await api("GET", "/api/sessions")).status, 404)
   assert.equal((await api("POST", "/api/sessions", { cwd: fixture.workspace })).status, 404)

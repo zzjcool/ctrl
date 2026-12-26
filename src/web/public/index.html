@@ -152,6 +152,10 @@
               <span class="icon" data-icon="roles" aria-hidden="true"></span>
               <span class="side-name">角色</span>
             </button>
+            <button class="side-title side-entry" id="machines-entry" type="button" data-work-open="machines" data-label="机器" aria-current="false">
+              <span class="icon" data-icon="machine" aria-hidden="true"></span>
+              <span class="side-name">机器</span>
+            </button>
             <button class="side-title side-entry" type="button" data-work-open="capabilities" data-label="能力" aria-current="false">
               <span class="icon" data-icon="capabilities" aria-hidden="true"></span>
               <span class="side-name">能力</span>
@@ -231,6 +235,13 @@
                 autocomplete="off"
                 enterkeyhint="done"
               />
+              <div class="focus-location" id="focus-location">
+                <select class="focus-machine-select" id="focus-machine" aria-label="工作机器">
+                  <option value="local">本机</option>
+                </select>
+                <input class="focus-cwd-input" id="focus-cwd" type="text" maxlength="4096" placeholder="工作目录（远程可选）" aria-label="工作目录" autocomplete="off" />
+                <span class="focus-location-note" id="focus-location-note">远程机器需要角色允许；工作目录留空时使用角色 workdir 或机器默认目录</span>
+              </div>
               <button class="focus-submit" type="submit">保存</button>
             </form>
             <p class="focus-wait-head" id="focus-wait-head" hidden>等你处理 0</p>
@@ -550,16 +561,40 @@
           <div class="work-body roles-page" id="roles-panel">
             <div class="roles-toolbar">
               <p class="roles-count is-mono" id="roles-count">—</p>
-              <button class="roles-new" id="roles-new" type="button">
-                <span class="icon" data-icon="plus" aria-hidden="true"></span>
-                <span>新建角色</span>
-              </button>
+              <div class="roles-tools">
+                <button class="roles-template-new" id="roles-template-new" type="button">从模板新建</button>
+                <button class="roles-new" id="roles-new" type="button">
+                  <span class="icon" data-icon="plus" aria-hidden="true"></span>
+                  <span>新建角色</span>
+                </button>
+              </div>
             </div>
+            <div class="roles-templates" id="roles-templates" hidden></div>
             <p class="panel-note is-fail" id="roles-error" role="alert" hidden></p>
             <ul class="roles-list" id="roles-list" aria-label="角色列表"></ul>
             <p class="panel-empty" id="roles-empty" hidden>还没有角色，点右上角新建角色</p>
           </div>
           <div class="work-detail is-scroll roles-detail" id="roles-detail" hidden></div>
+        </section>
+        <section class="work-page" data-work-page="machines" aria-label="机器" hidden>
+          <div class="work-body machines-page" id="machines-panel">
+            <div class="machines-toolbar">
+              <p class="machines-count is-mono" id="machines-count">—</p>
+              <div class="machines-tools">
+                <button class="machines-test-all" id="machines-test-all" type="button">测试全部</button>
+                <button class="machines-add" id="machines-add" type="button">
+                  <span class="icon" data-icon="plus" aria-hidden="true"></span>
+                  <span>添加机器</span>
+                </button>
+              </div>
+            </div>
+            <p class="panel-note is-fail" id="machines-error" role="alert" hidden></p>
+            <p class="machines-status" id="machines-status" role="status" hidden></p>
+            <div class="machines-wizard" id="machines-wizard" hidden></div>
+            <ul class="machines-list" id="machines-list" aria-label="机器列表"></ul>
+            <p class="panel-empty" id="machines-empty" hidden>还没有远端机器，点右上角添加机器</p>
+          </div>
+          <div class="work-detail is-scroll machines-detail" id="machines-detail" hidden></div>
         </section>
         <section class="work-page" data-work-page="capabilities" aria-label="能力" hidden>
           <div class="work-body capabilities-page" id="capabilities-panel">

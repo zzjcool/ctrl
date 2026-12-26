@@ -65,10 +65,10 @@ function ownerColumns(db: DatabaseSync): string[] {
 }
 
 test("migration 62 adds ownership columns to old tables and preserves existing rows", () => {
-  assert.equal(SCHEMA_VERSION, 63)
+  assert.equal(SCHEMA_VERSION, 64)
   const fresh = openMemoryDb(":memory:")
   try {
-    assert.equal(schemaVersion(fresh), 63)
+    assert.equal(schemaVersion(fresh), 64)
     assert.deepEqual(ownerColumns(fresh).slice(-5), [
       "owner_id",
       "owner_epoch",
@@ -85,7 +85,7 @@ test("migration 62 adds ownership columns to old tables and preserves existing r
     seedLegacyFile(file)
     const upgraded = openMemoryDb(file)
     try {
-      assert.equal(schemaVersion(upgraded), 63)
+      assert.equal(schemaVersion(upgraded), 64)
       assert.equal(ownerColumns(upgraded).includes("owner_lease_expires_at"), true)
       ensureSessionReadPositionTable(upgraded)
       ensureSessionReadPositionTable(upgraded)

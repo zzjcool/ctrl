@@ -37,6 +37,7 @@ import {
   validateFocusStageList,
 } from "./stage.ts"
 import type { FocusStageInput, FocusStageResult } from "./stage.ts"
+import { machinePromptBlock, machineMessageLines, machineSpecFields } from "./machine-prompts.ts"
 
 export const FOCUS_ACTOR_SESSION_DIR = "focus"
 
@@ -143,6 +144,7 @@ export interface FocusOpenInput {
   maxSteps?: number
   stages: readonly string[]
   role?: string
+  machine?: string
   key?: string
   dependsOn?: readonly string[]
   triggerId?: string
@@ -607,6 +609,8 @@ export function buildFocusSystemPrompt(record?: ActorFocusRecord): string {
     const stageLine = focusStageLine(record)
     if (stageLine !== "") lines.push(stageLine)
   }
+  const machinePrompt = machinePromptBlock(record)
+  if (machinePrompt !== "") lines.push(machinePrompt)
   const base = lines.join("\n")
   const role = record?.roleSnapshot
   if (role === undefined) return base
@@ -619,6 +623,7 @@ export function buildFocusInitialMessage(
   record: ActorFocusRecord,
   worktree?: { branch?: string; repoRoot?: string },
   dependencySummary?: string,
+  locationBlock?: string,
 ): string {
   const branchSuffix = worktree?.branch === undefined || worktree.branch === "" ? "" : `（分支 ${worktree.branch}）`
   const repoLines =
@@ -638,6 +643,7 @@ export function buildFocusInitialMessage(
     `你是 Focus Agent ${record.id}，标题：${record.title}。`,
     ...triggerLines,
     ...roleLines,
+    ...machineMessageLines(record, locationBlock),
     `工作目录：${record.cwd}${record.repo === undefined ? "" : `（仓库 ${record.repo}）`}${branchSuffix}。`,
     ...repoLines,
     `验收检查：${checksSummary(record)}；deployRequired=${String(record.deployRequired)}。`,
@@ -673,6 +679,7 @@ export function buildSpec(record: ActorFocusRecord): FocusActorSpec {
     protocolVersion: FOCUS_PROTOCOL_VERSION,
     ...(Object.keys(limits).length === 0 ? {} : { limits }),
     deployRequired: record.deployRequired,
+    ...machineSpecFields(record),
     ...(record.roleSnapshot === undefined ? {} : { role: record.roleSnapshot }),
   }
 }

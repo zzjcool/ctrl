@@ -12,6 +12,7 @@ import { createDisclosure } from "./disclosure.js"
 import { iconMarkup } from "./icons.js"
 import { mountPreviewCards } from "./deliverable-preview.js"
 import { syncProgressSectionDom } from "./focus-detail-progress.js"
+import { focusMachineInfo, focusMachineMetaRows } from "./focus-machine.js"
 
 const FOCUS_DETAIL_ATOM = ["job", "proposal"]
 const FOCUS_DETAIL_TITLE_CHARS = 48
@@ -227,10 +228,12 @@ function readableTime(value) {
 }
 
 function metaRows(item) {
+  const info = focusMachineInfo(item)
   const rows = [
     ["状态", `${item.state} · ${focusStatusLabel(item)}`],
     ["阶段", stageLine(item)],
     ["更新", readableTime(item.updatedAt)],
+    ["机器", info.remote ? info.name : ""],
     ["目录", typeof item.repo === "string" ? item.repo : ""],
     ["工作目录", typeof item.cwd === "string" ? item.cwd : ""],
     ["会话目录", typeof item.sessionDir === "string" ? item.sessionDir : ""],
@@ -253,8 +256,10 @@ export function paintMeta(item) {
   const rows = metaRows(item)
   if (rows.length === 0) return null
   const box = el("dl", "focus-detail-meta")
+  const info = focusMachineInfo(item)
   for (const [key, value, md] of rows) {
     const detail = el("dd", "focus-detail-value", value)
+    if (info.remote && (key === "工作目录" || key === "目录")) detail.title = value
     if (md === true) {
       detail.classList.add("focus-md")
       renderProse(detail, value)

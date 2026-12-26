@@ -1,0 +1,607 @@
+import { randomUUID } from "node:crypto"
+import { chmodSync, readFileSync, writeFileSync } from "node:fs"
+import type { DatabaseSync } from "node:sqlite"
+import type { Machine, MachineHealth, MachineHostKey, MachineState } from "../shared/machine-types.ts"
+import {
+  LOCAL_MACHINE_ID,
+  localMachine,
+  machineAllowedByRolePolicy,
+  maskFingerprint,
+  parseRoleMachinePolicy,
+} from "../shared/machine-types.ts"
+import {
+  deleteMachineCredential,
+  ensureMachinesDirs,
+  knownHostsAlias,
+  knownHostsFile,
+  machineCredentialRef,
+  readMachineCredential,
+  writeMachineCredential,
+} from "./secrets.ts"
+import {
+  ensureKnownHostsDir,
+  formatKnownHostsLine,
+  isMachineFailure,
+  knownHostsEntryName,
+  probeSshMachine,
+  readPinnedHostKey,
+  scanHostKeys,
+  testSshConnection,
+  writeKnownHostsEntry,
+} from "./ssh.ts"
+import {
+  MachineError,
+  activeFocusesOnMachine,
+  getRemoteMachineFromDb,
+  isRecord,
+  listRemoteMachinesFromDb,
+  machineView,
+  machineRowByName,
+  parseJson,
+  recordMachineAudit,
+  rejectUnknown,
+  rolesReferencingMachine,
+} from "./service-store.ts"
+import type { RoleMachineRef } from "./service-store.ts"
+import {
+  isUniqueNameError,
+  parseAuthInput,
+  parseBoolean,
+  parseDefaultRoot,
+  parseHost,
+  parseMachinePolicyInput,
+  parseName,
+  parsePort,
+  parseRoots,
+  parseTags,
+  parseUsername,
+} from "./service-parse.ts"
+export {
+  MachineError,
+  activeFocusesOnMachine,
+  getRemoteMachineFromDb,
+  listRemoteMachinesFromDb,
+  machineView,
+  recordMachineAudit,
+  resolveMachineFromDb,
+  rolesReferencingMachine,
+} from "./service-store.ts"
+export type { MachineAuditInput, RoleMachineRef } from "./service-store.ts"
+
+export interface MachineServiceOptions {
+  db: DatabaseSync
+  ctrlRoot: string
+  now?: () => Date
+}
+
+export interface MachineCredentialInput {
+  privateKey?: string
+  key?: string
+  value?: string
+  ref?: string
+  type?: string
+}
+
+export class MachineService {
+  private readonly db: DatabaseSync
+  private readonly ctrlRoot: string
+  private readonly now: () => Date
+
+  constructor(options: MachineServiceOptions) {
+    this.db = options.db
+    this.ctrlRoot = options.ctrlRoot
+    this.now = options.now ?? (() => new Date())
+  }
+
+  private stamp(): string {
+    return this.now().toISOString()
+  }
+
+  list(): Array<Record<string, unknown>> {
+    const local = machineView(localMachine(), this.ctrlRoot, {
+      roles: this.rolesFor(localMachine()),
+    })
+    const remote = this.remoteMachines().map((machine) =>
+      machineView(machine, this.ctrlRoot, { roles: this.rolesFor(machine) }),
+    )
+    return [local, ...remote]
+  }
+
+  remoteMachines(): Machine[] {
+    return listRemoteMachinesFromDb(this.db)
+  }
+
+  get(ref: string): Machine | undefined {
+    const key = ref.trim()
+    if (key === LOCAL_MACHINE_ID || key === "local" || key === "本机") return localMachine()
+    return getRemoteMachineFromDb(this.db, key)
+  }
+
+  getOrThrow(ref: string): Machine {
+    const machine = this.get(ref)
+    if (machine === undefined) throw new MachineError(404, `machine not found: ${ref}`)
+    return machine
+  }
+
+  view(ref: string, options: { detail?: boolean } = {}): Record<string, unknown> {
+    const machine = this.getOrThrow(ref)
+    return machineView(machine, this.ctrlRoot, { ...options, roles: this.rolesFor(machine) })
+  }
+
+  rolesFor(machine: Machine): RoleMachineRef[] {
+    if (machine.kind === "local") {
+      try {
+        const rows = this.db.prepare("SELECT id, name, machine_policy_json FROM roles ORDER BY name ASC").all() as Array<{
+          id: unknown
+          name: unknown
+          machine_policy_json: unknown
+        }>
+        return rows
+          .filter((row) => {
+            if (row.machine_policy_json === undefined || row.machine_policy_json === null) return true
+            const parsed = parseRoleMachinePolicy(parseJson<unknown>(row.machine_policy_json, {}))
+            if (!parsed.ok) return true
+            return parsed.policy.machines.default === LOCAL_MACHINE_ID || parsed.policy.machines.mode === "local-only" || parsed.policy.machines.default === ""
+          })
+          .map((row) => ({ id: String(row.id), name: String(row.name) }))
+      } catch {
+        return []
+      }
+    }
+    return rolesReferencingMachine(this.db, machine)
+  }
+
+  create(input: unknown, actor = "human"): Record<string, unknown> {
+    if (!isRecord(input)) throw new MachineError(400, "machine must be a JSON object")
+    rejectUnknown(input, ["name", "kind", "host", "port", "username", "auth", "tags", "roots", "defaultRoot", "policy"], "machine")
+    const kind = input.kind === undefined ? "ssh" : input.kind
+    if (kind !== "ssh") throw new MachineError(400, "kind must be ssh in P1 (relay is P3)")
+    const name = parseName(input.name)
+    if (machineRowByName(this.db, name) !== undefined) throw new MachineError(409, `machine name already exists: ${name}`)
+    const host = parseHost(input.host)
+    const port = parsePort(input.port)
+    const username = parseUsername(input.username)
+    const tags = parseTags(input.tags)
+    const roots = parseRoots(input.roots)
+    const defaultRoot = parseDefaultRoot(input.defaultRoot, roots)
+    const policy = parseMachinePolicyInput(input.policy)
+    const auth = parseAuthInput(input.auth, true) ?? { type: "agent" }
+    const id = `mach-${randomUUID()}`
+    const stamp = this.stamp()
+    let credentialRef: string | null = null
+    if (auth.type === "key") {
+      credentialRef = machineCredentialRef(id)
+      writeMachineCredential(this.ctrlRoot, credentialRef, auth.privateKey as string)
+    } else if (auth.type === "secret-ref") {
+      credentialRef = auth.ref as string
+    }
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO machines (id, name, kind, host, port, username, credential_ref, tags_json, roots_json, default_root, policy_json, state, health_json, host_key_json, created_at, updated_at)
+           VALUES (?, ?, 'ssh', ?, ?, ?, ?, ?, ?, ?, ?, 'unknown', NULL, NULL, ?, ?)`,
+        )
+        .run(
+          id,
+          name,
+          host,
+          port,
+          username,
+          credentialRef,
+          JSON.stringify(tags),
+          JSON.stringify(roots),
+          defaultRoot,
+          JSON.stringify(policy),
+          stamp,
+          stamp,
+        )
+    } catch (error) {
+      if (isUniqueNameError(error)) throw new MachineError(409, `machine name already exists: ${name}`)
+      if (credentialRef === machineCredentialRef(id)) deleteMachineCredential(this.ctrlRoot, credentialRef)
+      throw error
+    }
+    recordMachineAudit(this.db, { machineId: id, actor, action: "create", detail: { name, host, port, username, authType: auth.type } })
+    return this.view(id, { detail: true })
+  }
+
+  update(ref: string, patch: unknown, actor = "human"): Record<string, unknown> {
+    const existing = this.getOrThrow(ref)
+    if (existing.kind === "local") throw new MachineError(400, "the built-in local machine cannot be modified")
+    if (!isRecord(patch)) throw new MachineError(400, "machine patch must be a JSON object")
+    rejectUnknown(patch, ["name", "host", "port", "username", "tags", "roots", "defaultRoot", "policy", "disabled", "allowedRoleIds"], "machine patch")
+    let nextName = existing.name
+    if (patch.name !== undefined) {
+      nextName = parseName(patch.name)
+      if (nextName !== existing.name && machineRowByName(this.db, nextName) !== undefined) {
+        throw new MachineError(409, `machine name already exists: ${nextName}`)
+      }
+    }
+    const nextHost = parseHost(patch.host === undefined ? existing.host ?? "" : patch.host)
+    const nextPort = patch.port === undefined ? existing.port ?? 22 : parsePort(patch.port)
+    const nextUsername = parseUsername(patch.username === undefined ? existing.username ?? "" : patch.username)
+    const nextTags = patch.tags === undefined ? existing.tags : parseTags(patch.tags)
+    const nextRoots = patch.roots === undefined ? existing.roots : parseRoots(patch.roots)
+    const nextDefaultRoot: string =
+      patch.defaultRoot === undefined
+        ? nextRoots.some((root) => root.path === existing.defaultRoot)
+          ? existing.defaultRoot ?? nextRoots[0]?.path ?? ""
+          : nextRoots[0]?.path ?? ""
+        : parseDefaultRoot(patch.defaultRoot, nextRoots)
+    let nextPolicy = existing.policy
+    if (patch.policy !== undefined) nextPolicy = parseMachinePolicyInput(patch.policy)
+    if (patch.disabled !== undefined) {
+      nextPolicy = { ...nextPolicy, disabled: parseBoolean(patch.disabled, "disabled") }
+    }
+    if (patch.allowedRoleIds !== undefined) {
+      if (!Array.isArray(patch.allowedRoleIds)) throw new MachineError(400, "allowedRoleIds must be an array")
+      nextPolicy = {
+        ...nextPolicy,
+        allowedRoleIds: [...new Set(patch.allowedRoleIds.map((entry) => {
+          if (typeof entry !== "string" || entry.trim() === "") throw new MachineError(400, "allowedRoleIds must contain non-empty strings")
+          return entry.trim()
+        }))],
+      }
+    }
+    const hostChanged = nextHost !== existing.host || nextPort !== existing.port
+    const state = nextPolicy.disabled ? "disabled" : hostChanged || existing.state === "disabled" ? "unknown" : existing.state
+    const hostKeyJson: string | null = hostChanged ? null : existing.hostKey === undefined ? null : JSON.stringify(existing.hostKey) ?? null
+    const healthJson: string | null = hostChanged ? null : existing.health === undefined ? null : JSON.stringify(existing.health) ?? null
+    if (hostChanged) this.removeKnownHostsEntry(existing)
+    const stamp = this.stamp()
+    try {
+      this.db
+        .prepare(
+          `UPDATE machines SET name = ?, host = ?, port = ?, username = ?, tags_json = ?, roots_json = ?, default_root = ?, policy_json = ?, state = ?, health_json = ?, host_key_json = ?, updated_at = ? WHERE id = ?`,
+        )
+        .run(
+          nextName,
+          nextHost,
+          nextPort,
+          nextUsername,
+          JSON.stringify(nextTags),
+          JSON.stringify(nextRoots),
+          nextDefaultRoot,
+          JSON.stringify(nextPolicy),
+          state,
+          healthJson,
+          hostKeyJson,
+          stamp,
+          existing.id,
+        )
+    } catch (error) {
+      if (isUniqueNameError(error)) throw new MachineError(409, `machine name already exists: ${nextName}`)
+      throw error
+    }
+    recordMachineAudit(this.db, { machineId: existing.id, actor, action: "update", detail: { fields: Object.keys(patch), hostChanged } })
+    return this.view(existing.id, { detail: true })
+  }
+
+  private removeKnownHostsEntry(machine: Machine): void {
+    const file = knownHostsFile(this.ctrlRoot)
+    let text = ""
+    try {
+      text = readFileSync(file, "utf8")
+    } catch {
+      return
+    }
+    const alias = knownHostsAlias(machine.id)
+    const entryName = knownHostsEntryName(machine)
+    const lines = text.split(/\r?\n/u).filter((line) => {
+      const parts = line.trim().split(/\s+/u)
+      if (parts.length < 3) return false
+      return parts[0] !== alias && parts[0] !== entryName
+    })
+    try {
+      writeFileSync(file, `${lines.join("\n").trimEnd()}${lines.length === 0 ? "" : "\n"}`, { mode: 0o600 })
+      chmodSync(file, 0o600)
+    } catch {}
+  }
+
+  delete(ref: string, actor = "human"): { deleted: true; id: string; name: string } {
+    const machine = this.getOrThrow(ref)
+    if (machine.kind === "local") throw new MachineError(400, "the built-in local machine cannot be deleted")
+    const roles = rolesReferencingMachine(this.db, machine)
+    const focuses = activeFocusesOnMachine(this.db, machine.id)
+    if (roles.length > 0 || focuses.length > 0) {
+      throw new MachineError(409, `machine ${machine.name} is still referenced`, {
+        roles,
+        focuses,
+      })
+    }
+    this.db.prepare("DELETE FROM machines WHERE id = ?").run(machine.id)
+    deleteMachineCredential(this.ctrlRoot, machine.credentialRef)
+    this.removeKnownHostsEntry(machine)
+    recordMachineAudit(this.db, { machineId: machine.id, actor, action: "delete", detail: { name: machine.name } })
+    return { deleted: true, id: machine.id, name: machine.name }
+  }
+
+  setCredential(ref: string, input: unknown, actor = "human"): Record<string, unknown> {
+    const machine = this.getOrThrow(ref)
+    if (machine.kind === "local") throw new MachineError(400, "the built-in local machine has no credential")
+    if (!isRecord(input)) throw new MachineError(400, "credential body must be a JSON object")
+    const type = typeof input.type === "string" ? input.type : undefined
+    let nextRef: string | null = machine.credentialRef ?? null
+    if (type === "agent") {
+      nextRef = null
+    } else if (type === "secret-ref") {
+      if (typeof input.ref !== "string" || !input.ref.startsWith("secret://")) {
+        throw new MachineError(400, "credential ref must start with secret://")
+      }
+      nextRef = input.ref
+    } else {
+      const raw = input.privateKey ?? input.key ?? input.value
+      if (typeof raw !== "string" || raw.trim() === "") {
+        throw new MachineError(400, "privateKey is required to import a key")
+      }
+      nextRef = machineCredentialRef(machine.id)
+      writeMachineCredential(this.ctrlRoot, nextRef, raw)
+    }
+    const previousManagedRef = machine.credentialRef === machineCredentialRef(machine.id) ? machine.credentialRef : undefined
+    if (previousManagedRef !== undefined && nextRef !== previousManagedRef) {
+      deleteMachineCredential(this.ctrlRoot, previousManagedRef)
+    }
+    const stamp = this.stamp()
+    this.db
+      .prepare("UPDATE machines SET credential_ref = ?, state = ?, updated_at = ? WHERE id = ?")
+      .run(nextRef, machine.policy.disabled ? "disabled" : "unknown", stamp, machine.id)
+    recordMachineAudit(this.db, {
+      machineId: machine.id,
+      actor,
+      action: "credential",
+      detail: { authType: nextRef === null ? "agent" : "key" },
+    })
+    return this.view(machine.id, { detail: true })
+  }
+
+  private updateTestState(
+    machine: Machine,
+    state: MachineState,
+    health: MachineHealth | undefined,
+    hostKey: MachineHostKey | undefined,
+  ): void {
+    const nextState = machine.policy.disabled ? "disabled" : state
+    const stamp = this.stamp()
+    this.db
+      .prepare("UPDATE machines SET state = ?, health_json = ?, host_key_json = ?, updated_at = ? WHERE id = ?")
+      .run(
+        nextState,
+        health === undefined ? null : JSON.stringify(health),
+        hostKey === undefined ? null : JSON.stringify(hostKey),
+        stamp,
+        machine.id,
+      )
+  }
+
+  async test(ref: string, actor = "human", options: { signal?: AbortSignal } = {}): Promise<Record<string, unknown>> {
+    const machine = this.getOrThrow(ref)
+    if (machine.kind === "local") {
+      return {
+        ok: true,
+        state: "online",
+        needsTrust: false,
+        steps: {
+          reach: { ok: true, latencyMs: 0 },
+          hostKey: { ok: true, state: "trusted" },
+          auth: { ok: true },
+          probe: { ok: true, os: process.platform, arch: process.arch, home: "", shell: "", latencyMs: 0 },
+        },
+      }
+    }
+    if (machine.policy.disabled) {
+      recordMachineAudit(this.db, { machineId: machine.id, actor, action: "test", ok: false, detail: { error: "MACHINE_DISABLED" } })
+      return {
+        ok: false,
+        state: "disabled",
+        needsTrust: false,
+        errorCode: "MACHINE_DISABLED",
+        error: "MACHINE_DISABLED: machine is disabled",
+        steps: { reach: { ok: false }, hostKey: { ok: false, state: "error" }, auth: { ok: false, skipped: true }, probe: { ok: false, skipped: true } },
+      }
+    }
+    const result = await testSshConnection(machine, this.ctrlRoot, options)
+    let nextHostKey = machine.hostKey
+    if (result.steps.hostKey.state === "trusted" && result.steps.hostKey.fingerprint !== undefined) {
+      nextHostKey = {
+        algo: result.steps.hostKey.algo ?? "unknown",
+        fingerprint: result.steps.hostKey.fingerprint,
+        trustedAt: machine.hostKey?.fingerprint === result.steps.hostKey.fingerprint ? machine.hostKey.trustedAt : this.stamp(),
+      }
+    }
+    if (result.state === "online" || result.state === "auth_failed" || result.state === "host_key_changed" || result.state === "offline") {
+      this.updateTestState(machine, result.state, result.health ?? machine.health, nextHostKey)
+    } else if (result.state === "unknown") {
+      this.db.prepare("UPDATE machines SET state = ?, updated_at = ? WHERE id = ?").run("unknown", this.stamp(), machine.id)
+    }
+    recordMachineAudit(this.db, {
+      machineId: machine.id,
+      actor,
+      action: "test",
+      ok: result.state === "online",
+      detail: {
+        state: result.state,
+        needsTrust: result.needsTrust,
+        ...(result.errorCode === undefined ? {} : { errorCode: result.errorCode }),
+      },
+    })
+    return {
+      ok: result.state === "online",
+      state: result.state,
+      needsTrust: result.needsTrust,
+      ...(result.errorCode === undefined ? {} : { errorCode: result.errorCode }),
+      ...(result.error === undefined ? {} : { error: result.error }),
+      steps: result.steps,
+      ...(result.steps.hostKey.fingerprint === undefined
+        ? {}
+        : {
+            fingerprint: result.steps.hostKey.fingerprint,
+            algo: result.steps.hostKey.algo,
+          }),
+      ...(result.steps.hostKey.pinnedFingerprint === undefined ? {} : { pinnedFingerprint: result.steps.hostKey.pinnedFingerprint }),
+      machine: this.view(machine.id, { detail: true }),
+    }
+  }
+
+  async trust(ref: string, input: unknown, actor = "human"): Promise<Record<string, unknown>> {
+    const machine = this.getOrThrow(ref)
+    if (machine.kind === "local") throw new MachineError(400, "the built-in local machine has no host key")
+    if (!isRecord(input)) throw new MachineError(400, "trust body must be a JSON object")
+    const fingerprint = typeof input.fingerprint === "string" ? input.fingerprint.trim() : ""
+    if (fingerprint === "") throw new MachineError(400, "fingerprint is required and must exactly match the tested fingerprint")
+    const replace = input.replace === true
+    if (machine.host === undefined) throw new MachineError(400, "machine host is missing")
+    let candidates
+    try {
+      candidates = await scanHostKeys(machine.host, machine.port ?? 22)
+    } catch (error) {
+      const failure = isMachineFailure(error) ? error : undefined
+      throw new MachineError(502, failure?.message ?? (error instanceof Error ? error.message : String(error)), {
+        errorCode: failure?.code ?? "MACHINE_OFFLINE",
+      })
+    }
+    const candidate = candidates.find((entry) => entry.fingerprint === fingerprint)
+    if (candidate === undefined) {
+      throw new MachineError(409, "fingerprint does not match the host key currently presented by the machine", {
+        errorCode: "HOST_KEY_CHANGED",
+        currentFingerprint: candidates[0]?.fingerprint,
+      })
+    }
+    const pinned = readPinnedHostKey(this.ctrlRoot, machine)
+    if (pinned !== undefined && pinned.fingerprint !== candidate.fingerprint && !replace) {
+      throw new MachineError(409, "HOST_KEY_CHANGED: machine host key changed; confirm replace=true to re-trust the new key", {
+        errorCode: "HOST_KEY_CHANGED",
+        pinnedFingerprint: pinned.fingerprint,
+        currentFingerprint: candidate.fingerprint,
+      })
+    }
+    ensureMachinesDirs(this.ctrlRoot)
+    ensureKnownHostsDir(this.ctrlRoot)
+    writeKnownHostsEntry(this.ctrlRoot, machine, candidate)
+    const trustedAt = this.stamp()
+    const hostKey: MachineHostKey = { algo: candidate.algo, fingerprint: candidate.fingerprint, trustedAt }
+    this.db
+      .prepare("UPDATE machines SET host_key_json = ?, state = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(hostKey), machine.policy.disabled ? "disabled" : "unknown", trustedAt, machine.id)
+    recordMachineAudit(this.db, {
+      machineId: machine.id,
+      actor,
+      action: pinned !== undefined && pinned.fingerprint !== candidate.fingerprint ? "retrust" : "trust",
+      detail: { algo: candidate.algo, fingerprint: candidate.fingerprint, replaced: replace },
+    })
+    return {
+      ok: true,
+      trusted: true,
+      algo: candidate.algo,
+      fingerprint: candidate.fingerprint,
+      knownHostsLine: formatKnownHostsLine(machine, candidate).trimEnd(),
+      machine: this.view(machine.id, { detail: true }),
+    }
+  }
+
+  async probe(ref: string): Promise<Record<string, unknown>> {
+    const machine = this.getOrThrow(ref)
+    if (machine.kind === "local") {
+      return { ok: true, os: process.platform, arch: process.arch, home: "", shell: "", latencyMs: 0 }
+    }
+    if (machine.policy.disabled) {
+      return { ok: false, errorCode: "MACHINE_DISABLED", error: "MACHINE_DISABLED: machine is disabled" }
+    }
+    const pinned = readPinnedHostKey(this.ctrlRoot, machine)
+    if (pinned === undefined) {
+      return { ok: false, errorCode: "HOST_KEY_UNKNOWN", error: "HOST_KEY_UNKNOWN: trust the host key first" }
+    }
+    const outcome = await probeSshMachine(machine, this.ctrlRoot, { pinned: true })
+    if (!outcome.ok) {
+      const state = outcome.errorCode === "HOST_KEY_CHANGED" ? "host_key_changed" : outcome.errorCode === "AUTH_FAILED" ? "auth_failed" : outcome.errorCode === "MACHINE_OFFLINE" ? "offline" : machine.state
+      if (state !== machine.state) this.db.prepare("UPDATE machines SET state = ?, updated_at = ? WHERE id = ?").run(state, this.stamp(), machine.id)
+      recordMachineAudit(this.db, { machineId: machine.id, actor: "human", action: "probe", ok: false, detail: { errorCode: outcome.errorCode ?? "UNKNOWN" } })
+      return { ok: false, errorCode: outcome.errorCode, error: outcome.error, latencyMs: outcome.latencyMs }
+    }
+    const health: MachineHealth = {
+      checkedAt: this.stamp(),
+      latencyMs: outcome.latencyMs,
+      ...(outcome.probe?.os === undefined ? {} : { os: outcome.probe.os }),
+      ...(outcome.probe?.arch === undefined ? {} : { arch: outcome.probe.arch }),
+      ...(outcome.probe?.home === undefined ? {} : { home: outcome.probe.home }),
+      ...(outcome.probe?.shell === undefined ? {} : { shell: outcome.probe.shell }),
+      ...(outcome.probe?.cwd === undefined ? {} : { cwd: outcome.probe.cwd }),
+    }
+    this.db
+      .prepare("UPDATE machines SET state = ?, health_json = ?, updated_at = ? WHERE id = ?")
+      .run("online", JSON.stringify(health), health.checkedAt, machine.id)
+    recordMachineAudit(this.db, { machineId: machine.id, actor: "human", action: "probe", ok: true, detail: { latencyMs: outcome.latencyMs } })
+    return {
+      ok: true,
+      latencyMs: outcome.latencyMs,
+      ...(outcome.probe?.os === undefined ? {} : { os: outcome.probe.os }),
+      ...(outcome.probe?.arch === undefined ? {} : { arch: outcome.probe.arch }),
+      ...(outcome.probe?.home === undefined ? {} : { home: outcome.probe.home }),
+      ...(outcome.probe?.shell === undefined ? {} : { shell: outcome.probe.shell }),
+      ...(outcome.probe?.cwd === undefined ? {} : { cwd: outcome.probe.cwd }),
+    }
+  }
+
+  audit(ref: string, limit = 100): Record<string, unknown> {
+    const machine = this.getOrThrow(ref)
+    const capped = Math.max(1, Math.min(Math.floor(limit), 500))
+    let rows: Array<Record<string, unknown>> = []
+    try {
+      rows = this.db
+        .prepare("SELECT id, ts, machine_id, actor, action, detail_json, ok FROM machine_audit WHERE machine_id = ? ORDER BY id DESC LIMIT ?")
+        .all(machine.id, capped) as Array<Record<string, unknown>>
+    } catch {
+      rows = []
+    }
+    const items = rows.map((row) => {
+      let detail: unknown
+      if (typeof row.detail_json === "string" && row.detail_json !== "") {
+        try {
+          detail = JSON.parse(row.detail_json) as unknown
+        } catch {
+          detail = undefined
+        }
+      }
+      if (isRecord(detail)) {
+        const masked: Record<string, unknown> = { ...detail }
+        for (const key of ["fingerprint", "currentFingerprint", "pinnedFingerprint"]) {
+          if (typeof masked[key] === "string") masked[key] = maskFingerprint(masked[key] as string)
+        }
+        detail = masked
+      }
+      return {
+        id: Number(row.id),
+        ts: String(row.ts),
+        actor: String(row.actor),
+        action: String(row.action),
+        ok: row.ok !== 0 && row.ok !== undefined,
+        ...(detail === undefined ? {} : { detail }),
+      }
+    })
+    return { machineId: machine.id, machineName: machine.name, items }
+  }
+
+  verifyRoleMachineAccess(roleId: string | undefined, machine: Machine): { ok: true; role: unknown } | { ok: false; code: string; message: string } {
+    if (machine.kind === "local") return { ok: true, role: undefined }
+    if (roleId === undefined) return { ok: false, code: "PERMISSION_DENIED", message: "PERMISSION_DENIED: remote focus requires a role with machinePolicy" }
+    let row: Record<string, unknown> | undefined
+    try {
+      row = this.db.prepare("SELECT * FROM roles WHERE id = ?").get(roleId) as Record<string, unknown> | undefined
+    } catch {
+      row = undefined
+    }
+    if (row === undefined) return { ok: false, code: "PERMISSION_DENIED", message: "PERMISSION_DENIED: role no longer exists" }
+    const parsed = parseRoleMachinePolicy(parseJson<unknown>(row.machine_policy_json, {}))
+    if (!parsed.ok || !machineAllowedByRolePolicy(parsed.policy, machine)) {
+      return { ok: false, code: "PERMISSION_DENIED", message: "PERMISSION_DENIED: role machine policy does not allow this machine" }
+    }
+    const policy = parsed.policy
+    if (machine.policy.disabled) return { ok: false, code: "MACHINE_DISABLED", message: "MACHINE_DISABLED: machine is disabled" }
+    if (machine.policy.allowedRoleIds.length > 0 && !machine.policy.allowedRoleIds.includes(roleId)) {
+      return { ok: false, code: "PERMISSION_DENIED", message: "PERMISSION_DENIED: machine allowedRoleIds does not include this role" }
+    }
+    return { ok: true, role: { id: String(row.id), name: String(row.name), policy } }
+  }
+}
+
+export function machineCredentialExists(ctrlRoot: string, machine: Machine): boolean {
+  return readMachineCredential(ctrlRoot, machine.credentialRef) !== undefined
+}

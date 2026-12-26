@@ -13,6 +13,8 @@ const FOCUS_ACTOR_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
   { name: "actor_state", type: "TEXT" },
   { name: "deliverable", type: "TEXT" },
   { name: "depends_on", type: "TEXT" },
+  { name: "machine_id", type: "TEXT" },
+  { name: "machine_name", type: "TEXT" },
 ]
 
 const FOCUS_TRIGGER_COLUMN_CACHE = new WeakMap<MemoryDb, boolean>()
@@ -174,6 +176,8 @@ interface ActorFocusRowInsert {
   roleSnapshotJson?: string | null
   triggerId?: string | null
   triggerName?: string | null
+  machineId?: string | null
+  machineName?: string | null
 }
 
 export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): void {
@@ -207,6 +211,8 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
     "role_id",
     "role_name",
     "role_snapshot_json",
+    "machine_id",
+    "machine_name",
   ]
   const values: Array<string | number | null> = [
     row.id,
@@ -238,6 +244,8 @@ export function insertActorFocusRow(db: MemoryDb, row: ActorFocusRowInsert): voi
     row.roleId ?? null,
     row.roleName ?? null,
     row.roleSnapshotJson ?? null,
+    row.machineId ?? null,
+    row.machineName ?? null,
   ]
   if (focusHasTriggerColumns(db)) {
     columns.push("trigger_id", "trigger_name")

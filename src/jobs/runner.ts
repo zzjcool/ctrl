@@ -11,6 +11,8 @@ import type { LedgerOptions } from "./repo-ledger.ts"
 import { appendNote, lastModifiedMs, nonEmpty, resolveCwd, sessionOwnerId, sleep, warnExit } from "./runner-support.ts"
 import { prepareSession } from "./session-resume.ts"
 import { createJobPaths, isFinalizing, isJobId, jobPaths, listJobs, normalizeJobUsage, readJob, readJobMeta, resolveJobSession, updateJobMeta, writeJobMeta } from "./store.ts"
+import { workerMachineFields, resolveDispatchCwd, type WorkerMachineFields } from "./machine-fields.ts"
+import { failureFrame, settledExit, settledPatch } from "./runner-frames.ts"
 import type { JobMeta, JobState, JobUsage, JobView } from "./store.ts"
 import { collectJobUsage, mergeJobUsage, recordWorkerUsage, workerDurationMs } from "./usage.ts"
 import type { JobWorkerHandle, JobWorkerLauncher, JobWorkerStartSpec } from "./worker-handle.ts"
@@ -50,7 +52,7 @@ interface DelegateInput {
   sessionPath?: string
 }
 
-interface DispatchFocusWorkerInput {
+interface DispatchFocusWorkerInput extends WorkerMachineFields {
   task: string
   cwd: string
   focusId: string
@@ -67,7 +69,7 @@ export interface RunnerReply {
   state?: JobState
 }
 
-interface QueuedTask {
+interface QueuedTask extends WorkerMachineFields {
   task: string
   cwd: string
   model?: string
@@ -317,8 +319,9 @@ export class JobRunner {
   dispatchFocusWorker(input: DispatchFocusWorkerInput): RunnerReply {
     const task = nonEmpty(input.task)
     if (task === undefined) return { ok: false, output: "worker dispatch requires a non-empty task" }
-    const cwd = resolveCwd(input.cwd, input.cwd)
-    if (cwd === undefined) return { ok: false, output: `worker cwd does not exist: ${input.cwd}` }
+    const resolvedCwd = resolveDispatchCwd(input.cwd, input.machineId)
+    if (!resolvedCwd.ok) return { ok: false, output: resolvedCwd.output }
+    const cwd = resolvedCwd.cwd
     if (this.workerLauncher === undefined) return { ok: false, output: "in-process worker runtime is unavailable" }
     const role = input.role === undefined ? undefined : workerRole(input.role)
     if (input.role !== undefined && role === undefined) return { ok: false, output: `unknown worker role: ${String(input.role)}` }
@@ -330,6 +333,7 @@ export class JobRunner {
     const queued: QueuedTask = {
       task, cwd, ...(model === undefined ? {} : { model }), ...(thinking === undefined ? {} : { thinking }),
       ...(role === undefined ? {} : { role }), ...(readOnly ? { readOnly: true } : {}), focusId,
+      ...workerMachineFields(input),
     }
     const running = this.runningCountForFocus(focusId)
     if (this.shouldQueueFocusWorker(focusId)) return this.enqueueJob(queued, running)
@@ -371,6 +375,9 @@ export class JobRunner {
         ...(job.focusId === undefined ? {} : { focusId: job.focusId }),
         ...(job.continuedFrom === undefined ? {} : { continuedFrom: job.continuedFrom }),
         ...(sessionPath === undefined ? {} : { sessionPath }),
+        ...(job.machineId === undefined ? {} : { machineId: job.machineId }),
+        ...(job.machineName === undefined ? {} : { machineName: job.machineName }),
+        ...(job.roleId === undefined ? {} : { roleId: job.roleId }),
         startedAt: new Date().toISOString(),
       })
       if (reply.ok) {
@@ -465,6 +472,9 @@ export class JobRunner {
         queuedAt,
         ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
         ...(input.continuedFrom === undefined ? {} : { continuedFrom: input.continuedFrom }),
+        ...(input.machineId === undefined ? {} : { machineId: input.machineId }),
+        ...(input.machineName === undefined ? {} : { machineName: input.machineName }),
+        ...(input.roleId === undefined ? {} : { roleId: input.roleId }),
       })
     } catch (error) {
       return { ok: false, output: `could not queue the job: ${errorMessage(error)}` }
@@ -508,7 +518,7 @@ export class JobRunner {
     } catch {
 
     }
-    const repoStart = this.repoLedger.start(input.id, input.cwd)
+    const repoStart: { warning?: string; alert?: string } = input.machineId === undefined ? this.repoLedger.start(input.id, input.cwd) : {}
     const handle = launcher.handle(input.id)
     const pid = handle.pid ?? 0
     if (repoStart.warning !== undefined) appendNote(paths.logPath, `ctrl: ${repoStart.warning}`)
@@ -528,6 +538,9 @@ export class JobRunner {
       ...(waiting === undefined ? {} : { queuedAt: waiting }),
       ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
       ...(input.continuedFrom === undefined ? {} : { continuedFrom: input.continuedFrom }),
+      ...(input.machineId === undefined ? {} : { machineId: input.machineId }),
+      ...(input.machineName === undefined ? {} : { machineName: input.machineName }),
+      ...(input.roleId === undefined ? {} : { roleId: input.roleId }),
       ...(repoStart.alert === undefined ? {} : { repoStartAlert: repoStart.alert }),
     }
     try {
@@ -550,6 +563,9 @@ export class JobRunner {
       sessionDir: paths.piDir,
       ...(input.sessionPath === undefined ? {} : { sessionPath: input.sessionPath }),
       logPath: paths.logPath,
+      ...(input.machineId === undefined ? {} : { machineId: input.machineId }),
+      ...(input.machineName === undefined ? {} : { machineName: input.machineName }),
+      ...(input.roleId === undefined ? {} : { roleId: input.roleId }),
       timeoutMs: this.jobTimeoutMs,
       idleTimeoutMs: this.stallMs,
     }
@@ -759,42 +775,3 @@ function queuedFirst(a: JobView, b: JobView): number {
   const right = b.queuedAt ?? 0
   return left - right || a.id.localeCompare(b.id)
 }
-
-function settledPatch(
-  frame: SettledFrame,
-  usage: JobUsage | undefined,
-): {
-  settledAt: string
-  settleOutcome: SettledOutcome
-  code: number | null
-  signal: string | null
-  usage?: JobUsage
-} {
-  const settledAt = typeof frame.at === "string" && frame.at !== "" ? frame.at : new Date().toISOString()
-  const exit = settledExit(frame)
-  return {
-    settledAt,
-    settleOutcome: frame.outcome,
-    code: exit.code,
-    signal: exit.signal,
-    ...(usage === undefined ? {} : { usage }),
-  }
-}
-
-function settledExit(frame: SettledFrame): { code: number | null; signal: string | null } {
-  if (frame.outcome === "exited" || frame.outcome === "failed") return { code: frame.code, signal: null }
-  return { code: frame.code, signal: frame.reason ?? "SIGTERM" }
-}
-
-function failureFrame(jobId: string, reason: string): SettledFrame {
-  return {
-    v: 1,
-    type: "settled",
-    jobId,
-    outcome: "failed",
-    code: null,
-    reason,
-    at: new Date().toISOString(),
-  }
-}
-

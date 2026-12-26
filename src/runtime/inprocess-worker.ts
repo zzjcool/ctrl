@@ -15,6 +15,7 @@ import type { SpeedMeter } from "../shared/token-speed.ts"
 import { openWorkerLog } from "../workers/log.ts"
 import type { WorkerLog } from "../workers/log.ts"
 import { FOCUS_SESSION_EXCLUDED_TOOLS, resolvePiModel, withAppendSystemPrompt } from "./focus-session.ts"
+import { createRemoteCodingToolDefinitions, remoteCodingExcludedTools, remoteToolProfile } from "../machines/remote-tools.ts"
 import type { FocusPiResources } from "./pi-config.ts"
 
 const WORKER_READ_ONLY_TOOLS = ["read", "grep", "find", "ls"] as const
@@ -52,6 +53,10 @@ export interface WorkerRunSpec {
   idleTimeoutMs?: number
   appendSystemPrompt?: string
   memoryDbPath?: string
+  machineId?: string
+  machineName?: string
+  roleId?: string
+  ctrlRoot?: string
 }
 
 export interface WorkerSessionLike {
@@ -79,6 +84,16 @@ export function workerToolNames(spec: WorkerRunSpec): string[] {
 
 export function workerSystemAppend(spec: WorkerRunSpec): string {
   const parts: string[] = [WORKER_SYSTEM_PROMPT]
+  if (spec.machineId !== undefined && spec.machineId !== "") {
+    parts.push(
+      [
+        "[执行位置]",
+        `machine: ${spec.machineName ?? spec.machineId} (${spec.machineId}, ssh)`,
+        `workdir: ${spec.cwd}`,
+        "所有 read/write/edit/bash/grep/find/ls 都在该机器执行；远端失败不会回落本机。不要切换机器或 cwd。",
+      ].join("\n"),
+    )
+  }
   if (spec.readOnly) parts.push(WORKER_READ_ONLY_SYSTEM_PROMPT)
   const extra = spec.appendSystemPrompt?.trim() ?? ""
   if (extra !== "") parts.push(extra)
@@ -104,12 +119,35 @@ export async function createPiWorkerSession(input: WorkerSessionCreateInput): Pr
   const services = await input.resources.services(spec.cwd)
   const resourceLoader = withAppendSystemPrompt(services.resourceLoader, workerSystemAppend(spec))
   const dbPath = spec.memoryDbPath ?? memoryDbPath(spec.cwd)
+  const remoteRuntime = spec.machineId === undefined || spec.machineId === ""
+    ? undefined
+    : {
+        machineId: spec.machineId,
+        roleId: spec.roleId,
+        focusId: spec.focusId,
+        cwd: spec.cwd,
+        ctrlRoot: spec.ctrlRoot ?? "",
+        dbPath,
+      }
+  const remoteProfile = remoteRuntime === undefined ? undefined : remoteToolProfile(remoteRuntime)
+  const remoteTools = remoteRuntime === undefined ? [] : createRemoteCodingToolDefinitions(pi, remoteRuntime)
+  const base = spec.readOnly ? WORKER_READ_ONLY_TOOLS : WORKER_FULL_TOOLS
+  const baseTools = remoteProfile === undefined
+    ? [...base]
+    : base.filter((tool) => remoteProfile.allowedCoding.includes(tool))
+  const codemodeAllowed = remoteProfile === undefined || remoteProfile.codemode
+  const tools = [...baseTools, ...WORKER_MEMORY_TOOLS, ...(codemodeAllowed ? [WORKER_CODEMODE_TOOL] : [])]
+  const memoryTools = workerMemoryToolDefinitions(dbPath, workerMemoryOrigin(spec.jobId))
+  const excludeTools = [
+    ...FOCUS_SESSION_EXCLUDED_TOOLS,
+    ...(remoteProfile === undefined ? [] : remoteCodingExcludedTools(remoteProfile)),
+  ]
   const created = await pi.createAgentSessionFromServices({
     services: { ...services, resourceLoader },
     sessionManager: workerSessionManager(pi, spec),
-    tools: workerToolNames(spec),
-    excludeTools: [...FOCUS_SESSION_EXCLUDED_TOOLS],
-    customTools: workerMemoryToolDefinitions(dbPath, workerMemoryOrigin(spec.jobId)) as unknown as PiCustomTools,
+    tools,
+    excludeTools,
+    customTools: [...memoryTools, ...remoteTools] as unknown as PiCustomTools,
   })
   await created.session.bindExtensions({})
   const model = resolvePiModel(services.modelRuntime, spec.model)
@@ -455,6 +493,7 @@ class DaemonWorker {
       toolName: name,
       args: record.args,
       ...(typeof record.toolCallId === "string" ? { toolCallId: record.toolCallId } : {}),
+      ...this.toolLocationData(),
     })
   }
 
@@ -464,7 +503,17 @@ class DaemonWorker {
       isError: record.isError === true,
       ...(typeof record.toolName === "string" ? { toolName: record.toolName } : {}),
       ...(typeof record.toolCallId === "string" ? { toolCallId: record.toolCallId } : {}),
+      ...this.toolLocationData(),
     })
+  }
+
+  private toolLocationData(): Record<string, unknown> {
+    if (this.spec.machineId === undefined || this.spec.machineId === "") return {}
+    return {
+      machineId: this.spec.machineId,
+      ...(this.spec.machineName === undefined ? {} : { machineName: this.spec.machineName }),
+      cwd: this.spec.cwd,
+    }
   }
 
   private emit(kind: EventKind, data: Record<string, unknown>): void {

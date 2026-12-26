@@ -26,6 +26,7 @@ export const BUSINESS_PACKAGES = [
   "engine",
   "focus",
   "jobs",
+  "machines",
   "media",
   "memory",
   "release",

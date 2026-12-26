@@ -11,6 +11,7 @@ import { refreshFocus, setFocusListRefreshHook } from "./focus.js"
 import { focusAgentLinkEl } from "./focus-agent.js"
 import { ackFocusItem, openTimelineAt } from "./focus-unread.js"
 import { focusStageInfo } from "./focus-stage.js"
+import { focusMachineHeaderNodes } from "./focus-machine.js"
 import { FOCUS_STATE_LABEL, focusStatusLabel } from "./focus-status.js"
 import { clearLoading } from "./skeleton.js"
 import { paintFocusDetailSkeleton } from "./detail-skeleton.js"
@@ -433,7 +434,7 @@ function paintDetailHeader(data, nodes, fold, rolling) {
       if (roleId !== "") role.dataset.roleId = roleId
       parts.push(role)
     }
-    parts.push(focusAgentLinkEl(data))
+    parts.push(...focusMachineHeaderNodes(data), focusAgentLinkEl(data))
     nodes.agent.replaceChildren(...parts)
   }
   if (nodes.headmeta !== null) nodes.headmeta.replaceChildren(buildHeadlineMeta(data))

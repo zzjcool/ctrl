@@ -5,6 +5,7 @@ import { fillSettingsSkeleton } from "./settings-skeleton.js"
 import { fillRolesSkeleton, paintRoleDetailSkeleton } from "./roles-skeleton.js"
 import { fillCapabilitiesSkeleton, paintCapabilityDetailSkeleton } from "./capabilities-skeleton.js"
 import { fillTriggersSkeleton, paintTriggerDetailSkeleton } from "./triggers-skeleton.js"
+import { fillMachinesSkeleton, paintMachineDetailSkeleton } from "./machines-skeleton.js"
 import { fillMemorySkeleton } from "./memory-skeleton.js"
 import { paintFocusAgentSkeleton, paintFocusDetailSkeleton, paintJobDetailSkeleton } from "./detail-skeleton.js"
 
@@ -13,6 +14,7 @@ const PAGE_HOSTS = {
   memory: "memory-panel",
   observe: "observe-panel",
   roles: "roles-panel",
+  machines: "machines-panel",
   capabilities: "capabilities-panel",
   triggers: "triggers-panel",
   settings: "settings-body",
@@ -23,6 +25,7 @@ const DETAIL_HOSTS = {
   "focus-agent": "focus-agent",
   job: "job-detail",
   "roles-detail": "roles-detail",
+  "machines-detail": "machines-detail",
   "capabilities-detail": "capabilities-detail",
   "triggers-detail": "triggers-detail",
 }
@@ -58,6 +61,7 @@ function renderPageSkeleton(view) {
   if (view === "roles") return fillRolesSkeleton()
   if (view === "capabilities") return fillCapabilitiesSkeleton()
   if (view === "triggers") return fillTriggersSkeleton()
+  if (view === "machines") return fillMachinesSkeleton()
   if (view === "memory") return fillMemorySkeleton()
   if (view === "focus") return fillFocusListSkeleton()
   return false
@@ -70,6 +74,7 @@ function renderDetailSkeleton(view) {
   if (view === "roles-detail") return paintRoleDetailSkeleton()
   if (view === "capabilities-detail") return paintCapabilityDetailSkeleton()
   if (view === "triggers-detail") return paintTriggerDetailSkeleton()
+  if (view === "machines-detail") return paintMachineDetailSkeleton()
   return false
 }
 

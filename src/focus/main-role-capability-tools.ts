@@ -31,6 +31,7 @@ const ALL_KEYS = [
   "skills",
   "mcpServers",
   "extensions",
+  "machinePolicy",
 ] as const
 
 const CAPABILITY_ACTION_KEYS: Record<string, readonly string[]> = {
@@ -45,12 +46,12 @@ const CAPABILITY_ACTION_KEYS: Record<string, readonly string[]> = {
 const ROLE_ACTION_KEYS: Record<string, readonly string[]> = {
   list: [],
   get: ["id"],
-  create: ["name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions"],
-  update: ["id", "name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions"],
+  create: ["name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions", "machinePolicy"],
+  update: ["id", "name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions", "machinePolicy"],
   delete: ["id"],
 }
 
-const ROLE_CREATE_FIELDS = ["name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions"] as const
+const ROLE_CREATE_FIELDS = ["name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions", "machinePolicy"] as const
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -367,7 +368,7 @@ async function executeRole(
       if (args[key] !== undefined) patch[key] = args[key]
     }
     if (Object.keys(patch).length === 0) {
-      return fail("at least one field must be provided: name, description, systemPrompt, workdir, skills, mcpServers or extensions")
+      return fail("at least one field must be provided: name, description, systemPrompt, workdir, skills, mcpServers, extensions or machinePolicy")
     }
     try {
       const resolved = resolveRoleOrFail(service, id.value)
@@ -413,7 +414,8 @@ const ROLE_CAPABILITY_PARAMETERS = {
     source: { type: "object", description: "source metadata object" },
     force: { type: "boolean", description: "unlink roles on delete" },
     systemPrompt: { type: "string", description: "role prompt, at most 32000 chars (longer rejected)" },
-    workdir: { type: "string", description: "role default working directory: must be an absolute path to an existing directory (error names the missing path); focus_open uses it as repo/cwd when repo is omitted" },
+    workdir: { type: "string", description: "role default working directory: absolute path; for local-only roles it must exist on this machine, for remote machinePolicy roles it is resolved on the default/selected remote machine when a Focus opens" },
+    machinePolicy: { type: "object", description: "role machine policy: {version:1,machines:{mode:'local-only'|'selected'|'tagged'|'any',ids,tags,default},tools:{read,grep,find,ls,write,edit,bash,codemode,...},approval:{remoteBash,remoteWrite,machineManage},limits:{bashTimeoutSec,maxConcurrent}}; omitted/{} = local-only legacy behavior" },
     skills: { type: "array", items: { type: "string" }, description: "role skill names: up to 64 registered capability names (non-empty strings; unknown names or overflow rejected)" },
     mcpServers: { type: "array", items: { type: "string" }, description: "role MCP names: up to 64 registered capability names (non-empty strings; unknown names or overflow rejected)" },
     extensions: { type: "array", items: { type: "string" }, description: "role extension names: up to 64 registered capability names (non-empty strings; unknown names or overflow rejected)" },

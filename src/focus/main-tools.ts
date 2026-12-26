@@ -16,6 +16,7 @@ import { focusTitleProblem } from "./service-helpers.ts"
 import { FOCUS_CHECK_ITEM_SCHEMA } from "./tool-limits.ts"
 import { findSimilarSettledFocuses, formatSimilarFocusHint } from "./similar-focus.ts"
 import { INSPECT_SECTION_DEFAULT_LIMIT, INSPECT_SECTION_MAX_LIMIT, executeInspect } from "./inspect-view.ts"
+import { FOCUS_OPEN_MACHINE_PROPERTIES, parseOpenMachineFields } from "./open-machine-fields.ts"
 
 export const MAIN_FOCUS_TOOL_NAMES = [
   "focus_open",
@@ -128,6 +129,7 @@ const FOCUS_OPEN_SINGLE_KEYS = [
   "token_budget",
   "max_steps",
   "role",
+  "machine", "cwd",
   "key",
   "depends_on",
 ] as const
@@ -158,6 +160,7 @@ export const FOCUS_OPEN_ITEM_PROPERTIES: Record<string, JsonSchema> = {
     description:
       "Optional role id or name; snapshots the role's system prompt, default workdir and optional skills/MCP/extensions into the new focus. When repo is omitted, a role workdir becomes repo and cwd.",
   },
+  ...FOCUS_OPEN_MACHINE_PROPERTIES,
   key: {
     type: "string",
     description: `Optional stable short slug for idempotency (e.g. runnel-ui-a); normalized to letters/digits/hyphens, at most ${FOCUS_KEY_MAX} characters (longer rejected). Repeating a live key returns that existing focus instead of creating a duplicate, and downstream depends_on can reference it.`,
@@ -292,6 +295,8 @@ function parseOpenItem(raw: unknown): ParsedOpenItem {
   if (stages.value === undefined) return { ok: false, error: focusOpenValidationError(item, FOCUS_OPEN_STAGES_REQUIRED) }
   const role = readRole(item)
   if (role.problem !== undefined) return { ok: false, error: role.problem }
+  const location = parseOpenMachineFields(item)
+  if (!location.ok) return { ok: false, error: location.error }
   const key = readText(item, "key")
   if (key.problem !== undefined) return { ok: false, error: key.problem }
   const dependsOn = parseDependsOn(item.depends_on, "depends_on")
@@ -309,6 +314,7 @@ function parseOpenItem(raw: unknown): ParsedOpenItem {
       ...(maxSteps.value === undefined ? {} : { maxSteps: maxSteps.value }),
       stages: stages.value,
       ...(role.value === undefined ? {} : { role: role.value }),
+      ...location.fields,
       ...(key.value === undefined ? {} : { key: key.value }),
       ...(hasDependsOn ? { dependsOn: dependsOn.value } : {}),
     },

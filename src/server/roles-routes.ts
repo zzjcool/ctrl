@@ -3,6 +3,7 @@ import { RoleError, createRoleService } from "../focus/roles.ts"
 import type { RoleService } from "../focus/roles.ts"
 import { resolveFocusPiConfig } from "../runtime/pi-config.ts"
 import { ROLE_FOCUS_MAX_LIMIT } from "../focus/role-focuses.ts"
+import { roleTemplates } from "../shared/machine-types.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -105,6 +106,14 @@ async function routeRolesRequest(
       return
     }
     await routeRoleFocuses(response, url, method, service, decodeRoleId(tail))
+    return
+  }
+  if (tail === "templates") {
+    if (method !== "GET") {
+      methodNotAllowed(response, method)
+      return
+    }
+    sendJson(response, 200, { templates: roleTemplates() })
     return
   }
   if (tail === undefined) {

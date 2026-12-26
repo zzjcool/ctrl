@@ -96,6 +96,7 @@ function readAgentActivity(raw) {
       args: typeof entry.args === "string" ? entry.args : "",
       text: typeof entry.text === "string" ? entry.text : "",
       isError: entry.isError === true,
+      ...Object.fromEntries(["machineId", "machineName", "cwd"].filter((key) => typeof entry[key] === "string" && entry[key].trim() !== "").map((key) => [key, entry[key].trim()])),
     })
   }
   return out
@@ -128,11 +129,16 @@ function agentArgsValue(raw) {
   }
 }
 
+function agentLocation(entry) {
+  return Object.fromEntries(["machineId", "machineName", "cwd"].filter((key) => typeof entry[key] === "string" && entry[key].trim() !== "").map((key) => [key, entry[key].trim()]))
+}
+
 function agentToolCard(entry) {
   const name = entry.toolName || "tool"
   const card = createCardFor(name)
-  if (entry.kind === "tool_call") callInto(card, { name, args: agentArgsValue(entry.args) }, entry.ts)
-  else resultInto(card, { name, output: entry.text, ok: entry.isError !== true }, entry.ts)
+  const location = agentLocation(entry)
+  if (entry.kind === "tool_call") callInto(card, { name, args: agentArgsValue(entry.args), ...location }, entry.ts)
+  else resultInto(card, { name, output: entry.text, ok: entry.isError !== true, ...location }, entry.ts)
   return card
 }
 
@@ -150,7 +156,7 @@ function agentToolItems(activity, items, pending) {
     const queue = pending.get(name)
     const open = queue === undefined ? undefined : queue.shift()
     if (open !== undefined) {
-      resultInto(open.card, { name, output: entry.text, ok: entry.isError !== true }, entry.ts)
+      resultInto(open.card, { name, output: entry.text, ok: entry.isError !== true, ...agentLocation(entry) }, entry.ts)
       open.entry = { ...open.entry, kind: "tool_result" }
       continue
     }

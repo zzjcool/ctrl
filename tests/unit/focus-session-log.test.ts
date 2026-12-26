@@ -72,6 +72,32 @@ const REAL_LOG = [
   assistant("e8", "2026-12-14T16:22:02.000Z", [], { usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, stopReason: "aborted" }),
 ]
 
+test("remote tool result details backfill machine location onto the tool call and result", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-focus-log-location-"))
+  try {
+    const file = path.join(root, "s.jsonl")
+    const result = toolResult("e2", "2026-12-14T16:21:50.519Z", "bash", "ok")
+    const message = result.message as Record<string, unknown>
+    message.details = { ctrlLocation: { machineId: "mach-1", machineName: "dev-box", cwd: "/srv/app" } }
+    await writeFile(file, jsonl([
+      assistant("e1", "2026-12-14T16:21:50.481Z", [
+        { type: "toolCall", id: "call-1", name: "bash", arguments: { command: "ls" } },
+      ]),
+      result,
+    ]))
+    const log = readFocusSessionLog(root)
+    assert.equal(log.activity.length, 2)
+    for (const entry of log.activity) {
+      assert.equal(entry.machineId, "mach-1")
+      assert.equal(entry.machineName, "dev-box")
+      assert.equal(entry.cwd, "/srv/app")
+    }
+    assert.equal(readFocusSessionLog(root, 1).activity[0]?.machineId, "mach-1")
+  } finally {
+    await rmTree(root)
+  }
+})
+
 test("a missing directory or an empty one reads as no activity and zero usage", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "ctrl-focus-log-empty-"))
   try {

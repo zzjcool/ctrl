@@ -220,10 +220,10 @@ test("every second-level page body keeps that 16px left and right edge", () => {
   const pages = [...html.matchAll(/data-work-page="([a-z]+)"/g)].map((match) => match[1])
   assert.deepEqual(
     pages,
-    ["focus", "job", "memory", "observe", "roles", "capabilities", "triggers", "settings"],
+    ["focus", "job", "memory", "observe", "roles", "machines", "capabilities", "triggers", "settings"],
     "the seven pages share one head, one body and therefore one margin",
   )
-  assert.match(workJs, /const WORK_NAMES = \["focus", "job", "memory", "observe", "roles", "capabilities", "triggers", "settings"\]/)
+  assert.match(workJs, /const WORK_NAMES = \["focus", "job", "memory", "observe", "roles", "machines", "capabilities", "triggers", "settings"\]/)
   for (const page of pages) {
     const start = html.indexOf(`data-work-page="${page}"`)
     const end = html.indexOf("data-work-page=", start + 1)

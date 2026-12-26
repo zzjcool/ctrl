@@ -1,7 +1,3 @@
-import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs"
-import path from "node:path"
-import { resolveTmpDir } from "../shared/data-dirs.ts"
 import { parseRoleSnapshot } from "../shared/role-types.ts"
 import type { RoleSnapshot } from "../shared/role-types.ts"
 import {
@@ -24,10 +20,6 @@ import type {
 } from "../ports/focus-actor.ts"
 import { isSettledOutcome, splitFrames } from "../ports/worker.ts"
 import type { SettledFrame, SplitFrames, WorkerUsage } from "../ports/worker.ts"
-export const FOCUS_SOCKET_FILENAME = "focus-runtime.sock"
-const FOCUS_PID_FILENAME = "focus-runtime.pid"
-export const FOCUS_SOCKET_BUDGET_BYTES = 96
-export const FOCUS_SOCKET_DIR = path.join(resolveTmpDir(), "ctrl-focus")
 const FOCUS_DAEMON_OPS = [
   "open",
   "attach",
@@ -144,6 +136,10 @@ export interface FocusDaemonWorkerStartSpec {
   idleTimeoutMs?: number
   appendSystemPrompt?: string
   memoryDbPath?: string
+  machineId?: string
+  machineName?: string
+  roleId?: string
+  ctrlRoot?: string
 }
 
 interface FocusDaemonRequestWorkerStart {
@@ -239,43 +235,16 @@ export type FocusDaemonFrame =
   | FocusDaemonSpeedPush
   | FocusDaemonWorkerSpeedPush
 
-export function focusRuntimeSocketPath(agentHome: string): string {
-  const root = path.resolve(agentHome)
-  const direct = path.join(root, FOCUS_SOCKET_FILENAME)
-  if (Buffer.byteLength(direct, "utf8") <= FOCUS_SOCKET_BUDGET_BYTES) return direct
-  mkdirSync(FOCUS_SOCKET_DIR, { recursive: true, mode: 0o700 })
-  const digest = createHash("sha256").update(root).digest("hex").slice(0, 16)
-  return path.join(FOCUS_SOCKET_DIR, `${digest}.sock`)
-}
-
-export function focusRuntimePidPath(agentHome: string): string {
-  return path.join(path.resolve(agentHome), FOCUS_PID_FILENAME)
-}
-
-export function writeFocusRuntimePid(agentHome: string, pid: number = process.pid): void {
-  const file = focusRuntimePidPath(agentHome)
-  mkdirSync(path.dirname(file), { recursive: true })
-  writeFileSync(file, `${pid}\n`, { mode: 0o600 })
-}
-
-export function clearFocusRuntimePid(agentHome: string): void {
-  const file = focusRuntimePidPath(agentHome)
-  if (!existsSync(file)) return
-  try {
-    unlinkSync(file)
-  } catch {
-
-  }
-}
-
-export function clearFocusSocket(socketPath: string): void {
-  if (!existsSync(socketPath)) return
-  try {
-    unlinkSync(socketPath)
-  } catch {
-
-  }
-}
+export {
+  FOCUS_SOCKET_BUDGET_BYTES,
+  FOCUS_SOCKET_DIR,
+  FOCUS_SOCKET_FILENAME,
+  clearFocusRuntimePid,
+  clearFocusSocket,
+  focusRuntimePidPath,
+  focusRuntimeSocketPath,
+  writeFocusRuntimePid,
+} from "./focus-runtime-paths.ts"
 
 export function encodeFocusFrame(frame: FocusDaemonFrame): string {
   return `${JSON.stringify(frame)}\n`
@@ -342,6 +311,8 @@ function parseFocusActorSpec(value: unknown): FocusActorSpec | undefined {
   if (!optionalMatches(record.systemPrompt, isString)) return undefined
   if (!optionalMatches(record.protocolVersion, isNumber)) return undefined
   if (!optionalMatches(record.deployRequired, isBoolean)) return undefined
+  if (!optionalMatches(record.machineId, isString)) return undefined
+  if (!optionalMatches(record.machineName, isString)) return undefined
   const limits = record.limits === undefined ? undefined : parseLimits(record.limits)
   if (record.limits !== undefined && limits === undefined) return undefined
   let role: RoleSnapshot | undefined
@@ -362,6 +333,8 @@ function parseFocusActorSpec(value: unknown): FocusActorSpec | undefined {
     ...(typeof record.protocolVersion === "number" ? { protocolVersion: record.protocolVersion } : {}),
     ...(limits === undefined ? {} : { limits }),
     ...(typeof record.deployRequired === "boolean" ? { deployRequired: record.deployRequired } : {}),
+    ...(typeof record.machineId === "string" ? { machineId: record.machineId } : {}),
+    ...(typeof record.machineName === "string" ? { machineName: record.machineName } : {}),
     ...(role === undefined ? {} : { role }),
   }
 }
@@ -593,6 +566,10 @@ function parseWorkerStartSpec(value: unknown): FocusDaemonWorkerStartSpec | unde
   if (!optionalMatches(record.sessionPath, isString)) return undefined
   if (!optionalMatches(record.appendSystemPrompt, isString)) return undefined
   if (!optionalMatches(record.memoryDbPath, isString)) return undefined
+  if (!optionalMatches(record.machineId, isString)) return undefined
+  if (!optionalMatches(record.machineName, isString)) return undefined
+  if (!optionalMatches(record.roleId, isString)) return undefined
+  if (!optionalMatches(record.ctrlRoot, isString)) return undefined
   if (!optionalMatches(record.timeoutMs, isPositiveNumber)) return undefined
   if (!optionalMatches(record.idleTimeoutMs, isPositiveNumber)) return undefined
   return {
@@ -608,6 +585,10 @@ function parseWorkerStartSpec(value: unknown): FocusDaemonWorkerStartSpec | unde
     ...(typeof record.sessionPath === "string" ? { sessionPath: record.sessionPath } : {}),
     ...(typeof record.appendSystemPrompt === "string" ? { appendSystemPrompt: record.appendSystemPrompt } : {}),
     ...(typeof record.memoryDbPath === "string" ? { memoryDbPath: record.memoryDbPath } : {}),
+    ...(typeof record.machineId === "string" ? { machineId: record.machineId } : {}),
+    ...(typeof record.machineName === "string" ? { machineName: record.machineName } : {}),
+    ...(typeof record.roleId === "string" ? { roleId: record.roleId } : {}),
+    ...(typeof record.ctrlRoot === "string" ? { ctrlRoot: record.ctrlRoot } : {}),
     ...(typeof record.timeoutMs === "number" ? { timeoutMs: record.timeoutMs } : {}),
     ...(typeof record.idleTimeoutMs === "number" ? { idleTimeoutMs: record.idleTimeoutMs } : {}),
   }

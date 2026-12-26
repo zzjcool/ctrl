@@ -683,3 +683,26 @@
     transform: none;
   }
 }
+
+.tool .tool-machine {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 96px;
+  height: 20px;
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  line-height: 20px;
+}
+
+@media (max-width: 620px) {
+  .tool .tool-machine {
+    max-width: 64px;
+  }
+}

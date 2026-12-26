@@ -2,6 +2,46 @@ import { charLimit, countLimit, limitExceededMessage } from "../limits.ts"
 
 type FocusCheckKind = (typeof FOCUS_CHECK_KINDS)[number]
 
+
+export interface CheckCommandResult {
+  ok: boolean
+  code: number | null
+  signal: string | null
+  stdout: string
+  stderr: string
+  timedOut: boolean
+}
+
+export interface CheckCommandOptions {
+  cwd: string
+  timeoutMs?: number
+  shell?: boolean
+  env?: NodeJS.ProcessEnv
+}
+
+export type CheckRunFn = (command: string, args: string[], opts: CheckCommandOptions) => Promise<CheckCommandResult>
+
+export interface CheckOutcome {
+  check: FocusCheck
+  met: boolean
+  detail: string
+}
+
+export interface CheckRunOptions {
+  cwd: string
+  timeoutMs?: number
+  httpTimeoutMs?: number
+  run?: CheckRunFn
+  fetchImpl?: typeof fetch
+}
+
+export interface ChecksGateVerdict {
+  passed: boolean
+  outcomes: CheckOutcome[]
+  evidence: string[]
+  failureSummary?: string
+}
+
 export const MIN_FOCUS_CHECK_TIMEOUT_MS = 1_000
 
 export const MAX_FOCUS_CHECK_TIMEOUT_MS = 600_000
@@ -16,6 +56,7 @@ export interface FocusCheck {
   expect?: string
   sha?: string
   timeoutMs?: number
+  where?: "workspace" | "ctrl"
 }
 
 export const MAX_FOCUS_CHECKS = 12
@@ -59,7 +100,7 @@ function isFocusCheckKind(value: unknown): value is FocusCheckKind {
 
 const FOCUS_CHECK_TEXT_FIELDS = ["label", "run", "cwd", "path", "url", "expect", "sha"] as const
 
-const FOCUS_CHECK_KEYS = ["kind", ...FOCUS_CHECK_TEXT_FIELDS, "timeoutMs"] as const
+const FOCUS_CHECK_KEYS = ["kind", ...FOCUS_CHECK_TEXT_FIELDS, "timeoutMs", "where"] as const
 
 function clip(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
@@ -130,6 +171,9 @@ export function focusCheckProblem(value: unknown): string | undefined {
   if (check.kind === "deploy" && clip(check.sha) !== undefined && clip(check.path) === undefined) {
     return "deploy 的 sha 需要 path 指明被检查的仓库或 dist 目录"
   }
+  if (check.where !== undefined && check.where !== "workspace" && check.where !== "ctrl") {
+    return `where 必须是 workspace 或 ctrl（got ${JSON.stringify(check.where)}）`
+  }
   if (check.timeoutMs !== undefined && checkTimeout(check.timeoutMs) === undefined) {
     return (
       `timeoutMs 当前 ${JSON.stringify(check.timeoutMs)}，必须是 ${MIN_FOCUS_CHECK_TIMEOUT_MS} 到 ` +
@@ -152,6 +196,7 @@ export function normalizeFocusCheck(value: unknown): FocusCheck | undefined {
   const expect = clip(check.expect)
   const sha = clip(check.sha)
   const timeoutMs = checkTimeout(check.timeoutMs)
+  const where = check.where === "workspace" || check.where === "ctrl" ? check.where : undefined
   return {
     kind,
     ...(label === undefined ? {} : { label }),
@@ -162,6 +207,7 @@ export function normalizeFocusCheck(value: unknown): FocusCheck | undefined {
     ...(expect === undefined ? {} : { expect }),
     ...(sha === undefined ? {} : { sha }),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(where === undefined ? {} : { where }),
   }
 }
 

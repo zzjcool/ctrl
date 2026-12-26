@@ -261,7 +261,9 @@ test("one agent, named on disk, with one log and no machine", async () => {
   assert.equal(sidecar.cwd, fixture.workspace)
 
   assert.deepEqual((await api("GET", "/api/jobs")).json, { jobs: [], focusActors: [] })
-  assert.equal((await api("GET", "/api/machines")).status, 404)
+  const machines = await api("GET", "/api/machines")
+  assert.equal(machines.status, 200)
+  assert.deepEqual(machines.json.machines.map((entry: { id: string }) => entry.id), ["local"])
 
   assert.equal((await api("GET", "/api/agents")).status, 200)
 })
@@ -1099,7 +1101,9 @@ test("an empty message is refused, and there is no machine to describe", async (
   const empty = await api("POST", "/api/agent/messages", { text: "   " })
   assert.equal(empty.status, 400, empty.text)
 
-  assert.equal((await api("GET", "/api/machines")).status, 404)
+  const machines = await api("GET", "/api/machines")
+  assert.equal(machines.status, 200)
+  assert.deepEqual(machines.json.machines.map((entry: { id: string }) => entry.id), ["local"])
 
   assert.equal((await api("POST", "/api/jobs", {})).status, 405)
 })

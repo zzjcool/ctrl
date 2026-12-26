@@ -99,6 +99,10 @@ export function loadTriggers() {
   return view("triggers", () => withViewCss(["work"], () => import("./triggers.js")))
 }
 
+export function loadMachines() {
+  return view("machines", () => withViewCss(["work"], () => import("./machines.js")))
+}
+
 function loadMemory() {
   return view("memory", () =>
     withViewCss(["work"], () =>
@@ -420,6 +424,25 @@ function capabilitiesPageOpen() {
     .catch(() => hideWorkLoading("capabilities"))
 }
 
+function machinesPageOpen() {
+  const mod = loadedView("machines")
+  if (mod) {
+    hideWorkLoading("machines")
+    mod.machinesPageOpen()
+    return
+  }
+  void loadMachines()
+    .then((loaded) => {
+      if (workPage() === "machines" && !detailOpen()) {
+        hideWorkLoading("machines")
+        loaded.machinesPageOpen()
+      } else {
+        hideWorkLoading("machines")
+      }
+    })
+    .catch(() => hideWorkLoading("machines"))
+}
+
 function triggersPageOpen() {
   const mod = loadedView("triggers")
   if (mod) {
@@ -447,6 +470,7 @@ setWorkViews({
   clearArmedDelete,
   settingsPageOpen,
   rolesPageOpen,
+  machinesPageOpen,
   capabilitiesPageOpen,
   triggersPageOpen,
 })
@@ -462,6 +486,7 @@ function preloadViews() {
     loadCapabilitiesList(),
     loadCapabilitiesDetail(),
     loadTriggers(),
+    loadMachines(),
     loadMemory(),
     loadJobDetail(),
   ]).then(() => undefined)

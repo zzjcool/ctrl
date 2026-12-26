@@ -438,7 +438,7 @@ async function factsOf(context: PageContext): Promise<Record<string, any>> {
 }
 
 function assertNoSelectedBar(facts: Record<string, any>, where: string): void {
-  assert.equal(facts.rows.length, 7, `${where} keeps seven navigation rows`)
+  assert.equal(facts.rows.length, 8, `${where} keeps eight navigation rows`)
   for (const row of facts.rows) {
     assert.equal(row.borderLeft, "0px", `${where}: ${row.id} paints no left border`)
     assert.equal(row.beforeContent, "none", `${where}: ${row.id} paints no left pseudo bar`)
@@ -1059,7 +1059,7 @@ async function runPhoneScenario(devtools: Devtools, url: string, viewport: Viewp
     await page.evaluate(`(() => { document.getElementById('panel-toggle').click(); return true })()`)
     await page.waitFor(`document.body.classList.contains('panel-open')`)
     const menu = await factsOf(page)
-    assert.equal(menu.rows.length, 7, "the phone drawer keeps all seven navigation rows")
+    assert.equal(menu.rows.length, 8, "the phone drawer keeps all eight navigation rows")
     assert.deepEqual(menu.memoryBadge, { text: "记忆", badgeCount: 0 }, "the phone drawer memory row carries no number")
     for (const row of menu.rows) {
       assert.equal(row.w > 300, true, `phone row ${row.id} keeps its full drawer width`)

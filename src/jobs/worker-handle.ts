@@ -26,6 +26,10 @@ export interface JobWorkerStartSpec {
   idleTimeoutMs?: number
   appendSystemPrompt?: string
   memoryDbPath?: string
+  machineId?: string
+  machineName?: string
+  roleId?: string
+  ctrlRoot?: string
 }
 
 export interface JobWorkerLauncher {

@@ -1,4 +1,4 @@
-const ROUTE_PAGES = ["focus", "job", "memory", "observe", "roles", "capabilities", "triggers", "settings"]
+const ROUTE_PAGES = ["focus", "job", "memory", "observe", "roles", "machines", "capabilities", "triggers", "settings"]
 const HASH_ROOT = "#/"
 const FOCUS_AGENT_SUB = "agent"
 const LEGACY_HASH_PAGES = { agent: "focus", worker: "focus" }

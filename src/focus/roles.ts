@@ -6,8 +6,10 @@ import type { CtrlPiLocation } from "../shared/ctrl-pi.ts"
 import { discoverRoleRegistry, roleOptionsFromRegistry } from "../shared/role-resources.ts"
 import { capabilityRegistryFromDb } from "../capabilities/registry.ts"
 import type { RoleRegistry } from "../shared/role-resources.ts"
-import { cloneRole } from "../shared/role-types.ts"
+import { cloneRole, parseStoredMachinePolicy } from "../shared/role-types.ts"
 import type { Role, RoleOptions } from "../shared/role-types.ts"
+import { parseRoleMachinePolicy, type RoleMachinePolicy } from "../shared/machine-types.ts"
+import { listRemoteMachinesFromDb } from "../machines/service.ts"
 import { listRoleFocuses } from "./role-focuses.ts"
 import type { RoleFocusList } from "./role-focuses.ts"
 import { charLimit, countLimit, limitExceededMessage } from "../shared/limits.ts"
@@ -36,9 +38,10 @@ const ROLE_FIELDS: ReadonlySet<string> = new Set([
   "skills",
   "mcpServers",
   "extensions",
+  "machinePolicy",
 ])
 const ROLE_COLUMNS =
-  "id, name, description, system_prompt, workdir, skills_json, mcp_servers_json, extensions_json, created_at, updated_at"
+  "id, name, description, system_prompt, workdir, skills_json, mcp_servers_json, extensions_json, machine_policy_json, created_at, updated_at"
 
 export class RoleError extends Error {
   readonly status: number
@@ -77,6 +80,7 @@ interface RoleRow {
   skills_json: string
   mcp_servers_json: string
   extensions_json: string
+  machine_policy_json?: string | null
   created_at: string
   updated_at: string
 }
@@ -89,6 +93,7 @@ interface CreateInput {
   skills: string[]
   mcpServers: string[]
   extensions: string[]
+  machinePolicy?: RoleMachinePolicy
 }
 
 interface UpdateInput {
@@ -99,6 +104,7 @@ interface UpdateInput {
   skills?: string[]
   mcpServers?: string[]
   extensions?: string[]
+  machinePolicy?: RoleMachinePolicy
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -120,7 +126,17 @@ function parseStringArray(text: string): string[] {
   }
 }
 
+function storedMachinePolicyOf(raw: unknown): RoleMachinePolicy | undefined {
+  if (typeof raw !== "string" || raw.trim() === "") return undefined
+  try {
+    return parseStoredMachinePolicy(JSON.parse(raw))
+  } catch {
+    return undefined
+  }
+}
+
 function mapRoleRow(row: RoleRow): Role {
+  const machinePolicy = storedMachinePolicyOf(row.machine_policy_json)
   return {
     id: String(row.id),
     name: String(row.name),
@@ -130,6 +146,7 @@ function mapRoleRow(row: RoleRow): Role {
     skills: parseStringArray(String(row.skills_json ?? "[]")),
     mcpServers: parseStringArray(String(row.mcp_servers_json ?? "[]")),
     extensions: parseStringArray(String(row.extensions_json ?? "[]")),
+    ...(machinePolicy === undefined ? {} : { machinePolicy }),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   }
@@ -201,11 +218,12 @@ function parseText(value: unknown, field: string, spec: LimitSpec, fixExample: s
   return text
 }
 
-function parseWorkdir(value: unknown): string {
+function parseWorkdir(value: unknown, remoteAllowed: boolean = false): string {
   if (typeof value !== "string") throw new RoleError(400, "workdir must be a string")
   const raw = value.trim()
   if (raw === "") return ""
   if (!path.isAbsolute(raw)) throw new RoleError(400, "workdir must be an absolute path")
+  if (remoteAllowed) return raw
   const resolved = path.resolve(raw)
   let info
   try {
@@ -215,6 +233,36 @@ function parseWorkdir(value: unknown): string {
   }
   if (!info.isDirectory()) throw new RoleError(400, `workdir must be a directory: ${resolved}`)
   return resolved
+}
+
+function parseMachinePolicyInput(value: unknown): RoleMachinePolicy {
+  const parsed = parseRoleMachinePolicy(value)
+  if (!parsed.ok) throw new RoleError(400, parsed.error)
+  return parsed.policy
+}
+
+function remoteWorkdirAllowed(policy: RoleMachinePolicy | undefined): boolean {
+  return policy !== undefined && policy.machines.mode !== "local-only"
+}
+
+function validateMachinePolicyReferences(store: MemoryDb, policy: RoleMachinePolicy | undefined): void {
+  if (policy === undefined || policy.machines.mode === "local-only") return
+  const machines = listRemoteMachinesFromDb(store)
+  for (const id of policy.machines.ids) {
+    if (!machines.some((machine) => machine.id === id)) {
+      throw new RoleError(400, `machinePolicy.machines.ids references unknown machine: ${id}`)
+    }
+  }
+  const defaultValue = policy.machines.default
+  if (defaultValue === "" || defaultValue === "local") return
+  const machine = machines.find((entry) => entry.id === defaultValue)
+  if (machine === undefined) throw new RoleError(400, `machinePolicy.machines.default references unknown machine: ${defaultValue}`)
+  if (policy.machines.mode === "selected" && !policy.machines.ids.includes(defaultValue)) {
+    throw new RoleError(400, "machinePolicy.machines.default must be included in machines.ids for mode=selected")
+  }
+  if (policy.machines.mode === "tagged" && !policy.machines.tags.some((tag) => machine.tags.includes(tag))) {
+    throw new RoleError(400, "machinePolicy.machines.default must match one of the machinePolicy tags")
+  }
 }
 
 function parseNameList(value: unknown, field: string, available: ReadonlySet<string>): string[] {
@@ -291,7 +339,8 @@ function parseCreateInput(input: unknown): Omit<CreateInput, "skills" | "mcpServ
   const systemPrompt = hasProvided(body, "systemPrompt")
     ? parseText(body.systemPrompt, "systemPrompt", ROLE_SYSTEM_PROMPT_LIMIT, "分段列出关键指令")
     : ""
-  const workdir = hasProvided(body, "workdir") ? parseWorkdir(body.workdir) : ""
+  const machinePolicy = hasProvided(body, "machinePolicy") ? parseMachinePolicyInput(body.machinePolicy) : undefined
+  const workdir = hasProvided(body, "workdir") ? parseWorkdir(body.workdir, remoteWorkdirAllowed(machinePolicy)) : ""
   const needsRegistry =
     hasProvided(body, "skills") || hasProvided(body, "mcpServers") || hasProvided(body, "extensions")
   return {
@@ -299,6 +348,7 @@ function parseCreateInput(input: unknown): Omit<CreateInput, "skills" | "mcpServ
     description,
     systemPrompt,
     workdir,
+    ...(machinePolicy === undefined ? {} : { machinePolicy }),
     rawSkills: body.skills,
     rawMcpServers: body.mcpServers,
     rawExtensions: body.extensions,
@@ -306,7 +356,7 @@ function parseCreateInput(input: unknown): Omit<CreateInput, "skills" | "mcpServ
   }
 }
 
-function parseUpdateInput(patch: unknown): UpdateInput & { needsRegistry: boolean } {
+function parseUpdateInput(patch: unknown, existingPolicy?: RoleMachinePolicy): UpdateInput & { needsRegistry: boolean } {
   const body = inputObject(patch, "role patch")
   const result: UpdateInput & { needsRegistry: boolean } = { needsRegistry: false }
   if (hasProvided(body, "name")) result.name = parseName(body.name)
@@ -316,8 +366,10 @@ function parseUpdateInput(patch: unknown): UpdateInput & { needsRegistry: boolea
   if (hasProvided(body, "systemPrompt")) {
     result.systemPrompt = parseText(body.systemPrompt, "systemPrompt", ROLE_SYSTEM_PROMPT_LIMIT, "分段列出关键指令")
   }
+  const machinePolicy = hasProvided(body, "machinePolicy") ? parseMachinePolicyInput(body.machinePolicy) : undefined
+  if (machinePolicy !== undefined) result.machinePolicy = machinePolicy
   if (hasProvided(body, "workdir")) {
-    result.workdir = parseWorkdir(body.workdir)
+    result.workdir = parseWorkdir(body.workdir, remoteWorkdirAllowed(machinePolicy ?? existingPolicy))
   }
   if (hasProvided(body, "skills")) {
     result.skills = body.skills as string[]
@@ -373,14 +425,15 @@ async function createRole(opts: RoleServiceOptions, input: unknown): Promise<Rol
         ? []
         : parseNameList(parsed.rawExtensions, "extensions", available.extensions)
   }
+  validateMachinePolicyReferences(store, parsed.machinePolicy)
   if (nameTaken(store, parsed.name)) throw new RoleError(409, `role name already exists: ${parsed.name}`)
   const id = `role-${randomUUID()}`
   const stamp = (opts.now ?? (() => new Date()))().toISOString()
   try {
     store
       .prepare(
-        `INSERT INTO roles (id, name, description, system_prompt, workdir, skills_json, mcp_servers_json, extensions_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO roles (id, name, description, system_prompt, workdir, skills_json, mcp_servers_json, extensions_json, machine_policy_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -391,6 +444,7 @@ async function createRole(opts: RoleServiceOptions, input: unknown): Promise<Rol
         JSON.stringify(skills),
         JSON.stringify(mcpServers),
         JSON.stringify(extensions),
+        parsed.machinePolicy === undefined ? "{}" : JSON.stringify(parsed.machinePolicy),
         stamp,
         stamp,
       )
@@ -407,6 +461,7 @@ async function createRole(opts: RoleServiceOptions, input: unknown): Promise<Rol
     skills,
     mcpServers,
     extensions,
+    ...(parsed.machinePolicy === undefined ? {} : { machinePolicy: parsed.machinePolicy }),
     createdAt: stamp,
     updatedAt: stamp,
   }
@@ -439,7 +494,9 @@ async function updateRole(opts: RoleServiceOptions, id: string, patch: unknown):
   const existingRow = readRowById(store, id)
   if (existingRow === undefined) throw new RoleError(404, `role ${id} not found`)
   const existing = mapRoleRow(existingRow)
-  const parsed = parseUpdateInput(patch)
+  const parsed = parseUpdateInput(patch, existing.machinePolicy)
+  const machinePolicy = parsed.machinePolicy ?? existing.machinePolicy
+  validateMachinePolicyReferences(store, parsed.machinePolicy)
   const { skills, mcpServers, extensions } = await resolveUpdateLists(opts, existing, parsed)
   const nextName = parsed.name ?? existing.name
   if (parsed.name !== undefined && nameTaken(store, nextName, id)) {
@@ -450,10 +507,11 @@ async function updateRole(opts: RoleServiceOptions, id: string, patch: unknown):
   const systemPrompt = parsed.systemPrompt ?? existing.systemPrompt
   const workdir = parsed.workdir ?? existing.workdir
   const updatedAt = (opts.now ?? (() => new Date()))().toISOString()
+  const machinePolicyJson = machinePolicy === undefined ? "{}" : JSON.stringify(machinePolicy)
   try {
     const result = store
       .prepare(
-        `UPDATE roles SET name = ?, description = ?, system_prompt = ?, workdir = ?, skills_json = ?, mcp_servers_json = ?, extensions_json = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE roles SET name = ?, description = ?, system_prompt = ?, workdir = ?, skills_json = ?, mcp_servers_json = ?, extensions_json = ?, machine_policy_json = ?, updated_at = ? WHERE id = ?`,
       )
       .run(
         name,
@@ -463,6 +521,7 @@ async function updateRole(opts: RoleServiceOptions, id: string, patch: unknown):
         JSON.stringify(skills),
         JSON.stringify(mcpServers),
         JSON.stringify(extensions),
+        machinePolicyJson,
         updatedAt,
         id,
       )
@@ -481,6 +540,7 @@ async function updateRole(opts: RoleServiceOptions, id: string, patch: unknown):
     skills,
     mcpServers,
     extensions,
+    ...(machinePolicy === undefined ? {} : { machinePolicy }),
     createdAt: existing.createdAt,
     updatedAt,
   }

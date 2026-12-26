@@ -34,6 +34,8 @@ export const TOOL_SUMMARY = {
     "Install/update MCP, Skill or Extension (plugin) in one command; validates+probes, masks secrets, optional role binding.",
   trigger_manage:
     "Ctrl triggers via action list/get/preview/create/update/pause/resume/run/runs/delete; run costs tokens, delete final.",
+  machine_manage:
+    "Inspect machines (list/get/test/probe); add/update/remove/trust_host are human-only and denied for agents in MVP.",
   ask_user: `Put a user-only decision in their focus list (question ≤${QUESTION_TEXT_MAX} chars, ≤${QUESTION_OPTIONS_MAX} options ≤${QUESTION_OPTION_MAX} each), holding the waiting item.`,
   answer_question: "Answer a question you left open, so the item that was waiting for it starts again.",
   search_context:

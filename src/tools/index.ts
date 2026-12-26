@@ -25,6 +25,8 @@ import { resolveFocusPiConfig } from "../runtime/pi-config.ts"
 import type { FocusPiConfig } from "../runtime/pi-config.ts"
 import { createToolHelpTool, TOOL_HELP_TOOL_NAME } from "./help.ts"
 import { createPreviewTool, previewDirOf } from "./preview.ts"
+import { createMachineManageTool, MACHINE_MANAGE_TOOL_NAME } from "./machine-manage.ts"
+import { dataRootOfAgentHome } from "../shared/data-dirs.ts"
 import { createProposalActionTool } from "./proposal-action.ts"
 import { withSummaries } from "./summary.ts"
 
@@ -40,6 +42,7 @@ export const CONTROL_PLANE_TOOL_NAMES: readonly string[] = [
   ...ROLE_CAPABILITY_TOOL_NAMES,
   ...INSTALL_CAPABILITY_TOOL_NAMES,
   TRIGGER_MANAGE_TOOL_NAME,
+  MACHINE_MANAGE_TOOL_NAME,
   "ask_user",
   "answer_question",
   "search_context",
@@ -91,6 +94,7 @@ interface CreateToolsOptions {
   onTriggerChange?: () => void
 
   roleConfig?: FocusPiConfig
+  ctrlRoot?: string
 }
 
 function memoryTools(): ToolSpec[] {
@@ -129,6 +133,10 @@ function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefine
   const triggerTool = createMainTriggerTool(opts.triggers, {
     ...(opts.onTriggerChange === undefined ? {} : { onTriggerChange: opts.onTriggerChange }),
   })
+  const machineManageTool = createMachineManageTool({
+    db,
+    ctrlRoot: opts.ctrlRoot ?? opts.roleConfig?.ctrlRoot ?? dataRootOfAgentHome(opts.agentHome) ?? opts.agentHome,
+  })
   const tools = [
     ...createJobTools({ agentHome: opts.agentHome, runner: opts.runner, db }),
     createProposalActionTool({
@@ -140,6 +148,7 @@ function controlPlaneTools(opts: CreateToolsOptions, db: DatabaseSync | undefine
     ...roleCapabilityTools,
     ...installCapabilityTools,
     triggerTool,
+    machineManageTool,
     createAskTool({
       db,
       lastSeq: opts.lastSeq,

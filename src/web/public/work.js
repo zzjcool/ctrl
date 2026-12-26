@@ -12,6 +12,7 @@ import { ensureViewCss } from "./view-css.js"
 
 let settingsPageOpen = () => {}
 let rolesPageOpen = () => {}
+let machinesPageOpen = () => {}
 let capabilitiesPageOpen = () => {}
 let triggersPageOpen = () => {}
 let startObserve = () => {}
@@ -29,6 +30,7 @@ export function setWorkViews(hooks) {
   const source = hooks && typeof hooks === "object" ? hooks : {}
   if (typeof source.settingsPageOpen === "function") settingsPageOpen = source.settingsPageOpen
   if (typeof source.rolesPageOpen === "function") rolesPageOpen = source.rolesPageOpen
+  if (typeof source.machinesPageOpen === "function") machinesPageOpen = source.machinesPageOpen
   if (typeof source.capabilitiesPageOpen === "function") capabilitiesPageOpen = source.capabilitiesPageOpen
   if (typeof source.triggersPageOpen === "function") triggersPageOpen = source.triggersPageOpen
   if (typeof source.startObserve === "function") startObserve = source.startObserve
@@ -52,7 +54,7 @@ const PREVIEW_SPLIT = ".stage.has-preview"
 const ASIDE_VIEW = "work"
 const BACK_SETTLE_MS = 500
 
-export const WORK_NAMES = ["focus", "job", "memory", "observe", "roles", "capabilities", "triggers", "settings"]
+export const WORK_NAMES = ["focus", "job", "memory", "observe", "roles", "machines", "capabilities", "triggers", "settings"]
 
 const WORK_VIEW_CSS = {
   focus: ["work", "focus"],
@@ -60,6 +62,7 @@ const WORK_VIEW_CSS = {
   memory: ["work"],
   observe: ["work", "observe"],
   roles: ["work", "focus"],
+  machines: ["work"],
   capabilities: ["work"],
   triggers: ["work"],
   settings: ["work"],
@@ -71,18 +74,19 @@ export function ensureWorkCss(name) {
   return Promise.all(views.map((view) => ensureViewCss(view))).then(() => undefined)
 }
 
-const WORK_TITLES = { focus: "focus", "focus-agent": "focus", job: "worker agent", memory: "记忆", observe: "观测", roles: "角色", capabilities: "能力", triggers: "触发器", settings: "设置" }
+const WORK_TITLES = { focus: "focus", "focus-agent": "focus", job: "worker agent", memory: "记忆", observe: "观测", roles: "角色", machines: "机器", capabilities: "能力", triggers: "触发器", settings: "设置" }
 
 const DETAIL_HOSTS = {
   focus: ["focus-panel", "focus-detail"],
   "focus-agent": ["focus-panel", "focus-agent"],
   job: ["job-panel", "job-detail"],
   roles: ["roles-panel", "roles-detail"],
+  machines: ["machines-panel", "machines-detail"],
   capabilities: ["capabilities-panel", "capabilities-detail"],
   triggers: ["triggers-panel", "triggers-detail"],
 }
 
-const DETAIL_PAGES = { focus: "focus", "focus-agent": "focus", job: "job", roles: "roles", capabilities: "capabilities", triggers: "triggers" }
+const DETAIL_PAGES = { focus: "focus", "focus-agent": "focus", job: "job", roles: "roles", machines: "machines", capabilities: "capabilities", triggers: "triggers" }
 
 const DETAIL_FALLBACK = { job: "focus" }
 
@@ -93,6 +97,7 @@ const DETAIL_LOADING = {
   "focus-agent": "focus-agent",
   job: "job",
   "roles-detail": "roles",
+  "machines-detail": "machines",
   "capabilities-detail": "capabilities",
   "triggers-detail": "triggers",
 }
@@ -528,6 +533,7 @@ export function openWork(name, options) {
   if (name === "roles" && !stayed) {
     rolesPageOpen()
   }
+  if (name === "machines" && !stayed) machinesPageOpen()
   if (name === "capabilities" && !stayed) capabilitiesPageOpen()
   if (name === "triggers" && !stayed) triggersPageOpen()
   if (!stayed) routeNote("")

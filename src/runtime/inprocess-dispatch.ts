@@ -21,6 +21,9 @@ interface InProcessWorkerInput {
   role?: string
   model?: string
   thinking?: string
+  machineId?: string
+  machineName?: string
+  roleId?: string
 }
 
 interface InProcessWorkerReply {
@@ -42,6 +45,7 @@ interface InProcessWorkerOptions {
   jobs: JobRunner
   agentHome: string
   memoryDbPath: string
+  ctrlRoot?: string
   timeoutMs?: number
   idleTimeoutMs?: number
 }
@@ -58,6 +62,7 @@ export class InProcessWorkers implements JobWorkerLauncher {
   private readonly jobs: JobRunner
   private readonly agentHome: string
   private readonly dbPath: string
+  private readonly ctrlRoot: string | undefined
   private readonly timeoutMs: number | undefined
   private readonly idleTimeoutMs: number | undefined
   private readonly starts = new Map<string, Promise<{ ok: boolean; error?: string }>>()
@@ -67,6 +72,7 @@ export class InProcessWorkers implements JobWorkerLauncher {
     this.jobs = options.jobs
     this.agentHome = options.agentHome
     this.dbPath = options.memoryDbPath
+    this.ctrlRoot = options.ctrlRoot
     this.timeoutMs = options.timeoutMs
     this.idleTimeoutMs = options.idleTimeoutMs
     this.jobs.setWorkerLauncher(this)
@@ -82,6 +88,9 @@ export class InProcessWorkers implements JobWorkerLauncher {
       ...(input.role === undefined ? {} : { role: input.role }),
       ...(input.model === undefined ? {} : { model: input.model }),
       ...(input.thinking === undefined ? {} : { thinking: input.thinking }),
+      ...(input.machineId === undefined ? {} : { machineId: input.machineId }),
+      ...(input.machineName === undefined ? {} : { machineName: input.machineName }),
+      ...(input.roleId === undefined ? {} : { roleId: input.roleId }),
     })
     if (!reply.ok) {
       return { ok: false, error: reply.output, ...(reply.id === undefined ? {} : { jobId: reply.id }) }
@@ -129,6 +138,10 @@ export class InProcessWorkers implements JobWorkerLauncher {
       sessionDir: spec.sessionDir,
       logPath: spec.logPath,
       memoryDbPath: spec.memoryDbPath ?? this.dbPath,
+      ...(spec.machineId === undefined ? {} : { machineId: spec.machineId }),
+      ...(spec.machineName === undefined ? {} : { machineName: spec.machineName }),
+      ...(spec.roleId === undefined ? {} : { roleId: spec.roleId }),
+      ...(spec.ctrlRoot === undefined && this.ctrlRoot === undefined ? {} : { ctrlRoot: spec.ctrlRoot ?? this.ctrlRoot }),
       ...(spec.model === undefined || spec.model === "" ? {} : { model: spec.model }),
       ...(spec.thinking === undefined || spec.thinking === "" ? {} : { thinking: spec.thinking }),
       ...(spec.sessionPath === undefined ? {} : { sessionPath: spec.sessionPath }),

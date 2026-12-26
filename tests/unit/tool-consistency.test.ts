@@ -67,6 +67,7 @@ const MINIMAL_CALLS: Record<string, Record<string, unknown>[]> = {
   focus_drop: [{ focus_id: "foc-1", reason: "不再需要" }],
   role_capability: [{ resource: "role", action: "list" }],
   install_capability: [{ kind: "skill", path: "/tmp/SKILL.md" }],
+  machine_manage: [{ action: "list" }, { action: "get", id: "local" }, { action: "test", id: "local" }, { action: "probe", id: "local" }],
   trigger_manage: [
     { action: "list" },
     { action: "list", query: "每日", enabled: true, limit: 20 },

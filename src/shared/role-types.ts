@@ -1,4 +1,5 @@
 import type { CapabilityKind, CapabilitySource } from "./capability-types.ts"
+import { parseRoleMachinePolicy, type RoleMachinePolicy } from "./machine-types.ts"
 
 export interface RoleCapabilitySnapshot {
   id: string
@@ -23,6 +24,7 @@ export interface Role {
   mcpServers: string[]
   extensions: string[]
   capabilities?: RoleCapabilitySnapshot[]
+  machinePolicy?: RoleMachinePolicy
   createdAt: string
   updatedAt: string
 }
@@ -138,6 +140,7 @@ export function parseRoleSnapshot(value: unknown): Role | undefined {
   }
   const capabilities = parseCapabilityList(record.capabilities)
   if (capabilities === null) return undefined
+  const machinePolicy = parseStoredMachinePolicy(record.machinePolicy)
   return {
     id,
     name,
@@ -148,6 +151,7 @@ export function parseRoleSnapshot(value: unknown): Role | undefined {
     mcpServers,
     extensions,
     ...(capabilities === undefined ? {} : { capabilities }),
+    ...(machinePolicy === undefined ? {} : { machinePolicy }),
     createdAt,
     updatedAt,
   }
@@ -164,9 +168,19 @@ export function cloneRole(role: Role): Role {
     mcpServers: [...role.mcpServers],
     extensions: [...role.extensions],
     ...(role.capabilities === undefined ? {} : { capabilities: structuredClone(role.capabilities) }),
+    ...(role.machinePolicy === undefined ? {} : { machinePolicy: structuredClone(role.machinePolicy) }),
     createdAt: role.createdAt,
     updatedAt: role.updatedAt,
   }
+}
+
+export function parseStoredMachinePolicy(value: unknown): RoleMachinePolicy | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value === "object" && !Array.isArray(value) && Object.keys(value as Record<string, unknown>).length === 0) {
+    return undefined
+  }
+  const parsed = parseRoleMachinePolicy(value)
+  return parsed.ok ? parsed.policy : undefined
 }
 
 export function roleSnapshotKey(role: Role | undefined): string {
@@ -181,5 +195,6 @@ export function roleSnapshotKey(role: Role | undefined): string {
     mcpServers: role.mcpServers,
     extensions: role.extensions,
     ...(role.capabilities === undefined ? {} : { capabilities: role.capabilities }),
+    ...(role.machinePolicy === undefined ? {} : { machinePolicy: role.machinePolicy }),
   })
 }

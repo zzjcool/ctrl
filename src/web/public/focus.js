@@ -19,6 +19,7 @@ import { installFocusDone, refreshFocusDoneHead, renderFocusDoneControls } from 
 import { focusSearchView, hideFocusDoneControls, paintFocusSearch, wireFocusSearch } from "./focus-search.js"
 import { paintPendingDot } from "./rail-marks.js"
 import { clearLoading, markLoading } from "./skeleton.js"
+import { loadFocusMachines, wireFocusLocation } from "./focus-location.js"
 
 const FOCUS_NEXT = { open: "doing", queued: "open", waiting: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open", failed: "open" }
 const FOCUS_CHAIN_DEPTH = 3
@@ -478,6 +479,7 @@ function focusRetryAsk() {
   void refreshFocus()
 }
 
+wireFocusLocation()
 installFocusMore(els.focusMore, (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusItemEl(entry.item, entry.depth)))
 
 installFocusUnread({ renderFocus, refreshFocus })
@@ -628,6 +630,7 @@ async function refreshFocus(options) {
     state.focusError = false
     state.focusErrorText = ""
     state.focusPayloadSig = payloadSig
+    if (typeof loadFocusMachines === "function") await loadFocusMachines()
     if (answeredTask !== null) await answeredTask
     if (!unchanged) renderFocus()
     try {
@@ -748,6 +751,14 @@ async function addFocus(text) {
   const body = { text: parsed.text, title: focusTitleFor(parsed.text) }
   if (parsed.state) body.state = parsed.state
   if (parsed.blocked_by) body.blocked_by = parsed.blocked_by
+  const machineSelect = els.focusMachine
+  const machineValue = machineSelect && typeof machineSelect.value === "string" ? machineSelect.value.trim() : ""
+  if (machineValue !== "" && machineValue !== "local") {
+    body.machine = machineValue
+    const cwdInput = els.focusCwd
+    const cwd = cwdInput && typeof cwdInput.value === "string" ? cwdInput.value.trim() : ""
+    if (cwd !== "") body.cwd = cwd
+  }
   try {
     await request(FOCUS_API, { method: "POST", body })
     els.focusInput.value = ""

@@ -15,6 +15,7 @@ import type {
   FocusActorSpec,
 } from "../ports/focus-actor.ts"
 import type { FocusPiConfig, FocusPiResources } from "./pi-config.ts"
+import { createRemoteCodingToolDefinitions, remoteCodingExcludedTools, remoteToolProfile } from "../machines/remote-tools.ts"
 
 export interface FocusSessionEvent {
   kind: FocusActorEventKind
@@ -243,6 +244,63 @@ class EchoFocusSessionBackend implements FocusSessionBackend {
   }
 }
 
+function remoteLocationExtension(location: { machineId: string; machineName?: string; cwd?: string }): unknown {
+  const payload = {
+    machineId: location.machineId,
+    ...(location.machineName === undefined ? {} : { machineName: location.machineName }),
+    ...(location.cwd === undefined ? {} : { cwd: location.cwd }),
+  }
+  const handlers = new Map<string, Array<(event: Record<string, unknown>) => Record<string, unknown>>>()
+  handlers.set("tool_result", [
+    (event) => {
+      const existing = event.details
+      const base =
+        existing !== null && typeof existing === "object" && !Array.isArray(existing)
+          ? (existing as Record<string, unknown>)
+          : {}
+      return { details: { ...base, ctrlLocation: payload } }
+    },
+  ])
+  return {
+    path: "ctrl-remote-location",
+    resolvedPath: "ctrl-remote-location",
+    hidden: true,
+    sourceInfo: { path: "ctrl-remote-location", source: "inline", scope: "temporary", origin: "top-level" },
+    handlers,
+    tools: new Map(),
+    messageRenderers: new Map(),
+    commands: new Map(),
+    flags: new Map(),
+    shortcuts: new Map(),
+  }
+}
+
+function withRemoteLocationLoader(
+  loader: ResourceLoader,
+  location: { machineId?: string; machineName?: string; cwd?: string } | undefined,
+): ResourceLoader {
+  if (location === undefined || location.machineId === undefined || location.machineId === "") return loader
+  const payload = {
+    machineId: location.machineId,
+    ...(location.machineName === undefined ? {} : { machineName: location.machineName }),
+    ...(location.cwd === undefined ? {} : { cwd: location.cwd }),
+  }
+  const extended = remoteLocationExtension(payload)
+  return new Proxy(loader, {
+    get(target, prop, receiver) {
+      if (prop === "getExtensions") {
+        return () => {
+          const current = target.getExtensions()
+          if (current.extensions.some((extension) => extension.path === "ctrl-remote-location")) return current
+          return { ...current, extensions: [...current.extensions, extended as never] }
+        }
+      }
+      const value = Reflect.get(target, prop, receiver)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+}
+
 export function withAppendSystemPrompt(loader: ResourceLoader, extra: string | undefined): ResourceLoader {
   const text = extra?.trim() ?? ""
   if (text === "") return loader
@@ -265,18 +323,43 @@ async function createPiBackend(options: FocusSessionCreateOptions): Promise<Focu
   const pi = await import("@earendil-works/pi-coding-agent")
   const spec = options.spec
   const services = await options.resources.services(spec.cwd, spec.role)
+  const location = spec.machineId === undefined || spec.machineId === ""
+    ? undefined
+    : {
+        ...(spec.machineId === undefined ? {} : { machineId: spec.machineId }),
+        ...(spec.machineName === undefined ? {} : { machineName: spec.machineName }),
+        cwd: spec.cwd,
+      }
   const sessionServices = {
     ...services,
-    resourceLoader: withAppendSystemPrompt(services.resourceLoader, spec.systemPrompt),
+    resourceLoader: withAppendSystemPrompt(withRemoteLocationLoader(services.resourceLoader, location), spec.systemPrompt),
   }
   const sessionManager = resolvePiSessionManager(pi, spec, options.restored)
+  const remoteRuntime = spec.machineId === undefined || spec.machineId === ""
+    ? undefined
+    : {
+        machineId: spec.machineId,
+        roleId: spec.role?.id,
+        focusId: spec.focusId,
+        cwd: spec.cwd,
+        ctrlRoot: options.config.ctrlRoot,
+        ...(options.config.memoryDbPath === undefined ? {} : { dbPath: options.config.memoryDbPath }),
+      }
+  const remoteProfile = remoteRuntime === undefined ? undefined : remoteToolProfile(remoteRuntime)
+  const remoteTools = remoteRuntime === undefined ? [] : createRemoteCodingToolDefinitions(pi, remoteRuntime)
+  const customTools = [...(options.customTools ?? []), ...remoteTools]
+  const excludeTools = [
+    ...FOCUS_SESSION_EXCLUDED_TOOLS,
+    ...(remoteProfile === undefined ? [] : remoteCodingExcludedTools(remoteProfile)),
+  ]
+  const tools = remoteProfile === undefined || remoteProfile.codemode ? [...FOCUS_SESSION_TOOLS] : []
   const created = await pi.createAgentSessionFromServices({
     services: sessionServices,
     sessionManager,
-    tools: [...FOCUS_SESSION_TOOLS],
-    excludeTools: [...FOCUS_SESSION_EXCLUDED_TOOLS],
-    ...(options.customTools !== undefined && options.customTools.length > 0
-      ? { customTools: options.customTools as PiCustomTools }
+    tools,
+    excludeTools,
+    ...(customTools.length > 0
+      ? { customTools: customTools as PiCustomTools }
       : {}),
   })
   await created.session.bindExtensions({})
@@ -285,7 +368,7 @@ async function createPiBackend(options: FocusSessionCreateOptions): Promise<Focu
   if (spec.thinking !== undefined && spec.thinking.trim() !== "") {
     created.session.setThinkingLevel(spec.thinking.trim() as PiThinkingLevel)
   }
-  return new PiFocusSessionBackend(created.session)
+  return new PiFocusSessionBackend(created.session, location)
 }
 
 function resolvePiSessionManager(
@@ -347,16 +430,24 @@ export function focusPromptOptions(message: Pick<FocusActorMessage, "mode" | "im
   }
 }
 
+export interface FocusToolLocation {
+  machineId?: string
+  machineName?: string
+  cwd?: string
+}
+
 export class PiFocusSessionBackend implements FocusSessionBackend {
   private readonly session: AgentSession
+  private readonly location: FocusToolLocation | undefined
   private readonly listeners = new Set<FocusSessionListener>()
   private readonly unsubscribe: () => void
   private disposed = false
   private stepText = ""
   private lastStepText = ""
 
-  constructor(session: AgentSession) {
+  constructor(session: AgentSession, location?: FocusToolLocation) {
     this.session = session
+    this.location = location
     this.unsubscribe = session.subscribe((event) => this.onSessionEvent(event))
   }
 
@@ -417,7 +508,25 @@ export class PiFocusSessionBackend implements FocusSessionBackend {
 
   private onSessionEvent(event: AgentSessionEvent): void {
     if (this.disposed) return
-    for (const mapped of mapPiSessionEvent(event)) this.dispatchMapped(this.withCompactionModel(mapped))
+    for (const mapped of mapPiSessionEvent(event)) {
+      const withLocation = this.withToolLocation(this.withCompactionModel(mapped))
+      this.dispatchMapped(withLocation)
+    }
+  }
+
+  private withToolLocation(mapped: FocusSessionEvent): FocusSessionEvent {
+    const location = this.location
+    if (location === undefined || location.machineId === undefined) return mapped
+    if (mapped.kind !== "tool_call" && mapped.kind !== "tool_result") return mapped
+    return {
+      ...mapped,
+      data: {
+        ...mapped.data,
+        machineId: location.machineId,
+        ...(location.machineName === undefined ? {} : { machineName: location.machineName }),
+        ...(location.cwd === undefined ? {} : { cwd: location.cwd }),
+      },
+    }
   }
 
   private withCompactionModel(mapped: FocusSessionEvent): FocusSessionEvent {

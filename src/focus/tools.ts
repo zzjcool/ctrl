@@ -28,6 +28,7 @@ const READ_ONLY_ROLE_NAMES = ["scout", "reviewer"] as const
 export interface SubagentDispatchRequest {
   task: string; cwd: string; focusId: string; leaf: true; nested: false
   readOnly?: boolean; role?: string; model?: string; thinking?: string
+  machineId?: string; machineName?: string; roleId?: string
 }
 
 export interface SubagentDispatchReply {

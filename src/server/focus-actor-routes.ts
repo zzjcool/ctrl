@@ -57,6 +57,9 @@ export function actorViewPatch(db: MemoryDb, focusId: string, liveUsage?: FocusA
       : {}),
     ...(actor.roleId === undefined ? {} : { roleId: actor.roleId }),
     ...(actor.roleName === undefined ? {} : { roleName: actor.roleName }),
+    ...(actor.machineId === undefined ? {} : { machineId: actor.machineId }),
+    ...(actor.machineName === undefined ? {} : { machineName: actor.machineName }),
+    ...(actor.cwd === undefined || actor.cwd === "" ? {} : { cwd: actor.cwd }),
     ...(actor.triggerId === undefined ? {} : { triggerId: actor.triggerId }),
     ...(actor.triggerName === undefined ? {} : { triggerName: actor.triggerName }),
     ...(actor.stageSummary === undefined ? {} : { stageSummary: actor.stageSummary }),
@@ -96,6 +99,9 @@ function actorView(actors: FocusActorService, focusId: string, fallback: ActorFo
   const view = actors.inspectFocus(focusId) ?? fallback
   return {
     ...view,
+    ...(view.machineId === undefined && fallback.machineId !== undefined ? { machineId: fallback.machineId } : {}),
+    ...(view.machineName === undefined && fallback.machineName !== undefined ? { machineName: fallback.machineName } : {}),
+    ...(view.cwd === undefined && fallback.cwd !== undefined && fallback.cwd !== "" ? { cwd: fallback.cwd } : {}),
     stageSummary: typeof view.stageSummary === "string" ? view.stageSummary : "",
     stages: Array.isArray(view.stages) ? view.stages : [],
     stageCurrent: typeof view.stageCurrent === "string" ? view.stageCurrent : "",
@@ -210,6 +216,7 @@ export async function handleFocusActorOpen(
   const maxSteps = openPositiveInt(body.max_steps ?? body.maxSteps, "max_steps")
   const repo = openText(body.repo)
   const cwd = openText(body.cwd)
+  const machine = openText(body.machine)
   if (body.role_id !== undefined || body.roleId !== undefined) {
     throw new HttpError(400, "role must be passed as role; role_id is not accepted")
   }
@@ -224,6 +231,7 @@ export async function handleFocusActorOpen(
       goal,
       ...(repo === undefined ? {} : { repo }),
       ...(cwd === undefined ? {} : { cwd }),
+      ...(machine === undefined ? {} : { machine }),
       ...(checks === undefined ? {} : { checks }),
       ...(deploy === undefined ? {} : { deployRequired: deploy }),
       ...(tokenBudget === undefined ? {} : { tokenBudget }),

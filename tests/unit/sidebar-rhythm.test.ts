@@ -436,8 +436,8 @@ test("the two system rows stay whole 44px boxes and the rail's five rows navigat
     assert.ok(html.includes(`id="${id}"`), `${id} is one of the settings page's two system rows`)
   }
   assert.equal(html.includes('<div class="aside-foot">'), false, "no row hangs under the navigation rows")
-  assert.equal((html.match(/data-work-open="/g) ?? []).length, 7, "focus / roles / capabilities / triggers / memory / 观测 / 设置 open from seven rows")
-  assert.equal((html.match(/data-work-page="/g) ?? []).length, 8, "the eight pages of the work column: focus, job, memory, 观测, roles, capabilities, triggers and 设置")
+  assert.equal((html.match(/data-work-open="/g) ?? []).length, 8, "focus / roles / machines / capabilities / triggers / memory / 观测 / 设置 open from eight rows")
+  assert.equal((html.match(/data-work-page="/g) ?? []).length, 9, "the nine pages of the work column: focus, job, memory, 观测, roles, machines, capabilities, triggers and 设置")
 })
 
 test("an empty rail section and a failed one are told apart by class and by tone", () => {

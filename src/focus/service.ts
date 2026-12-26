@@ -5,11 +5,13 @@ import type { ActorFocusState, ActorTransitionActor } from "../kernel/focus/acto
 import { normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import { validateFocusStageList } from "./stage.ts"
 import { dependencyDeliverableSection, planOpenDependencies, waitingDependencyIds } from "./dependencies.ts"
-import { answerQuestion as answerQuestionRow, closeQuestionsForFocus, getQuestion } from "../memory/questions.ts"
+import { closeQuestionsForFocus } from "../memory/questions.ts"
 import { appendFocusMessage, countActiveFocusActors, createActorFocus, findLiveActorFocusByKey, getActorFocus, isActorFocus, listActorFocuses, listFocusMessages, listInspectableFocuses, listQueuedFocusActors, updateActorFocusProgress, updateActorFocusState, updateActorFocusStatus } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import type { Role } from "../shared/role-types.ts"
 import { resolveRoleRef } from "./roles.ts"
+import { settleFocusAnswer } from "./answer-settle.ts"
+import { dispatchWorkerLocation, focusCtrlRoot, remoteFocusWorkspace, resolveFocusMachine, verifyRemoteFocusChecks } from "./machine-runtime.ts"
 import { snapshotRoleForFocus } from "./capability-snapshot.ts"
 import type { CtrlPiLocation } from "../shared/ctrl-pi.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
@@ -467,21 +469,7 @@ class FocusActorServiceImpl implements FocusActorService {
   }
 
   private async settleAnswer(questionId: string, answer: string): Promise<string | undefined> {
-    const existing = getQuestion(this.deps.db, questionId)
-    if (existing !== undefined) {
-      if (existing.status !== "open") return `question ${questionId} is ${existing.status}`
-      if (this.deps.answerQuestion !== undefined) {
-        const answered = await Promise.resolve(this.deps.answerQuestion(questionId, answer))
-        return answered === false ? `question ${questionId} could not be answered` : undefined
-      }
-      const answered = answerQuestionRow(this.deps.db, { id: questionId, answer })
-      return answered === undefined ? `question ${questionId} could not be answered` : undefined
-    }
-    if (this.deps.answerQuestion !== undefined) {
-      const answered = await Promise.resolve(this.deps.answerQuestion(questionId, answer))
-      return answered === false ? `question ${questionId} could not be answered` : undefined
-    }
-    return undefined
+    return await settleFocusAnswer(this.deps.db, questionId, answer, this.deps.answerQuestion)
   }
 
   async openFocus(input: FocusOpenInput): Promise<ActorFocusRecord> {
@@ -491,11 +479,12 @@ class FocusActorServiceImpl implements FocusActorService {
     const foundRole = roleRef === undefined ? undefined : resolveRoleRef(this.deps.db, roleRef)
     if (roleRef !== undefined && foundRole === undefined) throw new Error(`role not found: ${roleRef}`)
     const roleSnapshot = foundRole === undefined ? undefined : await snapshotRoleForFocus(this.deps.db, foundRole, this.deps.capabilityConfig)
+    const remote = await resolveFocusMachine(input, foundRole, focusCtrlRoot(this.deps), this.deps.db)
     const triggerFields = focusTriggerFields(input)
     const checks = normalizeFocusChecks(input.checks ?? []) ?? []
     const title = trimmed(input.title)
     const goal = trimmed(input.goal)
-    const workspace = openWorkspace(input, roleSnapshot, this.deps.defaultWorkspace)
+    const workspace = remote === undefined ? openWorkspace(input, roleSnapshot, this.deps.defaultWorkspace) : remoteFocusWorkspace(input, roleSnapshot, remote)
     const tokenBudget = positiveInteger(input.tokenBudget, "tokenBudget")
     const maxSteps = positiveInteger(input.maxSteps, "maxSteps")
     const checked = validateFocusStageList(input.stages)
@@ -510,7 +499,7 @@ class FocusActorServiceImpl implements FocusActorService {
       if (!plan.ok) throw new Error(plan.error)
       await this.admission.pumpLocked()
       const id = `foc-${randomUUID()}`
-      const worktree = plan.waiting || workspace.fromRoleWorkdir || this.deps.prepareFocusWorktree === undefined
+      const worktree = remote !== undefined || plan.waiting || workspace.fromRoleWorkdir || this.deps.prepareFocusWorktree === undefined
         ? undefined
         : await this.deps.prepareFocusWorktree({ focusId: id, cwd: workspace.requestedCwd })
       const limit = getIntSetting("focusMaxConcurrent")
@@ -520,6 +509,7 @@ class FocusActorServiceImpl implements FocusActorService {
         id, title, goal,
         ...(workspace.repo === undefined ? {} : { repo: workspace.repo }),
         cwd: worktree?.cwd ?? workspace.requestedCwd,
+        ...(remote === undefined ? {} : { machineId: remote.machine.id, machineName: remote.machine.name }),
         sessionDir: join(this.deps.agentHome, FOCUS_ACTOR_SESSION_DIR, id, "pi"),
         checks,
         deployRequired: input.deployRequired === true,
@@ -538,7 +528,7 @@ class FocusActorServiceImpl implements FocusActorService {
       }
       const depSummary = queued ? "" : dependencyDeliverableSection(this.deps.db, plan.ids)
       const initial: FocusActorMessage = {
-        id: randomUUID(), sender: "main", text: buildFocusInitialMessage(record, worktree, depSummary), mode: "normal", at: now,
+        id: randomUUID(), sender: "main", text: buildFocusInitialMessage(record, worktree, depSummary, remote?.locationBlock), mode: "normal", at: now,
       }
       appendFocusMessage(this.deps.db, {
         id: initial.id, focusId: id, sender: "main", mode: "normal", text: goal,
@@ -770,13 +760,19 @@ class FocusActorServiceImpl implements FocusActorService {
       usage: () => this.toolUsage(record.id),
       limits: focusLimitsOf(record),
       dispatchSubagent: async (input) => {
-        const reply = await this.deps.dispatchSubagent({ ...input, focusId: record.id })
+        const reply = await this.deps.dispatchSubagent({ ...input, focusId: record.id, ...dispatchWorkerLocation(record) })
         if (reply.ok) this.admission.recordWorkerDispatch(record.id, reply.jobId ?? reply.id ?? "", reply.state)
         return reply
       },
       readSubagent: (jobId) => this.deps.readSubagents(jobId),
       stopSubagent: async (jobId, reason) => await this.deps.stopSubagent(jobId, reason),
-      verifyChecks: async (checks, opts): Promise<ChecksGateVerdict> => await this.deps.verifyChecks(checks, opts),
+      verifyChecks: async (checks, opts): Promise<ChecksGateVerdict> =>
+        await verifyRemoteFocusChecks(record, checks, opts, {
+          db: this.deps.db,
+          ctrlRoot: focusCtrlRoot(this.deps),
+          ...(this.deps.capabilityConfig?.memoryDbPath === undefined ? {} : { memoryDbPath: this.deps.capabilityConfig.memoryDbPath }),
+          verifyChecks: this.deps.verifyChecks,
+        }),
       onProgress: (input) => this.emitProgress(record.id, input),
       onStage: (input) => applyFocusStageUpdate(this.deps.db, record.id, input, this.nowIso()),
       onAskUser: this.toolGuards.onAskUser(record.id),

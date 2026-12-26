@@ -73,6 +73,10 @@ export interface JobMeta {
 
   focusId?: string
 
+  machineId?: string
+  machineName?: string
+  roleId?: string
+
   worktree?: string
 
   branch?: string
@@ -254,6 +258,9 @@ export function readJobMeta(agentHome: string, id: string): JobMeta | undefined 
     if (startedAt !== undefined) meta.startedAt = startedAt
     if (queuedAt !== undefined) meta.queuedAt = queuedAt
     if (typeof candidate.focusId === "string" && candidate.focusId !== "") meta.focusId = candidate.focusId
+    if (typeof candidate.machineId === "string" && candidate.machineId !== "") meta.machineId = candidate.machineId
+    if (typeof candidate.machineName === "string" && candidate.machineName !== "") meta.machineName = candidate.machineName
+    if (typeof candidate.roleId === "string" && candidate.roleId !== "") meta.roleId = candidate.roleId
     if (typeof candidate.worktree === "string" && candidate.worktree !== "") meta.worktree = candidate.worktree
     if (typeof candidate.branch === "string" && candidate.branch !== "") meta.branch = candidate.branch
     if (typeof candidate.repoRoot === "string" && candidate.repoRoot !== "") meta.repoRoot = candidate.repoRoot

@@ -88,6 +88,8 @@ function inspectSummary(view: FocusActorView): Record<string, unknown> {
     ...(view.key === undefined ? {} : { key: view.key }),
     ...(view.roleId === undefined ? {} : { roleId: view.roleId }),
     ...(view.roleName === undefined ? {} : { roleName: view.roleName }),
+    ...(view.machineId === undefined ? {} : { machineId: view.machineId }),
+    ...(view.machineName === undefined ? {} : { machineName: view.machineName }),
     ...(view.queuePosition === undefined ? {} : { queuePosition: view.queuePosition }),
     ...(view.waitingOn === undefined || view.waitingOn.length === 0 ? {} : { waitingOn: view.waitingOn }),
     ...(view.deliverable === undefined ? {} : { deliverablePreview: clipHead(view.deliverable, 200) }),

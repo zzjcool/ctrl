@@ -1,0 +1,149 @@
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { MachineError, MachineService } from "../machines/service.ts"
+import { HttpError, readJson, sendJson } from "./http.ts"
+import { methodNotAllowed, notFound } from "./route-shared.ts"
+import type { AppContext } from "./route-shared.ts"
+
+export function isMachinesPath(_pathname: string, segments: string[]): boolean {
+  return segments[0] === "api" && segments[1] === "machines"
+}
+
+function machinesService(ctx: AppContext): MachineService {
+  const db = ctx.memory.handle()
+  if (db === undefined) throw new HttpError(503, "memory database is unavailable")
+  return new MachineService({ db, ctrlRoot: ctx.root })
+}
+
+async function withMachineErrors<T>(run: () => T | Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    if (error instanceof MachineError) throw new HttpError(error.status, error.message, error.body)
+    throw error
+  }
+}
+
+function decodeMachineId(raw: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    throw new HttpError(400, "invalid machine id encoding")
+  }
+}
+
+async function handleCollection(
+  request: IncomingMessage,
+  response: ServerResponse,
+  service: MachineService,
+  method: string,
+): Promise<void> {
+  if (method === "GET") {
+    sendJson(response, 200, { machines: service.list() })
+    return
+  }
+  if (method === "POST") {
+    const body = await readJson(request)
+    const machine = await withMachineErrors(() => service.create(body))
+    sendJson(response, 201, machine)
+    return
+  }
+  methodNotAllowed(response, method)
+}
+
+async function handleMachineItem(
+  request: IncomingMessage,
+  response: ServerResponse,
+  service: MachineService,
+  id: string,
+  method: string,
+): Promise<void> {
+  if (method === "GET") {
+    sendJson(response, 200, service.view(id, { detail: true }))
+    return
+  }
+  if (method === "PATCH") {
+    const body = await readJson(request)
+    const machine = await withMachineErrors(() => service.update(id, body))
+    sendJson(response, 200, machine)
+    return
+  }
+  if (method === "DELETE") {
+    const deleted = await withMachineErrors(() => service.delete(id))
+    sendJson(response, 200, deleted)
+    return
+  }
+  methodNotAllowed(response, method)
+}
+
+async function handleAction(
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+  service: MachineService,
+  id: string,
+  action: string,
+  method: string,
+): Promise<boolean> {
+  if (action === "test") {
+    if (method !== "POST") return methodNotAllowed(response, method), true
+    sendJson(response, 200, await withMachineErrors(() => service.test(id)))
+    return true
+  }
+  if (action === "probe") {
+    if (method !== "POST") return methodNotAllowed(response, method), true
+    sendJson(response, 200, await withMachineErrors(() => service.probe(id)))
+    return true
+  }
+  if (action === "trust" || action === "credential") {
+    if (method !== "POST") return methodNotAllowed(response, method), true
+    const body = await readJson(request)
+    const result =
+      action === "trust"
+        ? await withMachineErrors(() => service.trust(id, body))
+        : await withMachineErrors(() => service.setCredential(id, body))
+    sendJson(response, 200, result)
+    return true
+  }
+  if (action === "audit") {
+    if (method !== "GET") return methodNotAllowed(response, method), true
+    const rawLimit = url.searchParams.get("limit")
+    const limit = rawLimit === null ? 100 : Number.parseInt(rawLimit, 10)
+    sendJson(response, 200, await withMachineErrors(() => service.audit(id, Number.isFinite(limit) ? limit : 100)))
+    return true
+  }
+  notFound(response)
+  return true
+}
+
+export async function handleMachinesRoutes(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  url: URL,
+  method: string,
+  segments: string[],
+): Promise<boolean> {
+  if (!isMachinesPath(url.pathname, segments)) return false
+  if (segments.length > 4) {
+    notFound(response)
+    return true
+  }
+  const service = machinesService(ctx)
+  const id = segments[2] === undefined ? undefined : decodeMachineId(segments[2])
+  const action = segments[3]
+  try {
+    if (id === undefined) {
+      await handleCollection(request, response, service, method)
+      return true
+    }
+    if (action === undefined) {
+      await handleMachineItem(request, response, service, id, method)
+      return true
+    }
+    return await handleAction(request, response, url, service, id, action, method)
+  } catch (error) {
+    if (error instanceof HttpError) throw error
+    if (error instanceof MachineError) throw new HttpError(error.status, error.message, error.body)
+    throw error
+  }
+}

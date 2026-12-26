@@ -12,6 +12,9 @@ interface FocusActivityEntry {
   args?: string
   text?: string
   isError?: boolean
+  machineId?: string
+  machineName?: string
+  cwd?: string
 }
 
 interface FocusSessionLog {
@@ -32,6 +35,7 @@ const FOCUS_SESSION_MAX_BYTES = 4 * 1024 * 1024
 
 interface SessionScan {
   entries: FocusActivityEntry[]
+  callIndexes: Map<string, number>
   usage: FocusActorUsage
   model: string
 }
@@ -124,6 +128,36 @@ function entryBase(kind: FocusActivityKind, ts: string | undefined): FocusActivi
   return ts === undefined ? { kind } : { kind, ts }
 }
 
+function cleanLocationField(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const text = value.trim()
+  return text === "" ? undefined : text
+}
+
+function locationOfDetails(details: unknown): { machineId: string; machineName?: string; cwd?: string } | undefined {
+  const root = asRecord(details)
+  const loc = asRecord(root?.ctrlLocation)
+  if (loc === undefined) return undefined
+  const machineId = cleanLocationField(loc.machineId)
+  if (machineId === undefined || machineId === "local") return undefined
+  const machineName = cleanLocationField(loc.machineName)
+  const cwd = cleanLocationField(loc.cwd)
+  return {
+    machineId,
+    ...(machineName === undefined ? {} : { machineName }),
+    ...(cwd === undefined ? {} : { cwd }),
+  }
+}
+
+function locationFields(location: { machineId: string; machineName?: string; cwd?: string } | undefined): Partial<FocusActivityEntry> {
+  if (location === undefined) return {}
+  return {
+    machineId: location.machineId,
+    ...(location.machineName === undefined ? {} : { machineName: location.machineName }),
+    ...(location.cwd === undefined ? {} : { cwd: location.cwd }),
+  }
+}
+
 function pushAssistantBlocks(message: Record<string, unknown>, ts: string | undefined, scan: SessionScan): void {
   for (const block of blocksOf(message.content)) {
     const type = block.type
@@ -137,6 +171,8 @@ function pushAssistantBlocks(message: Record<string, unknown>, ts: string | unde
       const toolName = typeof block.name === "string" ? block.name.trim() : ""
       const raw = typeof block.arguments === "string" ? block.arguments : JSON.stringify(block.arguments ?? {})
       const args = clip(raw, FOCUS_ACTIVITY_ARGS_MAX)
+      const callId = cleanLocationField(block.id)
+      if (callId !== undefined) scan.callIndexes.set(callId, scan.entries.length)
       scan.entries.push({
         ...entryBase("tool_call", ts),
         ...(toolName === "" ? {} : { toolName }),
@@ -188,11 +224,21 @@ function applyMessage(event: Record<string, unknown>, scan: SessionScan): void {
   if (role === "toolResult") {
     const toolName = typeof message.toolName === "string" ? message.toolName.trim() : ""
     const text = clip(contentText(message.content), FOCUS_ACTIVITY_TEXT_MAX)
+    const location = locationOfDetails(message.details)
+    const callId = cleanLocationField(message.toolCallId)
+    if (callId !== undefined && location !== undefined) {
+      const callIndex = scan.callIndexes.get(callId)
+      if (callIndex !== undefined) {
+        const previous = scan.entries[callIndex]
+        if (previous !== undefined) scan.entries[callIndex] = { ...previous, ...locationFields(location) }
+      }
+    }
     scan.entries.push({
       ...entryBase("tool_result", ts),
       ...(toolName === "" ? {} : { toolName }),
       ...(text === "" ? {} : { text }),
       ...(message.isError === true ? { isError: true } : {}),
+      ...locationFields(location),
     })
   }
 }
@@ -232,7 +278,7 @@ export function readFocusSessionLog(sessionDir: unknown, limit?: unknown): Focus
   if (typeof sessionDir !== "string" || sessionDir.trim() === "") return empty
   const file = latestSessionFile(sessionDir.trim())
   if (file === undefined) return empty
-  const scan: SessionScan = { entries: [], usage: emptyFocusActorUsage(), model: "" }
+  const scan: SessionScan = { entries: [], callIndexes: new Map(), usage: emptyFocusActorUsage(), model: "" }
   for (const line of readSessionText(file).split("\n")) applyLine(line, scan)
   const activity = scan.entries.slice(-limitOf(limit))
   return {

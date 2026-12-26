@@ -191,6 +191,7 @@ export function readFocus(data) {
     const itemStats = stats(entry)
     items.push({
       id, text, roleId: typeof entry.roleId === "string" ? entry.roleId.trim() : "", roleName: typeof entry.roleName === "string" ? entry.roleName.trim() : "",
+      ...Object.fromEntries(["machineId", "machineName", "cwd"].filter((key) => typeof entry[key] === "string" && entry[key].trim() !== "").map((key) => [key, entry[key].trim()])),
       ...(title === "" ? {} : { title }),
       state: normalizeFocusState(entry.state),
       asking: entry.asking === true,

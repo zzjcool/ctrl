@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import type { FocusCheck } from "../kernel/focus/checks.ts"
+import type { CheckOutcome, CheckRunOptions, ChecksGateVerdict, FocusCheck } from "../kernel/focus/checks.ts"
 import { DEPLOY_EVIDENCE_PREFIX, NO_DEPLOY_CHECK, focusCheckText, hasDeployCheck, hasMachineChecks } from "../kernel/focus/checks.ts"
+export type { CheckOutcome, CheckRunOptions, ChecksGateVerdict } from "../kernel/focus/checks.ts"
 import { awaitsCheckVerification } from "../kernel/schedule/readiness.ts"
 import { getFocus, listFocus, transitionFocus } from "../memory/focus.ts"
 import type { FocusItem } from "../memory/focus.ts"
@@ -14,27 +15,6 @@ export const DEFAULT_CHECK_TIMEOUT_MS = 30_000
 export const DEFAULT_CHECK_HTTP_TIMEOUT_MS = 5_000
 
 export const BUILD_STAMP_FILE = "build-stamp.json"
-
-export interface CheckOutcome {
-  check: FocusCheck
-  met: boolean
-  detail: string
-}
-
-interface CheckRunOptions {
-  cwd: string
-  timeoutMs?: number
-  httpTimeoutMs?: number
-  run?: RunCommandFn
-  fetchImpl?: typeof fetch
-}
-
-export interface ChecksGateVerdict {
-  passed: boolean
-  outcomes: CheckOutcome[]
-  evidence: string[]
-  failureSummary?: string
-}
 
 type ChecksGateOptions = CheckRunOptions & { deployRequired?: boolean }
 

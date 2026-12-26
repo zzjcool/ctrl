@@ -1,8 +1,9 @@
-import { messageOf, request } from "./api.js"
-import { ROLES_API } from "./constants.js"
+import { messageOf, request, toast } from "./api.js"
+import { ROLES_API, ROLE_TEMPLATES_API } from "./constants.js"
 import { clearLoading, markLoading } from "./skeleton.js"
 import { roleSkeletonRows } from "./roles-skeleton.js"
 import { el, fill, retryButton } from "./web-utils.js"
+import { normalizePolicy, payloadPolicy, effectSummary } from "./roles-policy.js"
 
 const rolesState = {
   roles: [],
@@ -11,12 +12,18 @@ const rolesState = {
   error: "",
   options: null,
   optionsError: "",
+  templates: null,
+  templatesOpen: false,
+  templatesLoading: false,
+  templatesError: "",
+  templateBusy: "",
 }
 
 let wired = false
 let roleOpener = null
 let rolesPromise = null
 let optionsPromise = null
+let templatesPromise = null
 
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
@@ -39,6 +46,8 @@ export function normalizeRole(raw) {
     skills: normalizeNames(value.skills),
     mcpServers: normalizeNames(value.mcpServers),
     extensions: normalizeNames(value.extensions),
+    machinePolicy: normalizePolicy(value.machinePolicy),
+    legacyPolicy: value.machinePolicy === undefined || value.machinePolicy === null,
     createdAt: text("createdAt"),
     updatedAt: text("updatedAt"),
   }
@@ -242,11 +251,158 @@ export function renderRoles() {
   fill(list, rolesState.roles.map(roleRow))
 }
 
+function normalizeTemplate(raw) {
+  const value = raw !== null && typeof raw === "object" ? raw : {}
+  const text = (field) => (typeof value[field] === "string" ? value[field] : "")
+  return {
+    id: value.id === undefined || value.id === null ? "" : String(value.id),
+    name: text("name"),
+    description: text("description"),
+    systemPrompt: text("systemPrompt"),
+    workdir: text("workdir"),
+    machinePolicy: normalizePolicy(value.machinePolicy),
+    builtinPreset: value.builtinPreset === true,
+  }
+}
+
+function templateCard(template) {
+  const card = el("button", "role-template")
+  card.type = "button"
+  card.dataset.templateId = template.id
+  card.setAttribute("aria-label", `从模板新建：${template.name}`)
+  card.disabled = rolesState.templateBusy !== ""
+  const top = el("span", "role-template-top")
+  top.append(el("span", "role-template-name", template.name), el("span", "role-template-badge", "模板"))
+  card.append(top)
+  if (template.description !== "") card.append(el("span", "role-template-desc", template.description))
+  card.append(el("span", "role-template-summary", effectSummary(template.machinePolicy, [])))
+  card.addEventListener("click", () => void createRoleFromTemplate(template))
+  return card
+}
+
+function renderTemplates() {
+  const host = byId("roles-templates")
+  if (host === null) return
+  if (!rolesState.templatesOpen) {
+    host.hidden = true
+    host.replaceChildren()
+    return
+  }
+  host.hidden = false
+  if (rolesState.templatesLoading && rolesState.templates === null) {
+    host.replaceChildren(el("p", "role-template-note", "正在读取角色模板…"))
+    return
+  }
+  if (rolesState.templatesError !== "") {
+    const fail = el("p", "panel-note is-fail role-template-error")
+    fail.setAttribute("role", "alert")
+    fail.append(el("span", null, `模板加载失败：${rolesState.templatesError}`), retryButton(() => void loadTemplates(true)))
+    host.replaceChildren(fail)
+    return
+  }
+  const templates = Array.isArray(rolesState.templates) ? rolesState.templates : []
+  if (templates.length === 0) {
+    host.replaceChildren(el("p", "role-template-note", "暂无可用模板"))
+    return
+  }
+  const head = el("div", "role-templates-head")
+  head.append(el("span", "role-templates-title", "从模板新建（复制为新角色，不绑定机器）"))
+  const close = el("button", "role-templates-close", "收起")
+  close.type = "button"
+  close.addEventListener("click", () => {
+    rolesState.templatesOpen = false
+    renderTemplates()
+  })
+  head.append(close)
+  const grid = el("div", "role-templates-grid")
+  for (const template of templates) grid.append(templateCard(template))
+  host.replaceChildren(head, grid)
+}
+
+async function loadTemplates(force) {
+  if (templatesPromise !== null && !force) return templatesPromise
+  rolesState.templatesOpen = true
+  rolesState.templatesError = ""
+  if (rolesState.templates !== null && !force) {
+    renderTemplates()
+    return
+  }
+  rolesState.templatesLoading = true
+  renderTemplates()
+  const pending = request(ROLE_TEMPLATES_API)
+    .then((data) => {
+      const list = Array.isArray(data) ? data : data !== null && typeof data === "object" && Array.isArray(data.templates) ? data.templates : []
+      rolesState.templates = list.map(normalizeTemplate).filter((item) => item.id !== "" && item.name !== "")
+      rolesState.templatesError = ""
+    })
+    .catch((error) => {
+      rolesState.templatesError = messageOf(error)
+    })
+    .finally(() => {
+      rolesState.templatesLoading = false
+      if (templatesPromise === pending) templatesPromise = null
+      renderTemplates()
+    })
+  templatesPromise = pending
+  return pending
+}
+
+async function createRoleFromTemplate(template) {
+  if (rolesState.templateBusy !== "") return
+  rolesState.templateBusy = template.id
+  renderTemplates()
+  const body = {
+    name: template.name,
+    description: template.description,
+    workdir: template.workdir,
+    systemPrompt: template.systemPrompt,
+    skills: [],
+    mcpServers: [],
+    extensions: [],
+    machinePolicy: payloadPolicy(template.machinePolicy),
+  }
+  try {
+    const saved = await request(ROLES_API, { method: "POST", body })
+    if (saved === null || typeof saved !== "object") throw new Error("角色创建响应无效")
+    const raw = saved.id === undefined || saved.id === null || saved.id === "" ? { ...saved, id: `tpl-${template.id}` } : saved
+    const role = normalizeRole({
+      ...raw,
+      name: typeof raw.name === "string" && raw.name !== "" ? raw.name : template.name,
+      description: typeof raw.description === "string" ? raw.description : template.description,
+      workdir: typeof raw.workdir === "string" ? raw.workdir : template.workdir,
+      systemPrompt: typeof raw.systemPrompt === "string" ? raw.systemPrompt : template.systemPrompt,
+      machinePolicy: raw.machinePolicy === undefined ? body.machinePolicy : raw.machinePolicy,
+    })
+    rolesState.templateBusy = ""
+    rolesState.templatesOpen = false
+    rolesState.error = ""
+    renderTemplates()
+    applyRole(role)
+    toast("已从模板创建角色")
+  } catch (error) {
+    rolesState.templateBusy = ""
+    rolesState.error = `从模板创建失败：${messageOf(error)}`
+    renderTemplates()
+    renderRoles()
+  }
+}
+
 function wireRoles() {
   if (wired) return
   wired = true
   const create = byId("roles-new")
   if (create !== null) create.addEventListener("click", () => openRole("new"))
+  const templates = byId("roles-template-new")
+  if (templates !== null) {
+    templates.addEventListener("click", () => {
+      if (rolesState.templatesOpen) {
+        rolesState.templatesOpen = false
+        renderTemplates()
+        return
+      }
+      void loadTemplates(true)
+    })
+  }
 }
 
 export function rolesPageOpen() {
@@ -258,4 +414,4 @@ export function rolesPageOpen() {
   renderRoles()
 }
 
-export { rolesState }
+export { rolesState, normalizeTemplate, loadTemplates }

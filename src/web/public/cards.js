@@ -9,6 +9,7 @@ import { videoThumb } from "./video-media.js"
 import { createToolDuration, formatToolDuration } from "./tool-duration.js"
 import { syncedNow, timeTicker } from "./time-sync.js"
 import { openToolDetail } from "./tool-card-detail.js"
+import { applyToolMachine } from "./tool-machine.js"
 import { ARG_PRIORITY, argsLine, fullArgText, valueText, byteLength, formatBytes } from "./tool-card-text.js"
 import {
   elapsedSince,
@@ -532,19 +533,16 @@ function createCardFor(name) {
 function markHistorical(card, options) {
   if (card && options && (options.historical === true || options.history === true)) card.historical = true
 }
-
 function callInto(card, data, ts, options) {
   markHistorical(card, options)
   if (card.kind === "job") fillJobCall(card, data, ts)
   else fillCall(card, data, ts)
 }
-
 function resultInto(card, data, ts, options) {
   markHistorical(card, options)
   if (card.kind === "job") finishJobCall(card, data, ts)
   else finishCard(card, data, ts)
 }
-
 function updateDuration(card) {
   if (!card || !card.duration) return
   if (card.callTs === null || card.resultTs === null) return
@@ -567,6 +565,7 @@ function fillCall(card, data, ts) {
   const line = argsLine(args)
   card.argsValueEl.textContent = line
   card.argsValueEl.title = line
+  applyToolMachine(card, data)
   card.streamLabelEl.textContent = ""
   card.root.classList.remove("is-streaming")
   delete card.root.dataset.streamState
@@ -659,6 +658,7 @@ function finishCard(card, data, ts) {
   if (!card || card.kind !== "tool") return
   if (data && data.callId && !card.callId) card.callId = String(data.callId)
   const ok = !data || data.ok !== false
+  applyToolMachine(card, data)
   setCardState(card, ok ? "ok" : "fail")
   card.phase = "done"
   card.root.dataset.phase = "done"
