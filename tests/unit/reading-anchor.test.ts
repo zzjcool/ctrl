@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 const anchorModule = (await import(new URL("../../src/web/public/reading-anchor.js", import.meta.url).href)) as Record<string, any>
 
-const { captureReadingPosition, chooseReadingPosition, emptyReadingPosition, normalizeReadingPosition, positionKey, resolveReadingTarget } = anchorModule
+const { captureReadingPosition, captureReadingSnapshot, chooseReadingPosition, countUnreadRows, effectiveSeenSeq, emptyReadingPosition, hasUnreadAfter, isLegacyAnchorless, maxDurableSeq, normalizeReadingPosition, positionKey, resolveReadingTarget } = anchorModule
 
 function row(seq: number, top: number, height: number, classes: string[] = [], connected = true) {
   const names = new Set(["row", ...classes])
@@ -74,7 +74,7 @@ test("normalize validates payloads and chooseReadingPosition keeps newer server 
   assert.equal(normalizeReadingPosition({ revision: -1 }), null)
   assert.equal(normalizeReadingPosition({ revision: 1.5 }), null)
   const normalized = normalizeReadingPosition({ sessionId: "", revision: 2, anchor: { seq: 9, offsetRatio: 2 }, atBottom: false, scrollRatio: -1, updatedAt: "2026-01-01T00:00:00.000Z", origin: { deviceId: "a", tabId: "b" } })
-  assert.deepEqual(normalized, { sessionId: "main", revision: 2, anchor: { seq: 9, offsetRatio: 1 }, atBottom: false, scrollRatio: 0, updatedAt: "2026-01-01T00:00:00.000Z", origin: { deviceId: "a", tabId: "b" }, ownerId: "", ownerEpoch: 0, ownerSince: null, ownerHeartbeatAt: null, ownerLeaseExpiresAt: null, ownerActive: false })
+  assert.deepEqual(normalized, { sessionId: "main", revision: 2, anchor: { seq: 9, offsetRatio: 1 }, atBottom: false, scrollRatio: 0, seenThroughSeq: 9, latestSeq: null, latestAt: null, updatedAt: "2026-01-01T00:00:00.000Z", origin: { deviceId: "a", tabId: "b" }, ownerId: "", ownerEpoch: 0, ownerSince: null, ownerHeartbeatAt: null, ownerLeaseExpiresAt: null, ownerActive: false })
   const server = { revision: 3, atBottom: false, anchor: { seq: 30, offsetRatio: 0.5 }, scrollRatio: 0.5 }
   const local = { revision: 2, atBottom: false, anchor: { seq: 20, offsetRatio: 0.5 }, scrollRatio: 0.5 }
   assert.equal(chooseReadingPosition(server, local).source, "server")
@@ -124,4 +124,38 @@ test("resolveReadingTarget falls back to the nearest seq when trimmed, bottom wh
   assert.deepEqual(ratio, { kind: "ratio", scrollTop: 600 })
   const bottom = resolveReadingTarget(timelineOf(200, 3000, 600), rowsOf([]), { anchor: null, atBottom: true, scrollRatio: null })
   assert.deepEqual(bottom, { kind: "bottom" })
+})
+
+test("captureReadingSnapshot persists a concrete anchor and seenThroughSeq even at bottom", () => {
+  const timeline = timelineOf(2398, 3000, 600)
+  const rows = rowsOf([row(10, -100, 100), row(11, 40, 120), row(12, 180, 100), row(13, 300, 100), row(14, 420, 100)])
+  const bottom = captureReadingSnapshot(timeline, rows)
+  assert.equal(bottom.atBottom, true)
+  assert.deepEqual(bottom.anchor, { seq: 11, offsetRatio: 0.5 })
+  assert.equal(bottom.seenThroughSeq, 14)
+  const mid = captureReadingSnapshot(timelineOf(900, 3000, 600), rowsOf([row(10, 40, 80), row(11, 120, 100), row(12, 230, 100)]))
+  assert.equal(mid.atBottom, false)
+  assert.deepEqual(mid.anchor, { seq: 10, offsetRatio: 0.75 })
+  assert.equal(mid.seenThroughSeq, 12)
+  assert.equal(maxDurableSeq(rows), 14)
+  assert.equal(countUnreadRows(rows, 11), 3)
+  assert.equal(effectiveSeenSeq({ anchor: { seq: 9, offsetRatio: 0 }, seenThroughSeq: 14 }), 14)
+})
+
+test("hasUnreadAfter flags new messages beyond seenThroughSeq and legacy anchorless positions", () => {
+  const saved = { revision: 4, atBottom: true, anchor: { seq: 30, offsetRatio: 0.5 }, seenThroughSeq: 35 }
+  assert.equal(hasUnreadAfter(saved, 35), false)
+  assert.equal(hasUnreadAfter(saved, 38), true)
+  assert.equal(hasUnreadAfter({ ...saved, seenThroughSeq: null }, 30), false)
+  assert.equal(hasUnreadAfter({ ...saved, seenThroughSeq: null }, 35), true)
+  const legacy = { revision: 4, atBottom: true, anchor: null, seenThroughSeq: null }
+  assert.equal(isLegacyAnchorless(legacy), true)
+  assert.equal(hasUnreadAfter(legacy, 0), false)
+  assert.equal(hasUnreadAfter(legacy, 12), true)
+  const staleLegacy = { ...legacy, updatedAt: "2026-01-01T00:00:00.000Z" }
+  assert.equal(hasUnreadAfter(staleLegacy, 12, "2026-01-02T00:00:00.000Z"), true)
+  assert.equal(hasUnreadAfter(staleLegacy, 12, "2025-12-31T23:59:59.000Z"), false)
+  const fresh = { revision: 0, atBottom: true, anchor: null, seenThroughSeq: null }
+  assert.equal(isLegacyAnchorless(fresh), false)
+  assert.equal(hasUnreadAfter(fresh, 12), false)
 })

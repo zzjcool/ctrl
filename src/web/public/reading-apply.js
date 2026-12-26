@@ -1,7 +1,7 @@
 import { els, state } from "./store.js"
 import { scrollToBottom, stopStickToBottom, updateJumpPill } from "./scroll.js"
-import { holdEarlierForRestore, releaseEarlierHold } from "./timeline-earlier.js"
-import { pickRowForAnchor, positionKey, resolveReadingTarget } from "./reading-anchor.js"
+import { holdEarlierForRestore, loadEarlier, releaseEarlierHold } from "./timeline-earlier.js"
+import { countUnreadRows, effectiveSeenSeq, pickRowForAnchor, positionKey, resolveReadingTarget } from "./reading-anchor.js"
 
 const RESTORE_KEEPER_MS = 2600
 const PROGRAMMATIC_GUARD_MS = 160
@@ -15,6 +15,7 @@ let restoreKeeper = null
 let restoreObserver = null
 let restoreRaf = 0
 let restoreLoadHandler = null
+let unreadSeenSeq = null
 
 function nowMs() {
   return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()
@@ -156,6 +157,7 @@ function startRestoreKeeper(target) {
 }
 
 function applyBottom(position) {
+  unreadSeenSeq = null
   releaseEarlierHold()
   state.stickToBottom = true
   state.pendingNewCount = 0
@@ -165,15 +167,69 @@ function applyBottom(position) {
   restoring = false
 }
 
+function hideUnreadRows(timeline, rows, seen, target) {
+  if (seen === null || !rows || typeof rows.querySelectorAll !== "function") return
+  const box = typeof timeline.getBoundingClientRect === "function" ? timeline.getBoundingClientRect() : null
+  if (!box || !Number.isFinite(box.top) || !Number.isFinite(box.bottom)) return
+  let minTop = null
+  for (const node of rows.querySelectorAll(".row[data-seq]")) {
+    if (!node || node.classList.contains("row-pending") || node.classList.contains("row-optimistic") || node.classList.contains("row-partial")) continue
+    const seq = Number(node.dataset && node.dataset.seq)
+    if (!Number.isInteger(seq) || seq <= seen) continue
+    const rect = typeof node.getBoundingClientRect === "function" ? node.getBoundingClientRect() : null
+    if (!rect || rect.height <= 0.5) continue
+    if (rect.bottom <= box.top + 0.5 || rect.top >= box.bottom - 0.5) continue
+    if (minTop === null || rect.top < minTop) minTop = rect.top
+  }
+  if (minTop === null) return
+  const overflow = box.bottom - minTop + 16
+  if (overflow <= 0.5) return
+  setTimelineTop(timeline, Number(timeline.scrollTop) - overflow)
+  if (target && target.kind === "anchor" && target.node && typeof target.node.getBoundingClientRect === "function") {
+    const anchorRect = target.node.getBoundingClientRect()
+    if (anchorRect && anchorRect.height > 0.5) target.offsetRatio -= overflow / anchorRect.height
+  }
+}
+
+function hideUnreadBelowFold(timeline, rows, position, target) {
+  hideUnreadRows(timeline, rows, effectiveSeenSeq(position), target)
+}
+
+export async function ensureReadingAnchorLoaded(position) {
+  const seq = position && position.anchor ? Number(position.anchor.seq) : NaN
+  if (!Number.isInteger(seq)) return false
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const picked = pickRowForAnchor(els.rows, seq)
+    if (picked.kind === "row" && picked.exact) return true
+    if (picked.kind !== "row" || picked.info.seq <= seq) return false
+    if (state.exhausted === true || typeof state.oldest !== "number" || state.oldest <= 0) return false
+    releaseEarlierHold()
+    if (!(await loadEarlier())) return false
+  }
+  return false
+}
+
+export function clearUnreadLock() {
+  unreadSeenSeq = null
+}
+
+export function clampPendingUnread() {
+  if (unreadSeenSeq === null || restoring || state.stickToBottom) return
+  if (!els.timeline || !els.rows) return
+  hideUnreadRows(els.timeline, els.rows, unreadSeenSeq, null)
+}
+
 export function applyPositionToTimeline(position, options) {
+  unreadSeenSeq = null
   const timeline = els.timeline
   const rows = els.rows
   if (!timeline || !rows) return false
   const keep = !options || options.keeper !== false
+  const detached = Boolean(options && options.detached === true)
   finishRestore()
   restoring = true
   markProgrammatic()
-  if (position.atBottom) {
+  if (position.atBottom && !detached) {
     applyBottom(position)
     return true
   }
@@ -183,12 +239,39 @@ export function applyPositionToTimeline(position, options) {
   holdEarlierForRestore()
   const target = resolveReadingTarget(timeline, rows, position)
   if (target.kind === "bottom") {
+    if (detached) {
+      restoring = false
+      return false
+    }
     applyBottom(position)
     return true
   }
   appliedKey = positionKey(position)
   setTimelineTop(timeline, target.scrollTop)
+  if (position.atBottom !== true) hideUnreadBelowFold(timeline, rows, position, target)
   if (target.kind === "anchor" && keep) startRestoreKeeper(target)
   else restoring = false
   return true
+}
+
+export function applyUnreadPosition(position, options) {
+  const timeline = els.timeline
+  const rows = els.rows
+  if (!timeline || !rows || !position) return false
+  let applied = false
+  if (position.anchor) {
+    applied = applyPositionToTimeline({ ...position, atBottom: false }, { keeper: Boolean(options && options.keeper === true), detached: true })
+  }
+  if (!applied) {
+    finishRestore()
+    stopStickToBottom()
+  }
+  state.stickToBottom = false
+  const seen = effectiveSeenSeq(position)
+  unreadSeenSeq = seen
+  const unread = countUnreadRows(rows, seen)
+  state.pendingNewCount = Math.max(1, unread)
+  appliedKey = positionKey(position)
+  updateJumpPill()
+  return applied
 }

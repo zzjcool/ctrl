@@ -400,6 +400,7 @@ export function appendEvents(events, options) {
     insertTimelineRow(record)
   }
   if (anchor && typeof restoreTimelineAnchor === "function" && restoreTimelineAnchor(anchor, els.timeline)) state.lastTimelineScrollTop = els.timeline.scrollTop
+  if (typeof window !== "undefined" && window && typeof window.__ctrlReadingClampUnread === "function") window.__ctrlReadingClampUnread()
   if (options && options.arrive === true) proseArrive(landingArrivals(kept, streamed))
   invalidatePillAnchor()
   if (!state.stickToBottom) {

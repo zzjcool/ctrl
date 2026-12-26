@@ -112,6 +112,18 @@ function seedEvents(running: RunningServer, count: number): void {
   }
 }
 
+function latestEventAt(running: RunningServer): string | null {
+  const session = openSession(LOG_ID, { home: running.ctx.agentHome })
+  try {
+    const events = session.events()
+    const last = events.at(-1)
+    return last && typeof last.ts === "string" ? last.ts : null
+  } finally {
+    session.close()
+    __resetAgentSessionCacheForTests()
+  }
+}
+
 interface OpenStream {
   status: number
   text: () => string
@@ -338,18 +350,23 @@ test("a server restart on the same root restores owner, epoch, lease and positio
   let claimed: Reply | undefined
   try {
     seedEvents(running, 2)
+    const latestAt = latestEventAt(running)
     claimed = await call(running, "POST", READING_POSITION_PATH, {
       action: "claim",
       ownerId: "owner-restart",
       ...block(1, 0.4),
+      seenThroughSeq: 1,
     })
     assert.equal(claimed.status, 200, claimed.text)
     assert.equal(claimed.json.ownerEpoch, 1)
+    assert.equal(claimed.json.seenThroughSeq, 1)
     await running.close()
     running = await bootAt(root, workspace)
     const fetched = await call(running, "GET", READING_POSITION_PATH)
     assert.equal(fetched.status, 200)
-    assert.deepEqual(fetched.json, claimed.json)
+    assert.deepEqual(fetched.json, { ...claimed.json, latestSeq: 2, latestAt })
+    assert.equal(fetched.json.seenThroughSeq, 1)
+    assert.equal(fetched.json.latestSeq, 2)
     const written = await call(running, "PUT", READING_POSITION_PATH, {
       ownerId: fetched.json.ownerId,
       ownerEpoch: fetched.json.ownerEpoch,
@@ -358,6 +375,7 @@ test("a server restart on the same root restores owner, epoch, lease and positio
     })
     assert.equal(written.status, 200, written.text)
     assert.equal(written.json.revision, 2)
+    assert.equal(written.json.seenThroughSeq, 2)
     assert.equal(written.json.ownerId, "owner-restart")
     assert.equal(written.json.ownerEpoch, 1)
   } finally {

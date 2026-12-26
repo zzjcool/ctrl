@@ -17,7 +17,7 @@ import { ensureLlmRequestsTables } from "./llm-requests.ts"
 import { migrateDropSystemCheckupFocuses, migrateLegacyCheckupFocuses } from "./focus-checkup-migration.ts"
 import { ensureCapabilitiesTable } from "../capabilities/schema.ts"
 import { migrateMemoryPointersOnce } from "./pointers.ts"
-import { ensureSessionReadPositionTable } from "./store-read-position.ts"
+import { ensureSessionReadPositionTable, migrateReadingPositionSeenAnchor } from "./store-read-position.ts"
 import { ensureTriggerColumns, ensureTriggersTables, ensureUsageTriggerColumn } from "./store-triggers.ts"
 
 export {
@@ -109,6 +109,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(60, "focus-trigger-origin", ensureTriggerColumns),
   migration(61, "trigger-usage-dimension", ensureUsageTriggerColumn),
   migration(62, "reading-position-ownership", ensureSessionReadPositionTable),
+  migration(63, "reading-position-seen-anchor", migrateReadingPositionSeenAnchor),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0

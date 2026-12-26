@@ -54,7 +54,7 @@ function seedLegacyFile(file: string): void {
         "revision, origin_device, origin_tab, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .run("legacy", 4, 0.25, 0.5, 0, 5, "dev-old", "tab-old", "2026-02-01T00:00:00.000Z")
-  raw.exec("DELETE FROM schema_migrations WHERE version = 62")
+  raw.exec("DELETE FROM schema_migrations WHERE version >= 62")
   raw.prepare("UPDATE meta SET value = '61' WHERE key = 'schema_version'").run()
   raw.close()
 }
@@ -65,10 +65,10 @@ function ownerColumns(db: DatabaseSync): string[] {
 }
 
 test("migration 62 adds ownership columns to old tables and preserves existing rows", () => {
-  assert.equal(SCHEMA_VERSION, 62)
+  assert.equal(SCHEMA_VERSION, 63)
   const fresh = openMemoryDb(":memory:")
   try {
-    assert.equal(schemaVersion(fresh), 62)
+    assert.equal(schemaVersion(fresh), 63)
     assert.deepEqual(ownerColumns(fresh).slice(-5), [
       "owner_id",
       "owner_epoch",
@@ -85,7 +85,7 @@ test("migration 62 adds ownership columns to old tables and preserves existing r
     seedLegacyFile(file)
     const upgraded = openMemoryDb(file)
     try {
-      assert.equal(schemaVersion(upgraded), 62)
+      assert.equal(schemaVersion(upgraded), 63)
       assert.equal(ownerColumns(upgraded).includes("owner_lease_expires_at"), true)
       ensureSessionReadPositionTable(upgraded)
       ensureSessionReadPositionTable(upgraded)
@@ -102,6 +102,7 @@ test("migration 62 adds ownership columns to old tables and preserves existing r
       assert.equal(row.ownerHeartbeatAt, null)
       assert.equal(row.ownerLeaseExpiresAt, null)
       assert.equal(row.ownerActive, false)
+      assert.equal(row.seenThroughSeq, 4)
     } finally {
       upgraded.close()
     }
@@ -466,6 +467,173 @@ test("ownership operations reject malformed owners, epochs and positions", () =>
         }),
       Error,
     )
+    assert.equal(readReadingPosition(db, "main"), null)
+  } finally {
+    db.close()
+  }
+})
+
+test("claim acquire renew and release preserve or update seenThroughSeq", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const first = claimReadingPosition(db, {
+      sessionId: "main",
+      ownerId: "owner-a",
+      position: { ...fields(2, 0.2), seenThroughSeq: 5 },
+      now: at(0),
+    })
+    assert.equal(first.kind, "saved")
+    assert.equal(first.position.revision, 1)
+    assert.equal(first.position.seenThroughSeq, 5)
+    const held = claimReadingPosition(db, { sessionId: "main", ownerId: "owner-a", now: at(1_000) })
+    assert.equal(held.kind, "ownership")
+    assert.equal(held.position.revision, 1)
+    assert.equal(held.position.seenThroughSeq, 5)
+    const acquired = acquireReadingPosition(db, {
+      sessionId: "main",
+      ownerId: "owner-a",
+      position: { ...fields(2, 0.2), seenThroughSeq: 6 },
+      now: at(2_000),
+    })
+    assert.equal(acquired.kind, "saved")
+    assert.equal(acquired.position.revision, 2)
+    assert.equal(acquired.position.seenThroughSeq, 6)
+    assert.equal(acquired.position.ownerEpoch, 1)
+    const denied = acquireReadingPosition(db, { sessionId: "main", ownerId: "owner-b", now: at(3_000) })
+    assert.equal(denied.kind, "denied")
+    assert.equal(denied.position.seenThroughSeq, 6)
+    const released = releaseReadingPosition(db, { sessionId: "main", ownerId: "owner-a", ownerEpoch: 1, now: at(4_000) })
+    assert.equal(released.kind, "ownership")
+    assert.equal(released.position.seenThroughSeq, 6)
+    assert.equal(released.position.revision, 2)
+    const expired = acquireReadingPosition(db, { sessionId: "main", ownerId: "owner-b", now: at(20_000) })
+    assert.equal(expired.kind, "ownership")
+    assert.equal(expired.position.seenThroughSeq, 6)
+    assert.equal(expired.position.revision, 2)
+    const claimedAgain = claimReadingPosition(db, { sessionId: "main", ownerId: "owner-b", now: at(21_000) })
+    assert.equal(claimedAgain.kind, "ownership")
+    assert.equal(claimedAgain.position.seenThroughSeq, 6)
+    assert.equal(claimedAgain.position.revision, 2)
+    const renewed = renewReadingPosition(db, { sessionId: "main", ownerId: "owner-b", ownerEpoch: 2, now: at(22_000) })
+    assert.equal(renewed.kind, "unchanged")
+    assert.equal(renewed.position.seenThroughSeq, 6)
+    assert.equal(renewed.position.revision, 2)
+    const advanced = renewReadingPosition(db, {
+      sessionId: "main",
+      ownerId: "owner-b",
+      ownerEpoch: 2,
+      position: { ...fields(3, 0.3), seenThroughSeq: 8 },
+      now: at(23_000),
+    })
+    assert.equal(advanced.kind, "saved")
+    assert.equal(advanced.position.revision, 3)
+    assert.equal(advanced.position.seenThroughSeq, 8)
+    const conflict = renewReadingPosition(db, {
+      sessionId: "main",
+      ownerId: "owner-b",
+      ownerEpoch: 2,
+      position: { ...fields(4, 0.4), seenThroughSeq: 9 },
+      expectedRevision: 2,
+      now: at(24_000),
+    })
+    assert.equal(conflict.kind, "conflict")
+    assert.equal(conflict.position.revision, 3)
+    assert.equal(conflict.position.seenThroughSeq, 8)
+    assert.deepEqual(readReadingPosition(db, "main", at(24_000)), advanced.position)
+  } finally {
+    db.close()
+  }
+})
+
+test("owned and legacy writes update seenThroughSeq and derive it when omitted", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    claimReadingPosition(db, {
+      sessionId: "main",
+      ownerId: "owner-a",
+      position: { ...fields(1, 0.1), seenThroughSeq: 2 },
+      now: at(0),
+    })
+    const unchanged = writeOwnedReadingPosition(db, {
+      sessionId: "main",
+      ownerId: "owner-a",
+      ownerEpoch: 1,
+      ...fields(1, 0.1),
+      seenThroughSeq: 2,
+      now: at(1_000),
+    })
+    assert.equal(unchanged.kind, "unchanged")
+    assert.equal(unchanged.position.revision, 1)
+    assert.equal(unchanged.position.seenThroughSeq, 2)
+    const changed = writeOwnedReadingPosition(db, {
+      sessionId: "main",
+      ownerId: "owner-a",
+      ownerEpoch: 1,
+      ...fields(1, 0.1),
+      seenThroughSeq: 4,
+      now: at(2_000),
+    })
+    assert.equal(changed.kind, "saved")
+    assert.equal(changed.position.revision, 2)
+    assert.equal(changed.position.seenThroughSeq, 4)
+    const legacy = writeReadingPosition(db, {
+      sessionId: "main",
+      ...fields(2, 0.2, "dev-z", "tab-z"),
+      seenThroughSeq: 6,
+      now: at(3_000),
+    })
+    assert.equal(legacy.kind, "saved")
+    assert.equal(legacy.position.revision, 3)
+    assert.equal(legacy.position.seenThroughSeq, 6)
+    const derived = writeReadingPosition(db, {
+      sessionId: "main",
+      ...fields(3, 0.3, "dev-z", "tab-z"),
+      now: at(4_000),
+    })
+    assert.equal(derived.kind, "saved")
+    assert.equal(derived.position.revision, 4)
+    assert.equal(derived.position.seenThroughSeq, 3)
+    const explicitNull = writeReadingPosition(db, {
+      sessionId: "main",
+      ...fields(4, 0.4, "dev-z", "tab-z"),
+      seenThroughSeq: null,
+      now: at(5_000),
+    })
+    assert.equal(explicitNull.kind, "saved")
+    assert.equal(explicitNull.position.revision, 5)
+    assert.equal(explicitNull.position.seenThroughSeq, null)
+    assert.equal(readReadingPosition(db, "main", at(5_000))?.seenThroughSeq, null)
+  } finally {
+    db.close()
+  }
+})
+
+test("ownership position validation rejects malformed seenThroughSeq", () => {
+  const db = openMemoryDb(":memory:")
+  try {
+    const bad: unknown[] = [-1, 2.5, "3", Number.NaN, Number.POSITIVE_INFINITY, true]
+    for (const seenThroughSeq of bad) {
+      assert.throws(
+        () =>
+          claimReadingPosition(db, {
+            sessionId: "main",
+            ownerId: "owner-a",
+            position: { ...fields(1), seenThroughSeq: seenThroughSeq as number },
+          }),
+        Error,
+      )
+      assert.throws(
+        () =>
+          writeOwnedReadingPosition(db, {
+            sessionId: "main",
+            ownerId: "owner-a",
+            ownerEpoch: 1,
+            ...fields(1),
+            seenThroughSeq: seenThroughSeq as number,
+          }),
+        Error,
+      )
+    }
     assert.equal(readReadingPosition(db, "main"), null)
   } finally {
     db.close()

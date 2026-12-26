@@ -4,7 +4,7 @@ import { test } from "node:test"
 const anchorModule = (await import(new URL("../../src/web/public/reading-anchor.js", import.meta.url).href)) as Record<string, any>
 const followModule = (await import(new URL("../../src/web/public/reading-follow.js", import.meta.url).href)) as Record<string, any>
 const stateModule = (await import(new URL("../../src/web/public/reading-owner-state.js", import.meta.url).href)) as Record<string, any>
-const { chooseReadingPosition, normalizeReadingPosition } = anchorModule
+const { chooseReadingPosition, normalizeReadingPosition, positionKey } = anchorModule
 const { classifyRemotePosition } = followModule
 const { hasActiveOwner, leaseLive, ownershipFromPosition, ownershipTransition } = stateModule
 
@@ -33,7 +33,10 @@ function owned(overrides: Record<string, unknown> = {}) {
 }
 
 test("ownership fields normalize and lease liveness follows active flag and expiry", () => {
-  const normalized = normalizeReadingPosition(owned({ ownerEpoch: undefined, ownerActive: undefined }))
+  const normalized = normalizeReadingPosition(owned({ ownerEpoch: undefined, ownerActive: undefined, seenThroughSeq: undefined }))
+  assert.equal(normalized.seenThroughSeq, 20)
+  assert.equal(positionKey(normalized), "20:0.5:0:0.4:20")
+  assert.notEqual(positionKey(normalized), positionKey({ ...normalized, seenThroughSeq: 25 }))
   assert.equal(normalized.ownerId, "dev-a:tab-a")
   assert.equal(normalized.ownerEpoch, 0)
   assert.equal(normalized.ownerActive, false)
@@ -54,8 +57,8 @@ test("classify accepts new owner epoch and release at same revision while droppi
     knownEpoch: 3,
     ownerId: "dev-a:tab-a",
     ownerActive: true,
-    appliedKey: "20:0.5:0:0.4",
-    baselineKey: "20:0.5:0:0.4",
+    appliedKey: "20:0.5:0:0.4:20",
+    baselineKey: "20:0.5:0:0.4:20",
   }
   assert.equal(classifyRemotePosition(owned(), base).kind, "duplicate")
   assert.equal(classifyRemotePosition(owned({ ownerEpoch: 2, origin: { deviceId: "dev-x", tabId: "tab-x" }, ownerId: "dev-x:tab-x" }), base).kind, "stale")
@@ -87,6 +90,11 @@ test("chooseReadingPosition rejects stale pending cache and other active owners 
   const activeOther = owned({ revision: 4, ownerActive: true, ownerId: "dev-z:tab-z", ownerLeaseExpiresAt: futureIso(60_000), origin: { deviceId: "dev-z", tabId: "tab-z" } })
   const localNewer = owned({ revision: 9, pending: true })
   assert.equal(chooseReadingPosition(activeOther, localNewer, { selfOrigin, selfClientId: "dev-a:tab-a" }).source, "server")
+  const serverAnchor = owned({ revision: 6, seenThroughSeq: 20 })
+  const localLegacy = owned({ revision: 9, pending: true, anchor: null, atBottom: true, scrollRatio: 1, seenThroughSeq: null })
+  assert.equal(chooseReadingPosition(serverAnchor, localLegacy, { selfOrigin, selfClientId: "dev-a:tab-a" }).source, "server")
+  const sameSeen = owned({ revision: 6, pending: true, seenThroughSeq: 20 })
+  assert.equal(chooseReadingPosition(serverAnchor, sameSeen, { selfOrigin, selfClientId: "dev-a:tab-a" }).source, "local")
 })
 
 test("ownership transition acquires, demotes, rejects stale epochs and ignores expired leases", () => {

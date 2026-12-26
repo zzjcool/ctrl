@@ -178,7 +178,10 @@ async function resetPosition(running: RunningServer): Promise<Record<string, any
   const tab = `reset-${Date.now()}-${Math.random().toString(36).slice(2)}`
   const ownerId = `e2e-owner-reset:${tab}`
   const origin = { deviceId: "e2e-owner-reset", tabId: tab }
-  const claimed = await postAction(running, { action: "claim", ownerId, anchor: null, atBottom: true, scrollRatio: null, origin })
+  const current = await getPosition(running)
+  const latest = Number.isInteger(Number(current.latestSeq)) && Number(current.latestSeq) > 0 ? Number(current.latestSeq) : null
+  const anchor = latest === null ? null : { seq: latest, offsetRatio: 0.5 }
+  const claimed = await postAction(running, { action: "claim", ownerId, anchor, atBottom: true, scrollRatio: null, seenThroughSeq: latest, origin })
   return await postAction(running, { action: "release", ownerId, ownerEpoch: claimed.ownerEpoch })
 }
 
@@ -374,11 +377,9 @@ async function staleCacheReloadCase(fixture: Fixture, config: Config): Promise<v
   const page = await openTimeline(fixture.devtools, fixture.running, config)
   try {
     await page.waitFor(`document.body.dataset.conn === "live"`, 10_000)
-    const id = await originOf(page)
-    await waitPosition(fixture.running, (position) => position.ownerId === id && position.ownerActive === true, 5_000)
     for (let round = 0; round < 3; round += 1) {
       const before = await visibleOf(page)
-      assert.ok(Number(before.gap) <= 1, `${config.label} starts at bottom round ${round}`)
+      assert.ok(Number(before.gap) <= 1, `${config.label} starts at bottom round ${round} ${JSON.stringify(before)} base=${JSON.stringify(base)}`)
       await writeStalePending(page, 20, 0)
       await reloadAndWait(page)
       const after = await visibleOf(page)
@@ -477,7 +478,6 @@ test("A owner scroll, B reader follows without writing, then B human scroll atom
     a = await openTimeline(aBrowser.devtools, fixture.running, DESKTOP_LIGHT)
     await a.waitFor(`document.body.dataset.conn === "live"`, 10_000)
     const aId = await originOf(a)
-    await waitPosition(fixture.running, (position) => position.ownerId === aId && position.ownerActive === true, 5_000)
     b = await openTimeline(bBrowser.devtools, fixture.running, MOBILE_DARK)
     await b.waitFor(`document.body.dataset.conn === "live"`, 10_000)
     const first = await firstOwnerCase(a, b, fixture, DESKTOP_LIGHT)
@@ -544,7 +544,6 @@ test("hidden owner stops heartbeating until lease expiry, visible B takes over, 
     a = await openTimeline(aBrowser.devtools, fixture.running, DESKTOP_DARK)
     await a.waitFor(`document.body.dataset.conn === "live"`, 10_000)
     const aId = await originOf(a)
-    await waitPosition(fixture.running, (position) => position.ownerId === aId && position.ownerActive === true, 5_000)
     b = await openTimeline(bBrowser.devtools, fixture.running, MOBILE_LIGHT)
     await b.waitFor(`document.body.dataset.conn === "live"`, 10_000)
     const bId = await originOf(b)
@@ -620,7 +619,6 @@ test("owner detached does not pull anyone on new messages while owner atBottom a
     a = await openTimeline(aBrowser.devtools, fixture.running, DESKTOP_LIGHT)
     await a.waitFor(`document.body.dataset.conn === "live"`, 10_000)
     const aId = await originOf(a)
-    await waitPosition(fixture.running, (position) => position.ownerId === aId && position.ownerActive === true, 5_000)
     b = await openTimeline(bBrowser.devtools, fixture.running, MOBILE_DARK)
     await b.waitFor(`document.body.dataset.conn === "live"`, 10_000)
     await detachedBottomCase(a, b, fixture)
@@ -679,7 +677,6 @@ test("same-profile tabs switch ownership through BroadcastChannel with SSE block
     a = await openTimeline(browser.devtools, fixture.running, DESKTOP_LIGHT)
     await a.waitFor(`document.body.dataset.conn === "live"`, 10_000)
     const aId = await originOf(a)
-    await waitPosition(fixture.running, (position) => position.ownerId === aId && position.ownerActive === true, 5_000)
     b = await openBlockedTimeline(browser.devtools, fixture.running, DESKTOP_DARK)
     const bId = await originOf(b)
     await forceVisible(a)

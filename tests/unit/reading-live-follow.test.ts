@@ -48,8 +48,8 @@ test("classifyRemotePosition accepts a different same-device tab as provisional 
     selfOrigin,
     sessionId: "main",
     knownRevision: 3,
-    appliedKey: "12:0.5:0:0.4",
-    baselineKey: "12:0.5:0:0.4",
+    appliedKey: "12:0.5:0:0.4:12",
+    baselineKey: "12:0.5:0:0.4:12",
     source: "broadcast",
   }
   const sameTab = position({ origin: selfOrigin })

@@ -1,19 +1,54 @@
 import type { MemoryDb } from "./store-sqlite.ts"
 import { withMemorySavepoint } from "./store-sqlite.ts"
-import { asInteger, asString } from "./values.ts"
+import {
+  emptyReadingPosition,
+  invalid,
+  isOwnerActive,
+  normalizeFields,
+  nowMsOf,
+  readingPositionFromRow,
+  sameReadingPosition,
+  validateClaimInput,
+  validateOwnedWriteInput,
+  validateReleaseInput,
+  validateRenewInput,
+  validateWriteInput,
+} from "./read-position-fields.ts"
+import type {
+  AcquireReadingPositionInput,
+  ClaimReadingPositionInput,
+  NormalizedReadingPositionFields,
+  ReadingPosition,
+  ReleaseReadingPositionInput,
+  RenewReadingPositionInput,
+  WriteOwnedReadingPositionInput,
+  WriteReadingPositionInput,
+} from "./read-position-fields.ts"
+
+export { READING_POSITION_ORIGIN_MAX_LENGTH, READING_POSITION_OWNER_MAX_LENGTH } from "./read-position-fields.ts"
+export { emptyReadingPosition, sameReadingPosition } from "./read-position-fields.ts"
+export type {
+  AcquireReadingPositionInput,
+  ClaimReadingPositionInput,
+  ReadingPosition,
+  ReadingPositionAnchor,
+  ReadingPositionFields,
+  ReadingPositionOrigin,
+  ReleaseReadingPositionInput,
+  RenewReadingPositionInput,
+  WriteOwnedReadingPositionInput,
+  WriteReadingPositionInput,
+} from "./read-position-fields.ts"
 
 export const READING_POSITION_RETENTION_MS = 90 * 24 * 60 * 60 * 1000
 
-export const READING_POSITION_ORIGIN_MAX_LENGTH = 64
-
 export const READING_POSITION_LEASE_MS = 12_000
-
-export const READING_POSITION_OWNER_MAX_LENGTH = 160
 
 export const SESSION_READ_POSITION_DDL = `
 CREATE TABLE IF NOT EXISTS session_read_position (
   session_id TEXT PRIMARY KEY,
   anchor_seq INTEGER,
+  seen_through_seq INTEGER,
   offset_ratio REAL NOT NULL DEFAULT 0,
   scroll_ratio REAL,
   at_bottom INTEGER NOT NULL DEFAULT 0,
@@ -39,78 +74,7 @@ const OWNER_COLUMN_DEFS: ReadonlyArray<readonly [string, string]> = [
   ["owner_lease_expires_at", "TEXT"],
 ]
 
-export interface ReadingPositionAnchor {
-  seq: number
-  offsetRatio: number
-}
-
-export interface ReadingPositionOrigin {
-  deviceId: string
-  tabId: string
-}
-
-export interface ReadingPositionFields {
-  anchor: { seq: number; offsetRatio: number } | null
-  atBottom: boolean
-  scrollRatio: number | null
-  origin: { deviceId: string; tabId: string }
-}
-
-export interface ReadingPosition extends ReadingPositionFields {
-  sessionId: string
-  revision: number
-  updatedAt: string | null
-  ownerId: string
-  ownerEpoch: number
-  ownerSince: string | null
-  ownerHeartbeatAt: string | null
-  ownerLeaseExpiresAt: string | null
-  ownerActive: boolean
-}
-
-export interface WriteReadingPositionInput extends ReadingPositionFields {
-  sessionId: string
-  expectedRevision?: number
-  now?: Date
-}
-
-export interface WriteOwnedReadingPositionInput extends ReadingPositionFields {
-  sessionId: string
-  ownerId: string
-  ownerEpoch: number
-  expectedRevision?: number
-  now?: Date
-}
-
-export interface ClaimReadingPositionInput {
-  sessionId: string
-  ownerId: string
-  position?: ReadingPositionFields
-  now?: Date
-}
-
-export interface AcquireReadingPositionInput {
-  sessionId: string
-  ownerId: string
-  position?: ReadingPositionFields
-  now?: Date
-}
-
-export interface RenewReadingPositionInput {
-  sessionId: string
-  ownerId: string
-  ownerEpoch: number
-  position?: ReadingPositionFields
-  expectedRevision?: number
-  now?: Date
-}
-
-export interface ReleaseReadingPositionInput {
-  sessionId: string
-  ownerId: string
-  ownerEpoch: number
-  now?: Date
-}
+const EXTRA_COLUMN_DEFS: ReadonlyArray<readonly [string, string]> = [["seen_through_seq", "INTEGER"]]
 
 export type ReadingPositionDenialReason = "owner-active" | "stale-owner" | "expired"
 
@@ -143,88 +107,23 @@ export function ensureSessionReadPositionTable(db: MemoryDb): void {
   db.exec(SESSION_READ_POSITION_DDL)
   const columns = db.prepare("PRAGMA table_info(session_read_position)").all() as Array<Record<string, unknown>>
   const existing = new Set(columns.map((row) => String(row.name ?? "")))
-  for (const [name, definition] of OWNER_COLUMN_DEFS) {
+  for (const [name, definition] of [...OWNER_COLUMN_DEFS, ...EXTRA_COLUMN_DEFS]) {
     if (!existing.has(name)) db.exec(`ALTER TABLE session_read_position ADD COLUMN ${name} ${definition}`)
   }
 }
 
-export function emptyReadingPosition(sessionId: string): ReadingPosition {
-  return {
-    sessionId,
-    revision: 0,
-    anchor: null,
-    atBottom: true,
-    scrollRatio: null,
-    updatedAt: null,
-    origin: { deviceId: "", tabId: "" },
-    ownerId: "",
-    ownerEpoch: 0,
-    ownerSince: null,
-    ownerHeartbeatAt: null,
-    ownerLeaseExpiresAt: null,
-    ownerActive: false,
-  }
-}
-
-function anchorFromRow(row: Record<string, unknown>): { seq: number; offsetRatio: number } | null {
-  if (row.anchor_seq === null || row.anchor_seq === undefined) return null
-  const seq = asInteger(row.anchor_seq)
-  if (seq === undefined) return null
-  const raw = row.offset_ratio
-  const offsetRatio = typeof raw === "number" && Number.isFinite(raw) ? raw : 0
-  return { seq, offsetRatio }
-}
-
-function nullableText(row: Record<string, unknown>, key: string): string | null {
-  const value = row[key]
-  return typeof value === "string" && value !== "" ? value : null
-}
-
-function isOwnerActive(ownerId: string, leaseExpiresAt: string | null, nowMs: number): boolean {
-  if (ownerId === "" || leaseExpiresAt === null) return false
-  const expires = Date.parse(leaseExpiresAt)
-  return Number.isFinite(expires) && expires > nowMs
-}
-
-function readingPositionFromRow(row: Record<string, unknown>, sessionId: string, nowMs: number): ReadingPosition {
-  const rawScroll = row.scroll_ratio
-  const scrollRatio = typeof rawScroll === "number" && Number.isFinite(rawScroll) ? rawScroll : null
-  const rawRevision = asInteger(row.revision)
-  const revision = rawRevision === undefined ? 0 : rawRevision
-  const ownerId = asString(row.owner_id) ?? ""
-  const ownerEpoch = asInteger(row.owner_epoch) ?? 0
-  const ownerSince = nullableText(row, "owner_since")
-  const ownerHeartbeatAt = nullableText(row, "owner_heartbeat_at")
-  const ownerLeaseExpiresAt = nullableText(row, "owner_lease_expires_at")
-  const rawUpdatedAt = typeof row.updated_at === "string" ? row.updated_at : ""
-  return {
-    sessionId: asString(row.session_id) ?? sessionId,
-    revision,
-    anchor: anchorFromRow(row),
-    atBottom: Number(row.at_bottom) !== 0,
-    scrollRatio,
-    updatedAt: revision > 0 && rawUpdatedAt !== "" ? rawUpdatedAt : null,
-    origin: {
-      deviceId: asString(row.origin_device) ?? "",
-      tabId: asString(row.origin_tab) ?? "",
-    },
-    ownerId,
-    ownerEpoch,
-    ownerSince,
-    ownerHeartbeatAt,
-    ownerLeaseExpiresAt,
-    ownerActive: isOwnerActive(ownerId, ownerLeaseExpiresAt, nowMs),
-  }
-}
-
-function nowMsOf(now: Date | number): number {
-  return typeof now === "number" ? now : now.getTime()
+export function migrateReadingPositionSeenAnchor(db: MemoryDb): void {
+  ensureSessionReadPositionTable(db)
+  db.prepare(
+    "UPDATE session_read_position SET seen_through_seq = anchor_seq " +
+      "WHERE seen_through_seq IS NULL AND anchor_seq IS NOT NULL",
+  ).run()
 }
 
 function loadReadingPosition(db: MemoryDb, sessionId: string, nowMs: number): LoadedReadingPosition | null {
   const row = db
     .prepare(
-      "SELECT session_id, anchor_seq, offset_ratio, scroll_ratio, at_bottom, revision, " +
+      "SELECT session_id, anchor_seq, seen_through_seq, offset_ratio, scroll_ratio, at_bottom, revision, " +
         "origin_device, origin_tab, updated_at, owner_id, owner_epoch, owner_since, " +
         "owner_heartbeat_at, owner_lease_expires_at FROM session_read_position WHERE session_id = ?",
     )
@@ -242,143 +141,6 @@ export function readReadingPosition(
   ensureSessionReadPositionTable(db)
   const loaded = loadReadingPosition(db, sessionId, nowMsOf(now))
   return loaded === null ? null : loaded.position
-}
-
-function invalid(message: string): never {
-  throw new Error(message)
-}
-
-function validRatio(value: unknown, field: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
-    invalid(`${field} must be a number between 0 and 1`)
-  }
-  return value
-}
-
-function validateOriginId(value: unknown, field: string): string {
-  if (typeof value !== "string" || value.trim() === "" || value.length > READING_POSITION_ORIGIN_MAX_LENGTH) {
-    invalid(`${field} must be a non-empty string of at most ${READING_POSITION_ORIGIN_MAX_LENGTH} characters`)
-  }
-  return value
-}
-
-function validateSessionId(value: unknown): string {
-  if (typeof value !== "string" || value === "") invalid("sessionId must be a non-empty string")
-  return value
-}
-
-function validateOwnerId(value: unknown): string {
-  if (typeof value !== "string" || value.trim() === "" || value.length > READING_POSITION_OWNER_MAX_LENGTH) {
-    invalid(`ownerId must be a non-empty string of at most ${READING_POSITION_OWNER_MAX_LENGTH} characters`)
-  }
-  return value
-}
-
-function validateOwnerEpoch(value: unknown): number {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-    invalid("ownerEpoch must be a non-negative integer")
-  }
-  return value
-}
-
-function validateNow(now: Date | undefined): void {
-  if (now !== undefined && (!(now instanceof Date) || !Number.isFinite(now.getTime()))) {
-    invalid("now must be a valid Date")
-  }
-}
-
-function validateExpectedRevision(value: number | undefined): void {
-  if (value !== undefined && (!Number.isInteger(value) || value < 0)) {
-    invalid("expectedRevision must be a non-negative integer")
-  }
-}
-
-function validatePositionFields(input: ReadingPositionFields): void {
-  if (typeof input !== "object" || input === null) invalid("reading position input must be an object")
-  if (input.anchor !== null) {
-    if (typeof input.anchor !== "object" || input.anchor === null || Array.isArray(input.anchor)) {
-      invalid("anchor must be null or an object")
-    }
-    if (!Number.isInteger(input.anchor.seq) || input.anchor.seq < 0) invalid("anchor.seq must be a non-negative integer")
-    validRatio(input.anchor.offsetRatio, "anchor.offsetRatio")
-  }
-  if (typeof input.atBottom !== "boolean") invalid("atBottom must be a boolean")
-  if (input.scrollRatio !== null) validRatio(input.scrollRatio, "scrollRatio")
-  if (typeof input.origin !== "object" || input.origin === null || Array.isArray(input.origin)) {
-    invalid("origin must be an object")
-  }
-  validateOriginId(input.origin.deviceId, "origin.deviceId")
-  validateOriginId(input.origin.tabId, "origin.tabId")
-}
-
-function validatePositionBlock(position: ReadingPositionFields | undefined): void {
-  if (position === undefined) return
-  if (typeof position !== "object" || position === null) invalid("position must be an object")
-  validatePositionFields(position)
-}
-
-function validateWriteInput(input: WriteReadingPositionInput): void {
-  if (typeof input !== "object" || input === null) invalid("reading position input must be an object")
-  validateSessionId(input.sessionId)
-  validatePositionFields(input)
-  validateExpectedRevision(input.expectedRevision)
-  validateNow(input.now)
-}
-
-function validateClaimInput(input: ClaimReadingPositionInput | AcquireReadingPositionInput): void {
-  if (typeof input !== "object" || input === null) invalid("reading position input must be an object")
-  validateSessionId(input.sessionId)
-  validateOwnerId(input.ownerId)
-  validatePositionBlock(input.position)
-  validateNow(input.now)
-}
-
-function validateRenewInput(input: RenewReadingPositionInput): void {
-  if (typeof input !== "object" || input === null) invalid("reading position input must be an object")
-  validateSessionId(input.sessionId)
-  validateOwnerId(input.ownerId)
-  validateOwnerEpoch(input.ownerEpoch)
-  validatePositionBlock(input.position)
-  validateExpectedRevision(input.expectedRevision)
-  validateNow(input.now)
-}
-
-function validateReleaseInput(input: ReleaseReadingPositionInput): void {
-  if (typeof input !== "object" || input === null) invalid("reading position input must be an object")
-  validateSessionId(input.sessionId)
-  validateOwnerId(input.ownerId)
-  validateOwnerEpoch(input.ownerEpoch)
-  validateNow(input.now)
-}
-
-function validateOwnedWriteInput(input: WriteOwnedReadingPositionInput): void {
-  if (typeof input !== "object" || input === null) invalid("reading position input must be an object")
-  validateSessionId(input.sessionId)
-  validateOwnerId(input.ownerId)
-  validateOwnerEpoch(input.ownerEpoch)
-  validatePositionFields(input)
-  validateExpectedRevision(input.expectedRevision)
-  validateNow(input.now)
-}
-
-function normalizeFields(input: ReadingPositionFields): ReadingPositionFields {
-  const anchor = input.anchor === null ? null : { seq: input.anchor.seq, offsetRatio: input.anchor.offsetRatio }
-  return {
-    anchor,
-    atBottom: input.atBottom,
-    scrollRatio: input.scrollRatio,
-    origin: { deviceId: input.origin.deviceId, tabId: input.origin.tabId },
-  }
-}
-
-export function sameReadingPosition(
-  position: Pick<ReadingPosition, "anchor" | "atBottom" | "scrollRatio">,
-  input: Pick<ReadingPositionFields, "anchor" | "atBottom" | "scrollRatio">,
-): boolean {
-  if (position.atBottom !== input.atBottom) return false
-  if (position.scrollRatio !== input.scrollRatio) return false
-  if (position.anchor === null || input.anchor === null) return position.anchor === null && input.anchor === null
-  return position.anchor.seq === input.anchor.seq && position.anchor.offsetRatio === input.anchor.offsetRatio
 }
 
 function ownerFieldsOf(position: ReadingPosition): OwnerFields {
@@ -405,7 +167,7 @@ function savedPosition(
   sessionId: string,
   revision: number,
   updatedAt: string,
-  fields: ReadingPositionFields,
+  fields: NormalizedReadingPositionFields,
   owner: OwnerFields,
   nowMs: number,
 ): ReadingPosition {
@@ -418,6 +180,7 @@ function savedPosition(
       scrollRatio: fields.scrollRatio,
       updatedAt,
       origin: { deviceId: fields.origin.deviceId, tabId: fields.origin.tabId },
+      seenThroughSeq: fields.seenThroughSeq,
       ownerId: "",
       ownerEpoch: 0,
       ownerSince: null,
@@ -432,9 +195,9 @@ function savedPosition(
 
 function insertOwnershipRow(db: MemoryDb, sessionId: string, owner: OwnerFields, updatedAt: string): void {
   db.prepare(
-    "INSERT INTO session_read_position(session_id, anchor_seq, offset_ratio, scroll_ratio, at_bottom, " +
-      "revision, origin_device, origin_tab, updated_at, owner_id, owner_epoch, owner_since, " +
-      "owner_heartbeat_at, owner_lease_expires_at) VALUES (?, NULL, 0, NULL, 1, 0, '', '', ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO session_read_position(session_id, anchor_seq, seen_through_seq, offset_ratio, scroll_ratio, " +
+      "at_bottom, revision, origin_device, origin_tab, updated_at, owner_id, owner_epoch, owner_since, " +
+      "owner_heartbeat_at, owner_lease_expires_at) VALUES (?, NULL, NULL, 0, NULL, 1, 0, '', '', ?, ?, ?, ?, ?, ?)",
   ).run(
     sessionId,
     updatedAt,
@@ -470,12 +233,12 @@ function clearOwnershipRow(db: MemoryDb, sessionId: string, ownerEpoch: number):
 function upsertSavedRow(db: MemoryDb, position: ReadingPosition): void {
   const anchor = position.anchor
   db.prepare(
-    "INSERT INTO session_read_position(session_id, anchor_seq, offset_ratio, scroll_ratio, at_bottom, " +
-      "revision, origin_device, origin_tab, updated_at, owner_id, owner_epoch, owner_since, " +
-      "owner_heartbeat_at, owner_lease_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+    "INSERT INTO session_read_position(session_id, anchor_seq, seen_through_seq, offset_ratio, scroll_ratio, " +
+      "at_bottom, revision, origin_device, origin_tab, updated_at, owner_id, owner_epoch, owner_since, " +
+      "owner_heartbeat_at, owner_lease_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
       "ON CONFLICT(session_id) DO UPDATE SET anchor_seq = excluded.anchor_seq, " +
-      "offset_ratio = excluded.offset_ratio, scroll_ratio = excluded.scroll_ratio, " +
-      "at_bottom = excluded.at_bottom, revision = excluded.revision, " +
+      "seen_through_seq = excluded.seen_through_seq, offset_ratio = excluded.offset_ratio, " +
+      "scroll_ratio = excluded.scroll_ratio, at_bottom = excluded.at_bottom, revision = excluded.revision, " +
       "origin_device = excluded.origin_device, origin_tab = excluded.origin_tab, " +
       "updated_at = excluded.updated_at, owner_id = excluded.owner_id, " +
       "owner_epoch = excluded.owner_epoch, owner_since = excluded.owner_since, " +
@@ -483,6 +246,7 @@ function upsertSavedRow(db: MemoryDb, position: ReadingPosition): void {
   ).run(
     position.sessionId,
     anchor === null ? null : anchor.seq,
+    position.seenThroughSeq,
     anchor === null ? 0 : anchor.offsetRatio,
     position.scrollRatio,
     position.atBottom ? 1 : 0,
@@ -522,7 +286,7 @@ function saveOwnedChange(
   db: MemoryDb,
   sessionId: string,
   current: ReadingPosition | undefined,
-  normalized: ReadingPositionFields,
+  normalized: NormalizedReadingPositionFields,
   owner: OwnerFields,
   nowIso: string,
   nowMs: number,

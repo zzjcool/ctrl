@@ -11,6 +11,7 @@ import { __resetAgentSessionCacheForTests } from "../../src/server/agent-routes.
 import { LOG_ID } from "../../src/server/agents.ts"
 import { SSE_PATH } from "../../src/server/event-bus.ts"
 import { READING_POSITION_PATH } from "../../src/server/reading-position-routes.ts"
+import { migrateReadingPositionSeenAnchor } from "../../src/memory/store-read-position.ts"
 import { startServer } from "../../src/server/server.ts"
 import type { RunningServer } from "../../src/server/server.ts"
 import { versionedPath } from "../../src/shared/protocol.ts"
@@ -127,6 +128,18 @@ function seedEvents(running: RunningServer, count: number): number[] {
   }
 }
 
+function latestEventAt(running: RunningServer): string | null {
+  const session = openSession(LOG_ID, { home: running.ctx.agentHome })
+  try {
+    const events = session.events()
+    const last = events.at(-1)
+    return last && typeof last.ts === "string" ? last.ts : null
+  } finally {
+    session.close()
+    __resetAgentSessionCacheForTests()
+  }
+}
+
 function originOf(deviceId: string, tabId: string): { deviceId: string; tabId: string } {
   return { deviceId, tabId }
 }
@@ -187,17 +200,21 @@ test("a gated server requires credentials and accepts a bearer token", async () 
     assert.equal((await call(running, "GET", READING_POSITION_PATH)).status, 401)
     assert.equal((await call(running, "PUT", READING_POSITION_PATH, body)).status, 401)
     const auth = { authorization: `Bearer ${token}` }
+    const latestAt = latestEventAt(running)
     const initial = await call(running, "GET", READING_POSITION_PATH, undefined, auth)
     assert.equal(initial.status, 200, initial.text)
     assert.equal(initial.json.sessionId, LOG_ID)
     assert.equal(initial.json.revision, 0)
+    assert.equal(initial.json.seenThroughSeq, null)
+    assert.equal(initial.json.latestSeq, 0)
     const saved = await call(running, "PUT", versionedPath("/agent/reading-position"), body, auth)
     assert.equal(saved.status, 200, saved.text)
     assert.equal(saved.json.revision, 1)
+    assert.equal(saved.json.seenThroughSeq, 0)
     assert.deepEqual(saved.json.origin, origin)
     const fetched = await call(running, "GET", versionedPath("/agent/reading-position"), undefined, auth)
     assert.equal(fetched.status, 200)
-    assert.deepEqual(fetched.json, saved.json)
+    assert.deepEqual(fetched.json, { ...saved.json, latestSeq: 0, latestAt })
   } finally {
     await running.close()
   }
@@ -207,6 +224,7 @@ test("GET returns the empty default and PUT saves the first revision with an ISO
   const running = await boot()
   try {
     seedEvents(running, 2)
+    const latestAt = latestEventAt(running)
     const initial = await call(running, "GET", READING_POSITION_PATH)
     assert.equal(initial.status, 200)
     assert.deepEqual(initial.json, {
@@ -223,6 +241,9 @@ test("GET returns the empty default and PUT saves the first revision with an ISO
       ownerHeartbeatAt: null,
       ownerLeaseExpiresAt: null,
       ownerActive: false,
+      seenThroughSeq: null,
+      latestSeq: 2,
+      latestAt,
     })
     const origin = originOf("dev-life", "tab-life")
     const body = { anchor: { seq: 1, offsetRatio: 0.5 }, atBottom: false, scrollRatio: 0.25, origin, revision: 0 }
@@ -233,11 +254,12 @@ test("GET returns the empty default and PUT saves the first revision with an ISO
     assert.deepEqual(first.json.anchor, body.anchor)
     assert.equal(first.json.atBottom, false)
     assert.equal(first.json.scrollRatio, 0.25)
+    assert.equal(first.json.seenThroughSeq, 1)
     assert.deepEqual(first.json.origin, origin)
     assert.equal(typeof first.json.updatedAt, "string")
     assert.equal(Number.isFinite(Date.parse(first.json.updatedAt)), true)
     const fetched = await call(running, "GET", READING_POSITION_PATH)
-    assert.deepEqual(fetched.json, first.json)
+    assert.deepEqual(fetched.json, { ...first.json, latestSeq: 2, latestAt })
     const same = await call(running, "PUT", READING_POSITION_PATH, {
       ...body,
       revision: 1,
@@ -331,6 +353,11 @@ test("PUT rejects malformed anchors, booleans, ratios, revisions and out-of-rang
     await check({ ...valid, revision: -1 }, "negative revision")
     await check({ ...valid, revision: "1" }, "string revision")
     await check({ ...valid, revision: null }, "null revision")
+    await check({ ...valid, seenThroughSeq: -1 }, "negative seenThroughSeq")
+    await check({ ...valid, seenThroughSeq: 1.5 }, "float seenThroughSeq")
+    await check({ ...valid, seenThroughSeq: "2" }, "string seenThroughSeq")
+    await check({ ...valid, seenThroughSeq: true }, "boolean seenThroughSeq")
+    await check({ ...valid, seenThroughSeq: 6 }, "seenThroughSeq past lastSeq")
     const unchanged = await call(running, "GET", READING_POSITION_PATH)
     assert.equal(unchanged.json.revision, 0)
   } finally {
@@ -534,9 +561,10 @@ test("versioned and unversioned reading position routes share state and refuse o
     })
     assert.equal(first.status, 200, first.text)
     assert.equal(first.json.revision, 1)
+    const latestAt = latestEventAt(running)
     const viaVersion = await call(running, "GET", versionedPath("/agent/reading-position"))
     assert.equal(viaVersion.status, 200)
-    assert.deepEqual(viaVersion.json, first.json)
+    assert.deepEqual(viaVersion.json, { ...first.json, latestSeq: 0, latestAt })
     const second = await call(running, "PUT", versionedPath("/agent/reading-position"), {
       anchor: { seq: 0, offsetRatio: 0.2 },
       atBottom: true,
@@ -546,12 +574,113 @@ test("versioned and unversioned reading position routes share state and refuse o
     })
     assert.equal(second.status, 200, second.text)
     assert.equal(second.json.revision, 2)
+    assert.equal(second.json.seenThroughSeq, 0)
     const viaPlain = await call(running, "GET", "/api/agent/reading-position")
-    assert.deepEqual(viaPlain.json, second.json)
+    assert.deepEqual(viaPlain.json, { ...second.json, latestSeq: 0, latestAt })
     const missingAction = await call(running, "POST", "/api/agent/reading-position", {})
     assert.equal(missingAction.status, 400)
     const method = await call(running, "DELETE", "/api/agent/reading-position")
     assert.equal(method.status, 405)
+  } finally {
+    await running.close()
+  }
+})
+
+test("GET serves legacy rows and migration backfills seenThroughSeq from anchor", async () => {
+  const running = await boot()
+  try {
+    seedEvents(running, 3)
+    const db = running.ctx.memory.handle()
+    assert.ok(db !== undefined)
+    const insert = db.prepare(
+      "INSERT INTO session_read_position(session_id, anchor_seq, seen_through_seq, offset_ratio, scroll_ratio, " +
+        "at_bottom, revision, origin_device, origin_tab, updated_at) VALUES (?, ?, NULL, 0, NULL, 0, ?, '', '', ?)",
+    )
+    insert.run(LOG_ID, null, 2, "2026-01-01T00:00:00.000Z")
+    const legacyEmpty = await call(running, "GET", READING_POSITION_PATH)
+    assert.equal(legacyEmpty.status, 200, legacyEmpty.text)
+    assert.equal(legacyEmpty.json.anchor, null)
+    assert.equal(legacyEmpty.json.seenThroughSeq, null)
+    assert.equal(legacyEmpty.json.revision, 2)
+    assert.equal(legacyEmpty.json.latestSeq, 3)
+    db.prepare(
+      "UPDATE session_read_position SET anchor_seq = 2, offset_ratio = 0.5, revision = 4, " +
+        "updated_at = '2026-01-02T00:00:00.000Z' WHERE session_id = ?",
+    ).run(LOG_ID)
+    migrateReadingPositionSeenAnchor(db)
+    const migrated = await call(running, "GET", READING_POSITION_PATH)
+    assert.equal(migrated.status, 200, migrated.text)
+    assert.equal(migrated.json.anchor?.seq, 2)
+    assert.equal(migrated.json.seenThroughSeq, 2)
+    assert.equal(migrated.json.revision, 4)
+    assert.equal(migrated.json.latestSeq, 3)
+  } finally {
+    await running.close()
+  }
+})
+
+test("at-bottom writes with concrete anchor and seenThroughSeq persist to GET and SSE", async () => {
+  const running = await boot()
+  const stream = await openStream(running)
+  try {
+    seedEvents(running, 4)
+    const latestAt = latestEventAt(running)
+    await waitFor(() => sseData(stream.text(), "snapshot") !== undefined, "initial snapshot")
+    const origin = originOf("dev-bottom", "tab-bottom")
+    const saved = await call(running, "PUT", READING_POSITION_PATH, {
+      anchor: { seq: 3, offsetRatio: 0.5 },
+      atBottom: true,
+      scrollRatio: null,
+      origin,
+      seenThroughSeq: 3,
+      revision: 0,
+    })
+    assert.equal(saved.status, 200, saved.text)
+    assert.equal(saved.json.revision, 1)
+    assert.equal(saved.json.atBottom, true)
+    assert.deepEqual(saved.json.anchor, { seq: 3, offsetRatio: 0.5 })
+    assert.equal(saved.json.seenThroughSeq, 3)
+    assert.equal("latestSeq" in saved.json, false)
+    await waitFor(() => sseData(stream.text(), "reading.position") !== undefined, "reading.position frame")
+    const frame = sseData(stream.text(), "reading.position")
+    assert.equal(frame.data.seenThroughSeq, 3)
+    assert.equal(frame.data.atBottom, true)
+    assert.deepEqual(frame.data, saved.json)
+    const fetched = await call(running, "GET", READING_POSITION_PATH)
+    assert.equal(fetched.status, 200, fetched.text)
+    assert.deepEqual(fetched.json, { ...saved.json, latestSeq: 4, latestAt })
+    assert.equal(fetched.json.seenThroughSeq, 3)
+  } finally {
+    stream.close()
+    await running.close()
+  }
+})
+
+test("offline appends grow latestSeq without advancing seenThroughSeq or revision", async () => {
+  const running = await boot()
+  try {
+    seedEvents(running, 3)
+    const saved = await call(running, "PUT", READING_POSITION_PATH, {
+      anchor: { seq: 3, offsetRatio: 0.5 },
+      atBottom: true,
+      scrollRatio: null,
+      seenThroughSeq: 3,
+      origin: originOf("dev-offline", "tab-offline"),
+    })
+    assert.equal(saved.status, 200, saved.text)
+    assert.equal(saved.json.seenThroughSeq, 3)
+    const before = await call(running, "GET", READING_POSITION_PATH)
+    assert.equal(before.json.latestSeq, 3)
+    assert.equal(before.json.seenThroughSeq, 3)
+    assert.equal(before.json.revision, 1)
+    seedEvents(running, 4)
+    const after = await call(running, "GET", READING_POSITION_PATH)
+    assert.equal(after.status, 200, after.text)
+    assert.equal(after.json.latestSeq, 7)
+    assert.equal(after.json.seenThroughSeq, 3)
+    assert.equal(after.json.revision, 1)
+    assert.equal(after.json.updatedAt, before.json.updatedAt)
+    assert.deepEqual(after.json.anchor, before.json.anchor)
   } finally {
     await running.close()
   }

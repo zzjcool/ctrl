@@ -95,6 +95,7 @@ export function writeCache(position, pending) {
     anchor: position.anchor,
     atBottom: position.atBottom,
     scrollRatio: position.scrollRatio,
+    seenThroughSeq: position.seenThroughSeq === undefined ? null : position.seenThroughSeq,
     updatedAt: position.updatedAt,
     origin: position.origin,
     ownerId: position.ownerId,

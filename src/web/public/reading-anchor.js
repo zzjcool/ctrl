@@ -21,6 +21,9 @@ export function emptyReadingPosition(sessionId = "main") {
     anchor: null,
     atBottom: true,
     scrollRatio: null,
+    seenThroughSeq: null,
+    latestSeq: null,
+    latestAt: null,
     updatedAt: null,
     origin: { deviceId: "", tabId: "" },
     ownerId: "",
@@ -30,6 +33,11 @@ export function emptyReadingPosition(sessionId = "main") {
     ownerLeaseExpiresAt: null,
     ownerActive: false,
   }
+}
+
+function normalizeSeq(raw) {
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0) return null
+  return raw
 }
 
 function normalizeAnchor(raw) {
@@ -46,12 +54,17 @@ export function normalizeReadingPosition(raw) {
   const origin = raw.origin && typeof raw.origin === "object" ? raw.origin : {}
   const scroll = typeof raw.scrollRatio === "number" && Number.isFinite(raw.scrollRatio) ? clamp01(raw.scrollRatio) : null
   const ownerEpoch = typeof raw.ownerEpoch === "number" && Number.isInteger(raw.ownerEpoch) && raw.ownerEpoch >= 0 ? raw.ownerEpoch : 0
+  const anchor = normalizeAnchor(raw.anchor)
+  const seenThroughSeq = normalizeSeq(raw.seenThroughSeq) ?? (anchor ? anchor.seq : null)
   return {
     sessionId: typeof raw.sessionId === "string" && raw.sessionId !== "" ? raw.sessionId : "main",
     revision: raw.revision,
-    anchor: normalizeAnchor(raw.anchor),
+    anchor,
     atBottom: raw.atBottom === true,
     scrollRatio: scroll,
+    seenThroughSeq,
+    latestSeq: normalizeSeq(raw.latestSeq),
+    latestAt: typeof raw.latestAt === "string" && raw.latestAt !== "" ? raw.latestAt : null,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null,
     origin: { deviceId: textOf(origin.deviceId), tabId: textOf(origin.tabId) },
     ownerId: textOf(raw.ownerId),
@@ -68,7 +81,42 @@ export function positionKey(position) {
   const anchor = position.anchor
   const anchorPart = anchor ? `${anchor.seq}:${round4(anchor.offsetRatio)}` : "n:0"
   const ratioPart = typeof position.scrollRatio === "number" && Number.isFinite(position.scrollRatio) ? String(round4(position.scrollRatio)) : "n"
-  return `${anchorPart}:${position.atBottom === true ? 1 : 0}:${ratioPart}`
+  const seen = effectiveSeenSeq(position)
+  return `${anchorPart}:${position.atBottom === true ? 1 : 0}:${ratioPart}:${seen === null ? "n" : seen}`
+}
+
+export function effectiveSeenSeq(position) {
+  if (!position || typeof position !== "object") return null
+  const explicit = normalizeSeq(position.seenThroughSeq)
+  if (explicit !== null) return explicit
+  const anchorSeq = position.anchor && typeof position.anchor.seq === "number" && Number.isInteger(position.anchor.seq) && position.anchor.seq >= 0 ? position.anchor.seq : null
+  return anchorSeq
+}
+
+export function isLegacyAnchorless(position) {
+  if (!position || typeof position !== "object") return false
+  if (position.revision <= 0 || position.atBottom !== true) return false
+  if (position.anchor !== null && position.anchor !== undefined) return false
+  return position.seenThroughSeq === null || position.seenThroughSeq === undefined
+}
+
+function legacyNewerThanSaved(position, latestAt) {
+  const raw = latestAt === undefined ? position.latestAt : latestAt
+  if (typeof raw !== "string" || raw === "") return true
+  if (typeof position.updatedAt !== "string" || position.updatedAt === "") return true
+  const latestMs = Date.parse(raw)
+  const savedMs = Date.parse(position.updatedAt)
+  if (!Number.isFinite(latestMs) || !Number.isFinite(savedMs)) return true
+  return latestMs > savedMs
+}
+
+export function hasUnreadAfter(position, latestSeq, latestAt) {
+  const latest = normalizeSeq(latestSeq)
+  if (!position || latest === null) return false
+  if (isLegacyAnchorless(position)) return latest > 0 && legacyNewerThanSaved(position, latestAt)
+  const seen = effectiveSeenSeq(position)
+  if (seen === null) return false
+  return latest > seen
 }
 
 function localPendingAllowed(server, local, options) {
@@ -78,6 +126,7 @@ function localPendingAllowed(server, local, options) {
   if (selfOrigin && (local.origin.deviceId !== selfOrigin.deviceId || local.origin.tabId !== selfOrigin.tabId)) return false
   if (server && server.ownerActive === true && server.ownerId !== "" && server.ownerId !== selfClientId) return false
   if (server && local.revision < server.revision) return false
+  if (server && server.anchor && !local.anchor) return false
   return !server || local.revision >= server.revision
 }
 
@@ -90,10 +139,11 @@ export function chooseReadingPosition(serverRaw, localRaw, rawOptions = {}) {
   if (server && server.ownerActive === true && server.ownerId !== "" && server.ownerId !== selfClientId) {
     return { position: server, source: "server" }
   }
-  if (local && localPendingAllowed(server, local, options)) return { position: local, source: "local" }
-  if (server && (!local || server.revision >= local.revision)) return { position: server, source: "server" }
-  if (local) return { position: local, source: "local" }
-  return { position: emptyReadingPosition(), source: "default" }
+  const localBlocked = Boolean(local && options.pending === true && !localPendingAllowed(server, local, options))
+  if (local && !localBlocked && options.pending === true) return { position: local, source: "local" }
+  if (server && (!local || localBlocked || server.revision >= local.revision)) return { position: server, source: "server" }
+  if (local && !localBlocked) return { position: local, source: "local" }
+  return { position: server || emptyReadingPosition(), source: server ? "server" : "default" }
 }
 
 function rowChildren(rows) {
@@ -148,6 +198,68 @@ export function captureReadingPosition(timeline, rows) {
     break
   }
   return { anchor: chosen, atBottom: false, scrollRatio }
+}
+
+function viewportState(timeline) {
+  if (!timeline) return null
+  const scrollHeight = Number(timeline.scrollHeight)
+  const clientHeight = Number(timeline.clientHeight)
+  const scrollTop = Number(timeline.scrollTop)
+  if (!Number.isFinite(scrollHeight) || !Number.isFinite(clientHeight) || !Number.isFinite(scrollTop)) return null
+  const max = Math.max(0, scrollHeight - clientHeight)
+  const scrollRatio = max > 0 ? clamp01(scrollTop / max) : 1
+  const atBottom = scrollHeight - clientHeight - scrollTop <= STICK_GAP_PX
+  const box = typeof timeline.getBoundingClientRect === "function" ? timeline.getBoundingClientRect() : null
+  const validBox = box && Number.isFinite(box.top) && Number.isFinite(box.bottom) && box.bottom > box.top ? box : null
+  return { scrollRatio, atBottom, box: validBox }
+}
+
+function visibleRowInfos(rows, box) {
+  const visible = []
+  if (!rows || !box) return visible
+  for (const node of rowChildren(rows)) {
+    const info = rowInfo(node)
+    if (!info || info.rect.height <= 0.5) continue
+    if (info.rect.bottom <= box.top + 0.5 || info.rect.top >= box.bottom - 0.5) continue
+    visible.push(info)
+  }
+  return visible
+}
+
+export function captureReadingSnapshot(timeline, rows) {
+  if (!timeline || !rows) return null
+  const state = viewportState(timeline)
+  if (!state) return null
+  const visible = visibleRowInfos(rows, state.box)
+  const first = visible.length > 0 ? visible[0] : null
+  let seenThroughSeq = null
+  for (const info of visible) {
+    if (seenThroughSeq === null || info.seq > seenThroughSeq) seenThroughSeq = info.seq
+  }
+  const anchor = first && state.box ? { seq: first.seq, offsetRatio: clamp01((state.box.top - first.rect.top) / first.rect.height) } : null
+  return { anchor, atBottom: state.atBottom, scrollRatio: state.scrollRatio, seenThroughSeq }
+}
+
+export function maxDurableSeq(rows) {
+  if (!rows) return null
+  let max = null
+  for (const node of rowChildren(rows)) {
+    const info = rowInfo(node)
+    if (!info) continue
+    if (max === null || info.seq > max) max = info.seq
+  }
+  return max
+}
+
+export function countUnreadRows(rows, seenSeq) {
+  const seen = normalizeSeq(seenSeq)
+  if (!rows || seen === null) return 0
+  const seqs = new Set()
+  for (const node of rowChildren(rows)) {
+    const info = rowInfo(node)
+    if (info && info.seq > seen) seqs.add(info.seq)
+  }
+  return seqs.size
 }
 
 export function pickRowForAnchor(rows, seq) {

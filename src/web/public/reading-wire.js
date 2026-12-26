@@ -1,9 +1,10 @@
 import { els } from "./store.js"
 import { setWorkVisibilityHook } from "./work.js"
-import { noteProgrammaticScroll } from "./reading-apply.js"
+import { clampPendingUnread, noteProgrammaticScroll } from "./reading-apply.js"
 
 function bindWindowEvents(win, deps) {
   win.__ctrlReadingProgrammatic = noteProgrammaticScroll
+  win.__ctrlReadingClampUnread = clampPendingUnread
   win.addEventListener("online", deps.onOnline)
   win.addEventListener("pagehide", deps.onPageHide)
   win.addEventListener("popstate", () => {

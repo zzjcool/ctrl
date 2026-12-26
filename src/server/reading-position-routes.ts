@@ -20,7 +20,7 @@ import type {
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { LOG_ID } from "./agents.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
-import { methodNotAllowed } from "./route-shared.ts"
+import { conversationEvents, methodNotAllowed } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
 import { openSessionCached } from "./session-cache.ts"
 
@@ -75,7 +75,19 @@ function sendReadingPosition(response: ServerResponse, ctx: AppContext): void {
   const db = requireMemoryDb(ctx)
   const sessionId = ctx.defaultLogId ?? LOG_ID
   const position: ReadingPosition = readReadingPosition(db, sessionId) ?? emptyReadingPosition(sessionId)
-  sendJson(response, 200, position)
+  const mark = latestConversationMark(ctx, sessionId)
+  sendJson(response, 200, { ...position, latestSeq: mark.seq, latestAt: mark.at })
+}
+
+function latestConversationMark(ctx: AppContext, sessionId: string): { seq: number; at: string | null } {
+  try {
+    const events = conversationEvents(openSessionCached(ctx.agentHome, sessionId).events())
+    const last = events.at(-1)
+    if (last === undefined) return { seq: 0, at: null }
+    return { seq: last.seq, at: typeof last.ts === "string" && last.ts !== "" ? last.ts : null }
+  } catch {
+    return { seq: 0, at: null }
+  }
 }
 
 async function updateReadingPosition(
@@ -112,6 +124,7 @@ function updateLegacyReadingPosition(body: Record<string, unknown>, response: Se
   const db = requireMemoryDb(ctx)
   const sessionId = ctx.defaultLogId ?? LOG_ID
   validateAnchorSeq(ctx, sessionId, parsed.anchor)
+  validateSeenThroughSeq(ctx, sessionId, parsed.seenThroughSeq)
   const current = readReadingPosition(db, sessionId)
   if (current === null || !sameReadingPosition(current, parsed)) {
     enforceWriteRate(sessionId, parsed.origin)
@@ -123,6 +136,7 @@ function updateLegacyReadingPosition(body: Record<string, unknown>, response: Se
     atBottom: parsed.atBottom,
     scrollRatio: parsed.scrollRatio,
     origin: parsed.origin,
+    ...(parsed.seenThroughSeq === undefined ? {} : { seenThroughSeq: parsed.seenThroughSeq }),
   })
   respondOutcome(response, ctx, outcome)
 }
@@ -134,6 +148,7 @@ function updateOwnedReadingPosition(body: Record<string, unknown>, response: Ser
   const db = requireMemoryDb(ctx)
   const sessionId = ctx.defaultLogId ?? LOG_ID
   validateAnchorSeq(ctx, sessionId, parsed.anchor)
+  validateSeenThroughSeq(ctx, sessionId, parsed.seenThroughSeq)
   const current = readReadingPosition(db, sessionId)
   if (current === null || !sameReadingPosition(current, parsed)) {
     enforceWriteRate(sessionId, parsed.origin)
@@ -147,6 +162,7 @@ function updateOwnedReadingPosition(body: Record<string, unknown>, response: Ser
     atBottom: parsed.atBottom,
     scrollRatio: parsed.scrollRatio,
     origin: parsed.origin,
+    ...(parsed.seenThroughSeq === undefined ? {} : { seenThroughSeq: parsed.seenThroughSeq }),
   })
   respondOutcome(response, ctx, outcome)
 }
@@ -165,7 +181,10 @@ function handleOwnershipAction(
   const ownerEpoch = parseOwnerEpoch(body.ownerEpoch, needsEpoch)
   const revision = parseRevision(body.revision)
   const position = action === "release" ? undefined : parseOptionalPosition(body)
-  if (position !== undefined) validateAnchorSeq(ctx, sessionId, position.anchor)
+  if (position !== undefined) {
+    validateAnchorSeq(ctx, sessionId, position.anchor)
+    validateSeenThroughSeq(ctx, sessionId, position.seenThroughSeq)
+  }
   if (rateLimited && position !== undefined) {
     const current = readReadingPosition(db, sessionId)
     if (current === null || !sameReadingPosition(current, position)) {
@@ -262,6 +281,15 @@ function parseAnchor(value: unknown): { seq: number; offsetRatio: number } | nul
   return { seq: anchor.seq, offsetRatio: anchor.offsetRatio }
 }
 
+function parseSeenThroughSeq(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined
+  if (value === null) return null
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new HttpError(400, "seenThroughSeq must be null or a non-negative integer")
+  }
+  return value
+}
+
 function parseScrollRatio(value: unknown): number | null {
   if (value === undefined || value === null) return null
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
@@ -326,7 +354,14 @@ function parsePositionBody(body: Record<string, unknown>): ReadingPositionFields
   if (typeof body.atBottom !== "boolean") throw new HttpError(400, "atBottom must be a boolean")
   const scrollRatio = parseScrollRatio(body.scrollRatio)
   const origin = parseOrigin(body.origin)
-  return { anchor, atBottom: body.atBottom, scrollRatio, origin }
+  const seenThroughSeq = parseSeenThroughSeq(body.seenThroughSeq)
+  return {
+    anchor,
+    atBottom: body.atBottom,
+    scrollRatio,
+    origin,
+    ...(seenThroughSeq === undefined ? {} : { seenThroughSeq }),
+  }
 }
 
 function parseOptionalPosition(body: Record<string, unknown>): ReadingPositionFields | undefined {
@@ -334,7 +369,8 @@ function parseOptionalPosition(body: Record<string, unknown>): ReadingPositionFi
     body.anchor !== undefined ||
     body.atBottom !== undefined ||
     body.scrollRatio !== undefined ||
-    body.origin !== undefined
+    body.origin !== undefined ||
+    body.seenThroughSeq !== undefined
   return present ? parsePositionBody(body) : undefined
 }
 
@@ -354,6 +390,23 @@ function validateAnchorSeq(ctx: AppContext, sessionId: string, anchor: { seq: nu
   }
   if (lastSeq < 0 || anchor.seq > lastSeq) {
     throw new HttpError(400, "anchor.seq is beyond the end of the session log")
+  }
+}
+
+function validateSeenThroughSeq(
+  ctx: AppContext,
+  sessionId: string,
+  seenThroughSeq: number | null | undefined,
+): void {
+  if (seenThroughSeq === null || seenThroughSeq === undefined) return
+  let lastSeq: number
+  try {
+    lastSeq = openSessionCached(ctx.agentHome, sessionId).lastSeq()
+  } catch {
+    throw new HttpError(503, "session log unavailable")
+  }
+  if (lastSeq < 0 || seenThroughSeq > lastSeq) {
+    throw new HttpError(400, "seenThroughSeq is beyond the end of the session log")
   }
 }
 
