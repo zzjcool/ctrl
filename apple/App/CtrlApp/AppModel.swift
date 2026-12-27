@@ -126,6 +126,7 @@ final class AppModel {
     @ObservationIgnored private var eventsRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var pairPollTask: Task<Void, Never>?
     @ObservationIgnored private var authTask: Task<Void, Never>?
+    @ObservationIgnored private var focusDetailGeneration = UUID()
 
     init() {
         let defaults = UserDefaults.standard
@@ -601,33 +602,45 @@ final class AppModel {
     }
 
     func loadFocusDetail(id: String) async {
+        let generation = UUID()
+        focusDetailGeneration = generation
         if focusDetailItem?.id != id {
             focusDetailItem = nil
             focusEvents = nil
         }
-        guard !isLoadingFocusDetail else { return }
         let epoch = sessionEpoch
         guard let client = await currentAuthorizedClient() else { return }
         isLoadingFocusDetail = true
         focusDetailError = nil
         defer {
-            if epoch == sessionEpoch {
+            if epoch == sessionEpoch, focusDetailGeneration == generation {
                 isLoadingFocusDetail = false
             }
         }
         do {
-            async let detailRequest = client.focusDetail(id: id)
-            async let eventsRequest = client.focusEvents(id: id, limit: 100)
-            let (detail, events) = try await (detailRequest, eventsRequest)
-            guard epoch == sessionEpoch, !Task.isCancelled else { return }
+            let detail = try await client.focusDetail(id: id)
+            guard epoch == sessionEpoch, !Task.isCancelled, focusDetailGeneration == generation else { return }
             focusDetailItem = detail.item
-            focusEvents = events
             focusDetailError = nil
             noteSuccess()
         } catch {
+            guard focusDetailGeneration == generation else { return }
             await handleFailure(error, epoch: epoch) { [weak self] message in
                 self?.focusDetailError = message
             }
+            return
+        }
+        do {
+            let events = try await client.focusEvents(id: id, limit: 100)
+            guard epoch == sessionEpoch, !Task.isCancelled, focusDetailGeneration == generation else { return }
+            focusEvents = events
+        } catch {
+            if Task.isCancelled || epoch != sessionEpoch || focusDetailGeneration != generation { return }
+            if isUnauthorized(error) {
+                await handleUnauthorized()
+                return
+            }
+            focusEvents = nil
         }
     }
 
