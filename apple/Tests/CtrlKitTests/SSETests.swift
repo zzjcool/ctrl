@@ -202,4 +202,204 @@ final class SSETests: XCTestCase {
         XCTAssertNil(anon.value(forHTTPHeaderField: "Authorization"))
         XCTAssertNil(anon.value(forHTTPHeaderField: "Last-Event-ID"))
     }
+
+    func testSSEDeduplicatorDedupesByIDAndContentWithBoundedCapacity() {
+        var dedupe = SSEDeduplicator(capacity: 2)
+        XCTAssertTrue(dedupe.accept(SSEFrame(event: "a", data: "1", id: "7")))
+        XCTAssertFalse(dedupe.accept(SSEFrame(event: "b", data: "2", id: "7")))
+        XCTAssertEqual(dedupe.count, 1)
+        XCTAssertTrue(dedupe.accept(SSEFrame(event: "a", data: "1")))
+        XCTAssertFalse(dedupe.accept(SSEFrame(event: "a", data: "1")))
+        XCTAssertFalse(dedupe.accept(SSEFrame(event: "a", data: "1", id: "")))
+        XCTAssertEqual(dedupe.count, 2)
+        XCTAssertTrue(dedupe.accept(SSEFrame(event: "a", data: "2")))
+        XCTAssertEqual(dedupe.count, 2)
+        XCTAssertTrue(dedupe.accept(SSEFrame(event: "a", data: "1", id: "7")))
+        XCTAssertEqual(dedupe.count, 2)
+        dedupe.reset()
+        XCTAssertEqual(dedupe.count, 0)
+        let clamped = SSEDeduplicator(capacity: 0)
+        XCTAssertEqual(clamped.capacity, 1)
+    }
+
+    func testSSEClientReconnectAfterReadingPositionUsesHeaderAndQueryAndSuppressesReplay() async throws {
+        let recorder = LockedRecorder<URLRequest>()
+        let slept = LockedRecorder<Int>()
+        let endpoint = try XCTUnwrap(URL(string: "http://127.0.0.1:7333/api/v1/stream?topic=reading.position"))
+        let reading7 = SSEFrame(
+            event: "reading.position",
+            data: "{\"topic\":\"reading.position\",\"at\":\"2026-01-02T03:04:06.000Z\",\"data\":{\"sessionId\":\"fixture\",\"revision\":1}}",
+            id: "7"
+        )
+        let reading8 = SSEFrame(
+            event: "reading.position",
+            data: "{\"topic\":\"reading.position\",\"at\":\"2026-01-02T03:04:07.000Z\",\"data\":{\"sessionId\":\"fixture\",\"revision\":2}}",
+            id: "8"
+        )
+        let transport: SSETransport = { request in
+            let index = recorder.append(request)
+            let frames = AsyncThrowingStream<SSEFrame, Error> { continuation in
+                if index == 1 {
+                    continuation.yield(reading7)
+                    continuation.yield(SSEFrame(event: "heartbeat", data: "{\"tick\":1}"))
+                } else {
+                    continuation.yield(reading7)
+                    continuation.yield(reading8)
+                }
+                continuation.finish()
+            }
+            return SSETransportStream(statusCode: 200, frames: frames)
+        }
+        let client = SSEClient(
+            endpoint: endpoint,
+            token: "tok",
+            sleep: { ms in
+                let count = slept.append(ms)
+                if count >= 2 {
+                    throw CancellationError()
+                }
+            },
+            transport: transport
+        )
+        let stream = await client.start()
+        var frames: [SSEFrame] = []
+        for await frame in stream {
+            frames.append(frame)
+        }
+        XCTAssertEqual(frames.map(\.event), ["reading.position", "heartbeat", "reading.position"])
+        XCTAssertEqual(frames.map(\.id), ["7", nil, "8"])
+        let requests = recorder.values
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertNil(requests[0].value(forHTTPHeaderField: "Last-Event-ID"))
+        XCTAssertEqual(requests[1].value(forHTTPHeaderField: "Last-Event-ID"), "7")
+        let queryItems = URLComponents(url: try XCTUnwrap(requests[1].url), resolvingAgainstBaseURL: false)?.queryItems
+        XCTAssertEqual(queryItems?.first { $0.name == "lastEventId" }?.value, "7")
+        XCTAssertEqual(queryItems?.first { $0.name == "topic" }?.value, "reading.position")
+        XCTAssertEqual(slept.values, [900, 900])
+        let lastEventId = await client.lastEventId
+        XCTAssertEqual(lastEventId, "8")
+        let finalState = await client.state
+        XCTAssertEqual(finalState, .closed)
+    }
+
+    func testSSEClientSuppressesIDlessIdenticalFramesButPassesDistinctContent() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "http://127.0.0.1:7333/api/v1/stream"))
+        let callback = LockedRecorder<SSEFrame>()
+        let transport: SSETransport = { _ in
+            let frames = AsyncThrowingStream<SSEFrame, Error> { continuation in
+                continuation.yield(SSEFrame(event: "focus.update", data: "{\"id\":\"a\"}"))
+                continuation.yield(SSEFrame(event: "focus.update", data: "{\"id\":\"a\"}"))
+                continuation.yield(SSEFrame(event: "focus.update", data: "{\"id\":\"b\"}"))
+                continuation.yield(SSEFrame(event: "focus.actor.event", data: "{\"id\":\"b\"}"))
+                continuation.finish()
+            }
+            return SSETransportStream(statusCode: 200, frames: frames)
+        }
+        let client = SSEClient(
+            endpoint: endpoint,
+            sleep: { _ in throw CancellationError() },
+            transport: transport
+        )
+        let stream = await client.start(onFrame: { frame in
+            callback.append(frame)
+        })
+        var frames: [SSEFrame] = []
+        for await frame in stream {
+            frames.append(frame)
+        }
+        XCTAssertEqual(frames.map(\.event), ["focus.update", "focus.update", "focus.actor.event"])
+        XCTAssertEqual(frames.map(\.data), ["{\"id\":\"a\"}", "{\"id\":\"b\"}", "{\"id\":\"b\"}"])
+        XCTAssertEqual(callback.values.map(\.data), frames.map(\.data))
+    }
+
+    func testSSEClientDeduplicateFalseAllowsDuplicateFrames() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "http://127.0.0.1:7333/api/v1/stream"))
+        let callback = LockedRecorder<SSEFrame>()
+        let transport: SSETransport = { _ in
+            let frames = AsyncThrowingStream<SSEFrame, Error> { continuation in
+                continuation.yield(SSEFrame(event: "focus.update", data: "{\"id\":\"a\"}", id: "7"))
+                continuation.yield(SSEFrame(event: "focus.update", data: "{\"id\":\"a\"}", id: "7"))
+                continuation.yield(SSEFrame(event: "focus.update", data: "{\"id\":\"a\"}"))
+                continuation.yield(SSEFrame(event: "focus.update", data: "{\"id\":\"a\"}"))
+                continuation.finish()
+            }
+            return SSETransportStream(statusCode: 200, frames: frames)
+        }
+        let client = SSEClient(
+            endpoint: endpoint,
+            deduplicate: false,
+            sleep: { _ in throw CancellationError() },
+            transport: transport
+        )
+        let stream = await client.start(onFrame: { frame in
+            callback.append(frame)
+        })
+        var frames: [SSEFrame] = []
+        for await frame in stream {
+            frames.append(frame)
+        }
+        XCTAssertEqual(frames.count, 4)
+        XCTAssertEqual(frames.map(\.id), ["7", "7", nil, nil])
+        XCTAssertEqual(callback.values.count, 4)
+        let lastEventId = await client.lastEventId
+        XCTAssertEqual(lastEventId, "7")
+    }
+
+    func testMalformedJSONFramePassesThroughParserAndClientAndDecodeEventThrows() async throws {
+        let raw = "event: events.append\nid: bad-1\ndata: {not-json\n\n"
+        let parsed = parseStream(raw)
+        XCTAssertEqual(parsed.count, 1)
+        XCTAssertEqual(parsed[0].id, "bad-1")
+        XCTAssertEqual(parsed[0].data, "{not-json")
+        XCTAssertThrowsError(try parsed[0].decodeEvent())
+
+        let endpoint = try XCTUnwrap(URL(string: "http://127.0.0.1:7333/api/v1/stream"))
+        let transport: SSETransport = { _ in
+            let frames = AsyncThrowingStream<SSEFrame, Error> { continuation in
+                continuation.yield(parsed[0])
+                continuation.finish()
+            }
+            return SSETransportStream(statusCode: 200, frames: frames)
+        }
+        let client = SSEClient(
+            endpoint: endpoint,
+            sleep: { _ in throw CancellationError() },
+            transport: transport
+        )
+        let stream = await client.start()
+        var frames: [SSEFrame] = []
+        for await frame in stream {
+            frames.append(frame)
+        }
+        XCTAssertEqual(frames, parsed)
+        XCTAssertThrowsError(try frames[0].decodeEvent())
+        let lastEventId = await client.lastEventId
+        XCTAssertEqual(lastEventId, "bad-1")
+    }
+
+    func testSSEClientStopCancelsActiveTransportStreamCleanly() async throws {
+        let endpoint = try XCTUnwrap(URL(string: "http://127.0.0.1:7333/api/v1/stream"))
+        let transport: SSETransport = { _ in
+            let frames = AsyncThrowingStream<SSEFrame, Error> { continuation in
+                continuation.yield(SSEFrame(event: "hello", data: "{\"ok\":true}"))
+            }
+            return SSETransportStream(statusCode: 200, frames: frames)
+        }
+        let client = SSEClient(
+            endpoint: endpoint,
+            sleep: { _ in
+                try await Task.sleep(nanoseconds: 60_000_000_000)
+            },
+            transport: transport
+        )
+        let stream = await client.start()
+        var iterator = stream.makeAsyncIterator()
+        let first = await iterator.next()
+        XCTAssertEqual(first?.event, "hello")
+        await client.stop()
+        let afterStop = await iterator.next()
+        XCTAssertNil(afterStop)
+        let finalState = await client.state
+        XCTAssertEqual(finalState, .closed)
+    }
 }

@@ -218,12 +218,14 @@ public actor SSEClient {
     public let endpoint: URL
     public let token: String?
     public let retryPolicy: SSERetryPolicy
+    public let deduplicate: Bool
     public private(set) var lastEventId: String?
     public private(set) var state: SSEConnectionState = .idle
 
     private let session: URLSession
     private let sleep: @Sendable (Int) async throws -> Void
     private let transport: SSETransport
+    private var dedupe: SSEDeduplicator
     private var loopTask: Task<Void, Never>?
     private var frameContinuation: AsyncStream<SSEFrame>.Continuation?
     private var onFrame: (@Sendable (SSEFrame) -> Void)?
@@ -235,6 +237,7 @@ public actor SSEClient {
         session: URLSession? = nil,
         lastEventId: String? = nil,
         retryPolicy: SSERetryPolicy = SSERetryPolicy(),
+        deduplicate: Bool = true,
         sleep: @escaping @Sendable (Int) async throws -> Void = { ms in
             try await Task.sleep(nanoseconds: UInt64(max(0, ms)) * 1_000_000)
         },
@@ -243,11 +246,13 @@ public actor SSEClient {
         self.endpoint = endpoint
         self.token = token
         self.retryPolicy = retryPolicy
+        self.deduplicate = deduplicate
         let urlSession = session ?? URLSession(configuration: SSEClient.makeSessionConfiguration())
         self.session = urlSession
         self.sleep = sleep
         self.transport = transport ?? SSEClient.makeTransport(session: urlSession)
         self.lastEventId = lastEventId
+        self.dedupe = SSEDeduplicator(capacity: 512)
     }
 
     public nonisolated static func makeSessionConfiguration(
@@ -299,6 +304,7 @@ public actor SSEClient {
         loopTask?.cancel()
         loopTask = nil
         frameContinuation?.finish()
+        dedupe = SSEDeduplicator(capacity: 512)
         self.onFrame = onFrame
         self.onState = onState
         let (stream, continuation) = AsyncStream.makeStream(of: SSEFrame.self, bufferingPolicy: .bufferingNewest(512))
@@ -334,6 +340,8 @@ public actor SSEClient {
                     if Task.isCancelled {
                         break
                     }
+                    let accepted = deduplicate ? dedupe.accept(frame) : true
+                    guard accepted else { continue }
                     if let id = frame.id, !id.isEmpty {
                         lastEventId = id
                     }
