@@ -6,6 +6,9 @@ node_modules/
 .ctrl/
 ctrl.jsonl
 
+# focus preview reports (workspace-local, never tracked)
+.previews/
+
 # legion / subagent run state
 .pi-subagents/
 

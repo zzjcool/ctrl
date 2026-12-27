@@ -509,4 +509,3 @@ test("mid-thread mobile position restores its exact read anchor with newer messa
     await fixture.close()
   }
 })
-
