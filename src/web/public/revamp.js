@@ -77,7 +77,7 @@ function focusItems() {
     if (!label) continue
     const chip = oneLine(row.querySelector(".focus-state")?.textContent || "")
     items.push({
-      type: "focus",
+      type: t("work.focus"),
       title: label,
       hint: chip,
       run: () => row.click(),

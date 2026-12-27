@@ -8,7 +8,7 @@ export const DEV_MODE_NOTICE_MARK = "控制台的面板开关"
 
 export const DEV_MODE_NOTICE_SURFACE =
   "你的工具面没有变化：提案一直由 proposal_action 处理（action=apply / reverify / discard），" +
-  "改源码的提案一直由 scheduler 按 focus 走 self-edit 派单。"
+  "改源码的提案一直由 scheduler 按 Focus 走 self-edit 派单。"
 
 export function devModeNotice(devMode: boolean): string {
   const panels = devMode ? "显示提案面板与自改面板" : "收起提案面板与自改面板"

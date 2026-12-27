@@ -172,7 +172,7 @@ test("a failed focus list read names the cause in formal copy and its retry reco
   const line = nodes("focus-error")
   assert.equal(line.hidden, false)
   const text = flatText(line)
-  assert.match(text, /focus 列表加载失败：服务暂时异常（HTTP 500），请稍后重试。/u)
+  assert.match(text, /Focus 列表加载失败：服务暂时异常（HTTP 500），请稍后重试。/u)
   assert.equal(/拉不到|还没接上|后端可能/u.test(text), false, "the failure copy is formal and never guesses about the backend")
   const retry = line.querySelectorAll(".ui-retry")[0] as FakeElement
   assert.equal(retry.textContent, "重试")

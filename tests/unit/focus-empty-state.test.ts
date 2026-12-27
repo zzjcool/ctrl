@@ -39,7 +39,7 @@ function emptyStateMarkup(): string {
 
 test("the empty focus panel says how to create the first item", () => {
   const text = emptyStateMarkup()
-  assert.match(text, /没有 focus/u, "the empty state still reports that the list is empty")
+  assert.match(text, /没有 Focus/u, "the empty state still reports that the list is empty")
   assert.match(text, /回车|Enter/u, `the empty state must name the key that saves, got: ${text}`)
   assert.match(text, /上方|输入/u, `the empty state must point at the field above it, got: ${text}`)
   assert.equal(text.includes("\n"), false, "the empty state stays one short line")

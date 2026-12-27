@@ -75,8 +75,8 @@ export function ensureWorkCss(name) {
   return Promise.all(views.map((view) => ensureViewCss(view))).then(() => undefined)
 }
 
-const WORK_TITLES = { focus: "focus", "focus-agent": "focus", job: "worker agent", memory: "记忆", observe: "观测", roles: "角色", machines: "机器", capabilities: "能力", triggers: "触发器", settings: "设置" }
-onLocaleChange(() => { Object.assign(WORK_TITLES, { memory: t("observe.memory-2"), observe: t("work.observe"), roles: t("focus.role"), machines: t("focus.machine"), capabilities: t("capabilities.capability"), triggers: t("triggers.trigger"), settings: t("work.settings") }) })
+const WORK_TITLES = { focus: "Focus", "focus-agent": "Focus", job: "worker agent", memory: "记忆", observe: "观测", roles: "角色", machines: "机器", capabilities: "能力", triggers: "触发器", settings: "设置" }
+onLocaleChange(() => { Object.assign(WORK_TITLES, { focus: t("work.focus"), "focus-agent": t("work.focus"), memory: t("observe.memory-2"), observe: t("work.observe"), roles: t("focus.role"), machines: t("focus.machine"), capabilities: t("capabilities.capability"), triggers: t("triggers.trigger"), settings: t("work.settings") }) })
 
 const DETAIL_HOSTS = {
   focus: ["focus-panel", "focus-detail"],
@@ -585,6 +585,15 @@ export function openFocusRow(id) {
   reveal()
   void refreshFocus().then(reveal)
 }
+
+onLocaleChange(() => {
+  if (shownWork === "") return
+  if (detailName === "") {
+    paintName(titleOf(shownWork))
+    return
+  }
+  if (detailName === "focus-agent" || detailName === "job") paintName(titleOf(detailName))
+})
 
 export function releaseRailWork() {
   const aside = byId(ASIDE_ID)

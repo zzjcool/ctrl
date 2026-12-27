@@ -65,6 +65,7 @@ export async function waitForSocket(port: number): Promise<string> {
 }
 
 export function spawnChrome(profile: string, port: number, extraFlags: string[] = []): ReturnType<typeof spawn> {
+  const acceptLanguage = extraFlags.some((flag) => flag.startsWith("--accept-lang=")) ? [] : ["--accept-lang=zh-CN"]
   return spawn(
     CHROME_PATH,
     [
@@ -74,6 +75,7 @@ export function spawnChrome(profile: string, port: number, extraFlags: string[] 
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-extensions",
+      ...acceptLanguage,
       ...extraFlags,
       `--user-data-dir=${profile}`,
       `--remote-debugging-port=${port}`,

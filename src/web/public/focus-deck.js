@@ -149,12 +149,12 @@ function buildTopbar(data, opts) {
   const copyIcon = el("span", "focus-deck-id-icon")
   copyIcon.innerHTML = iconMarkup("copy")
   idButton.append(copyIcon, el("span", "focus-deck-id-text", shortFocusId(fullId)))
-  idButton.addEventListener("click", () => void copyValue(fullId, "focus id"))
+  idButton.addEventListener("click", () => void copyValue(fullId, "Focus ID"))
   const tools = el("div", "focus-deck-tools")
   const copy = el("button", "c-btn is-quiet fd-top-btn", t("tools.copy"))
   copy.type = "button"
   copy.setAttribute("aria-label", t("focus.copy-focus-id"))
-  copy.addEventListener("click", () => void copyValue(fullId, "focus id"))
+  copy.addEventListener("click", () => void copyValue(fullId, "Focus ID"))
   const talk = el("a", "c-btn is-quiet fd-top-btn focus-deck-talk-link", t("focus.chat"))
   talk.href = `#/focus/${encodeURIComponent(fullId)}/agent`
   const fields = el("button", "c-btn is-quiet fd-top-btn focus-deck-fields-open")
@@ -535,7 +535,7 @@ export function buildBottomBar(data, opts) {
   const copyIcon = el("span", "focus-deck-id-icon")
   copyIcon.innerHTML = iconMarkup("copy")
   id.append(copyIcon, el("span", "focus-deck-id-text", shortFocusId(fullId)))
-  id.addEventListener("click", () => void copyValue(fullId, "focus id"))
+  id.addEventListener("click", () => void copyValue(fullId, "Focus ID"))
   const fields = el("button", "c-btn is-quiet fd-top-btn focus-deck-fields-open")
   fields.type = "button"
   fields.setAttribute("aria-label", t("focus.open-all-fields"))

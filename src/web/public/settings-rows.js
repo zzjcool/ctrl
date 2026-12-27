@@ -407,6 +407,10 @@ function settingGroupEl(api, block, items, existing) {
     body = section.querySelector(".settings-group-body")
     const count = section.querySelector(".settings-group-count")
     if (count) count.textContent = String(items.length)
+    const name = section.querySelector(".settings-group-name")
+    if (name) name.textContent = block.label
+    const foldText = section.querySelector(".settings-group-fold-text")
+    if (foldText) foldText.textContent = t("focus.collapse")
   }
   const basic = items.filter((setting) => setting.tier !== "advanced")
   const advanced = items.filter((setting) => setting.tier === "advanced")

@@ -620,6 +620,7 @@ async function startFixture(): Promise<Fixture> {
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-extensions",
+      "--accept-lang=zh-CN",
       `--user-data-dir=${profile}`,
       `--remote-debugging-port=${port}`,
       "about:blank",

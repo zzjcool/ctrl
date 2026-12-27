@@ -156,7 +156,7 @@ test("every rail row carries a leading icon, a name and a data label with no cou
 
 test("the focus row groups the unread capsule and wait dot after its name", () => {
   const focus = rowMarkup("focus")
-  const name = focus.indexOf('<span class="side-name">focus</span>')
+  const name = focus.indexOf('<span class="side-name">Focus</span>')
   const marks = focus.indexOf('<span class="side-marks">')
   const unread = focus.indexOf('<span class="side-unread is-mono" id="focus-unread-pill" hidden></span>')
   const dot = focus.indexOf('<span class="side-dot" id="focus-dot" aria-hidden="true" hidden></span>')

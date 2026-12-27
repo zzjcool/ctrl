@@ -679,6 +679,7 @@ test("preview long page scrolls in one stable surface and lands its footer at de
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-extensions",
+      "--accept-lang=zh-CN",
       `--user-data-dir=${profile}`,
       `--remote-debugging-port=${port}`,
       "about:blank",

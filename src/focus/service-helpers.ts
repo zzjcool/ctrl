@@ -758,7 +758,7 @@ export function dependsOnValidationError(dependsOn: unknown): string | undefined
       current: dependsOn.length,
       spec: FOCUS_DEPENDS_ON_LIMIT,
       kind: "count",
-      fix: `请只保留最关键的前 ${FOCUS_DEPENDS_ON_MAX} 个前置 focus id/key（容错上限 ${FOCUS_DEPENDS_ON_MAX_HARD} 个）`,
+      fix: `请只保留最关键的前 ${FOCUS_DEPENDS_ON_MAX} 个前置 Focus id/key（容错上限 ${FOCUS_DEPENDS_ON_MAX_HARD} 个）`,
     })
   }
   for (let index = 0; index < dependsOn.length; index += 1) {

@@ -616,7 +616,7 @@ test("answered question blocks stay folded by default and unanswered questions s
   const port = await freePort()
   const chrome = spawn(
     CHROME_PATH,
-    ["--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--disable-extensions", `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "about:blank"],
+    ["--headless=new", "--disable-gpu", "--no-sandbox", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--accept-lang=zh-CN", `--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "about:blank"],
     { stdio: ["ignore", "ignore", "pipe"] },
   )
   try {

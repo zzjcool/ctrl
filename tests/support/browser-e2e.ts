@@ -246,6 +246,7 @@ export function launchChrome(profile: string, port: number): ReturnType<typeof s
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-extensions",
+      "--accept-lang=zh-CN",
       "--autoplay-policy=no-user-gesture-required",
       `--user-data-dir=${profile}`,
       `--remote-debugging-port=${port}`,

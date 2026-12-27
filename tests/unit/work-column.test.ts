@@ -155,7 +155,7 @@ test("the work column sits between the rail and the stage, and the focus page li
   const head = between(work, '<header class="work-head">', "</header>")
   assert.match(head, /id="work-back"[^>]*aria-label="返回"/)
   assert.doesNotMatch(head, /返回菜单|title=/)
-  assert.match(head, /<span class="work-name" id="work-name">focus<\/span>/)
+  assert.match(head, /<span class="work-name" id="work-name">Focus<\/span>/)
   assert.equal(head.includes("work-close"), false, "the work header carries no second close button")
 })
 

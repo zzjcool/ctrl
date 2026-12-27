@@ -1,4 +1,4 @@
-import { t, applyLanguageSetting, onLocaleChange } from "./i18n.js"
+import { t, applyLanguageSetting } from "./i18n.js"
 import { SETTINGS_API } from "./constants.js"
 import { el, retryButton, setBusy } from "./web-utils.js"
 import { messageOf, request } from "./api.js"
@@ -7,15 +7,14 @@ import { createSettingRows } from "./settings-rows.js"
 import { clearLoading, markLoading } from "./skeleton.js"
 import { fillProvidersSkeleton, settingsSkeletonGroups } from "./settings-skeleton.js"
 const SETTING_BLOCKS = [
-  { id: "model", label: "模型与推理" },
-  { id: "memory", label: "记忆与召回" },
-  { id: "jobs", label: "并发与任务" },
-  { id: "automation", label: "自动调度" },
-  { id: "observe", label: "观测与告警" },
-  { id: "appearance", label: "外观" },
+  { id: "model", get label() { return t("settings.model-reasoning") } },
+  { id: "memory", get label() { return t("settings.memory-recall") } },
+  { id: "jobs", get label() { return t("settings.concurrency-jobs") } },
+  { id: "automation", get label() { return t("settings.automation") } },
+  { id: "observe", get label() { return t("settings.observe-alerts") } },
+  { id: "appearance", get label() { return t("settings.appearance") } },
 ]
-const SETTING_BLOCK_OTHER = { id: "other", label: "其他" }
-onLocaleChange(() => { const keys = ["settings.model-reasoning", "settings.memory-recall", "settings.concurrency-jobs", "settings.automation", "settings.observe-alerts", "settings.appearance"]; SETTING_BLOCKS.forEach((block, index) => { block.label = t(keys[index]) }); SETTING_BLOCK_OTHER.label = t("settings.other") })
+const SETTING_BLOCK_OTHER = { id: "other", get label() { return t("settings.other") } }
 const SETTINGS_ADVANCED_KEY = "ctrl-settings-advanced"
 
 function byId(id) {
@@ -696,7 +695,7 @@ async function saveSetting(key) {
   try {
     applySettingsPayload(await request(SETTINGS_API, { method: "POST", body: { values: { [key]: value } } }))
     delete state.settingsDrafts[key]
-    if (key === "language") { applyLanguageSetting(typeof value === "string" ? value : "zh-CN"); await loadSettings() }
+    if (key === "language") { applyLanguageSetting(typeof value === "string" ? value : "auto"); await loadSettings() }
     saved = true
   } catch (error) {
     state.settingsError = error && error.status === 400 ? messageOf(error) : t("settings.save-failed-please-try-again")
@@ -705,7 +704,7 @@ async function saveSetting(key) {
     state.settingsBusy = false
   }
   renderSettings()
-  if (saved) settingsFlashRow(key, t("machines.saved"), 2400)
+  if (saved) settingsFlashRow(key, t(setting.restartRequired === true ? "settings.restart-required-saved" : "machines.saved"), setting.restartRequired === true ? 4200 : 2400)
 }
 
 async function resetSetting(key) {
@@ -725,7 +724,7 @@ async function resetSetting(key) {
     delete state.settingsDrafts[key]
     settingsRowTransientClear(key)
     notifySettingsApplied()
-    if (key === "language") { applyLanguageSetting((((state.settings.find((item) => item.key === "language") || {}).value) || "zh-CN")); await loadSettings() }
+    if (key === "language") { applyLanguageSetting((((state.settings.find((item) => item.key === "language") || {}).value) || "auto")); await loadSettings() }
     resetDone = true
   } catch (error) {
     state.settingsError = error && error.status === 400 ? messageOf(error) : t("settings.failed-to-restore-please-try-again")

@@ -1,9 +1,11 @@
-import { t, onLocaleChange } from "./i18n.js"
+import { t, onLocaleChange, applyLanguageSetting, getLocale } from "./i18n.js"
 import { apiRoot, request, messageOf, clearRequestCache } from "./api.js"
 import { SETTINGS_API, ONBOARDING_API, PROVIDERS_API, AGENT_MESSAGES_API } from "./constants.js"
 import { applyThemeMode } from "./theme-mode.js"
 import { createOverlay } from "./overlay.js"
 import { setBusy } from "./web-utils.js"
+import { PROTOCOLS, providerDisplayName } from "./provider-util.js"
+import { errorText as localeErrorText, resultText as localeResultText, syncKeyToggle, syncLanguageButton, syncProtocolOptions, syncFirstMessageExample, toggleOnboardingLanguage } from "./onboarding-locale.js"
 const STEPS = ["welcome", "provider", "preferences", "first-message"]
 const STEP_TITLES = { get welcome() { return t("onboarding.welcome-to-ctrl") }, get provider() { return t("onboarding.connect-a-model") }, get preferences() { return t("onboarding.preferences") }, get "first-message"() { return t("onboarding.send-your-first-message") }, get done() { return t("onboarding.first-message-sent") } }
 const THEMES = ["auto", "light", "dark"]; const DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -17,7 +19,7 @@ const state = {
   preferencesStatus: "", messageSent: false, sendBusy: false, completeBusy: false,
   completeFailed: false, messageError: "", messageStatus: "", messageKey: "",
   messageKeyText: "", messageInitialized: false, globalError: "", globalStatus: "",
-  skipBusy: false, enterBusy: false, reopenBusy: false,
+  skipBusy: false, enterBusy: false, reopenBusy: false, languageBusy: false, exampleSeed: "",
 }
 let overlayHandle = null
 let writeQueue = Promise.resolve()
@@ -25,18 +27,17 @@ let started = false
 function byId(id) {
   return typeof document !== "undefined" && typeof document.getElementById === "function" ? document.getElementById(id) : null
 }
-function setText(id, text) { const node = byId(id); if (node) node.textContent = text === undefined || text === null ? "" : String(text) }
-function setHidden(id, hidden) { const node = byId(id); if (node) node.hidden = hidden === true }
+function setText(id, text) { const node = byId(id); if (node) node.textContent = text === undefined || text === null ? "" : String(text) }; function setHidden(id, hidden) { const node = byId(id); if (node) node.hidden = hidden === true }
 function setTextBlock(id, text) { const node = byId(id); if (!node) return; node.textContent = text; node.hidden = text === "" }
 function setDisabled(id, disabled) { const node = byId(id); if (node) node.disabled = disabled === true }
+const errorText = (value) => localeErrorText(value, t, messageOf)
+const resultText = (result) => localeResultText(result, t)
+function renderLanguageToggle() { syncLanguageButton(byId("onboarding-language"), getLocale(), t("onboarding.switch-language"), state.languageBusy === true) }
+function renderKeyToggle() { syncKeyToggle(byId("onboarding-apikey"), byId("onboarding-key-toggle"), t) }
+function renderProtocolOptions() { syncProtocolOptions(document, byId("onboarding-protocol"), PROTOCOLS) }
 function overlay() {
   if (overlayHandle !== null) return overlayHandle
-  overlayHandle = createOverlay({
-    surface: () => byId("onboarding"),
-    scrim: () => byId("onboarding-scrim"),
-    escape: false,
-    initialFocus: () => byId("onboarding-title"),
-  })
+  overlayHandle = createOverlay({ surface: () => byId("onboarding"), scrim: () => byId("onboarding-scrim"), escape: false, initialFocus: () => byId("onboarding-title") })
   return overlayHandle
 }
 function mergeSnapshot(data) {
@@ -55,19 +56,10 @@ function putOnboarding(patch) {
   writeQueue = run.catch(() => {})
   return run
 }
-function showBanner() { setHidden("onboarding-banner", false) }
-function hideBanner() { setHidden("onboarding-banner", true) }
+function showBanner() { setHidden("onboarding-banner", false) }; function hideBanner() { setHidden("onboarding-banner", true) }
 function syncBanner() { const skipped = state.snapshot && (state.snapshot.status === "skipped" || state.snapshot.providerSkipped === true); if (!configured() && skipped) showBanner(); else hideBanner() }
 function handleBanner() { hideBanner(); if (typeof location !== "undefined") location.hash = "#/settings" }
-function clearApiKeyField() {
-  const input = byId("onboarding-apikey")
-  if (input) { input.value = ""; input.type = SECRET_INPUT_TYPE }
-  const toggle = byId("onboarding-key-toggle")
-  if (!toggle) return
-  toggle.setAttribute("aria-pressed", "false")
-  toggle.setAttribute("aria-label", t("onboarding.show-api-key"))
-  toggle.textContent = t("onboarding.show")
-}
+function clearApiKeyField() { const input = byId("onboarding-apikey"); if (input) { input.value = ""; input.type = SECRET_INPUT_TYPE } renderKeyToggle() }
 function currentTheme() {
   const root = typeof document === "undefined" ? null : document.documentElement
   const mode = root && typeof root.getAttribute === "function" ? root.getAttribute("data-theme-mode") : ""
@@ -82,7 +74,7 @@ function resetForOpen() {
     theme: currentTheme(), messageSent: false, sendBusy: false, completeBusy: false,
     completeFailed: false, messageError: "", messageStatus: "", messageKey: "",
     messageKeyText: "", messageInitialized: false, globalError: "", globalStatus: "",
-    skipBusy: false, enterBusy: false,
+    skipBusy: false, enterBusy: false, languageBusy: false, exampleSeed: "",
   })
   state.providerInputSeq += 1
   for (const id of ["onboarding-message", "onboarding-model"]) { const node = byId(id); if (node) node.value = "" }
@@ -104,7 +96,7 @@ function closeOnboarding(options) {
   if (options && options.showBanner === true) showBanner()
   else syncBanner()
 }
-function renderGlobalFeedback() { setTextBlock("onboarding-global-error", state.globalError); setTextBlock("onboarding-global-status", state.globalStatus) }
+function renderGlobalFeedback() { setTextBlock("onboarding-global-error", errorText(state.globalError)); setTextBlock("onboarding-global-status", state.globalStatus) }
 function renderTitleAndSteps() {
   setText("onboarding-title", STEP_TITLES[state.step] || STEP_TITLES.welcome)
   const currentIndex = STEPS.indexOf(state.step)
@@ -155,12 +147,12 @@ function providerSummaryText(provider) {
   const rawKey = provider.apiKey && typeof provider.apiKey === "object" ? provider.apiKey : {}
   const masked = typeof rawKey.masked === "string" ? rawKey.masked : ""
   return {
-    name: provider.name || provider.id || t("onboarding.default-endpoint"),
+    name: providerDisplayName(provider) || t("onboarding.default-endpoint"),
     baseUrl: provider.baseUrl || "—",
     key: masked || (rawKey.configured === true ? t("providers.configured") : t("providers.not-configured")),
   }
 }
-function renderProviderError() { setTextBlock("onboarding-provider-error", state.providerError) }
+function renderProviderError() { setTextBlock("onboarding-provider-error", errorText(state.providerError)) }
 function renderProviderSummary() {
   setTextBlock("onboarding-summary-note", state.providerSummaryLoading ? t("onboarding.loading-current-endpoint") : "")
   const provider = defaultProviderView()
@@ -175,7 +167,7 @@ function renderProviderSummary() {
 function renderFeedback(id, result) {
   const node = byId(id)
   if (!node) return
-  node.textContent = result ? result.text : ""
+  node.textContent = resultText(result)
   node.hidden = !result
   node.classList.toggle("is-ok", Boolean(result && result.kind === "ok"))
 }
@@ -185,6 +177,7 @@ function renderProviderForm() {
   setDisabled("onboarding-provider-later", state.providerBusy); setDisabled("onboarding-provider-form-back", state.providerBusy)
   renderFeedback("onboarding-test-result", state.testResult); renderFeedback("onboarding-discover-result", state.discoverResult)
   setTextBlock("onboarding-provider-save-status", state.providerSaveStatus)
+  renderKeyToggle()
 }
 function renderProvider() {
   const showSummary = configured() && !state.providerExpanded
@@ -205,13 +198,13 @@ function renderPreferences() {
     button.setAttribute("aria-pressed", button.getAttribute("data-theme-choice") === state.theme ? "true" : "false")
     button.disabled = state.preferencesBusy
   }
-  setTextBlock("onboarding-preferences-error", state.preferencesError); setTextBlock("onboarding-preferences-status", state.preferencesStatus)
+  setTextBlock("onboarding-preferences-error", errorText(state.preferencesError)); setTextBlock("onboarding-preferences-status", state.preferencesStatus)
   setBusy(byId("onboarding-preferences-continue"), state.preferencesBusy); setDisabled("onboarding-preferences-back", state.preferencesBusy)
 }
 function renderFirstMessage() {
   const configuredNow = configured()
   setHidden("onboarding-first-unconfigured", configuredNow); setHidden("onboarding-first-configured", !configuredNow)
-  setTextBlock("onboarding-message-error", state.messageError); setTextBlock("onboarding-message-status", state.messageStatus)
+  setTextBlock("onboarding-message-error", errorText(state.messageError)); setTextBlock("onboarding-message-status", state.messageStatus)
   const send = byId("onboarding-send")
   if (send) { setBusy(send, state.sendBusy || state.completeBusy); send.disabled = state.sendBusy || state.completeBusy || state.messageSent }
   const retry = byId("onboarding-retry-save")
@@ -231,6 +224,7 @@ function ensureStepDefaults(step) {
     const area = byId("onboarding-message")
     const first = exampleButtons()[0]
     if (area && area.value.trim() === "" && first) area.value = first.textContent || ""
+    state.exampleSeed = area && first ? area.value : ""
     state.messageInitialized = true
   }
 }
@@ -238,10 +232,16 @@ function renderAll() {
   renderTitleAndSteps()
   renderGlobalFeedback()
   renderSnapshotTexts()
+  renderLanguageToggle()
+  renderProtocolOptions()
+  renderKeyToggle()
   renderViews()
   if (state.step === "provider") renderProvider()
   if (state.step === "preferences") renderPreferences()
-  if (state.step === "first-message") renderFirstMessage()
+  if (state.step === "first-message") {
+    syncFirstMessageExample(byId("onboarding-message"), exampleButtons()[0], state)
+    renderFirstMessage()
+  }
 }
 function focusTitle() {
   const title = byId("onboarding-title")
@@ -270,7 +270,7 @@ async function loadProviderSummary() {
     state.providerSummaryLoaded = true
     state.providerError = ""
   } catch (error) {
-    state.providerError = messageOf(error)
+    state.providerError = { error }
   } finally {
     state.providerSummaryLoading = false
     renderProviderSummary()
@@ -298,16 +298,16 @@ function validHttpUrl(value) {
   }
 }
 function validateConnectionFields(fields) {
-  if (fields.baseUrl === "") return t("onboarding.enter-a-base-url")
-  if (!validHttpUrl(fields.baseUrl)) return t("onboarding.base-url-must-be-an-http-or-https-address")
-  if (fields.apiKey === "") return t("onboarding.enter-an-api-key")
-  return ""
+  if (fields.baseUrl === "") return { key: "onboarding.enter-a-base-url" }
+  if (!validHttpUrl(fields.baseUrl)) return { key: "onboarding.base-url-must-be-an-http-or-https-address" }
+  if (fields.apiKey === "") return { key: "onboarding.enter-an-api-key" }
+  return null
 }
 function validateSaveFields(fields) {
   const connection = validateConnectionFields(fields)
-  if (connection !== "") return connection
-  if (fields.model === "") return t("onboarding.enter-a-model-id")
-  return ""
+  if (connection !== null) return connection
+  if (fields.model === "") return { key: "onboarding.enter-a-model-id" }
+  return null
 }
 function handleProviderFieldInput(event) {
   state.providerInputSeq += 1
@@ -327,13 +327,10 @@ function handleProviderFieldInput(event) {
 }
 function handleToggleKey() {
   const input = byId("onboarding-apikey")
-  const toggle = byId("onboarding-key-toggle")
-  if (!input || !toggle) return
+  if (!input) return
   const shown = input.type === "text"
   input.type = shown ? SECRET_INPUT_TYPE : "text"
-  toggle.setAttribute("aria-pressed", shown ? "false" : "true")
-  toggle.setAttribute("aria-label", shown ? t("onboarding.show-api-key") : t("onboarding.hide-api-key"))
-  toggle.textContent = shown ? t("onboarding.show") : t("onboarding.hide")
+  renderKeyToggle()
 }
 function fillModelOptions(models) {
   const list = byId("onboarding-model-list")
@@ -356,9 +353,9 @@ async function handleDiscoverModels() {
   const fields = readProviderForm()
   const issue = validateConnectionFields(fields)
   state.providerError = issue
-  state.discoverResult = issue === "" ? { kind: "busy", text: t("onboarding.fetching-model-list") } : null
+  state.discoverResult = issue === null ? { kind: "busy", key: "onboarding.fetching-model-list" } : null
   state.testResult = null
-  if (issue !== "") { renderProviderError(); renderProviderForm(); return }
+  if (issue !== null) { renderProviderError(); renderProviderForm(); return }
   state.discoverBusy = true
   const seq = state.providerInputSeq
   renderProviderError(); renderProviderForm()
@@ -373,11 +370,11 @@ async function handleDiscoverModels() {
     const firstId = first && typeof first === "object" ? first.id : first
     const modelInput = byId("onboarding-model")
     if (modelInput && modelInput.value.trim() === "" && typeof firstId === "string" && firstId.trim() !== "") modelInput.value = firstId.trim()
-    state.discoverResult = { kind: "ok", text: t("onboarding.found-0-models", [count]) }
+    state.discoverResult = { kind: "ok", key: "onboarding.found-0-models", params: [count] }
   } catch (error) {
     if (seq !== state.providerInputSeq) return
     state.discoverResult = null
-    state.providerError = messageOf(error)
+    state.providerError = { error }
   } finally { state.discoverBusy = false; renderProviderError(); renderProviderForm() }
 }
 async function handleTestConnection() {
@@ -385,9 +382,9 @@ async function handleTestConnection() {
   const fields = readProviderForm()
   const issue = validateConnectionFields(fields)
   state.providerError = issue
-  state.testResult = issue === "" ? { kind: "busy", text: t("machines.testing-connection") } : null
+  state.testResult = issue === null ? { kind: "busy", key: "machines.testing-connection" } : null
   state.discoverResult = null
-  if (issue !== "") { renderProviderError(); renderProviderForm(); return }
+  if (issue !== null) { renderProviderError(); renderProviderForm(); return }
   state.testBusy = true
   const seq = state.providerInputSeq
   renderProviderError(); renderProviderForm()
@@ -397,11 +394,11 @@ async function handleTestConnection() {
     if (seq !== state.providerInputSeq) return
     const latency = result && Number.isFinite(Number(result.latencyMs)) ? Number(result.latencyMs) : 0
     const count = result && Number.isFinite(Number(result.modelCount)) ? Number(result.modelCount) : 0
-    state.testResult = { kind: "ok", text: t("providers.connected-0-ms-1-models", [latency, count]) }
+    state.testResult = { kind: "ok", key: "providers.connected-0-ms-1-models", params: [latency, count] }
   } catch (error) {
     if (seq !== state.providerInputSeq) return
     state.testResult = null
-    state.providerError = messageOf(error)
+    state.providerError = { error }
   } finally { state.testBusy = false; renderProviderError(); renderProviderForm() }
 }
 function providerNameFrom(baseUrl) {
@@ -417,7 +414,7 @@ async function handleProviderSave() {
   if (!state.providerSaved) {
     const issue = validateSaveFields(fields)
     state.providerError = issue
-    if (issue !== "") { renderProviderError(); renderProviderForm(); return }
+    if (issue !== null) { renderProviderError(); renderProviderForm(); return }
   }
   state.providerError = ""
   state.providerBusy = true
@@ -446,7 +443,7 @@ async function handleProviderSave() {
     state.preferencesStatus = ""
     enterStep("preferences")
   } catch (error) {
-    state.providerError = messageOf(error)
+    state.providerError = { error }
     state.providerSaveStatus = ""
   } finally { state.providerBusy = false; renderProviderError(); renderProviderForm() }
 }
@@ -465,7 +462,7 @@ async function handleProviderLater() {
     state.preferencesStatus = ""
     enterStep("preferences")
   } catch (error) {
-    state.providerError = messageOf(error)
+    state.providerError = { error }
   } finally { state.providerBusy = false; renderProviderError(); renderProviderForm() }
 }
 async function handleProviderContinue() {
@@ -482,7 +479,7 @@ async function handleProviderContinue() {
     state.preferencesStatus = ""
     enterStep("preferences")
   } catch (error) {
-    state.providerError = messageOf(error)
+    state.providerError = { error }
   } finally { state.providerBusy = false; renderProviderError(); renderProviderSummary() }
 }
 function handleProviderNew() {
@@ -522,7 +519,7 @@ async function handlePreferencesContinue() {
     state.preferencesError = ""
     enterStep("first-message")
   } catch (error) {
-    state.preferencesError = messageOf(error)
+    state.preferencesError = { error }
     state.preferencesStatus = ""
   } finally {
     state.preferencesBusy = false
@@ -541,6 +538,7 @@ function handleExampleClick(event) {
   const area = byId("onboarding-message")
   if (!target || !area) return
   area.value = target.textContent || ""
+  state.exampleSeed = area.value
   if (typeof area.focus === "function") area.focus()
   if (state.messageError !== "") state.messageError = ""
   renderFirstMessage()
@@ -569,7 +567,7 @@ async function saveCompletion() {
     focusTitle()
   } catch (error) {
     state.completeFailed = true
-    state.messageError = messageOf(error)
+    state.messageError = { error }
     state.messageStatus = ""
     state.completeBusy = false
     renderFirstMessage()
@@ -580,7 +578,7 @@ async function handleSendMessage() {
   const area = byId("onboarding-message")
   const text = area ? area.value.trim() : ""
   if (text === "") {
-    state.messageError = t("onboarding.please-enter-a-message-to-send-first")
+    state.messageError = { key: "onboarding.please-enter-a-message-to-send-first" }
     state.messageStatus = ""
     renderFirstMessage()
     return
@@ -608,7 +606,7 @@ async function handleSendMessage() {
     await saveCompletion()
   } catch (error) {
     state.sendBusy = false
-    state.messageError = messageOf(error)
+    state.messageError = { error }
     state.messageStatus = ""
     renderFirstMessage()
   }
@@ -636,7 +634,7 @@ async function handleFirstEnter() {
     closeOnboarding({ showBanner: true })
   } catch (error) {
     state.enterBusy = false
-    state.messageError = messageOf(error)
+    state.messageError = { error }
     state.messageStatus = ""
     renderFirstMessage()
   }
@@ -652,6 +650,7 @@ function handleDoneSettings() {
   closeOnboarding({ showBanner: false })
   if (typeof location !== "undefined") location.hash = "#/settings"
 }
+function handleLanguageToggle() { return toggleOnboardingLanguage({ state, getLocale, applyLanguageSetting, waitPersisted: () => writeQueue.catch(() => {}), request, settingsApi: SETTINGS_API, clearRequestCache, renderAll }) }
 async function handleSkip() {
   if (state.skipBusy || state.step === "done") return
   state.skipBusy = true
@@ -670,7 +669,7 @@ async function handleSkip() {
   } catch (error) {
     state.skipBusy = false
     state.globalStatus = ""
-    state.globalError = messageOf(error)
+    state.globalError = { error }
     renderTitleAndSteps()
     renderGlobalFeedback()
   }
@@ -781,6 +780,7 @@ function wire() {
   document.addEventListener("keydown", trapTab)
   byId("onboarding-start")?.addEventListener("click", () => goStep("provider"))
   byId("onboarding-skip")?.addEventListener("click", () => void handleSkip())
+  byId("onboarding-language")?.addEventListener("click", () => void handleLanguageToggle())
   byId("onboarding-reopen")?.addEventListener("click", () => void handleReopen())
   byId("onboarding-banner")?.addEventListener("click", handleBanner)
   wireProvider()

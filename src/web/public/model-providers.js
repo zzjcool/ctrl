@@ -1,4 +1,4 @@
-import { t } from "./i18n.js"
+import { t, onLocaleChange } from "./i18n.js"
 import { apiRoot, messageOf } from "./api.js"
 import { el, retryButton } from "./web-utils.js"
 import { iconMarkup } from "./icons.js"
@@ -447,7 +447,7 @@ async function saveEditor(provider) {
     providersState.feedback = t("providers.changes-saved")
     providersState.feedbackKind = "ok"
     renderAll()
-    setStatus(t("providers.saved-endpoint-0", [read.payload.name]))
+    setStatus(t("providers.saved-endpoint-0", [providerDisplayName({ id: provider.id, name: read.payload.name })]))
   } catch (error) {
     providersState.mode = "error"
     editor.setFeedback(messageOf(error), "error")
@@ -618,6 +618,26 @@ function wireControlScroll() {
   }
 }
 
+function refreshProvidersLocale() {
+  if (!wired) return
+  const snapshot = editor.snapshot()
+  const dialogProvider = providersState.providers.find((provider) => provider.id === providersState.dialogProviderId)
+  renderAll()
+  editor.restore(snapshot)
+  setStatus("")
+  const addError = byId("provider-new-error")
+  if (addError) {
+    addError.textContent = ""
+    addError.hidden = true
+  }
+  if (dialogProvider) {
+    const clearTarget = byId("provider-clear-target")
+    if (clearTarget) clearTarget.textContent = `${providerDisplayName(dialogProvider)} · ${dialogProvider.apiKey.masked || t("providers.not-configured")}`
+    const deleteTarget = byId("provider-delete-target")
+    if (deleteTarget) deleteTarget.textContent = providerDisplayName(dialogProvider)
+  }
+}
+
 export function wireModelProviders() {
   if (wired) return
   if (typeof document === "undefined") return
@@ -676,5 +696,6 @@ export function wireModelProviders() {
     })
   }
   renderAll()
+  onLocaleChange(() => { refreshProvidersLocale() })
   void loadProviders()
 }

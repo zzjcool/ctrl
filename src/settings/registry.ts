@@ -58,10 +58,10 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "同时在跑的 Focus 上限",
     unit: "个",
     notes:
-      "所有 focus agent 同时处于运行状态的数量上限，默认 8。超过上限时新开的 focus 会自动进入 FIFO 队列排队，不报错；" +
-      "等有 focus 完成、放弃或转入等你回答后，排在最前的 focus 自动开始。" +
-      "调大：能同时推进更多 focus；调小：更省额度与机器。0 表示不限制。" +
-      "每次开启 focus 或释放名额时实时读设置，改完立刻生效、不用重启。",
+      "所有 Focus agent 同时处于运行状态的数量上限，默认 8。超过上限时新开的 Focus 会自动进入 FIFO 队列排队，不报错；" +
+      "等有 Focus 完成、放弃或转入等你回答后，排在最前的 Focus 自动开始。" +
+      "调大：能同时推进更多 Focus；调小：更省额度与机器。0 表示不限制。" +
+      "每次开启 Focus 或释放名额时实时读设置，改完立刻生效、不用重启。",
   },
   {
     key: "focusMaxPerFocus",
@@ -75,9 +75,9 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "单 Focus Worker 并发上限",
     unit: "个",
     notes:
-      "每个 focus agent 同时最多运行几个自己派发的 worker，默认 4。超出上限的 worker 会自动进入该 focus 的 FIFO 队列等待，" +
-      "不报错、不会丢失任务；等该 focus 有 worker 结束或被停止后自动启动。dispatch_workers 一次可提交多个任务（硬上限 16），超过并发部分逐个排队。" +
-      "调大：单个 focus 能同时铺开更多 worker；调小：单条 focus 更省资源。0 表示不限制。" +
+      "每个 Focus agent 同时最多运行几个自己派发的 worker，默认 4。超出上限的 worker 会自动进入该 Focus 的 FIFO 队列等待，" +
+      "不报错、不会丢失任务；等该 Focus 有 worker 结束或被停止后自动启动。dispatch_workers 一次可提交多个任务（硬上限 16），超过并发部分逐个排队。" +
+      "调大：单个 Focus 能同时铺开更多 worker；调小：单条 Focus 更省资源。0 表示不限制。" +
       "每次派发时实时读设置，改完立刻生效、不用重启。",
   },
   {
@@ -111,8 +111,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     unit: "个",
     notes:
       "历史兼容项：保留键、范围与默认 8，供旧配置和 API 平滑过渡。" +
-      "调大：只保留旧配置值兼容，不会改变 focus 队列；调小：同样只保留旧值，不会拒绝新任务、也不会丢弃已排队的 worker。" +
-      "当前每个 focus 的 worker 超限后按该 focus FIFO 自动排队等待，不失败。",
+      "调大：只保留旧配置值兼容，不会改变 Focus 队列；调小：同样只保留旧值，不会拒绝新任务、也不会丢弃已排队的 worker。" +
+      "当前每个 Focus 的 worker 超限后按该 Focus FIFO 自动排队等待，不失败。",
   },
   {
     key: "jobTimeoutMinutes",
@@ -140,7 +140,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     label: "stall 判定分钟数",
     unit: "分钟",
     notes:
-      "worker 日志多久没有新输出就判定卡死并强杀，单位分钟，默认 8。调大：慢但还在干活的任务不会被误杀；调小：真卡死的任务更快被回收，但输出稀疏的长任务容易误判。0 表示关闭 stall 检测。这里只管 worker 任务；focus agent 的卡死通知看 focusStallMinutes。改完立刻生效。优先级：设置页/API 显式改过的值 > ctrl serve --stall-minutes 传进来的值 > 代码默认 8；flag 只在设置里还没有这项时写入。",
+      "worker 日志多久没有新输出就判定卡死并强杀，单位分钟，默认 8。调大：慢但还在干活的任务不会被误杀；调小：真卡死的任务更快被回收，但输出稀疏的长任务容易误判。0 表示关闭 stall 检测。这里只管 worker 任务；Focus agent 的卡死通知看 focusStallMinutes。改完立刻生效。优先级：设置页/API 显式改过的值 > ctrl serve --stall-minutes 传进来的值 > 代码默认 8；flag 只在设置里还没有这项时写入。",
   },
   {
     key: "stallGraceMs",
@@ -239,7 +239,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     fallback: () => MODEL_INHERIT,
     label: "scheduler 模型",
     notes:
-      "scheduler 自动推进 focus 时用哪个 model，默认 inherit，也就是沿用当前 agent 的模型。" +
+      "scheduler 自动推进 Focus 时用哪个 model，默认 inherit，也就是沿用当前 agent 的模型。" +
       "可选值是一份白名单，取 config.json 的 models 数组、环境变量 CTRL_MODELS（逗号分隔，PI_DURABLE_MODEL 也会并入）和内置的 " +
       `${DEFAULT_TURN_MODEL}、${DEFAULT_LLM_MODEL} 的并集，内置那两个永远在名单里，配置里列了别的模型也不会把它们挤掉；` +
       "除此之外，modelsUri 指向的服务如果按 OpenAI 格式给出模型列表，它返回的模型 id 也会并进这份白名单，每种来源都只是追加、不会把别的来源挤掉，" +
@@ -290,8 +290,8 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     fallback: () => DEFAULT_REASONING_EFFORT,
     label: "scheduler reasoning effort",
     notes:
-      "scheduler 自动推进 focus 时的 reasoning effort，默认 max（代码默认）。" +
-      "可选 off / low / medium / high / max：调高更会挑下一步该做什么，但每轮更慢更贵；调低更省，适合 focus 简单、只要照着做的场景。" +
+      "scheduler 自动推进 Focus 时的 reasoning effort，默认 max（代码默认）。" +
+      "可选 off / low / medium / high / max：调高更会挑下一步该做什么，但每轮更慢更贵；调低更省，适合 Focus 简单、只要照着做的场景。" +
       "它每次请求都重新读，改完下一次自动调度轮次就用新值，不用重启。" +
       "优先级：设置页/API 显式改过的值 > ctrl serve --reasoning-effort 或 PI_DURABLE_REASONING_EFFORT > 代码默认 max；" +
       "没显式改过时这里显示的是代码默认。",
@@ -309,7 +309,7 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     unit: "分钟",
     notes:
       "主 agent 空闲多久以后 heartbeat 才允许自发开一轮，单位分钟，默认 60。" +
-      "调大：更少自己找活干，打扰更少、额度更省；调小：一闲下来就更主动地推进 focus 和待办提案。" +
+      "调大：更少自己找活干，打扰更少、额度更省；调小：一闲下来就更主动地推进 Focus 和待办提案。" +
       "0 表示关闭 heartbeat，这是关掉它的唯一开关。它每次 tick 判断时都重新读，改完立刻生效、不用重启；" +
       "只有在 tick 周期到了以后才会看出来，想连 tick 周期一起改得重启。" +
       "优先级：设置页/API 显式改过的值 > ctrl serve --heartbeat 传进来的值 > 代码默认 60；flag 只在设置里还没有这项时写入，之后以设置页为准。",
@@ -654,12 +654,12 @@ export const SETTING_SPECS: readonly SettingSpec[] = [
     tier: "basic",
     kind: "enum",
     options: ["auto", "zh-CN", "en-US"],
-    fallback: () => "zh-CN",
+    fallback: () => "auto",
     label: "语言",
     notes:
-      "界面语言，默认 zh-CN（兼容现有行为）：固定简体中文。可选 auto、zh-CN、en-US；auto 跟随浏览器语言，简体中文或 English，无法识别时回退简体中文；设置页也可直接选简体中文或 English。" +
+      "界面语言，默认 auto：跟随浏览器语言，简体中文或 English，无法识别时回退简体中文。可选 auto、zh-CN、en-US；固定选择 zh-CN 或 en-US 后即使浏览器语言不同也保持该语言；设置页可直接选简体中文或 English。" +
       "改完立即生效并保存到服务端，刷新、重开或换设备后仍然保留；三个值以外写不进来（400），不用重启 ctrl。" +
-      "浏览器 localStorage 里的 ctrl-locale 只是首屏缓存，以服务端设置为准。",
+      "浏览器 localStorage 里的 ctrl-locale 只是首屏缓存，打开页面时先按它显示，等服务端设置加载完再对齐成这里的值，之后一直以这里为准。",
   },
   {
     key: "timezone",

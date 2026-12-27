@@ -101,7 +101,7 @@ function harness(matches = true) {
   const expand = node({ "aria-expanded": "false" })
   const collapse = node({})
   const rows = [
-    node({ title: "focus", "aria-current": "false" }),
+    node({ title: "Focus", "aria-current": "false" }),
     node({ title: "记忆", "aria-current": "false" }),
     node({ title: "观测", "aria-current": "false" }),
     node({ title: "设置", "aria-current": "false" }),
@@ -146,7 +146,7 @@ test("index.html puts the expand and collapse controls in the head, never in a r
   assert.equal(scroll.includes("aria-expanded"), false, "no navigation row expands a panel")
   assert.equal(scroll.includes("aria-controls"), false)
   assert.match(html, /<div class="page" id="page" data-rail-open="false">/, "the page starts collapsed in rail mode")
-  for (const [name, label] of [["focus", "focus"], ["memory", "记忆"], ["observe", "观测"], ["settings", "设置"]] as const) {
+  for (const [name, label] of [["focus", "Focus"], ["memory", "记忆"], ["observe", "观测"], ["settings", "设置"]] as const) {
     assert.match(html, new RegExp(`data-work-open="${name}"[^>]*data-label="${label}"`), `${name} carries its data label`)
   }
   assert.equal(scroll.includes("title="), false, "no navigation row carries a native title bubble")
@@ -232,7 +232,7 @@ test("mounting in the rail width labels the rows and keeps the rail closed until
   const view = harness(true)
   assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "false")
   assert.equal(view.expand.getAttribute("aria-expanded"), "false")
-  assert.deepEqual(view.rows.map((row) => row.getAttribute("aria-label")), ["focus", "记忆", "观测", "设置"], "collapsed icons keep accessible names")
+  assert.deepEqual(view.rows.map((row) => row.getAttribute("aria-label")), ["Focus", "记忆", "观测", "设置"], "collapsed icons keep accessible names")
   view.expand.emit("click")
   assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "true")
   assert.equal(view.expand.getAttribute("aria-expanded"), "true")
@@ -242,7 +242,7 @@ test("mounting in the rail width labels the rows and keeps the rail closed until
   assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "false")
   assert.equal(view.expand.getAttribute("aria-expanded"), "false")
   assert.equal(view.expand.focused, 1, "collapsing hands focus back")
-  assert.equal(view.rows[0]?.getAttribute("aria-label"), "focus")
+  assert.equal(view.rows[0]?.getAttribute("aria-label"), "Focus")
 })
 
 test("Escape collapses an open rail once and leaves a prevented or closed one alone", () => {
@@ -280,7 +280,7 @@ test("a breakpoint change keeps the chosen rail state and refreshes the labels",
   assert.equal(view.page.getAttribute(RAIL_OPEN_ATTR), "true", "coming back restores the expanded choice")
   assert.deepEqual(view.rows.map((row) => row.getAttribute("aria-label")), [null, null, null, null])
   view.collapse.emit("click")
-  assert.deepEqual(view.rows.map((row) => row.getAttribute("aria-label")), ["focus", "记忆", "观测", "设置"])
+  assert.deepEqual(view.rows.map((row) => row.getAttribute("aria-label")), ["Focus", "记忆", "观测", "设置"])
 
   const phone = harness(false)
   assert.equal(phone.page.getAttribute(RAIL_OPEN_ATTR), "false", "a phone starts collapsed")

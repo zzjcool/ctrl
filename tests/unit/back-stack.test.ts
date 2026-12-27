@@ -338,7 +338,7 @@ test("an old agent or worker link redirects to the focus list and leaves no dirt
     assert.equal(entries.length, 1, "the redirect never pushes a second entry")
     assert.equal(entries[0].hash, "#/focus", "the one entry now carries the focus address")
     assert.equal(entryDepth(0), 0, "the entry keeps its depth stamp")
-    assert.equal(String(nodes("work-name").textContent), "focus")
+    assert.equal(String(nodes("work-name").textContent), "Focus")
     assert.deepEqual(work.addressState(), { page: "focus", id: null, sub: null })
     pressBack()
     await settleTwice()

@@ -178,13 +178,13 @@ async function verifyDesktop(devtools: Devtools, url: string, theme: "light" | "
     assertLayout(collapsed, `${theme} collapsed`, { count: "99" })
     assert.ok(collapsed.marks.top < collapsed.row.top + 1, `${theme} collapsed marks sit on the row's upper-right cap above the icon`)
     assert.ok(collapsed.marks.left >= collapsed.icon.left - 1, `${theme} collapsed marks stay in the icon's column, never in the left gutter`)
-    assert.equal(collapsed.rowLabel, "focus · 99 条未读 · 1 项待处理")
+    assert.equal(collapsed.rowLabel, "Focus · 99 条未读 · 1 项待处理")
 
     const target = { x: collapsed.row.left + collapsed.row.width / 2, y: collapsed.row.top + collapsed.row.height / 2 }
     await devtools.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: target.x, y: target.y }, page.sessionId)
     await page.waitFor(`!document.getElementById('rail-tip').hidden`)
     const hovered = await readRail(page)
-    assert.equal(hovered.tipText, "focus · 99 条未读 · 1 项待处理")
+    assert.equal(hovered.tipText, "Focus · 99 条未读 · 1 项待处理")
     assert.ok(hovered.tip.left >= hovered.row.right, `tooltip starts ${hovered.tip.left}px, clear of the ${hovered.row.right}px row edge`)
     assert.equal(overlaps(hovered.tip, hovered.icon), false, "tooltip never covers the icon")
     assert.equal(overlaps(hovered.tip, hovered.pill), false, "tooltip never covers the unread capsule")
@@ -196,7 +196,7 @@ async function verifyDesktop(devtools: Devtools, url: string, theme: "light" | "
     await page.evaluate(`(() => { document.getElementById('focus-entry').focus(); return true })()`)
     await page.waitFor(`!document.getElementById('rail-tip').hidden`)
     const focused = await readRail(page)
-    assert.equal(focused.tipText, "focus · 99 条未读 · 1 项待处理")
+    assert.equal(focused.tipText, "Focus · 99 条未读 · 1 项待处理")
     assert.equal(await page.evaluate(`document.getElementById('focus-entry').getAttribute('aria-describedby')`), "rail-tip")
     await devtools.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, page.sessionId)
     await page.waitFor(`document.getElementById('rail-tip').hidden`)
@@ -343,7 +343,7 @@ test("the focus rail renders a red wait dot and a separate 99+ unread capsule wi
       await page.waitFor(`document.getElementById('focus-unread-pill')?.textContent === "99+" && document.getElementById('focus-unread-pill').dataset.count === "100"`, 15_000)
       const capped = await readRail(page)
       assertLayout(capped, "live 99+", { count: "99+" })
-      assert.equal(capped.rowLabel, "focus · 100 条未读 · 1 项待处理")
+      assert.equal(capped.rowLabel, "Focus · 100 条未读 · 1 项待处理")
 
       updateActorFocusState(db, WAIT_ID, "done", { now: "2026-12-22T07:01:00.000Z", deliverable: "已处理" })
       running.ctx.eventBus?.publish("focus.update", { id: WAIT_ID, state: "done" })
@@ -351,7 +351,7 @@ test("the focus rail renders a red wait dot and a separate 99+ unread capsule wi
       const cleared = await readRail(page)
       assert.equal(cleared.dotHidden, true, "resolving the wait clears the red dot in real time")
       assert.equal(cleared.pillText, "99+", "the unread capsule is untouched by clearing the wait")
-      assert.equal(cleared.rowLabel, "focus · 100 条未读")
+      assert.equal(cleared.rowLabel, "Focus · 100 条未读")
 
       const ackStatus = await page.evaluate<number>(`fetch('/api/v1/focus/ack', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).then((response) => response.status)`)
       assert.equal(ackStatus, 200)
@@ -359,7 +359,7 @@ test("the focus rail renders a red wait dot and a separate 99+ unread capsule wi
       const acked = await readRail(page)
       assert.equal(acked.pillHidden, true, "acknowledging all deliveries hides the capsule")
       assert.equal(acked.pillText, "")
-      assert.equal(acked.rowLabel, "focus")
+      assert.equal(acked.rowLabel, "Focus")
       assert.deepEqual(consoleErrors(devtools.events, from), [], "live updates keep the console clean")
     } finally {
       await page.close()

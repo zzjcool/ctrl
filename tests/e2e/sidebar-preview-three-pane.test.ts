@@ -521,7 +521,7 @@ async function runSidebarScenario(devtools: Devtools, url: string, viewport: Vie
     assert.equal(collapsed.expand.w >= 32 && collapsed.expand.h >= 32, true)
     assert.equal(collapsed.expandHit, true, "the expand button press pad reaches 44px around its 32px box")
     assert.equal(collapsed.focusTitle, null, "no native title bubble covers the icon")
-    assert.equal(collapsed.focusLabel, "focus", "collapsed icons keep an accessible label")
+    assert.equal(collapsed.focusLabel, "Focus", "collapsed icons keep an accessible label")
     assert.equal(collapsed.focusBadge.countNode, false, "the active-focus counter is gone")
     assert.notEqual(collapsed.focusBadge.marksDisplay, "none", "the marks cluster stays available in the icon rail")
     assert.deepEqual(collapsed.memoryBadge, { text: "记忆", badgeCount: 0 }, "the memory row carries no number in the icon rail")
@@ -1025,7 +1025,7 @@ async function runWorkPageSwitchScenario(devtools: Devtools, url: string, viewpo
     assert.match(backToFocus.pageClass, /has-work/, "the work column stays marked open after returning to focus")
     assert.match(backToFocus.pageClass, /has-preview/, "the preview stays open after returning to focus")
     assert.deepEqual(backToFocus.workPages, ["focus"], "the focus page returns to the work column")
-    assert.equal(backToFocus.workName, "focus")
+    assert.equal(backToFocus.workName, "Focus")
     assert.equal(backToFocus.work.w, 336)
     assert.equal(backToFocus.timelineWidth, 480, "the middle conversation keeps 480px after returning to focus")
     assert.equal(backToFocus.composer.w, 480)
@@ -1135,6 +1135,7 @@ async function startFixture(): Promise<Fixture> {
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-extensions",
+      "--accept-lang=zh-CN",
       `--user-data-dir=${scratch.profile}`,
       `--remote-debugging-port=${port}`,
       "about:blank",

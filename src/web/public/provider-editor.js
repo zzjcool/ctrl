@@ -18,7 +18,7 @@ import {
 } from "./provider-util.js"
 
 export function createProviderEditor(api) {
-  const ctx = { api, state: api.state, refs: null, copyTimer: null }
+  const ctx = { api, state: api.state, refs: null, picker: null, copyTimer: null }
   return {
     render: (provider) => renderEditor(ctx, provider),
     updateChrome: () => updateChrome(ctx),
@@ -26,6 +26,8 @@ export function createProviderEditor(api) {
     readFields: (provider, requireName) => readFields(ctx, provider, requireName),
     dirty: (provider) => editorDirty(ctx, provider),
     hasRefs: () => ctx.refs !== null,
+    snapshot: () => snapshotEditor(ctx),
+    restore: (snapshot) => restoreEditor(ctx, snapshot),
   }
 }
 
@@ -118,9 +120,15 @@ function readFields(ctx, provider, requireName) {
   const selected = textOf(ctx.refs.defaultModel.value).trim()
   if (models.length === 0 && selected !== "") return { error: t("providers.the-default-model-must-be-selected-from-the") }
   if (models.length > 0 && !models.includes(selected)) return { error: t("providers.select-a-default-model-from-the-model-list") }
+  const builtinDefault =
+    requireName === true &&
+    Boolean(provider) &&
+    (provider.id === "any-endpoint" || provider.id === "ctrl-pi") &&
+    provider.name === "默认接入点" &&
+    connection.name === providerDisplayName(provider)
   const payload = {
     id: provider.id,
-    name: requireName ? connection.name : provider.name,
+    name: requireName ? (builtinDefault ? provider.name : connection.name) : provider.name,
     protocol: connection.protocol,
     baseUrl: connection.baseUrl,
     headers: connection.headers,
@@ -139,7 +147,7 @@ function editorDirty(ctx, provider) {
   const { refs, state, api } = ctx
   if (!refs) return false
   if (state.pendingClearKey) return true
-  if (refs.name.value.trim() !== provider.name) return true
+  if (refs.name.value.trim() !== providerDisplayName(provider)) return true
   if (refs.protocol.value !== provider.protocol) return true
   if (refs.baseUrl.value.trim() !== provider.baseUrl) return true
   if (refs.apiKey.value.trim() !== "") return true
@@ -213,7 +221,7 @@ function buildEditorHead(provider, api) {
 }
 
 function buildIdentityFields(fields, provider) {
-  const nameInput = makeInput("provider-name", "text", provider.name, { required: true, placeholder: t("providers.provider-name") })
+  const nameInput = makeInput("provider-name", "text", providerDisplayName(provider), { required: true, placeholder: t("providers.provider-name") })
   fields.append(fieldWrap(t("providers.provider-name"), nameInput))
   const idInput = makeInput("provider-id", "text", provider.id, { readOnly: true })
   fields.append(fieldWrap("ID", idInput, t("providers.id-cannot-be-changed-after-creation")))
@@ -414,6 +422,7 @@ function buildEditor(ctx, provider) {
     connectionPayload: () => connectionBody(ctx, provider),
     updateChrome: () => updateChrome(ctx),
   })
+  ctx.picker = picker
   fields.append(picker.modelField, picker.defaultField)
   const optionNodes = buildExtraFields(fields, provider)
   form.append(fields)
@@ -516,6 +525,51 @@ function updateChrome(ctx) {
   applyEditorFeedback(ctx)
 }
 
+function snapshotEditor(ctx) {
+  const { refs, state, api } = ctx
+  if (!refs) return null
+  const provider = api.getProvider()
+  const shownName = provider ? providerDisplayName(provider) : ""
+  const name = refs.name.value
+  return {
+    name,
+    nameUntouched: Boolean(provider && shownName !== provider.name && name.trim() === shownName),
+    protocol: refs.protocol.value,
+    baseUrl: refs.baseUrl.value,
+    apiKey: refs.apiKey.value,
+    headers: refs.headers.value,
+    timeout: refs.timeout.value,
+    enabled: refs.enabled.checked === true,
+    isDefault: refs.isDefault.checked === true,
+    draftModels: state.draftModels.slice(),
+    pendingClearKey: state.pendingClearKey,
+    mode: state.mode,
+    picker: ctx.picker ? ctx.picker.snapshot() : null,
+  }
+}
+
+function restoreEditor(ctx, snapshot) {
+  const { refs, state, api } = ctx
+  if (!refs || !snapshot) return
+  const provider = api.getProvider()
+  refs.name.value = snapshot.nameUntouched && provider ? providerDisplayName(provider) : snapshot.name
+  refs.protocol.value = snapshot.protocol
+  refs.baseUrl.value = snapshot.baseUrl
+  refs.apiKey.value = snapshot.apiKey
+  refs.headers.value = snapshot.headers
+  refs.timeout.value = snapshot.timeout
+  refs.enabled.checked = snapshot.enabled === true
+  refs.isDefault.checked = snapshot.isDefault === true
+  state.draftModels = snapshot.draftModels.slice()
+  state.pendingClearKey = snapshot.pendingClearKey === true
+  state.mode = snapshot.mode === "editing" ? "editing" : "default"
+  state.feedback = ""
+  state.feedbackKind = ""
+  if (ctx.picker) ctx.picker.restore(snapshot.picker)
+  if (provider) updateKeyUi(ctx, provider)
+  updateChrome(ctx)
+}
+
 function renderEditor(ctx, provider) {
   const { api, state } = ctx
   state.modelLoading = false
@@ -525,10 +579,12 @@ function renderEditor(ctx, provider) {
     node.hidden = true
     node.replaceChildren()
     ctx.refs = null
+    ctx.picker = null
     node.dataset.mode = "closed"
     return
   }
   ctx.refs = null
+  ctx.picker = null
   state.draftModels = provider.models.map((model) => model.id)
   node.hidden = false
   node.dataset.provider = provider.id

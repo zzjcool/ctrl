@@ -358,7 +358,7 @@ test("opening a job from a focus card shows which focus it belongs to", () => {
   assert.equal(sandbox.calls.page(), "job", "the job opens as the job page's detail")
   assert.deepEqual(sandbox.calls.opened, [{ page: "job", title: JOB_ID }], "the head names the job")
   assert.equal(badge.hidden, false)
-  assert.equal(badge.textContent, "属于 focus foc-linked")
+  assert.equal(badge.textContent, "属于 Focus foc-linked")
 })
 
 test("the focus pill leaves the job detail and jumps back to the focus row", () => {

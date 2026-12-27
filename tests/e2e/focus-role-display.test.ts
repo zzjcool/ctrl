@@ -631,6 +631,7 @@ test("focus role chips stay inline in the list and detail without adding rows at
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-extensions",
+      "--accept-lang=zh-CN",
       `--user-data-dir=${profile}`,
       `--remote-debugging-port=${port}`,
       "about:blank",

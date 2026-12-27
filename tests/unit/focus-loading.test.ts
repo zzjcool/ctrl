@@ -71,7 +71,7 @@ test("the skeleton carries the sentence it stands in for, clipped out of view", 
   paint(false, false, [])
   const label = labels()
   assert.equal(label.length, 1, "one clipped label names what the bars are")
-  assert.match(String(label[0].textContent), /正在读取 focus/u)
+  assert.match(String(label[0].textContent), /正在读取 Focus/u)
   assert.equal(node("focus-panel").getAttribute("aria-busy"), "true")
 })
 

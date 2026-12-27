@@ -514,7 +514,7 @@ test("the back arrow exits the detail and leaves the list in the page", async ()
   assert.equal(drawer.isFocusDetailOpen(), false, "返回 leaves the detail")
   assert.equal(nodes("focus-detail").hidden, true, "the detail leaves the flow")
   assert.equal(nodes("focus-panel").hidden, false, "the list comes back")
-  assert.equal(String(nodes("work-name").textContent), "focus", "the head names the page again")
+  assert.equal(String(nodes("work-name").textContent), "Focus", "the head names the page again")
 })
 
 test("a click on a focus row no longer changes its state", async () => {
@@ -881,7 +881,7 @@ test("an answered question opens the same focus detail surface and carries its f
   assert.equal(String(nodes("focus-detail-badge").dataset.state), "answered")
   assert.match(String(nodes("focus-detail-text").innerHTML), /部署到哪台机器/u, "the whole question is the detail text")
   const flat = flatText(body())
-  for (const said of ["选项", "回答", "staging-2", "prod-1", "2026-12-09", "原 focus", FOCUS_ID]) {
+  for (const said of ["选项", "回答", "staging-2", "prod-1", "2026-12-09", "原 Focus", FOCUS_ID]) {
     assert.ok(flat.includes(said), `the answered detail is missing ${said}: ${flat}`)
   }
   const picked = buttons(body(), "focus-detail-option").find((option) => option.dataset.picked === "true")
@@ -962,7 +962,7 @@ test("the pending detail paints the real slots and a deck-shaped skeleton", () =
   assert.equal(host.getAttribute("aria-busy"), "true", "the host marks itself busy while loading")
   assert.equal(host.dataset.loading, "true")
   const labels = host.querySelectorAll(".skeleton-label") as FakeElement[]
-  assert.deepEqual(labels.map((label) => label.textContent), ["正在读取 focus"], "one label names the wait")
+  assert.deepEqual(labels.map((label) => label.textContent), ["正在读取 Focus"], "one label names the wait")
   const badge = nodes("focus-detail-badge")
   assert.equal(badge.classList.contains("is-skeleton"), true, "the badge waits as a skeleton chip")
   const title = nodes("focus-detail-title")

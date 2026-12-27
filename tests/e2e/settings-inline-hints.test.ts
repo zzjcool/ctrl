@@ -377,6 +377,7 @@ test("the settings hints stay inline, reachable and inside the viewport at 1280 
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-extensions",
+      "--accept-lang=zh-CN",
       `--user-data-dir=${profile}`,
       `--remote-debugging-port=${port}`,
       "about:blank",

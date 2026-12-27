@@ -11,7 +11,9 @@ const PLURAL_RULES = new Map()
 const missing = new Set()
 const listeners = new Set()
 
-let currentLocale = DEFAULT_LOCALE
+const bootCached = readCachedLocale()
+const bootDetected = typeof window !== "undefined" ? detectLocale(browserLanguages()) : DEFAULT_LOCALE
+let currentLocale = bootCached !== "" ? bootCached : bootDetected
 let ready = false
 let pendingReady = Promise.resolve(DEFAULT_LOCALE)
 let ensureStarted = false
@@ -291,7 +293,8 @@ function setLocale(locale) {
 }
 
 function applyLanguageSetting(value) {
-  const resolved = value === undefined || value === null || String(value).trim() === "" ? DEFAULT_LOCALE : resolveLocale(value, browserLanguages())
+  const raw = value === undefined || value === null || String(value).trim() === "" ? "auto" : value
+  const resolved = resolveLocale(raw, browserLanguages())
   const result = setLocaleInternal(resolved, true)
   ready = true
   return result
@@ -318,13 +321,15 @@ function ensureLocale() {
   if (ensureStarted) return pendingReady
   ensureStarted = true
   const cached = readCachedLocale()
-  if (cached !== "") setLocaleInternal(cached, false)
+  const fallback = typeof window !== "undefined" ? detectLocale(browserLanguages()) : DEFAULT_LOCALE
+  const initial = cached !== "" ? cached : fallback
+  setLocaleInternal(initial, false)
   pendingReady = fetchLanguageSetting().then((settingValue) => {
     if (settingValue !== undefined) {
       const resolved = resolveLocale(settingValue, browserLanguages())
-      setLocaleInternal(resolved, true)
+      setLocaleInternal(resolved, settingValue !== "auto" || cached !== "")
     } else if (cached === "") {
-      setLocaleInternal(DEFAULT_LOCALE, true)
+      setLocaleInternal(fallback, false)
     }
     ready = true
     return currentLocale
@@ -367,6 +372,8 @@ function formatDateTime(value, options) {
     return date.toISOString()
   }
 }
+
+if (typeof document !== "undefined" && document.documentElement) document.documentElement.lang = currentLocale
 
 if (typeof document !== "undefined" && document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", () => applyTranslations(document), { once: true })

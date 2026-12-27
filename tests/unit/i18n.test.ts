@@ -80,7 +80,7 @@ test("settings registry copy is fully translatable and zh-CN stays the source la
   assert.ok(language !== undefined, "language is a registered setting")
   assert.equal(language.kind, "enum")
   assert.deepEqual(language.options, ["auto", "zh-CN", "en-US"])
-  assert.equal(language.fallback(), "zh-CN")
+  assert.equal(language.fallback(), "auto")
 })
 
 test("frontend locale helpers normalize, detect and interpolate", () => {
@@ -90,7 +90,11 @@ test("frontend locale helpers normalize, detect and interpolate", () => {
   assert.equal(feNormalize("fr-FR"), "")
   assert.equal(detectLocale(["fr-FR", "en-GB"]), "en-US")
   assert.equal(detectLocale(["fr-FR"]), "zh-CN")
+  assert.equal(detectLocale(["zh-CN"]), "zh-CN")
+  assert.equal(detectLocale(["en-US"]), "en-US")
   assert.equal(resolveLocale("auto", ["en-US"]), "en-US")
+  assert.equal(resolveLocale("auto", ["zh-CN"]), "zh-CN")
+  assert.equal(resolveLocale("auto", ["fr-FR"]), "zh-CN")
   assert.equal(resolveLocale("zh-CN", ["en-US"]), "zh-CN")
   assert.equal(resolveLocale("en-US", ["zh-CN"]), "en-US")
   clearMissingKeys()
@@ -173,6 +177,39 @@ test("error payload localization adds a stable code and params without dropping 
   assert.equal(preserved.code, "custom")
   assert.deepEqual(preserved.params, ["x"])
   assert.equal(localizeErrorPayload({ ok: true }, "en-US") !== null, true)
+})
+
+test("onboarding validation errors localize through their API codes", () => {
+  const status = localizeErrorPayload({ error: "status must be pending, completed or skipped" }, "en-US") as Record<string, unknown>
+  assert.equal(status.code, "onboarding.status")
+  assert.equal(status.error, en["error.onboarding.status"])
+  const stepZh = localizeErrorPayload({ error: "step must be welcome, provider, preferences or first-message" }, "zh-CN") as Record<string, unknown>
+  assert.equal(stepZh.code, "onboarding.step")
+  assert.equal(stepZh.error, zh["error.onboarding.step"])
+})
+
+test("Focus naming and round-two copy stay aligned across both catalogs and the shell", () => {
+  for (const locale of [zh, en]) {
+    assert.equal(locale["work.focus"], "Focus")
+    assert.match(String(locale["focus.back-to-list"]), /Focus/u)
+    assert.match(String(locale["focus.focus-details"]), /Focus/u)
+    assert.match(String(locale["setting.focusStallMinutes.label"]), /Focus/u)
+    assert.equal(typeof locale["onboarding.switch-language"], "string")
+    assert.equal(typeof locale["settings.restart-required-saved"], "string")
+  }
+  assert.match(String(zh["settings.restart-required-saved"]), /重启/u)
+  assert.match(String(en["settings.restart-required-saved"]), /restart/iu)
+  const lowerFocus = /(?<![A-Za-z0-9_@/-])focus(?![A-Za-z0-9_])/u
+  for (const [name, locale] of [["zh-CN", zh], ["en-US", en]]) {
+    for (const [key, value] of Object.entries(locale)) {
+      assert.equal(lowerFocus.test(String(value)), false, `${name} ${key} keeps the Focus name capitalized: ${value}`)
+    }
+  }
+  const html = readFileSync(path.join(publicDir, "index.html"), "utf8")
+  assert.match(html, /<span class="side-name">Focus<\/span>/u)
+  assert.match(html, /<span class="work-name" id="work-name">Focus<\/span>/u)
+  assert.match(html, /id="onboarding-language"/u)
+  assert.match(html, /data-work-open="focus" data-label="Focus"/u)
 })
 
 test("observe, series and capability validation payloads localize server generated copy", () => {

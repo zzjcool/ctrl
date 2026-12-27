@@ -3,7 +3,7 @@ import { FOCUS_API } from "./constants.js"
 import { state } from "./store.js"
 import { request, messageOf } from "./api.js"
 import { chipToneOf } from "./chip.js"
-import { closeDetail, detailPage, openDetail } from "./work.js"
+import { closeDetail, detailPage, openDetail, setDetailTitle } from "./work.js"
 import { readFocus } from "./focus-read.js"
 import { toDate, absoluteTime } from "./time-format.js"
 import { el, isComposingEnter } from "./web-utils.js"
@@ -46,7 +46,6 @@ import {
   resetDeckActions,
   sendActorAction,
 } from "./focus-deck-actions.js"
-
 const FOCUS_DETAIL_TARGETS = {
   open: ["doing", "review", "blocked", "dropped"],
   queued: ["open", "dropped"],
@@ -88,6 +87,7 @@ let detailId = ""
 let detailPrev = null
 let detailPending = null
 let detailLoading = false
+onLocaleChange(() => { if (detailId !== "" && detailPage() === "focus") setDetailTitle(t("focus.focus-details")) })
 let detailView = {}
 let detailStream = null
 let detailRenderSig = null

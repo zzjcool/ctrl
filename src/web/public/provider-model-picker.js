@@ -455,6 +455,34 @@ export function createModelPicker(ctx, provider, hooks) {
   renderDefaultOptions(context, provider.defaultModel)
   renderChoiceList(context)
   renderCatalogStatus(context)
-  return { modelField: dom.modelField, defaultField: dom.defaultField, refs: dom.refs }
+  const snapshot = () => ({
+    choices: local.choices.map((choice) => ({ ...choice })),
+    query: local.query,
+    catalog: local.catalog === "loading" ? "idle" : local.catalog,
+    fetched: local.fetched,
+    modelAddInput: dom.refs.modelAddInput.value,
+    customOpen: dom.refs.customDetails ? dom.refs.customDetails.open === true : false,
+    defaultModel: dom.refs.defaultModel.value,
+  })
+  const restore = (saved) => {
+    if (!saved) return
+    local.choices = Array.isArray(saved.choices) ? saved.choices.map((choice) => ({ ...choice })) : []
+    local.query = typeof saved.query === "string" ? saved.query : ""
+    local.catalog = typeof saved.catalog === "string" ? saved.catalog : "idle"
+    local.fetched = typeof saved.fetched === "number" ? saved.fetched : 0
+    local.refreshError = ""
+    local.customError = ""
+    dom.refs.modelSearch.value = local.query
+    dom.refs.modelAddInput.value = typeof saved.modelAddInput === "string" ? saved.modelAddInput : ""
+    if (dom.refs.customDetails) dom.refs.customDetails.open = saved.customOpen === true
+    renderChips(context)
+    renderDefaultOptions(context, typeof saved.defaultModel === "string" ? saved.defaultModel : "")
+    renderChoiceList(context)
+    renderCatalogStatus(context)
+    setModelMessage(context, "")
+    setCustomError(context, "")
+    clearRefreshError(context)
+  }
+  return { modelField: dom.modelField, defaultField: dom.defaultField, refs: dom.refs, snapshot, restore }
 }
 

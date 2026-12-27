@@ -291,6 +291,7 @@ test("queued messages wait in the queue area, enter the timeline once on dequeue
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-extensions",
+      "--accept-lang=zh-CN",
       `--user-data-dir=${profile}`,
       `--remote-debugging-port=${debugPort}`,
       "about:blank",

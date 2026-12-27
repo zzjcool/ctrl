@@ -83,7 +83,7 @@ export function unmetBlockerWarning(
 ): string {
   const source: RefSource = agentHome === undefined ? db : { db, agentHome }
   const detail = unmetRefsText(source, refs, now)
-  return detail === "" ? "" : `⚠ 该 focus 仍被未满足依赖阻塞（${detail}），在依赖满足前不会被调度器派单`
+  return detail === "" ? "" : `⚠ 该 Focus 仍被未满足依赖阻塞（${detail}），在依赖满足前不会被调度器派单`
 }
 
 interface FocusSetAsk {

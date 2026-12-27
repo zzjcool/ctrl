@@ -54,7 +54,7 @@
   </head>
   <body>
     <div class="page" id="page" data-rail-open="false">
-      <aside class="aside sheet" id="aside" tabindex="-1" aria-label="导航和 focus">
+      <aside class="aside sheet" id="aside" tabindex="-1" aria-label="导航和 Focus">
         <div class="sheet-grip" role="img" aria-label="连接中" title="连接中"></div>
         <div class="side-head">
           <p class="side-brand" role="img" aria-label="ctrl">
@@ -138,11 +138,11 @@
         </div>
 
         <div class="aside-scroll">
-          <section class="side-block" aria-label="focus">
+          <section class="side-block" aria-label="Focus">
             <p class="nav-group">编排</p>
-            <button class="side-title side-entry" id="focus-entry" type="button" data-work-open="focus" data-label="focus" aria-current="false" aria-label="focus">
+            <button class="side-title side-entry" id="focus-entry" type="button" data-work-open="focus" data-label="Focus" aria-current="false" aria-label="Focus">
               <span class="icon" data-icon="clock" aria-hidden="true"></span>
-              <span class="side-name">focus</span>
+              <span class="side-name">Focus</span>
               <span class="side-marks">
                 <span class="side-unread is-mono" id="focus-unread-pill" hidden></span>
                 <span class="side-dot" id="focus-dot" aria-hidden="true" hidden></span>
@@ -198,9 +198,9 @@
           <button class="icon-btn work-back" id="work-back" type="button" aria-label="返回">
             <span class="icon" data-icon="chevron-left" aria-hidden="true"></span>
           </button>
-          <span class="work-name" id="work-name">focus</span>
+          <span class="work-name" id="work-name">Focus</span>
         </header>
-        <section class="work-page" id="work-focus" data-work-page="focus" aria-label="focus" hidden>
+        <section class="work-page" id="work-focus" data-work-page="focus" aria-label="Focus" hidden>
           <div class="work-body side-menu-panel" id="focus-panel">
             <p class="panel-note" id="focus-note" role="status" hidden></p>
             <div class="focus-search" id="focus-search" role="search">
@@ -230,8 +230,8 @@
                 id="focus-input"
                 type="text"
                 maxlength="200"
-                placeholder="加一条 focus，Enter 保存"
-                aria-label="新建 focus"
+                placeholder="加一条 Focus，Enter 保存"
+                aria-label="新建 Focus"
                 autocomplete="off"
                 enterkeyhint="done"
               />
@@ -259,8 +259,8 @@
             <ul class="focus-unread" id="focus-unread" hidden></ul>
             <ul class="focus-list" id="focus-list"></ul>
             <p class="panel-note" id="focus-more" hidden></p>
-            <p class="panel-empty" id="focus-empty" hidden>没有 focus，在上方输入，回车就建一条</p>
-            <p class="panel-note is-fail" id="focus-error" role="alert" hidden>focus 列表加载失败，请稍后重试。</p>
+            <p class="panel-empty" id="focus-empty" hidden>没有 Focus，在上方输入，回车就建一条</p>
+            <p class="panel-note is-fail" id="focus-error" role="alert" hidden>Focus 列表加载失败，请稍后重试。</p>
             <section class="focus-search-history" id="focus-search-history" hidden aria-label="搜索历史">
               <p class="focus-run-head" id="focus-search-done-head" hidden></p>
               <ul class="focus-done-list" id="focus-search-done-list" hidden></ul>
@@ -298,12 +298,12 @@
             <div id="focus-deck-bottom"></div>
             <p class="focus-detail-note" id="focus-detail-note" hidden></p>
           </div>
-          <div class="work-detail focus-agent" id="focus-agent" aria-label="focus agent 对话" hidden>
+          <div class="work-detail focus-agent" id="focus-agent" aria-label="Focus agent 对话" hidden>
             <div class="focus-agent-head">
               <span class="focus-agent-title" id="focus-agent-title"></span>
               <span class="focus-agent-status" id="focus-agent-status"></span>
             </div>
-            <div class="focus-agent-rows" id="focus-agent-rows" role="log" aria-live="polite" aria-label="focus agent 对话记录"></div>
+            <div class="focus-agent-rows" id="focus-agent-rows" role="log" aria-live="polite" aria-label="Focus agent 对话记录"></div>
             <p class="panel-empty focus-agent-empty" id="focus-agent-empty" hidden>还没有对话，在下面说一句</p>
             <p class="panel-note is-fail focus-agent-note" id="focus-agent-note" role="alert" hidden></p>
             <form class="focus-agent-form" id="focus-agent-form" autocomplete="off">
@@ -313,8 +313,8 @@
                     class="composer-input focus-agent-input"
                     id="focus-agent-input"
                     rows="1"
-                    placeholder="对这个 focus 的 agent 说…"
-                    aria-label="对这个 focus 的 agent 说话"
+                    placeholder="对这个 Focus 的 agent 说…"
+                    aria-label="对这个 Focus 的 agent 说话"
                     spellcheck="false"
                     autocomplete="off"
                   ></textarea>
@@ -781,7 +781,7 @@
               <span class="status-value is-mono" id="status-workers">—</span>
             </span>
             <span class="status-item status-focus">
-              <span class="status-key status-key-icon" role="img" aria-label="focus">
+              <span class="status-key status-key-icon" role="img" aria-label="Focus">
                 <span class="icon" data-icon="clock" aria-hidden="true"></span>
               </span>
               <span class="status-value is-mono" id="status-focus">—</span>
@@ -1124,7 +1124,10 @@
       <div class="onboarding-panel">
         <header class="onboarding-head">
           <span class="onboarding-brand">ctrl</span>
-          <button class="onboarding-skip" id="onboarding-skip" type="button">跳过引导</button>
+          <div class="onboarding-head-actions">
+            <button class="onboarding-language" id="onboarding-language" type="button" data-i18n-aria-label="onboarding.switch-language" data-i18n-title="onboarding.switch-language">语言：中文</button>
+            <button class="onboarding-skip" id="onboarding-skip" type="button">跳过引导</button>
+          </div>
         </header>
         <ol class="onboarding-steps" id="onboarding-steps" aria-label="设置进度">
           <li class="onboarding-step" data-onboarding-step="welcome"><span class="onboarding-step-num">1</span><span class="onboarding-step-label">欢迎</span></li>
