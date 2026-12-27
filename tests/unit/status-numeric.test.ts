@@ -319,9 +319,9 @@ test("fixed width slots cover every numeric status item with tabular numerals", 
   for (const id of ids) {
     assert.match(css, new RegExp(`\\.bar-items #${id}`), `${id} has no fixed width rule`)
   }
-  assert.match(css, /#status-speed\s*\{[^}]*width:\s*calc\(8ch \+ 4px\)/)
-  assert.match(css, /#status-speed\s*\{[^}]*min-width:\s*calc\(8ch \+ 4px\)/)
-  assert.match(css, /#status-speed\s*\{[^}]*max-width:\s*calc\(8ch \+ 4px\)/)
+  assert.match(css, /#status-speed\s*\{[^}]*width:\s*calc\(10ch \+ 4px\)/)
+  assert.match(css, /#status-speed\s*\{[^}]*min-width:\s*calc\(10ch \+ 4px\)/)
+  assert.match(css, /#status-speed\s*\{[^}]*max-width:\s*calc\(10ch \+ 4px\)/)
   for (const id of ["status-events", "status-window"]) {
     assert.match(css, new RegExp(`#${id}[\\s\\S]*?width:\\s*calc\\(3ch\\)`), `${id} narrows to 3ch`)
     assert.match(css, new RegExp(`#${id}[\\s\\S]*?min-width:\\s*calc\\(3ch\\)`), `${id} min-width stays 3ch`)
@@ -338,7 +338,8 @@ test("fixed width slots cover every numeric status item with tabular numerals", 
   assert.match(css, /#status-speed\s*\{[^}]*text-align:\s*right/, "speed slot right-aligns its numeric part")
   assert.match(css, /\.status-num \.num-part\s*\{[^}]*text-align:\s*right/, "num-part right-aligns hidden-leading-zero runs")
   assert.match(css, /\.status-num \.num-part\s*\{[^}]*width:\s*100%/)
-  assert.match(css, /#status-speed \.num-part\s*\{[^}]*width:\s*calc\(3ch\)/)
+  assert.match(css, /#status-speed \.num-part\s*\{[^}]*width:\s*calc\(5ch\)/)
+  assert.match(css, /#status-speed \.num-cell\s*\{[^}]*font-size:\s*var\(--text-micro\)/, "tok speed keeps micro type for compact formats")
   assert.match(css, /\.status-num \.num-unit\s*\{[^}]*width:\s*calc\(5ch\)/)
   assert.match(css, /\.status-num \.num-cell\s*\{[^}]*width:\s*calc\(1ch\)/)
   assert.match(css, /\.status-num \.num-cell\s*\{[^}]*overflow:\s*hidden/)
@@ -390,7 +391,7 @@ test("token speed formatting caps extreme rates inside the fixed slot", () => {
     const text = formatTokenSpeed(rate)
     assert.ok(text.endsWith(" tok/s"), `${rate} keeps its unit`)
     const number = text.slice(0, -" tok/s".length)
-    assert.ok(number.length <= 5, `${rate} formatted as ${number} fits the 3ch number slot with compact type`)
+    assert.ok(number.length <= 5, `${rate} formatted as ${number} fits the 5ch number slot with micro type`)
   }
   assert.equal(formatTokenSpeed(9_000_000_000), "999k tok/s")
 })

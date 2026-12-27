@@ -63,9 +63,9 @@
   display: inline-flex;
   align-items: flex-start;
   flex: 0 0 auto;
-  width: calc(8ch + 4px);
-  min-width: calc(8ch + 4px);
-  max-width: calc(8ch + 4px);
+  width: calc(10ch + 4px);
+  min-width: calc(10ch + 4px);
+  max-width: calc(10ch + 4px);
   overflow: hidden;
   text-align: right;
   white-space: nowrap;
@@ -82,8 +82,8 @@
 }
 
 .bar-items #status-speed .num-part {
-  flex: 0 0 calc(3ch);
-  width: calc(3ch);
+  flex: 0 0 calc(5ch);
+  width: calc(5ch);
 }
 
 .bar-items .status-num .num-unit {
@@ -137,6 +137,10 @@
 
 .bar-items .status-num .num-part[data-compact="true"] .num-cell {
   font-size: var(--text-num-5);
+}
+
+.bar-items #status-speed .num-cell {
+  font-size: var(--text-micro);
 }
 
 .bar-items #status-workers .num-part[data-len="3"] .num-cell,
