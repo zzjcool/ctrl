@@ -284,7 +284,7 @@ function paintRunPanel(turn, now) {
   const lost = connectionLost()
   const stale = lost ? 0 : pendingStaleSeconds(turn, idle)
   state.turnStalled = lost || stale > 0
-  const label = lost ? PENDING_LOST_TITLE : stale > 0 ? PENDING_STALE_TITLE : pendingLabelOf(phase, tool)
+  const label = state.aborting === true ? t("run.stopping") : lost ? PENDING_LOST_TITLE : stale > 0 ? PENDING_STALE_TITLE : pendingLabelOf(phase, tool)
   if (els.statusTitle.textContent !== label) els.statusTitle.textContent = label
   if (els.statusTitle.title !== label) els.statusTitle.title = label
   renderPendingClock(turn, now, lost)

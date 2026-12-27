@@ -148,6 +148,43 @@ function setComposerFocus(active) {
 
 let pressedButton = null
 
+let stopHold = false
+
+let stopClicked = false
+
+function releaseStopHold() {
+  if (!stopHold) return
+  stopHold = false
+  stopClicked = false
+  const active = typeof document !== "undefined" ? document.activeElement : null
+  if (!composerHasFocus(active)) setComposerFocus(false)
+}
+
+function wireStopHold() {
+  if (!els.stopButton || typeof els.stopButton.addEventListener !== "function") return
+  els.stopButton.addEventListener("pointerdown", () => {
+    if (!(state.turn && state.turn.running)) return
+    if (!els.composer.classList.contains("is-focused")) return
+    stopHold = true
+    stopClicked = false
+  })
+  els.stopButton.addEventListener("click", () => {
+    if (stopHold) stopClicked = true
+  })
+  const release = () => {
+    if (!stopHold || stopClicked || state.aborting) return
+    if (typeof window === "undefined" || typeof window.setTimeout !== "function") {
+      releaseStopHold()
+      return
+    }
+    window.setTimeout(() => {
+      if (stopHold && !stopClicked && !state.aborting) releaseStopHold()
+    }, 0)
+  }
+  els.stopButton.addEventListener("pointercancel", release)
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") window.addEventListener("pointerup", release)
+}
+
 function clearPressed() {
   if (pressedButton && pressedButton.classList) pressedButton.classList.remove("is-pressed")
   pressedButton = null
@@ -171,6 +208,10 @@ function wireComposerPress() {
   window.addEventListener("blur", clearPressed)
 }
 
+function composerHasFocus(node) {
+  return Boolean(node && els.composer && typeof els.composer.contains === "function" && els.composer.contains(node))
+}
+
 function wireComposerFocus() {
   els.input.addEventListener("pointerdown", (event) => {
     if (event.pointerType === "touch") return
@@ -178,13 +219,26 @@ function wireComposerFocus() {
     setComposerFocus(true)
   })
   els.input.addEventListener("focus", () => setComposerFocus(true))
-  els.input.addEventListener("blur", () => setComposerFocus(false))
+  if (els.composer && typeof els.composer.addEventListener === "function") {
+    els.composer.addEventListener("focusin", () => setComposerFocus(true))
+    els.composer.addEventListener("focusout", (event) => {
+      if (composerHasFocus(event && event.relatedTarget)) return
+      if (stopHold) return
+      setComposerFocus(false)
+    })
+  }
+  wireStopHold()
   wireComposerPress()
 }
 
 function updateComposer() {
   setBusy(els.send, state.sending)
   els.send.title = sendTitle(wideOpen())
+  if (els.stopButton) {
+    const busy = state.aborting === true
+    els.stopButton.classList.toggle("is-aborting", busy)
+    els.stopButton.setAttribute("aria-busy", busy ? "true" : "false")
+  }
   if (els.queueBar) renderQueue()
 }
 
@@ -350,11 +404,13 @@ async function stopWorker(id) {
 async function stopWork() {
   if (state.aborting) return
   if (!(state.turn && state.turn.running)) {
+    releaseStopHold()
     toast(t("composer.no-running-turn"))
     return
   }
   state.aborting = true
   updateComposer()
+  syncRunPanel()
   try {
     const stoppedTurn = await abortTurn()
     if (!stoppedTurn) toast(t("composer.no-running-turn"))
@@ -365,6 +421,8 @@ async function stopWork() {
   } finally {
     state.aborting = false
     updateComposer()
+    syncRunPanel()
+    releaseStopHold()
   }
 }
 

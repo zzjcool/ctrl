@@ -284,6 +284,21 @@ test("a text delta with no phase at all still shows the writing title", () => {
   assert.equal(ui.panelHidden(), false)
 })
 
+test("an aborting turn shows the stopping label until the server clears it", () => {
+  const ui = harness()
+  const startedAt = "2026-11-30T12:00:00.000Z"
+  ui.state.turn = { running: true, startedAt, phase: "writing" }
+  ui.syncPanel()
+  assert.equal(ui.title(), "生成中")
+  ui.state.aborting = true
+  ui.syncPanel()
+  assert.equal(ui.title(), "正在停止", "the first click changes the title before the abort reply arrives")
+  assert.equal(ui.panelHidden(), false)
+  ui.state.aborting = false
+  ui.syncPanel()
+  assert.equal(ui.title(), "生成中", "a failed or reverted abort falls back to the real phase")
+})
+
 test("a delta never steals a phase the server already named", () => {
   const ui = harness()
   const startedAt = "2026-11-30T12:00:00.000Z"

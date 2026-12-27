@@ -61,7 +61,7 @@ interface ComposerState {
 function composerSandbox(): {
   updateComposer: () => void
   state: ComposerState
-  els: { send: FakeEl; input: FakeEl; hint: FakeEl }
+  els: { send: FakeEl; input: FakeEl; hint: FakeEl; stopButton: FakeEl }
 } {
   const source = [
     functionSource("wideOpen"),
@@ -76,7 +76,7 @@ function composerSandbox(): {
     setBusy: (button: unknown, busy: unknown) => void,
   ) => { updateComposer: () => void }
   const state: ComposerState = { turn: { running: false }, runningJobId: null, aborting: false, sending: false }
-  const els = { send: new FakeEl(), input: new FakeEl(), hint: new FakeEl() }
+  const els = { send: new FakeEl(), input: new FakeEl(), hint: new FakeEl(), stopButton: new FakeEl() }
   els.hint.textContent = composerHintText()
   const built = build(state, els, { matches: false }, setBusy)
   return { updateComposer: built.updateComposer, state, els }
@@ -90,6 +90,7 @@ interface StopSandbox {
   calls: string[]
   toasts: string[]
   state: ComposerState
+  syncs: () => number
 }
 
 function stopSandbox(opts: { turnRunning: boolean }): StopSandbox {
@@ -114,6 +115,8 @@ function stopSandbox(opts: { turnRunning: boolean }): StopSandbox {
     "schedulePoll",
     "messageOf",
     "updateComposer",
+    "syncRunPanel",
+    "releaseStopHold",
     "POLL_RUNNING_MS",
     "state",
     source,
@@ -128,6 +131,7 @@ function stopSandbox(opts: { turnRunning: boolean }): StopSandbox {
     aborting: false,
     sending: false,
   }
+  let syncs = 0
   const request = async (url: string, options: { method: string }) => {
     urls.push(url)
     calls.push(`${options.method} ${url}`)
@@ -143,10 +147,14 @@ function stopSandbox(opts: { turnRunning: boolean }): StopSandbox {
     () => undefined,
     (error: unknown) => (error instanceof Error ? error.message : String(error)),
     () => undefined,
+    () => {
+      syncs += 1
+    },
+    () => undefined,
     700,
     state,
   )
-  return { ...built, urls, calls, toasts, state }
+  return { ...built, urls, calls, toasts, state, syncs: () => syncs }
 }
 
 function submitSandbox(opts: { turnRunning: boolean; runningJobId: string | null }): {
@@ -228,6 +236,17 @@ test("stopping a turn aborts that turn and touches no job", async () => {
   assert.equal(sandbox.state.aborting, false, "the button unlocks once the abort came back")
 })
 
+test("stop shows stopping immediately and repeat calls while aborting stay one request", async () => {
+  const sandbox = stopSandbox({ turnRunning: true })
+  const first = sandbox.stopWork()
+  assert.equal(sandbox.state.aborting, true, "the first click marks the abort busy before awaiting the network")
+  assert.equal(sandbox.syncs(), 1, "the panel repaints the stopping label right away")
+  const second = sandbox.stopWork()
+  await Promise.all([first, second])
+  assert.deepEqual(sandbox.calls, ["POST /api/v1/agent/abort"], "a repeat click while aborting sends no second request")
+  assert.equal(sandbox.syncs(), 2, "the panel repaints again when the abort finishes")
+})
+
 test("a stop with no running turn says so and sends nothing", async () => {
   const sandbox = stopSandbox({ turnRunning: false })
   await sandbox.stopWork()
@@ -276,6 +295,19 @@ test("a running turn keeps the send button a send button, because the send never
 test("updateComposer reads no job state at all", () => {
   assert.doesNotMatch(functionSource("updateComposer"), /runningJobId/, "job state must not reach the composer")
   assert.doesNotMatch(functionSource("updateComposer"), /worker/)
+})
+
+test("updateComposer paints the stop control busy while an abort is in flight", () => {
+  const sandbox = composerSandbox()
+  sandbox.state.turn = { running: true }
+  sandbox.state.aborting = true
+  sandbox.updateComposer()
+  assert.deepEqual(sandbox.els.stopButton.classes, ["is-aborting"])
+  assert.equal(sandbox.els.stopButton.attributes["aria-busy"], "true")
+  sandbox.state.aborting = false
+  sandbox.updateComposer()
+  assert.deepEqual(sandbox.els.stopButton.classes, [])
+  assert.equal(sandbox.els.stopButton.attributes["aria-busy"], "false")
 })
 
 test("submit always sends, and sendMessage decides between posting and queueing", () => {

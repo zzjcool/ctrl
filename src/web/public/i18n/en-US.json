@@ -1479,6 +1479,7 @@
   "run.retrying": "Retrying",
   "run.slow-response": "Slow response",
   "run.step-0": "Step {0}",
+  "run.stopping": "Stopping",
   "run.thinking": "Thinking",
   "run.waiting-for-first-token": "Waiting for first token",
   "run.waiting-for-model": "Waiting for model",

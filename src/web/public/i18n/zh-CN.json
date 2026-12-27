@@ -1479,6 +1479,7 @@
   "run.retrying": "重试中",
   "run.slow-response": "响应慢",
   "run.step-0": "第{0}步",
+  "run.stopping": "正在停止",
   "run.thinking": "思考中",
   "run.waiting-for-first-token": "等首字",
   "run.waiting-for-model": "等模型",

@@ -2358,6 +2358,12 @@ body[data-conn="down"] .face-mouth-glow { fill: var(--conn-down); }
   cursor: default;
 }
 
+.stop-button.is-aborting {
+  color: var(--fail);
+  background: color-mix(in srgb, var(--fail) 8%, transparent);
+  cursor: progress;
+}
+
 .composer-line {
   grid-row: 2;
   grid-column: 1;
