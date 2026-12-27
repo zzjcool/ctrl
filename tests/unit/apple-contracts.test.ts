@@ -496,7 +496,9 @@ test("fixtures are valid JSON and match contract required fields", () => {
     assert.equal(typeof setting.notes, "string")
     assert.equal(typeof setting.overridden, "boolean")
   }
+})
 
+test("phase 1 fixtures are valid JSON and match contract required fields", () => {
   const onboarding = endpointById("onboarding")
   const onboardingFixture = asRecord(readJsonFixture("onboarding.json"), "onboarding")
   assertFieldsMatch(onboardingFixture, onboarding.responseFields, "onboarding")
