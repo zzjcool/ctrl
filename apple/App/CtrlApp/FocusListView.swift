@@ -1,54 +1,57 @@
 #if canImport(SwiftUI)
 import SwiftUI
+import Foundation
+import CtrlKit
 
 struct FocusListView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
     @State private var query = ""
     @State private var unreadOnly = false
 
     var body: some View {
-        let filtered = filteredFocuses
         List {
-            if let error = model.lastError, !error.isEmpty {
+            if model.isOffline {
                 Section {
-                    Text(error)
-                        .font(CtrlDesign.font("small"))
-                        .foregroundStyle(CtrlDesign.color("danger", scheme: colorScheme))
-                }
-            }
-            Section {
-                Toggle("Unread only", isOn: $unreadOnly)
-                    .font(CtrlDesign.font("small"))
-                HStack {
-                    Text("\(model.focuses.count) items")
-                        .font(CtrlDesign.font("micro"))
-                        .foregroundStyle(CtrlDesign.color("fg-dim", scheme: colorScheme))
-                    Spacer()
-                    Text("\(model.unreadCount) unread")
-                        .font(CtrlDesign.font("micro"))
-                        .foregroundStyle(CtrlDesign.color("fg-dim", scheme: colorScheme))
-                }
-            }
-            Section("Focuses") {
-                if filtered.isEmpty {
-                    ContentUnavailableView(
-                        "No focus items",
-                        systemImage: "checklist",
-                        description: Text("Pull to refresh or raise an item from the server.")
-                    )
-                } else {
-                    ForEach(filtered) { focus in
-                        NavigationLink(value: focus.id) {
-                            FocusRow(focus: focus)
-                        }
+                    OfflineBanner {
+                        Task { await model.loadFocuses() }
                     }
                 }
+                .listRowBackground(CtrlDesign.color("bg", palette: palette, dark: dark))
             }
+            Section {
+                filterControls
+            }
+            .listRowBackground(CtrlDesign.color("bg", palette: palette, dark: dark))
+            if let error = model.focusListError, !error.isEmpty {
+                Section {
+                    ErrorBanner(message: error, retry: {
+                        Task { await model.loadFocuses() }
+                    })
+                }
+                .listRowBackground(CtrlDesign.color("bg", palette: palette, dark: dark))
+            }
+            Section {
+                focusContent
+            } header: {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(model.localized("focus.title"))
+                        .font(CtrlDesign.font("title"))
+                        .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                    Spacer(minLength: CtrlDesign.space("2"))
+                    Text("\(filteredFocuses.count) / \(model.focuses.count)")
+                        .font(CtrlDesign.mono(10))
+                        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                }
+                .textCase(nil)
+            }
+            .listRowBackground(CtrlDesign.color("bg", palette: palette, dark: dark))
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(CtrlDesign.color("bg", scheme: colorScheme))
-        .searchable(text: $query, prompt: "Filter focuses")
+        .background(CtrlDesign.color("bg", palette: palette, dark: dark))
+        .searchable(text: $query, prompt: Text(model.localized("focus.filterPlaceholder")))
         .refreshable {
             await model.loadFocuses()
         }
@@ -57,99 +60,192 @@ struct FocusListView: View {
                 Button {
                     Task { await model.loadFocuses() }
                 } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
+                    Image(systemName: "arrow.clockwise")
+                        .frame(minWidth: 44, minHeight: 44)
                 }
                 .disabled(model.isLoadingFocuses)
+                .accessibilityLabel(Text(model.localized("accessibility.refreshButton")))
             }
         }
         .navigationDestination(for: String.self) { focusID in
             FocusDetailView(focusID: focusID)
         }
         .task {
-            if model.focuses.isEmpty {
+            if model.focuses.isEmpty && !model.isLoadingFocuses && model.focusListError == nil {
                 await model.loadFocuses()
             }
         }
     }
 
-    private var filteredFocuses: [FocusSummary] {
+    private var filterControls: some View {
+        VStack(alignment: .leading, spacing: CtrlDesign.space("2")) {
+            Toggle(isOn: $unreadOnly) {
+                Text(model.localized("focus.unreadOnly"))
+                    .font(CtrlDesign.font("small"))
+                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+            }
+            .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
+            HStack(spacing: CtrlDesign.space("3")) {
+                Text("\(model.localized("focus.items")) \(model.focuses.count)")
+                    .font(CtrlDesign.font("micro"))
+                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                Spacer(minLength: CtrlDesign.space("2"))
+                Text("\(model.localized("focus.unreadCount")) \(model.unreadCount)")
+                    .font(CtrlDesign.font("micro"))
+                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+            }
+        }
+        .padding(.vertical, CtrlDesign.space("1"))
+    }
+
+    @ViewBuilder
+    private var focusContent: some View {
+        if model.isLoadingFocuses && model.focuses.isEmpty {
+            LoadingStateView(label: model.localized("focus.loading"))
+        } else if filteredFocuses.isEmpty {
+            ContentUnavailableView {
+                Label {
+                    Text(model.localized("focus.empty"))
+                } icon: {
+                    Image(systemName: "checklist")
+                }
+            } description: {
+                Text(model.localized("focus.pullRefresh"))
+            } actions: {
+                Button {
+                    Task { await model.loadFocuses() }
+                } label: {
+                    Text(model.localized("actions.retry"))
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+            }
+        } else {
+            ForEach(filteredFocuses) { focus in
+                NavigationLink(value: focus.id) {
+                    FocusRow(focus: focus)
+                }
+                .frame(minHeight: 44)
+                .accessibilityHint(Text(model.localized("focus.detail")))
+                .listRowBackground(CtrlDesign.color("bg", palette: palette, dark: dark))
+            }
+        }
+    }
+
+    private var filteredFocuses: [FocusItem] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return model.focuses.filter { focus in
-            if unreadOnly && !focus.unread {
+            if unreadOnly && focus.unread != true {
                 return false
             }
             if trimmed.isEmpty {
                 return true
             }
-            return focus.title.lowercased().contains(trimmed) || focus.text.lowercased().contains(trimmed)
+            let haystack = [
+                AppFormat.focusTitle(focus),
+                focus.text,
+                focus.state,
+                focus.roleName ?? "",
+                focus.roleId ?? "",
+                focus.stageSummary ?? "",
+                focus.key ?? ""
+            ].joined(separator: " ").lowercased()
+            return haystack.contains(trimmed)
         }
     }
 }
 
 struct FocusRow: View {
-    let focus: FocusSummary
-    @Environment(\.colorScheme) private var colorScheme
+    let focus: FocusItem
+    @Environment(AppModel.self) private var model
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
 
     var body: some View {
         VStack(alignment: .leading, spacing: CtrlDesign.space("2")) {
-            HStack(spacing: CtrlDesign.space("2")) {
+            HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.space("2")) {
                 Circle()
                     .fill(stateColor)
-                    .frame(width: 7, height: 7)
-                Text(focus.title)
-                    .font(.system(size: 15, weight: focus.unread ? .semibold : .regular))
-                    .foregroundStyle(CtrlDesign.color("fg", scheme: colorScheme))
-                    .lineLimit(1)
-                if let kind = focus.kind, !kind.isEmpty {
-                    Text(kind)
-                        .font(CtrlDesign.font("micro"))
-                        .foregroundStyle(CtrlDesign.color("fg-faint", scheme: colorScheme))
-                }
-                Spacer()
-                if focus.unread {
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                Text(AppFormat.focusTitle(focus))
+                    .font(CtrlDesign.font("body"))
+                    .fontWeight(focus.unread == true ? .semibold : .regular)
+                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                    .lineLimit(2)
+                Spacer(minLength: CtrlDesign.space("2"))
+                if focus.unread == true {
                     Circle()
-                        .fill(CtrlDesign.color("accent", scheme: colorScheme))
-                        .frame(width: 7, height: 7)
+                        .fill(CtrlDesign.color("accent", palette: palette, dark: dark))
+                        .frame(width: 8, height: 8)
+                        .accessibilityLabel(Text(model.localized("a11y.unreadBadge")))
                 }
             }
-            if focus.text != focus.title && !focus.text.isEmpty {
-                Text(focus.text)
+            HStack(spacing: CtrlDesign.space("2")) {
+                PillBadge(
+                    text: focus.state.isEmpty ? model.localized("state.unknown") : focus.state,
+                    token: AppFormat.stateToken(focus.state)
+                )
+                if let role = roleText {
+                    Text(role)
+                        .font(CtrlDesign.font("micro"))
+                        .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                        .lineLimit(1)
+                }
+            }
+            if let stage = focus.stageSummary, !stage.isEmpty {
+                Text(stage)
                     .font(CtrlDesign.font("small"))
-                    .foregroundStyle(CtrlDesign.color("fg-dim", scheme: colorScheme))
+                    .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
                     .lineLimit(2)
             }
             HStack(spacing: CtrlDesign.space("2")) {
-                Text(focus.state)
-                    .font(CtrlDesign.font("micro"))
-                    .foregroundStyle(stateColor)
-                if let parent = focus.parent, !parent.isEmpty {
-                    Text("parent \(parent)")
+                if let key = focus.key, !key.isEmpty {
+                    Text(key)
                         .font(CtrlDesign.mono(10))
-                        .foregroundStyle(CtrlDesign.color("fg-faint", scheme: colorScheme))
+                        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
                         .lineLimit(1)
                 }
-                Spacer()
-                Text(focus.updatedAt)
+                Spacer(minLength: CtrlDesign.space("2"))
+                Text(AppFormat.text(focus.updatedAt))
                     .font(CtrlDesign.mono(10))
-                    .foregroundStyle(CtrlDesign.color("fg-faint", scheme: colorScheme))
+                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
             }
         }
-        .padding(.vertical, 2)
+        .frame(minHeight: 44, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(accessibilitySummary))
     }
 
     private var stateColor: Color {
-        switch focus.state.lowercased() {
-        case "open", "active", "running", "in_progress":
-            return CtrlDesign.color("accent", scheme: colorScheme)
-        case "done", "completed", "closed":
-            return CtrlDesign.color("conn-ok", scheme: colorScheme)
-        case "blocked", "waiting":
-            return CtrlDesign.color("conn-warn", scheme: colorScheme)
-        case "dropped", "failed", "cancelled", "deleted":
-            return CtrlDesign.color("fg-faint", scheme: colorScheme)
-        default:
-            return CtrlDesign.color("fg-dim", scheme: colorScheme)
+        CtrlDesign.color(AppFormat.stateToken(focus.state), palette: palette, dark: dark)
+    }
+
+    private var roleText: String? {
+        let name = focus.roleName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !name.isEmpty {
+            return name
         }
+        let id = focus.roleId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return id.isEmpty ? nil : id
+    }
+
+    private var accessibilitySummary: String {
+        var parts: [String] = [AppFormat.focusTitle(focus)]
+        parts.append(focus.state.isEmpty ? model.localized("state.unknown") : focus.state)
+        if focus.unread == true {
+            parts.append(model.localized("a11y.unreadBadge"))
+        }
+        if let role = roleText {
+            parts.append(role)
+        }
+        if let stage = focus.stageSummary, !stage.isEmpty {
+            parts.append(stage)
+        }
+        if let updated = focus.updatedAt, !updated.isEmpty {
+            parts.append(updated)
+        }
+        return parts.joined(separator: ", ")
     }
 }
 #else

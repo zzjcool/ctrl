@@ -38,10 +38,9 @@ extension Color {
         self.init(.sRGB, red: red, green: green, blue: blue, opacity: alpha * opacity)
     }
 
-    init(token: String, scheme: ColorScheme) {
-        let dark = scheme == .dark
-        let theme = CtrlDesignTokens.theme(dark: dark)
-        let raw = theme[token] ?? CtrlDesignTokens.theme(dark: dark)["fg"] ?? "#1B1922"
+    init(token: String, palette: CtrlPalette, dark: Bool) {
+        let theme = CtrlDesignTokens.theme(palette: palette.rawValue, dark: dark)
+        let raw = theme[token] ?? theme["fg"] ?? "#1B1922"
         if raw.hasPrefix("rgba(") {
             let parts = raw
                 .dropFirst(5)
@@ -69,9 +68,29 @@ extension Color {
     }
 }
 
+private struct CtrlPaletteEnvironmentKey: EnvironmentKey {
+    static let defaultValue: CtrlPalette = .candy
+}
+
+private struct CtrlDarkEnvironmentKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+extension EnvironmentValues {
+    var ctrlPalette: CtrlPalette {
+        get { self[CtrlPaletteEnvironmentKey.self] }
+        set { self[CtrlPaletteEnvironmentKey.self] = newValue }
+    }
+
+    var ctrlDark: Bool {
+        get { self[CtrlDarkEnvironmentKey.self] }
+        set { self[CtrlDarkEnvironmentKey.self] = newValue }
+    }
+}
+
 enum CtrlDesign {
-    static func color(_ token: String, scheme: ColorScheme) -> Color {
-        Color(token: token, scheme: scheme)
+    static func color(_ token: String, palette: CtrlPalette, dark: Bool) -> Color {
+        Color(token: token, palette: palette, dark: dark)
     }
 
     static func space(_ key: String) -> CGFloat {
@@ -83,19 +102,60 @@ enum CtrlDesign {
     }
 
     static func font(_ key: String) -> Font {
-        let size = CGFloat(CtrlDesignTokens.typography[key] ?? 16)
         switch key {
         case "title":
-            return .system(size: size, weight: .semibold)
-        case "micro", "small":
-            return .system(size: size, weight: .regular)
+            return .system(.headline, design: .default, weight: .semibold)
+        case "body", "read":
+            return .system(.body, design: .default)
+        case "small":
+            return .system(.subheadline, design: .default)
+        case "micro":
+            return .system(.caption, design: .default)
         default:
-            return .system(size: size, weight: .regular)
+            return .system(.body, design: .default)
         }
     }
 
     static func mono(_ size: CGFloat = 12) -> Font {
-        .system(size: size, weight: .regular, design: .monospaced)
+        if size <= 10 {
+            return .system(.caption2, design: .monospaced)
+        }
+        if size <= 12 {
+            return .system(.caption, design: .monospaced)
+        }
+        return .system(.footnote, design: .monospaced)
+    }
+
+    static func animation(reduceMotion: Bool, _ animation: Animation = .easeInOut(duration: 0.2)) -> Animation? {
+        reduceMotion ? nil : animation
+    }
+
+    static func transition(reduceMotion: Bool) -> AnyTransition {
+        reduceMotion ? .identity : .opacity
+    }
+
+    static func token(for authState: CtrlAuthState) -> String {
+        switch authState {
+        case .authenticated:
+            return "conn-ok"
+        case .checking:
+            return "conn-warn"
+        case .required, .failed:
+            return "danger"
+        case .unknown:
+            return "conn-down"
+        }
+    }
+
+    static func token(for sseState: SSEState) -> String {
+        switch sseState {
+        case .connected:
+            return "conn-ok"
+        case .connecting, .reconnecting:
+            return "conn-warn"
+        case .disconnected:
+            return "conn-down"
+        }
     }
 }
 #else

@@ -9,7 +9,7 @@
 	<key>CFBundleExecutable</key>
 	<string>CtrlApp</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.ctrl.apple.phase0</string>
+	<string>dev.ctrl.apple.phase1</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
@@ -22,6 +22,7 @@
 	<string>1</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- Phase 1 keeps ATS open for local/dev HTTP servers; narrow ATS to NSAllowsLocalNetworking in Phase 2. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

@@ -13,7 +13,8 @@ import { MAX_IMAGE_BYTES } from "../../src/media/images.ts"
 import { VIDEO_MAX_BYTES } from "../../src/media/video.ts"
 import { MEDIA_PREFIX } from "../../src/server/media-routes.ts"
 import { SETTINGS_PATH } from "../../src/settings/settings.ts"
-import { SESSION_COOKIE } from "../../src/server/auth.ts"
+import { PAIR_API_PATH, SESSION_COOKIE } from "../../src/server/auth.ts"
+import { ONBOARDING_PATH } from "../../src/server/onboarding.ts"
 import { MAX_EVENTS_PER_CALL } from "../../src/server/route-shared.ts"
 
 interface Endpoint {
@@ -34,6 +35,8 @@ interface Endpoint {
   turnFields?: string[]
   agentFields?: string[]
   settingFields?: string[]
+  signalsFields?: string[]
+  focusMessageFields?: string[]
 }
 
 interface Contract {
@@ -227,6 +230,12 @@ test("all required endpoint ids are declared exactly once", () => {
     "uploadFile",
     "uploadImage",
     "mediaServe",
+    "authLogout",
+    "authPairRegister",
+    "authPairPoll",
+    "onboarding",
+    "agentDetail",
+    "focusEvents",
   ]
   const actualIds = apiContract.endpoints.map((entry) => entry.id)
   assert.equal(new Set(actualIds).size, actualIds.length)
@@ -283,6 +292,22 @@ test("endpoint paths match server constants and unversioned source route aliases
   assert.equal(endpointById("focusDetail").sourcePath, "/api/focus/:id")
   assert.equal(endpointById("focusStream").path, "/api/v1/focus/:id/stream")
   assert.equal(endpointById("focusStream").sourcePath, "/api/focus/:id/stream")
+  assert.equal(endpointById("focusEvents").path, "/api/v1/focus/:id/events")
+  assert.equal(endpointById("focusEvents").sourcePath, "/api/focus/:id/events")
+  assert.equal(endpointById("focusEvents").method, "GET")
+  assert.deepEqual(endpointById("focusEvents").queryParams, ["limit?"])
+  assert.equal(endpointById("authLogout").path, "/api/v1/auth/logout")
+  assert.equal(endpointById("authLogout").sourcePath, "/api/auth/logout")
+  assert.equal(endpointById("authPairRegister").path, PAIR_API_PATH)
+  assert.equal(endpointById("authPairRegister").sourcePath, "/api/auth/pair")
+  assert.equal(unversion(endpointById("authPairRegister").path).pathname, endpointById("authPairRegister").sourcePath)
+  assert.equal(endpointById("authPairPoll").path, "/api/v1/auth/pair/:code")
+  assert.equal(endpointById("authPairPoll").sourcePath, "/api/auth/pair/:code")
+  assert.equal(endpointById("onboarding").path, versionedPath(ONBOARDING_PATH.slice("/api".length)))
+  assert.equal(endpointById("onboarding").sourcePath, ONBOARDING_PATH)
+  assert.equal(endpointById("onboarding").method, "GET|PUT")
+  assert.equal(endpointById("agentDetail").path, "/api/v1/agent")
+  assert.equal(endpointById("agentDetail").sourcePath, "/api/agent")
 
   const media = endpointById("mediaServe")
   assert.equal(media.path, "/media/{name}")
@@ -472,6 +497,33 @@ test("fixtures are valid JSON and match contract required fields", () => {
     assert.equal(typeof setting.overridden, "boolean")
   }
 
+  const onboarding = endpointById("onboarding")
+  const onboardingFixture = asRecord(readJsonFixture("onboarding.json"), "onboarding")
+  assertFieldsMatch(onboardingFixture, onboarding.responseFields, "onboarding")
+  assertFieldsMatch(asRecord(onboardingFixture.signals, "onboarding.signals"), onboarding.signalsFields!, "onboarding.signals")
+  assert.equal(onboardingFixture.needsOnboarding, true)
+  assert.equal(onboardingFixture.status, "pending")
+
+  const pairRegister = endpointById("authPairRegister")
+  const pairFixture = asRecord(readJsonFixture("pair-register.json"), "pair-register")
+  assertFieldsMatch(pairFixture, pairRegister.responseFields, "pair-register")
+  assert.equal(pairFixture.status, "pending")
+  assert.match(String(pairFixture.code), /^[0-9A-HJKMNP-TV-Z]{8}$/)
+
+  const agentDetail = endpointById("agentDetail")
+  const detailFixture = asRecord(readJsonFixture("agent-detail.json"), "agent-detail")
+  assertFieldsMatch(detailFixture, agentDetail.responseFields, "agent-detail")
+  assert.equal(detailFixture.agent, "main")
+
+  const focusEvents = endpointById("focusEvents")
+  const focusEventsFixture = asRecord(readJsonFixture("focus-events.json"), "focus-events")
+  assertFieldsMatch(focusEventsFixture, focusEvents.responseFields, "focus-events")
+  const focusMessageList = asArray(focusEventsFixture.messages, "focus-events.messages")
+  assert.ok(focusMessageList.length > 0)
+  for (const rawMessage of focusMessageList) {
+    assertFieldsMatch(asRecord(rawMessage, "focus message"), focusEvents.focusMessageFields!, "focus message")
+  }
+
   const upload = endpointById("uploadFile")
   const uploadFixture = asRecord(readJsonFixture("upload.json"), "upload")
   assertFieldsMatch(uploadFixture, upload.responseFields, "upload")
@@ -516,7 +568,7 @@ test("SSE fixture frames are valid and match contract hello, snapshot and bus en
 })
 
 test("fixtures contain no secret-like keys and no token or cookie headers", () => {
-  for (const name of ["auth-status.json", "time.json", "agent-events.json", "focus-panel.json", "settings.json", "upload.json"]) {
+  for (const name of ["auth-status.json", "time.json", "agent-events.json", "focus-panel.json", "settings.json", "upload.json", "onboarding.json", "pair-register.json", "agent-detail.json", "focus-events.json", "error-invalid-token.json"]) {
     assertNoSecretKeys(readJsonFixture(name), name)
   }
   const sseText = readFixture("sse-frames.txt")

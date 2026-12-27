@@ -1,217 +1,209 @@
 #if canImport(SwiftUI)
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 import Observation
 import SwiftUI
 import CtrlKit
 
-enum AuthState: String {
-    case unknown
-    case checking
-    case authenticated
-    case required
-    case failed
-
-    var label: String {
-        switch self {
-        case .unknown: return "unknown"
-        case .checking: return "checking"
-        case .authenticated: return "authenticated"
-        case .required: return "token required"
-        case .failed: return "unreachable"
-        }
-    }
-}
-
-enum SSEState: String {
+enum SSEState: String, Equatable, Sendable {
     case disconnected
     case connecting
     case connected
     case reconnecting
 
-    var label: String {
+    var labelKey: String {
         switch self {
-        case .disconnected: return "disconnected"
-        case .connecting: return "connecting"
-        case .connected: return "connected"
-        case .reconnecting: return "reconnecting"
+        case .disconnected:
+            return "state.disconnected"
+        case .connecting:
+            return "state.connecting"
+        case .connected:
+            return "state.connected"
+        case .reconnecting:
+            return "state.reconnecting"
         }
     }
 }
 
-enum AppModelError: LocalizedError {
-    case notConfigured
-    case invalidResponse
-
-    var errorDescription: String? {
-        switch self {
-        case .notConfigured: return "Server is not configured"
-        case .invalidResponse: return "Invalid server response"
-        }
-    }
+enum AuthProbeState: Equatable, Sendable {
+    case idle
+    case checking
+    case notRequired
+    case required
+    case authenticated
+    case failed(String)
 }
 
-struct FocusSummary: Identifiable, Hashable, Sendable {
-    let id: String
-    let title: String
-    let text: String
-    let state: String
-    let updatedAt: String
-    let unread: Bool
-    let kind: String?
-    let parent: String?
-
-    init(
-        id: String,
-        text: String,
-        title: String?,
-        state: String,
-        updatedAt: String,
-        unread: Bool,
-        kind: String?,
-        parent: String?
-    ) {
-        self.id = id
-        self.text = text
-        let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if trimmed.isEmpty {
-            let firstLine = text.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? text
-            self.title = firstLine.isEmpty ? id : String(firstLine.prefix(120))
-        } else {
-            self.title = trimmed
-        }
-        self.state = state
-        self.updatedAt = updatedAt
-        self.unread = unread
-        self.kind = kind
-        self.parent = parent
-    }
-}
-
-struct FocusMessageItem: Identifiable, Hashable, Sendable {
-    let id: String
-    let role: String
-    let text: String
-    let at: String
-}
-
-struct FocusDetail: Hashable, Sendable {
-    let summary: FocusSummary
-    let messages: [FocusMessageItem]
-    let rawText: String?
-}
-
-struct SessionMessageItem: Identifiable, Hashable, Sendable {
-    let id: String
-    let role: String
-    let text: String
-    let ts: String
-    let kind: String?
-}
-
-struct SettingRow: Identifiable, Hashable, Sendable {
-    let key: String
-    let label: String
-    let group: String
-    let valueText: String
-    let notes: String
-    let kind: String
-    let overridden: Bool
-
-    var id: String { key }
-}
-
-struct UploadedMedia: Hashable, Sendable {
-    let id: String
-    let path: String
-    let bytes: Int
-    let kind: String?
-
-    var name: String {
-        URL(fileURLWithPath: path).lastPathComponent
-    }
-}
-
-struct RangeProbeResult: Hashable, Sendable {
-    let statusCode: Int
-    let contentType: String?
-    let contentRange: String?
-    let acceptRanges: String?
-    let byteCount: Int
-    let elapsedMs: Int
-    let etag: String?
-}
-
-private struct ImageUploadPayload: Decodable, Sendable {
-    var id: String
-    var path: String
-    var bytes: Int
-    var width: Int?
-    var height: Int?
-}
-
-private struct FocusEventsPayload: Decodable, Sendable {
-    var messages: [FocusEventMessagePayload]?
-}
-
-private struct FocusEventMessagePayload: Decodable, Sendable {
-    var id: String?
-    var sender: String?
-    var text: String?
-    var createdAt: String?
+enum PairPhase: Equatable, Sendable {
+    case idle
+    case registering
+    case waiting
+    case approved
+    case expired
+    case cancelled
+    case failed(String)
 }
 
 @Observable
 @MainActor
 final class AppModel {
     private static let serverURLKey = "ctrl.apple.serverURL"
-    private static let tokenKey = "ctrl.apple.token"
-    private static let defaultBaseURL = "http://127.0.0.1:7333"
+    private static let defaultServerURL = "http://127.0.0.1:7333"
+    private static let pairAlphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
 
-    var baseURLText: String
-    var token: String
-    var authStatus: AuthState = .unknown
-    var sseState: SSEState = .disconnected
-    var serverNow: Date?
+    var serverURLText: String
+    var serverURL: URL
+    var authState: CtrlAuthState = .unknown
+    var authProbe: AuthProbeState = .idle
+    var isAuthenticating = false
+    var isBootstrapping = true
+    var isSigningOut = false
+    var authErrorMessage: String?
+
+    var pairPhase: PairPhase = .idle
+    var pairCode: String?
+    var pairOpenURL: URL?
+    var pairExpiresAt: Date?
+
+    var serverAppearance: CtrlAppearance = CtrlAppearance()
+    var localThemeOverride: CtrlThemePreference?
+    var localPaletteOverride: CtrlPalette?
+    var localLanguageOverride: String?
+
+    var onboarding: OnboardingState?
+    var isLoadingOnboarding = false
+    var onboardingError: String?
+
+    var agentDetail: AgentDetailResponse?
+    var isLoadingAgentDetail = false
+    var agentDetailError: String?
+
+    var settingsResponse: SettingsResponse?
+    var isLoadingSettings = false
+    var settingsError: String?
+
+    var focuses: [FocusItem] = []
+    var unreadCount = 0
+    var isLoadingFocuses = false
+    var focusListError: String?
+
+    var focusDetailItem: FocusItem?
+    var focusEvents: FocusEventsResponse?
+    var isLoadingFocusDetail = false
+    var focusDetailError: String?
+
+    var agentEvents: [AgentEvent] = []
+    var timelineItems: [TimelineItem] = []
+    var agentEventsTotal = 0
+    var hasMoreOlder = false
+    var isLoadingSessions = false
+    var isLoadingOlder = false
+    var sessionsError: String?
+    var isOffline = false
+
+    var timeSyncError: String?
     var clockOffsetMs: Double = 0
     var timeRTTMs: Double?
     var lastTimeSync: Date?
+
+    var sseState: SSEState = .disconnected
     var sseLastTopic: String?
     var sseLastFrameAt: Date?
+    var sseLastFrameEvent: String?
+    var sseLastFrameID: String?
+    var sseLastFramePreview: String?
     var sseLastError: String?
-    var focuses: [FocusSummary] = []
-    var unreadCount = 0
-    var focusDetail: FocusDetail?
-    var isLoadingFocusDetail = false
-    var settings: [SettingRow] = []
-    var sessionMessages: [SessionMessageItem] = []
-    var isLoadingSessions = false
-    var isLoadingFocuses = false
-    var isLoadingSettings = false
-    var isConnecting = false
-    var lastError: String?
+    var turnRunning = false
 
-    @ObservationIgnored private var client: CtrlAPIClient?
-    @ObservationIgnored private var stream: SSEClient?
+    @ObservationIgnored private var session: AuthSession?
+    @ObservationIgnored private var pager: AgentEventPager?
     @ObservationIgnored private var timeSync: ServerTimeSync?
-    @ObservationIgnored private var activeBaseURL: URL?
+    @ObservationIgnored private var stream: SSEClient?
+    @ObservationIgnored private var streamGeneration = UUID()
     @ObservationIgnored private var didBootstrap = false
+    @ObservationIgnored private var sessionEpoch = 0
+    @ObservationIgnored private var isSyncingTime = false
+    @ObservationIgnored private var focusRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var eventsRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var pairPollTask: Task<Void, Never>?
+    @ObservationIgnored private var authTask: Task<Void, Never>?
 
     init() {
         let defaults = UserDefaults.standard
-        let savedURL = defaults.string(forKey: Self.serverURLKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        self.baseURLText = savedURL.isEmpty ? Self.defaultBaseURL : savedURL
-        self.token = defaults.string(forKey: Self.tokenKey) ?? ""
+        let saved = defaults.string(forKey: Self.serverURLKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let initial = saved.isEmpty ? Self.defaultServerURL : saved
+        self.serverURLText = initial
+        self.serverURL = URL(string: initial) ?? URL(string: Self.defaultServerURL) ?? URL(fileURLWithPath: "/")
+    }
+
+    var effectiveAppearance: CtrlAppearance {
+        CtrlAppearance(
+            theme: localThemeOverride ?? serverAppearance.theme,
+            palette: localPaletteOverride ?? serverAppearance.palette,
+            language: localLanguageOverride ?? serverAppearance.language
+        )
+    }
+
+    var effectiveLanguage: CtrlLanguage {
+        effectiveAppearance.resolvedLanguage(systemLanguages: Locale.preferredLanguages)
+    }
+
+    var effectivePalette: CtrlPalette {
+        effectiveAppearance.palette
+    }
+
+    var selectedThemePreference: CtrlThemePreference {
+        effectiveAppearance.theme
+    }
+
+    var selectedPalettePreference: CtrlPalette {
+        effectiveAppearance.palette
+    }
+
+    var selectedLanguagePreference: String {
+        effectiveAppearance.language
+    }
+
+    var preferredColorScheme: ColorScheme? {
+        switch effectiveAppearance.theme {
+        case .auto:
+            return nil
+        case .light:
+            return .light
+        case .dark:
+            return .dark
+        }
+    }
+
+    var authStateLabel: String {
+        switch authState {
+        case .unknown:
+            return localized("state.unknown")
+        case .checking:
+            return localized("state.checking")
+        case .authenticated:
+            return localized("state.authenticated")
+        case .required:
+            return localized("state.required")
+        case .failed:
+            return localized("state.failed")
+        }
+    }
+
+    var sseStateLabel: String {
+        localized(sseState.labelKey)
     }
 
     var serverTimeText: String {
-        guard lastTimeSync != nil || serverNow != nil else {
-            return "not synced"
+        guard lastTimeSync != nil || timeSync?.isSynced == true else {
+            return localized("state.unknown")
         }
-        let now = Date().addingTimeInterval(clockOffsetMs / 1000.0)
-        return ISO8601DateFormatter().string(from: now)
+        let nowMs: Double
+        if let timeSync {
+            nowMs = timeSync.now()
+        } else {
+            nowMs = Date().timeIntervalSince1970 * 1000.0 + clockOffsetMs
+        }
+        return AppFormat.isoTimestamp(Date(timeIntervalSince1970: nowMs / 1000.0))
     }
 
     var clockOffsetText: String {
@@ -219,250 +211,679 @@ final class AppModel {
     }
 
     var timeRTTText: String {
-        guard let timeRTTMs else { return "-" }
+        guard let timeRTTMs else { return AppFormat.dash }
         return String(format: "%.0f ms", timeRTTMs)
     }
 
-    var sseLastFrameText: String {
-        guard let sseLastFrameAt else { return "-" }
-        return ISO8601DateFormatter().string(from: sseLastFrameAt)
+    var lastFrameText: String {
+        guard let sseLastFrameAt else { return AppFormat.dash }
+        var parts: [String] = [AppFormat.isoTimestamp(sseLastFrameAt)]
+        if let id = sseLastFrameID, !id.isEmpty {
+            parts.append("id \(id)")
+        }
+        if let event = sseLastFrameEvent, !event.isEmpty {
+            parts.append(event)
+        }
+        if let preview = sseLastFramePreview, !preview.isEmpty {
+            parts.append(preview)
+        }
+        return parts.joined(separator: " · ")
     }
 
-    func authorizationHeaders() -> [String: String] {
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [:] }
-        return ["Authorization": "Bearer \(trimmed)"]
+    var agentNameText: String {
+        AppFormat.text(agentDetail?.agent)
+    }
+
+    var sessionIdText: String {
+        AppFormat.text(agentDetail?.session?["id"]?.stringValue)
+    }
+
+    var sessionModelText: String {
+        AppFormat.text(agentDetail?.session?["model"]?.stringValue)
+    }
+
+    var sessionCwdText: String {
+        AppFormat.text(agentDetail?.session?["cwd"]?.stringValue)
+    }
+
+    var sessionEventCountText: String {
+        guard let count = AppFormat.integer(agentDetail?.session?["eventCount"]) else {
+            return AppFormat.dash
+        }
+        return String(count)
+    }
+
+    var sessionUptimeText: String {
+        AppFormat.durationSeconds(AppFormat.integer(agentDetail?.session?["uptimeSeconds"]))
+    }
+
+    var sessionTurnText: String {
+        if turnRunning {
+            return localized("state.running")
+        }
+        return localized("state.idle")
+    }
+
+    var sessionMemoryText: String {
+        guard let memory = agentDetail?.memory else { return AppFormat.dash }
+        var parts: [String] = []
+        if let memories = AppFormat.integer(memory["memories"]) {
+            parts.append("memories \(memories)")
+        }
+        if let open = AppFormat.integer(memory["focusOpen"]) {
+            parts.append("focusOpen \(open)")
+        }
+        if parts.isEmpty {
+            return AppFormat.jsonValue(memory)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    func localized(_ key: String) -> String {
+        let language = effectiveLanguage
+        if CtrlStrings.value(key, language: language) != nil {
+            return CtrlStrings.text(key, language: language)
+        }
+        return AppStrings.fallback(key, language: language)
+    }
+
+    func localizedError(_ error: Error) -> String {
+        CtrlErrorLocalization.message(for: error, language: effectiveLanguage)
+    }
+
+    func setTheme(_ theme: CtrlThemePreference) {
+        localThemeOverride = theme
+    }
+
+    func setPalette(_ palette: CtrlPalette) {
+        localPaletteOverride = palette
+    }
+
+    func setLanguagePreference(_ preference: String) {
+        localLanguageOverride = preference
     }
 
     func bootstrap() async {
         guard !didBootstrap else { return }
         didBootstrap = true
-        await connect()
-    }
-
-    func saveConfigurationAndConnect() async {
-        let defaults = UserDefaults.standard
-        defaults.set(baseURLText, forKey: Self.serverURLKey)
-        defaults.set(token, forKey: Self.tokenKey)
-        await connect()
-    }
-
-    func connect() async {
-        await disconnectStream()
-        guard let url = normalizedBaseURL() else {
-            authStatus = .failed
-            sseState = .disconnected
-            lastError = "Invalid server URL"
+        isBootstrapping = true
+        let saved = UserDefaults.standard.string(forKey: Self.serverURLKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !saved.isEmpty {
+            serverURLText = saved
+        }
+        guard let url = normalizedURL(from: serverURLText) else {
+            let message = localized("errors.invalidURL")
+            authState = .failed(message)
+            authErrorMessage = message
+            isBootstrapping = false
             return
         }
-        isConnecting = true
-        lastError = nil
-        authStatus = .checking
-        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        let newClient = CtrlAPIClient(baseURL: url, token: trimmedToken.isEmpty ? nil : trimmedToken)
-        client = newClient
-        activeBaseURL = url
-        defer { isConnecting = false }
-
+        serverURLText = url.absoluteString
+        serverURL = url
+        let newSession = AuthSession(serverURL: url, tokenStore: KeychainTokenStore())
+        session = newSession
+        authState = .checking
         do {
-            let status = try await newClient.authStatus()
-            if status.authenticated {
-                authStatus = .authenticated
-            } else if status.required {
-                authStatus = .required
+            let state = try await newSession.restore()
+            if Task.isCancelled {
+                isBootstrapping = false
+                return
+            }
+            authState = state
+            if case .failed = state {
+                authErrorMessage = localized("errors.generic")
+            }
+            isBootstrapping = false
+            if state == .authenticated {
+                startActivationTask()
+            }
+        } catch is CancellationError {
+            isBootstrapping = false
+            authState = .unknown
+        } catch {
+            isBootstrapping = false
+            authState = await newSession.state
+            authErrorMessage = localizedError(error)
+        }
+    }
+
+    func unlock(token rawToken: String) async {
+        authTask?.cancel()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performUnlock(token: rawToken)
+        }
+        authTask = task
+        await task.value
+    }
+
+    func probeAuthStatus() async {
+        guard let url = normalizedURL(from: serverURLText) else {
+            authProbe = .failed(localized("errors.invalidURL"))
+            return
+        }
+        authProbe = .checking
+        let client = CtrlAPIClient(baseURL: url)
+        do {
+            let status = try await client.authStatus(retryPolicy: .none)
+            if Task.isCancelled { return }
+            if !status.required {
+                authProbe = .notRequired
+            } else if status.authenticated {
+                authProbe = .authenticated
             } else {
-                authStatus = .authenticated
+                authProbe = .required
             }
+        } catch is CancellationError {
+            return
         } catch {
-            authStatus = .failed
-            lastError = error.localizedDescription
-        }
-
-        await syncServerTime(using: newClient)
-        await loadFocuses()
-        await loadSettings()
-        await startStream(client: newClient, token: trimmedToken)
-    }
-
-    func loadFocuses() async {
-        guard let client else { return }
-        isLoadingFocuses = true
-        defer { isLoadingFocuses = false }
-        do {
-            let response = try await client.focusList()
-            focuses = response.items.map { item in
-                FocusSummary(
-                    id: item.id,
-                    text: item.text,
-                    title: item.title,
-                    state: item.state,
-                    updatedAt: item.updatedAt ?? "",
-                    unread: item.unread ?? false,
-                    kind: item.key ?? item.actorState,
-                    parent: nil
-                )
-            }
-            unreadCount = response.unreadCount ?? focuses.filter(\.unread).count
-        } catch {
-            lastError = error.localizedDescription
+            if Task.isCancelled { return }
+            authProbe = .failed(localizedError(error))
         }
     }
 
-    func loadFocusDetail(id: String) async {
-        guard let client else { return }
-        if focusDetail?.summary.id != id {
-            focusDetail = nil
+    func startPairing() {
+        pairPollTask?.cancel()
+        pairPollTask = nil
+        guard let url = normalizedURL(from: serverURLText) else {
+            pairPhase = .failed(localized("errors.invalidURL"))
+            return
         }
-        isLoadingFocusDetail = true
-        defer { isLoadingFocusDetail = false }
-        do {
-            let item = try await client.focusDetail(id: id).item
-            let summary = FocusSummary(
-                id: item.id,
-                text: item.text,
-                title: item.title,
-                state: item.state,
-                updatedAt: item.updatedAt ?? "",
-                unread: item.unread ?? false,
-                kind: item.key ?? item.actorState,
-                parent: nil
-            )
-            let messages = await loadFocusMessages(client: client, id: id)
-            focusDetail = FocusDetail(summary: summary, messages: messages, rawText: item.text)
-        } catch {
-            lastError = error.localizedDescription
+        if serverURL != url {
+            try? KeychainTokenStore().delete()
         }
+        serverURLText = url.absoluteString
+        serverURL = url
+        persistServerURL(url)
+        authErrorMessage = nil
+        pairCode = nil
+        pairOpenURL = nil
+        pairExpiresAt = nil
+        pairPhase = .registering
+        pairPollTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.registerAndPollPair(url: url)
+        }
+    }
+
+    func cancelPairing() {
+        pairPollTask?.cancel()
+        pairPollTask = nil
+        if pairPhase == .registering || pairPhase == .waiting || pairPhase == .approved {
+            pairPhase = .cancelled
+        }
+        pairCode = nil
+        pairOpenURL = nil
+        pairExpiresAt = nil
+    }
+
+    func stopPairing() {
+        pairPollTask?.cancel()
+        pairPollTask = nil
+        if pairPhase == .registering || pairPhase == .waiting || pairPhase == .approved || pairPhase == .cancelled {
+            pairPhase = .idle
+        }
+        pairCode = nil
+        pairOpenURL = nil
+        pairExpiresAt = nil
+    }
+
+    func signOut() async {
+        guard !isSigningOut else { return }
+        isSigningOut = true
+        defer { isSigningOut = false }
+        sessionEpoch += 1
+        authTask?.cancel()
+        authTask = nil
+        cancelRefreshTasks()
+        stopPairing()
+        await stopStream()
+        if let current = session {
+            _ = await current.logout()
+        }
+        session = nil
+        resetAuthenticatedData()
+        serverAppearance = CtrlAppearance()
+        authState = .required
+        authErrorMessage = nil
+        isOffline = false
     }
 
     func loadSettings() async {
-        guard let client else { return }
+        guard !isLoadingSettings else { return }
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else { return }
         isLoadingSettings = true
-        defer { isLoadingSettings = false }
+        settingsError = nil
+        defer {
+            if epoch == sessionEpoch {
+                isLoadingSettings = false
+            }
+        }
         do {
             let response = try await client.settings()
-            settings = response.settings.map { item in
-                var valueText = formatJSONValue(item.value)
-                if let unit = item.unit, !unit.isEmpty {
-                    valueText += " \(unit)"
-                }
-                return SettingRow(
-                    key: item.key,
-                    label: item.label,
-                    group: item.group,
-                    valueText: valueText,
-                    notes: item.notes,
-                    kind: item.kind,
-                    overridden: item.overridden
-                )
-            }.sorted { $0.key < $1.key }
+            guard epoch == sessionEpoch, !Task.isCancelled else { return }
+            settingsResponse = response
+            serverAppearance = CtrlAppearance(settings: response)
+            settingsError = nil
+            noteSuccess()
         } catch {
-            lastError = error.localizedDescription
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.settingsError = message
+            }
+        }
+    }
+
+    func loadOnboarding() async {
+        guard !isLoadingOnboarding else { return }
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else { return }
+        isLoadingOnboarding = true
+        onboardingError = nil
+        defer {
+            if epoch == sessionEpoch {
+                isLoadingOnboarding = false
+            }
+        }
+        do {
+            let response = try await client.onboarding()
+            guard epoch == sessionEpoch, !Task.isCancelled else { return }
+            onboarding = response
+            onboardingError = nil
+            noteSuccess()
+        } catch {
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.onboardingError = message
+            }
+        }
+    }
+
+    func loadAgentDetail() async {
+        guard !isLoadingAgentDetail else { return }
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else { return }
+        isLoadingAgentDetail = true
+        agentDetailError = nil
+        defer {
+            if epoch == sessionEpoch {
+                isLoadingAgentDetail = false
+            }
+        }
+        do {
+            let detail = try await client.agentDetail()
+            guard epoch == sessionEpoch, !Task.isCancelled else { return }
+            agentDetail = detail
+            updateTurnFromDetail()
+            agentDetailError = nil
+            noteSuccess()
+        } catch {
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.agentDetailError = message
+            }
         }
     }
 
     func refreshSessions() async {
-        guard let client else { return }
+        guard !isLoadingSessions else { return }
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else { return }
         isLoadingSessions = true
-        defer { isLoadingSessions = false }
-        do {
-            let response = try await client.agentEvents(tail: 100)
-            sessionMessages = response.events.compactMap { event in
-                guard let text = eventText(event), !text.isEmpty else { return nil }
-                return SessionMessageItem(
-                    id: event.id,
-                    role: eventRole(event),
-                    text: text,
-                    ts: event.ts,
-                    kind: event.type
-                )
+        sessionsError = nil
+        agentDetailError = nil
+        defer {
+            if epoch == sessionEpoch {
+                isLoadingSessions = false
             }
+        }
+        do {
+            let detail = try await client.agentDetail()
+            guard epoch == sessionEpoch, !Task.isCancelled else { return }
+            agentDetail = detail
+            agentDetailError = nil
+            updateTurnFromDetail()
+            let activePager = ensurePager(client: client)
+            try await activePager.loadLatest()
+            guard epoch == sessionEpoch, !Task.isCancelled else { return }
+            await syncPagerState(epoch: epoch)
+            await syncServerTime(client: client)
+            guard epoch == sessionEpoch, !Task.isCancelled else { return }
+            sessionsError = nil
+            noteSuccess()
         } catch {
-            lastError = error.localizedDescription
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.sessionsError = message
+                self?.agentDetailError = message
+            }
         }
     }
 
-    func uploadImage(data: Data, mimeType: String) async throws -> UploadedMedia {
-        guard let client else { throw AppModelError.notConfigured }
-        let request = client.buildRequest(
-            method: "POST",
-            path: "/api/v1/agent/images",
-            headers: ["Content-Type": mimeType],
-            body: data
-        )
-        let saved = try await client.send(request, decoding: ImageUploadPayload.self)
-        return UploadedMedia(id: saved.id, path: saved.path, bytes: saved.bytes, kind: "image")
+    func loadOlderEvents() async {
+        guard !isLoadingOlder, let pager else { return }
+        isLoadingOlder = true
+        let epoch = sessionEpoch
+        defer { isLoadingOlder = false }
+        do {
+            try await pager.loadOlder()
+            guard epoch == sessionEpoch, !Task.isCancelled else { return }
+            await syncPagerState(epoch: epoch)
+            sessionsError = nil
+            noteSuccess()
+        } catch {
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.sessionsError = message
+            }
+        }
     }
 
-    func uploadFile(data: Data, name: String, mimeType: String) async throws -> UploadedMedia {
-        guard let client else { throw AppModelError.notConfigured }
-        let saved = try await client.uploadFile(name: name, contentType: mimeType, body: data)
-        return UploadedMedia(id: saved.id, path: saved.path, bytes: saved.bytes, kind: saved.kind)
+    func loadFocuses() async {
+        guard !isLoadingFocuses else { return }
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else { return }
+        isLoadingFocuses = true
+        focusListError = nil
+        defer {
+            if epoch == sessionEpoch {
+                isLoadingFocuses = false
+            }
+        }
+        do {
+            let response = try await client.focusList()
+            guard epoch == sessionEpoch, !Task.isCancelled else { return }
+            focuses = response.items
+            unreadCount = response.unreadCount ?? response.items.filter { $0.unread == true }.count
+            focusListError = nil
+            noteSuccess()
+        } catch {
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.focusListError = message
+            }
+        }
     }
 
-    func mediaURL(for pathOrName: String) -> URL? {
-        resolveMediaURL(pathOrName)
+    func loadFocusDetail(id: String) async {
+        if focusDetailItem?.id != id {
+            focusDetailItem = nil
+            focusEvents = nil
+        }
+        guard !isLoadingFocusDetail else { return }
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else { return }
+        isLoadingFocusDetail = true
+        focusDetailError = nil
+        defer {
+            if epoch == sessionEpoch {
+                isLoadingFocusDetail = false
+            }
+        }
+        do {
+            async let detailRequest = client.focusDetail(id: id)
+            async let eventsRequest = client.focusEvents(id: id, limit: 100)
+            let (detail, events) = try await (detailRequest, eventsRequest)
+            guard epoch == sessionEpoch, !Task.isCancelled else { return }
+            focusDetailItem = detail.item
+            focusEvents = events
+            focusDetailError = nil
+            noteSuccess()
+        } catch {
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.focusDetailError = message
+            }
+        }
     }
 
-    func resolveMediaURL(_ input: String) -> URL? {
-        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if let absolute = URL(string: trimmed),
-           let scheme = absolute.scheme?.lowercased(),
-           scheme == "http" || scheme == "https" {
-            return absolute
-        }
-        guard let base = activeBaseURL ?? normalizedBaseURL() else { return nil }
-        if trimmed.hasPrefix("/api/") {
-            let baseString = base.absoluteString.hasSuffix("/") ? String(base.absoluteString.dropLast()) : base.absoluteString
-            return URL(string: baseString + trimmed)
-        }
-        let rawName: String
-        if trimmed.hasPrefix("/media/") {
-            rawName = String(trimmed.dropFirst("/media/".count))
-        } else if trimmed.hasPrefix("media/") {
-            rawName = String(trimmed.dropFirst("media/".count))
-        } else if trimmed.contains("/") {
-            rawName = URL(fileURLWithPath: trimmed).lastPathComponent
-        } else {
-            rawName = trimmed
-        }
-        let name = rawName.contains("/") ? URL(fileURLWithPath: rawName).lastPathComponent : rawName
-        guard !name.isEmpty else { return nil }
-        if let client {
-            return client.mediaURL(name: name)
-        }
-        let baseString = base.absoluteString.hasSuffix("/") ? String(base.absoluteString.dropLast()) : base.absoluteString
-        return URL(string: baseString + "/media/" + CtrlAPIClient.percentEncodedRFC3986(name))
+    func refreshSettingsData() async {
+        await loadAgentDetail()
+        await loadSettings()
+        await loadOnboarding()
     }
 
-    func probeRange(url: URL, bytes: Int) async throws -> RangeProbeResult {
-        let bounded = max(1, bytes)
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.setValue("bytes=0-\(bounded - 1)", forHTTPHeaderField: "Range")
-        for (name, value) in authorizationHeaders() {
-            request.setValue(value, forHTTPHeaderField: name)
+    private func performUnlock(token rawToken: String) async {
+        let trimmed = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = normalizedURL(from: serverURLText) else {
+            let message = localized("errors.invalidURL")
+            authState = .failed(message)
+            authErrorMessage = message
+            return
         }
-        let started = Date()
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let elapsedMs = Int(Date().timeIntervalSince(started) * 1000.0)
-        guard let http = response as? HTTPURLResponse else {
-            throw AppModelError.invalidResponse
+        let previousURL = serverURL
+        if previousURL != url {
+            try? KeychainTokenStore().delete()
         }
-        return RangeProbeResult(
-            statusCode: http.statusCode,
-            contentType: http.value(forHTTPHeaderField: "content-type"),
-            contentRange: http.value(forHTTPHeaderField: "content-range"),
-            acceptRanges: http.value(forHTTPHeaderField: "accept-ranges"),
-            byteCount: data.count,
-            elapsedMs: elapsedMs,
-            etag: http.value(forHTTPHeaderField: "etag")
-        )
+        serverURLText = url.absoluteString
+        serverURL = url
+        persistServerURL(url)
+        authErrorMessage = nil
+        pairPollTask?.cancel()
+        pairPollTask = nil
+        pairPhase = .idle
+        pairCode = nil
+        pairOpenURL = nil
+        pairExpiresAt = nil
+        sessionEpoch += 1
+        cancelRefreshTasks()
+        await stopStream()
+        authState = .checking
+        isAuthenticating = true
+        defer { isAuthenticating = false }
+        let newSession = AuthSession(serverURL: url, tokenStore: KeychainTokenStore())
+        session = newSession
+        let epoch = sessionEpoch
+        do {
+            let probe = CtrlAPIClient(baseURL: url)
+            let status = try await probe.authStatus(retryPolicy: .none)
+            if Task.isCancelled || epoch != sessionEpoch { return }
+            if !status.required || status.authenticated {
+                let state = try await newSession.restore()
+                if Task.isCancelled || epoch != sessionEpoch { return }
+                authState = state
+                switch state {
+                case .authenticated:
+                    authErrorMessage = nil
+                    startActivationTask()
+                case .required:
+                    authErrorMessage = localized("unlock.required")
+                case .failed:
+                    authErrorMessage = localized("errors.generic")
+                case .checking, .unknown:
+                    break
+                }
+                return
+            }
+            guard !trimmed.isEmpty else {
+                authState = .required
+                authErrorMessage = localized("unlock.required")
+                return
+            }
+            let state = try await newSession.connect(token: trimmed)
+            if Task.isCancelled || epoch != sessionEpoch { return }
+            authState = state
+            switch state {
+            case .authenticated:
+                authErrorMessage = nil
+                startActivationTask()
+            case .required:
+                authErrorMessage = localized("auth.invalidToken")
+            case .failed:
+                authErrorMessage = localized("errors.generic")
+            case .checking, .unknown:
+                break
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            if Task.isCancelled || epoch != sessionEpoch { return }
+            let message = localizedError(error)
+            let state = await newSession.state
+            if case .required = state {
+                authState = .required
+            } else if case .failed = state {
+                authState = .failed(message)
+            } else {
+                authState = .failed(message)
+            }
+            authErrorMessage = message
+        }
     }
 
-    private func normalizedBaseURL() -> URL? {
-        let raw = baseURLText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: raw),
+    private func startActivationTask() {
+        let epoch = sessionEpoch
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard epoch == self.sessionEpoch else { return }
+            await self.activateAuthenticatedSession()
+        }
+        authTask = task
+    }
+
+    private func activateAuthenticatedSession() async {
+        let epoch = sessionEpoch
+        await loadSettings()
+        guard epoch == sessionEpoch, !Task.isCancelled else { return }
+        await loadOnboarding()
+        guard epoch == sessionEpoch, !Task.isCancelled else { return }
+        await loadFocuses()
+        guard epoch == sessionEpoch, !Task.isCancelled else { return }
+        await refreshSessions()
+        guard epoch == sessionEpoch, !Task.isCancelled else { return }
+        await startStream()
+    }
+
+    private func registerAndPollPair(url: URL) async {
+        let client = CtrlAPIClient(baseURL: url)
+        let generated = Self.generatePairCode()
+        do {
+            let registered = try await client.registerPair(code: generated)
+            if Task.isCancelled { return }
+            let resolvedCode = registered.code.isEmpty ? generated : registered.code
+            let ttlMs = max(registered.expiresInMs, 1000)
+            let expiresAt = Date().addingTimeInterval(Double(ttlMs) / 1000.0)
+            pairCode = resolvedCode
+            pairExpiresAt = expiresAt
+            pairOpenURL = pairPageURL(baseURL: url, code: resolvedCode)
+            pairPhase = .waiting
+            await pollPair(client: client, code: resolvedCode, expiresAt: expiresAt)
+        } catch is CancellationError {
+            return
+        } catch {
+            if Task.isCancelled { return }
+            pairPhase = .failed(localizedError(error))
+        }
+    }
+
+    private func pollPair(client: CtrlAPIClient, code: String, expiresAt: Date) async {
+        while !Task.isCancelled {
+            if Date() >= expiresAt {
+                pairPhase = .expired
+                pairCode = nil
+                pairOpenURL = nil
+                pairExpiresAt = nil
+                return
+            }
+            do {
+                let reply = try await client.pollPair(code: code)
+                if Task.isCancelled { return }
+                let status = reply.status.lowercased()
+                if status == "approved" {
+                    if let token = reply.token, !token.isEmpty {
+                        pairPhase = .approved
+                        await completePairing(token: token)
+                        return
+                    }
+                    pairPhase = .failed(localized("errors.invalidToken"))
+                    return
+                }
+                if status == "expired" {
+                    pairPhase = .expired
+                    pairCode = nil
+                    pairOpenURL = nil
+                    pairExpiresAt = nil
+                    return
+                }
+                if status == "cancelled" || status == "canceled" {
+                    pairPhase = .cancelled
+                    pairCode = nil
+                    pairOpenURL = nil
+                    pairExpiresAt = nil
+                    return
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                if Task.isCancelled { return }
+                if let apiError = error as? CtrlAPIError, apiError.statusCode == 404 {
+                    pairPhase = .expired
+                    pairCode = nil
+                    pairOpenURL = nil
+                    pairExpiresAt = nil
+                    return
+                }
+                pairPhase = .failed(localizedError(error))
+                return
+            }
+            let remaining = expiresAt.timeIntervalSinceNow
+            if remaining <= 0 {
+                pairPhase = .expired
+                pairCode = nil
+                pairOpenURL = nil
+                pairExpiresAt = nil
+                return
+            }
+            let waitMs = min(2000, max(250, Int(remaining * 1000.0)))
+            do {
+                try await Task.sleep(nanoseconds: UInt64(waitMs) * 1_000_000)
+            } catch {
+                return
+            }
+        }
+    }
+
+    private func completePairing(token: String) async {
+        let url = serverURL
+        sessionEpoch += 1
+        cancelRefreshTasks()
+        await stopStream()
+        authErrorMessage = nil
+        authState = .checking
+        isAuthenticating = true
+        defer { isAuthenticating = false }
+        let newSession = AuthSession(serverURL: url, tokenStore: KeychainTokenStore())
+        session = newSession
+        let epoch = sessionEpoch
+        do {
+            let state = try await newSession.connect(token: token)
+            if Task.isCancelled || epoch != sessionEpoch { return }
+            authState = state
+            switch state {
+            case .authenticated:
+                authErrorMessage = nil
+                pairPhase = .approved
+                startActivationTask()
+            case .required:
+                let message = localized("auth.invalidToken")
+                authErrorMessage = message
+                pairPhase = .failed(message)
+            case .failed:
+                let message = localized("errors.generic")
+                authErrorMessage = message
+                pairPhase = .failed(message)
+            case .checking, .unknown:
+                break
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            if Task.isCancelled || epoch != sessionEpoch { return }
+            let message = localizedError(error)
+            authState = await newSession.state
+            authErrorMessage = message
+            pairPhase = .failed(message)
+        }
+    }
+
+    private func normalizedURL(from text: String) -> URL? {
+        let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty,
+              let url = URL(string: raw),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
               let host = url.host,
@@ -472,54 +893,318 @@ final class AppModel {
         return url
     }
 
-    private func syncServerTime(using client: CtrlAPIClient) async {
+    private func persistServerURL(_ url: URL) {
+        UserDefaults.standard.set(url.absoluteString, forKey: Self.serverURLKey)
+    }
+
+    private func pairPageURL(baseURL: URL, code: String) -> URL? {
+        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
+              components.scheme != nil,
+              components.host != nil else {
+            return nil
+        }
+        components.path = "/pair"
+        components.queryItems = [URLQueryItem(name: "code", value: code)]
+        components.fragment = nil
+        return components.url
+    }
+
+    private static func generatePairCode() -> String {
+        var generator = SystemRandomNumberGenerator()
+        let characters = (0..<8).map { _ in
+            pairAlphabet.randomElement(using: &generator) ?? "0"
+        }
+        return String(characters)
+    }
+
+    private func currentAuthorizedClient() async -> CtrlAPIClient? {
+        guard let session else { return nil }
+        do {
+            return try await session.authorizedClient()
+        } catch let error as CtrlAuthError where error == .missingToken {
+            if authState == .authenticated {
+                return CtrlAPIClient(baseURL: serverURL)
+            }
+            await handleUnauthorized()
+            return nil
+        } catch {
+            await handleUnauthorized()
+            return nil
+        }
+    }
+
+    private func handleFailure(_ error: Error, epoch: Int, setError: (String) -> Void) async {
+        if Task.isCancelled || error is CancellationError {
+            return
+        }
+        if epoch != sessionEpoch {
+            return
+        }
+        if isUnauthorized(error) {
+            await handleUnauthorized()
+            return
+        }
+        if let session {
+            _ = await session.classify(error)
+        }
+        if epoch != sessionEpoch {
+            return
+        }
+        noteFailure(error)
+        setError(localizedError(error))
+    }
+
+    private func isUnauthorized(_ error: Error) -> Bool {
+        if let authError = error as? CtrlAuthError {
+            return authError == .unauthorized || authError == .invalidToken
+        }
+        if let apiError = error as? CtrlAPIError, let code = apiError.statusCode {
+            return code == 401 || code == 403
+        }
+        return false
+    }
+
+    private func isTransportError(_ error: Error) -> Bool {
+        if let apiError = error as? CtrlAPIError {
+            if case .transport = apiError {
+                return true
+            }
+        }
+        if let authError = error as? CtrlAuthError {
+            if case .transport = authError {
+                return true
+            }
+        }
+        if error is URLError {
+            return true
+        }
+        return false
+    }
+
+    private func noteFailure(_ error: Error) {
+        if isTransportError(error) {
+            isOffline = true
+        }
+    }
+
+    private func noteSuccess() {
+        isOffline = false
+    }
+
+    private func handleUnauthorized() async {
+        sessionEpoch += 1
+        cancelRefreshTasks()
+        await stopStream()
+        if let current = session {
+            _ = await current.handleUnauthorized()
+        }
+        session = nil
+        resetAuthenticatedData()
+        authState = .required
+        authErrorMessage = localized("errors.unauthorized")
+    }
+
+    private func resetAuthenticatedData() {
+        onboarding = nil
+        isLoadingOnboarding = false
+        onboardingError = nil
+        agentDetail = nil
+        isLoadingAgentDetail = false
+        agentDetailError = nil
+        settingsResponse = nil
+        isLoadingSettings = false
+        settingsError = nil
+        focuses = []
+        unreadCount = 0
+        isLoadingFocuses = false
+        focusListError = nil
+        focusDetailItem = nil
+        focusEvents = nil
+        isLoadingFocusDetail = false
+        focusDetailError = nil
+        agentEvents = []
+        timelineItems = []
+        agentEventsTotal = 0
+        hasMoreOlder = false
+        isLoadingSessions = false
+        isLoadingOlder = false
+        sessionsError = nil
+        pager = nil
+        timeSync = nil
+        timeSyncError = nil
+        clockOffsetMs = 0
+        timeRTTMs = nil
+        lastTimeSync = nil
+        sseState = .disconnected
+        sseLastTopic = nil
+        sseLastFrameAt = nil
+        sseLastFrameEvent = nil
+        sseLastFrameID = nil
+        sseLastFramePreview = nil
+        sseLastError = nil
+        turnRunning = false
+    }
+
+    private func cancelRefreshTasks() {
+        focusRefreshTask?.cancel()
+        focusRefreshTask = nil
+        eventsRefreshTask?.cancel()
+        eventsRefreshTask = nil
+    }
+
+    private func ensurePager(client: CtrlAPIClient) -> AgentEventPager {
+        if let pager {
+            return pager
+        }
+        let created = AgentEventPager(client: client, pageSize: 50, view: "conversation")
+        pager = created
+        return created
+    }
+
+    private func syncPagerState(epoch: Int) async {
+        guard let pager else { return }
+        let events = await pager.events
+        let total = await pager.total
+        let more = await pager.hasMoreOlder
+        guard epoch == sessionEpoch, !Task.isCancelled else { return }
+        agentEvents = events
+        timelineItems = TimelineProjection.project(events)
+        agentEventsTotal = max(total, events.count)
+        hasMoreOlder = more
+    }
+
+    private func updateTurnFromDetail() {
+        if let running = agentDetail?.turn?["running"]?.boolValue {
+            turnRunning = running
+        }
+    }
+
+    private func syncServerTime(client: CtrlAPIClient) async {
+        guard !isSyncingTime else { return }
+        isSyncingTime = true
+        let epoch = sessionEpoch
+        defer { isSyncingTime = false }
         let sync = ServerTimeSync(client: client)
         timeSync = sync
         let accepted = await sync.sync()
+        guard epoch == sessionEpoch, !Task.isCancelled else { return }
         if accepted || sync.isSynced {
-            let serverMs = sync.now()
-            let localMs = Date().timeIntervalSince1970 * 1000.0
-            clockOffsetMs = serverMs - localMs
+            clockOffsetMs = sync.currentOffsetMs
             timeRTTMs = sync.rttMs
-            serverNow = Date(timeIntervalSince1970: serverMs / 1000.0)
             lastTimeSync = Date()
+            timeSyncError = nil
         } else {
             timeRTTMs = nil
-            if let message = sync.error, (lastError ?? "").isEmpty {
-                lastError = message
+            timeSyncError = localized("errors.transport")
+        }
+    }
+
+    private func refreshEventsIncremental() async {
+        guard !isLoadingSessions, let pager else { return }
+        let epoch = sessionEpoch
+        isLoadingSessions = true
+        defer {
+            if epoch == sessionEpoch {
+                isLoadingSessions = false
+            }
+        }
+        do {
+            let current = await pager.events
+            if current.isEmpty {
+                try await pager.loadLatest()
+            } else {
+                try await pager.loadSince()
+            }
+            guard epoch == sessionEpoch, !Task.isCancelled else { return }
+            await syncPagerState(epoch: epoch)
+            sessionsError = nil
+            noteSuccess()
+        } catch {
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.sessionsError = message
             }
         }
     }
 
-    private func startStream(client: CtrlAPIClient, token: String) async {
+    private func scheduleFocusRefresh(focusID: String?) {
+        focusRefreshTask?.cancel()
+        focusRefreshTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await Task.sleep(nanoseconds: 250_000_000)
+            } catch {
+                return
+            }
+            if Task.isCancelled { return }
+            await self.loadFocuses()
+            if Task.isCancelled { return }
+            if let focusID, self.focusDetailItem?.id == focusID {
+                await self.loadFocusDetail(id: focusID)
+            }
+        }
+    }
+
+    private func scheduleEventsRefresh() {
+        eventsRefreshTask?.cancel()
+        eventsRefreshTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await Task.sleep(nanoseconds: 200_000_000)
+            } catch {
+                return
+            }
+            if Task.isCancelled { return }
+            await self.refreshEventsIncremental()
+            if Task.isCancelled { return }
+            await self.loadAgentDetail()
+        }
+    }
+
+    private func startStream() async {
+        guard let session else { return }
+        await stopStream()
+        guard let client = await currentAuthorizedClient() else { return }
+        let token = await session.token
         guard let endpoint = client.url(path: "/api/v1/stream") else {
-            sseLastError = "Invalid stream URL"
+            sseLastError = localized("errors.invalidURL")
+            sseState = .disconnected
             return
         }
-        let stream = SSEClient(endpoint: endpoint, token: token.isEmpty ? nil : token)
-        self.stream = stream
+        let generation = UUID()
+        streamGeneration = generation
+        let newStream = SSEClient(
+            endpoint: endpoint,
+            token: token,
+            retryPolicy: SSERetryPolicy(),
+            deduplicate: true
+        )
+        stream = newStream
         sseState = .connecting
         sseLastError = nil
-        _ = await stream.start(
+        _ = await newStream.start(
             onFrame: { [weak self] frame in
                 Task { @MainActor [weak self] in
-                    self?.handleFrame(frame)
+                    guard let self, self.streamGeneration == generation else { return }
+                    self.handleFrame(frame)
                 }
             },
             onState: { [weak self] state in
                 Task { @MainActor [weak self] in
-                    self?.applyStreamState(state)
+                    guard let self, self.streamGeneration == generation else { return }
+                    self.applyStreamState(state)
                 }
             }
         )
     }
 
-    private func disconnectStream() async {
-        if let stream {
-            await stream.stop()
-        }
+    private func stopStream() async {
+        let current = stream
         stream = nil
-        sseLastError = nil
+        streamGeneration = UUID()
+        if let current {
+            await current.stop()
+        }
+        sseState = .disconnected
     }
 
     private func applyStreamState(_ state: SSEConnectionState) {
@@ -531,9 +1216,10 @@ final class AppModel {
         case .open:
             sseState = .connected
             sseLastError = nil
-        case .retrying(let attempt, let delayMs):
+            isOffline = false
+        case .retrying:
             sseState = .reconnecting
-            sseLastError = "retry \(attempt) in \(delayMs) ms"
+            sseLastError = localized("errors.sseDisconnected")
         case .closed:
             sseState = .disconnected
         }
@@ -542,95 +1228,32 @@ final class AppModel {
     private func handleFrame(_ frame: SSEFrame) {
         let envelope = try? frame.decodeEvent()
         let topic = envelope?.topic ?? frame.event ?? "message"
+        let data = envelope?.data
         sseLastTopic = topic
         sseLastFrameAt = Date()
-        if topic == "focus.update" {
-            Task {
-                try? await Task.sleep(for: .milliseconds(250))
-                await loadFocuses()
-            }
-        } else if topic == "turn.state" || topic == "events.append" || topic == "turn.delta" {
-            Task {
-                try? await Task.sleep(for: .milliseconds(250))
-                await refreshSessions()
-            }
+        sseLastFrameEvent = frame.event
+        sseLastFrameID = frame.id
+        sseLastFramePreview = AppFormat.clipped(frame.data, limit: 160)
+        if topic == "turn.state" {
+            updateTurnState(data: data)
+        } else if topic == "turn.delta" || topic == "tool.execution" {
+            turnRunning = true
+        }
+        switch topic {
+        case "focus.update":
+            let focusID = data?["id"]?.stringValue ?? data?["focusId"]?.stringValue
+            scheduleFocusRefresh(focusID: focusID)
+        case "events.append", "turn.state", "turn.delta", "tool.execution":
+            scheduleEventsRefresh()
+        default:
+            break
         }
     }
 
-    private func loadFocusMessages(client: CtrlAPIClient, id: String) async -> [FocusMessageItem] {
-        let encoded = CtrlAPIClient.percentEncodedRFC3986(id)
-        let request = client.buildRequest(
-            method: "GET",
-            path: "/api/v1/focus/\(encoded)/events",
-            query: [URLQueryItem(name: "limit", value: "100")]
-        )
-        do {
-            let payload = try await client.send(request, decoding: FocusEventsPayload.self)
-            return (payload.messages ?? []).enumerated().map { index, message in
-                FocusMessageItem(
-                    id: message.id ?? "message-\(index)",
-                    role: message.sender ?? "message",
-                    text: message.text ?? "",
-                    at: message.createdAt ?? ""
-                )
-            }
-        } catch {
-            return []
-        }
-    }
-
-    private func eventText(_ event: AgentEvent) -> String? {
-        let candidates: [String?] = [
-            event.data?["text"]?.stringValue,
-            event.data?["content"]?.stringValue,
-            event.data?["message"]?.stringValue,
-            event.data?["preview"]?.stringValue
-        ]
-        for candidate in candidates {
-            if let value = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
-                return value
-            }
-        }
-        if let raw = event.data?.stringValue, !raw.isEmpty {
-            return raw
-        }
-        return nil
-    }
-
-    private func eventRole(_ event: AgentEvent) -> String {
-        let type = event.type.lowercased()
-        if type.contains("user") {
-            return "user"
-        }
-        if type.contains("assistant") {
-            return "assistant"
-        }
-        if type.contains("tool") {
-            return "tool"
-        }
-        if type.contains("system") {
-            return "system"
-        }
-        return "event"
-    }
-
-    private func formatJSONValue(_ value: JSONValue) -> String {
-        switch value {
-        case .null:
-            return "-"
-        case .bool(let flag):
-            return flag ? "true" : "false"
-        case .number(let number):
-            if number.rounded() == number {
-                return String(Int(number))
-            }
-            return String(number)
-        case .string(let text):
-            return text
-        case .array(let items):
-            return "[\(items.count)]"
-        case .object(let object):
-            return "{\(object.count)}"
+    private func updateTurnState(data: JSONValue?) {
+        let turn = data?["turn"] ?? data
+        if let running = turn?["running"]?.boolValue {
+            turnRunning = running
         }
     }
 }

@@ -527,6 +527,198 @@
         416
       ],
       "notes": "Media serving outside /api; prefix MEDIA_PREFIX is /media/. Range bytes=start-end returns 206 with Content-Range and Accept-Ranges: bytes; invalid range returns 416; conditional If-None-Match/If-Modified-Since returns 304. Accept-Ranges: bytes, ETag, Cache-Control, Content-Disposition and Content-Length are sent. Images/videos are inline; text/binary are attachments. See mediaRange section for full header and status contract."
+    },
+    {
+      "id": "authLogout",
+      "method": "POST",
+      "path": "/api/v1/auth/logout",
+      "sourcePath": "/api/auth/logout",
+      "auth": "bearer-or-session",
+      "requestFields": [],
+      "responseFields": [
+        "ok"
+      ],
+      "responseHeaders": [
+        "set-cookie"
+      ],
+      "statusCodes": [
+        200,
+        401,
+        405
+      ],
+      "notes": "JSON logout. Requires Bearer or cookie session; returns {ok: true} and clears ctrl_session cookie (Set-Cookie Max-Age=0). Unauthenticated callers get 401 {error: 'unauthorized'}. Source route is unversioned /api/auth/logout, reached through unversion()."
+    },
+    {
+      "id": "authPairRegister",
+      "method": "POST",
+      "path": "/api/v1/auth/pair",
+      "sourcePath": "/api/auth/pair",
+      "auth": "public",
+      "requestFields": [
+        "code"
+      ],
+      "responseFields": [
+        "status",
+        "code",
+        "expiresInMs"
+      ],
+      "statusCodes": [
+        200,
+        400,
+        405,
+        409
+      ],
+      "notes": "Device pairing registration: JSON body {code} with 8 Crockford base32 characters (case-insensitive). Returns {status: 'pending', code, expiresInMs} (TTL 5 minutes). A duplicate pending code returns 409; invalid code returns 400. The logged-in browser approves at POST /api/v1/auth/pair/:code/approve with a session cookie; the device then polls GET /api/v1/auth/pair/:code."
+    },
+    {
+      "id": "authPairPoll",
+      "method": "GET",
+      "path": "/api/v1/auth/pair/:code",
+      "sourcePath": "/api/auth/pair/:code",
+      "auth": "public",
+      "requestFields": [],
+      "responseFields": [
+        "status",
+        "token?"
+      ],
+      "statusCodes": [
+        200,
+        404,
+        405
+      ],
+      "notes": "Device pairing poll. Returns {status: 'pending'} until approved, then {status: 'approved', token} once and removes the pending code. Unknown or expired codes return 404 {error: 'unknown or expired pairing code'}. Never log or persist the token in URLs; store it in the platform secure store."
+    },
+    {
+      "id": "onboarding",
+      "method": "GET|PUT",
+      "path": "/api/v1/onboarding",
+      "sourcePath": "/api/onboarding",
+      "auth": "bearer-or-session",
+      "requestFields": [
+        "status?",
+        "step?",
+        "providerSkipped?"
+      ],
+      "responseFields": [
+        "version",
+        "status",
+        "needsOnboarding",
+        "step",
+        "providerSkipped",
+        "firstRun",
+        "providerConfigured",
+        "dataDir",
+        "workspace",
+        "container",
+        "completedAt",
+        "skippedAt",
+        "signals"
+      ],
+      "signalsFields": [
+        "providers",
+        "sessions",
+        "events",
+        "focus",
+        "memories",
+        "proposals",
+        "settings",
+        "configFile"
+      ],
+      "statusCodes": [
+        200,
+        400,
+        401,
+        405
+      ],
+      "notes": "First-run onboarding snapshot. GET returns OnboardingSnapshot; PUT accepts optional status (pending|completed|skipped), step (welcome|provider|preferences|first-message), providerSkipped (boolean) and returns the updated snapshot. signals summarizes local data/provider state; needsOnboarding is status === pending. Source route /api/onboarding is reached through unversion()."
+    },
+    {
+      "id": "agentDetail",
+      "method": "GET",
+      "path": "/api/v1/agent",
+      "sourcePath": "/api/agent",
+      "auth": "bearer-or-session",
+      "requestFields": [],
+      "responseFields": [
+        "agent",
+        "session",
+        "resumePoint",
+        "turn",
+        "memory",
+        "selfEdit",
+        "proposals",
+        "jobs",
+        "scheduler?",
+        "heartbeat?",
+        "context?",
+        "restartPending?",
+        "restartDeferred?"
+      ],
+      "statusCodes": [
+        200,
+        401,
+        405,
+        503
+      ],
+      "notes": "Current agent/session snapshot for the main session: agent name, session meta (sessionId, createdAt, updatedAt, cwd, model, eventCount, lastSeq, uptimeSeconds), resumePoint, turn, memory/proposals/jobs counts, and optional scheduler/heartbeat/context/restart flags. Nested values are server-defined; clients should decode unknown fields tolerantly."
+    },
+    {
+      "id": "focusEvents",
+      "method": "GET",
+      "path": "/api/v1/focus/:id/events",
+      "sourcePath": "/api/focus/:id/events",
+      "auth": "bearer-or-session",
+      "requestFields": [],
+      "queryParams": [
+        "limit?"
+      ],
+      "responseFields": [
+        "id?",
+        "title?",
+        "goal?",
+        "state?",
+        "actorState?",
+        "actorStatus?",
+        "repo?",
+        "cwd?",
+        "sessionDir?",
+        "checks?",
+        "deployRequired?",
+        "stageSummary?",
+        "stages?",
+        "stageCurrent?",
+        "key?",
+        "evidence?",
+        "updatedAt?",
+        "roleId?",
+        "roleName?",
+        "activeSubagents?",
+        "usage?",
+        "limits?",
+        "messages",
+        "deliverable?",
+        "model?",
+        "activity?"
+      ],
+      "focusMessageFields": [
+        "id?",
+        "focusId?",
+        "seq?",
+        "sender?",
+        "mode?",
+        "text?",
+        "meta?",
+        "createdAt?"
+      ],
+      "statusCodes": [
+        200,
+        400,
+        401,
+        404,
+        405,
+        503
+      ],
+      "notes": "Focus actor detail plus recent messages. limit defaults to 50 and is capped at 200; invalid limits return 400. Only actor focus items are served here; legacy focus items return 404. messages are ordered oldest-to-newest slices of focus ledger rows; state is optional and normally derived from actorState/actorStatus."
     }
   ],
   "sse": {

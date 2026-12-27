@@ -20,7 +20,7 @@ targets:
         product: CtrlKit
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.ctrl.apple.phase0
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ctrl.apple.phase1
         PRODUCT_NAME: CtrlApp
         GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_FILE: CtrlApp/Info.plist
