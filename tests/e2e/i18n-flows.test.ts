@@ -433,8 +433,8 @@ async function seedSettingsDrafts(page: PageContext): Promise<any> {
     input.dispatchEvent(new Event('input', { bubbles: true }))
     document.querySelector('.setting-row[data-key="maxSearchChars"] .setting-more')?.click()
     const advanced = document.querySelector('.settings-advanced')
-    if (advanced && advanced.getAttribute('aria-expanded') === 'false') advanced.click()
-    const scroller = [...document.querySelectorAll('.work-page:not([hidden]) .work-body')].find((node) => node.scrollHeight > node.clientHeight) || document.scrollingElement
+    if (advanced && advanced.getAttribute('aria-pressed') === 'false') advanced.click()
+    const scroller = [...document.querySelectorAll('.work-page:not([hidden]) .work-body, .aside-scroll')].find((node) => node.scrollHeight > node.clientHeight) || document.scrollingElement
     window.__scroller = scroller
     scroller.scrollTop = Math.min(220, scroller.scrollHeight - scroller.clientHeight)
     return scroller.scrollTop
@@ -457,13 +457,16 @@ async function switchSettingsEnglish(page: PageContext, origin: string): Promise
   await page.evaluate(`(() => {
     const row = document.querySelector('.setting-row[data-key="language"]')
     row.querySelector('input[value="en-US"]').click()
-    row.querySelector('.btn-setting-save').click()
     return true
   })()`)
   await page.waitFor(`document.documentElement.lang === 'en-US'`, 10_000)
-  await sleep(500)
   await waitServerLanguage(origin, "en-US")
+  await page.waitFor(`document.querySelector('.setting-row[data-key="language"] .row-feedback')?.textContent === 'Saved'`, 10_000)
+  await sleep(150)
   return JSON.parse(await page.evaluate<any>(`JSON.stringify({
+    saveHidden: document.querySelector('.setting-row[data-key="language"] .btn-setting-save')?.hidden,
+    radiosDisabled: [...document.querySelectorAll('.setting-row[data-key="language"] .setting-radio-input')].some((node) => node.disabled),
+    feedback: document.querySelector('.setting-row[data-key="language"] .row-feedback')?.textContent,
     top: window.__scroller.scrollTop,
     draft: document.querySelector('.setting-row[data-key="maxSearchChars"] input.setting-input')?.value,
     moreOpen: document.querySelector('.setting-row[data-key="maxSearchChars"] .setting-more')?.getAttribute('aria-expanded'),
@@ -565,6 +568,9 @@ test("settings language, theme and palette apply live without reload and keep dr
       assert.equal(draft.editorOpen, true)
       const live = await switchSettingsEnglish(page, fixture.origin)
       assert.equal(live.lang, "en-US")
+      assert.equal(live.saveHidden, true, "language row never asks for a second save click")
+      assert.equal(live.radiosDisabled, false, "language radios stay usable while persisting")
+      assert.equal(live.feedback, "Saved")
       assert.equal(live.top, 220)
       assert.equal(live.draft, "4321")
       assert.equal(live.moreOpen, "true")
@@ -600,6 +606,263 @@ test("settings language, theme and palette apply live without reload and keep dr
       assert.deepEqual(relevantErrors(devtools), [])
       await page.close()
     })
+  } finally {
+    await fixture.running.close()
+    await rmTree(fixture.root)
+    await rmTree(fixture.workspace)
+  }
+})
+
+async function installLanguageMock(page: PageContext): Promise<void> {
+  await page.evaluate(`(() => {
+    window.__langCalls = []
+    window.__langDelay = 0
+    window.__langFailNext = false
+    const original = window.fetch.bind(window)
+    window.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input && input.url ? input.url : String(input)
+      const method = init && init.method ? String(init.method).toUpperCase() : "GET"
+      const body = init && typeof init.body === "string" ? init.body : ""
+      const isLanguage = url.includes("/api/v1/settings") && ((method === "POST" && body.includes('"language"')) || (method === "DELETE" && url.includes("key=language")))
+      if (isLanguage) {
+        window.__langCalls.push({ method, url, body })
+        const delay = window.__langDelay || 0
+        if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
+        if (window.__langFailNext) {
+          window.__langFailNext = false
+          return new Response(JSON.stringify({ error: "mock language failure" }), { status: 500, headers: { "content-type": "application/json" } })
+        }
+      }
+      return original(input, init)
+    }
+    return true
+  })()`)
+}
+
+async function selectLanguage(page: PageContext, value: string): Promise<void> {
+  await page.evaluate(`(() => {
+    const input = document.querySelector('.setting-row[data-key="language"] input[value="${value}"]')
+    if (!input) throw new Error("missing language ${value}")
+    input.click()
+    return true
+  })()`)
+}
+
+async function readSettingsLiveState(page: PageContext): Promise<any> {
+  return JSON.parse(await page.evaluate<any>(`JSON.stringify({
+    lang: document.documentElement.lang,
+    workName: document.getElementById('work-name')?.textContent,
+    checked: document.querySelector('.setting-row[data-key="language"] input:checked')?.value,
+    saveHidden: document.querySelector('.setting-row[data-key="language"] .btn-setting-save')?.hidden,
+    radios: [...document.querySelectorAll('.setting-row[data-key="language"] .setting-radio-input')].map((node) => ({ value: node.value, checked: node.checked, disabled: node.disabled, label: node.getAttribute('aria-label') })),
+    groupRole: document.querySelector('.setting-row[data-key="language"] .setting-segmented')?.getAttribute('role'),
+    groupLabelled: document.querySelector('.setting-row[data-key="language"] .setting-segmented')?.getAttribute('aria-labelledby') === document.querySelector('.setting-row[data-key="language"] .setting-label')?.id,
+    statusRole: document.querySelector('.setting-row[data-key="language"] .row-feedback')?.getAttribute('role'),
+    errorRole: document.querySelector('.setting-row[data-key="language"] .setting-error')?.getAttribute('role'),
+    errorHidden: document.querySelector('.setting-row[data-key="language"] .setting-error')?.hidden,
+    errorText: document.querySelector('.setting-row[data-key="language"] .setting-error')?.textContent,
+    feedback: document.querySelector('.setting-row[data-key="language"] .row-feedback')?.textContent,
+    top: window.__scroller ? window.__scroller.scrollTop : 0,
+    draft: document.querySelector('.setting-row[data-key="maxSearchChars"] input.setting-input')?.value,
+    moreOpen: document.querySelector('.setting-row[data-key="maxSearchChars"] .setting-more')?.getAttribute('aria-expanded'),
+    name: document.getElementById('provider-name')?.value,
+    base: document.getElementById('provider-baseurl')?.value,
+    key: document.getElementById('provider-apikey')?.value,
+    search: document.getElementById('provider-model-search')?.value,
+    customOpen: document.getElementById('provider-custom-model')?.open,
+    editorOpen: !document.getElementById('provider-editor')?.hidden,
+    advancedPressed: document.querySelector('.settings-advanced')?.getAttribute('aria-pressed'),
+    detailsOpen: [...document.querySelectorAll('#settings-panel details.settings-adv')].filter((node) => node.open).length
+  })`))
+}
+
+function assertSettingsDraftsKept(live: any): void {
+  assert.equal(live.top, 220)
+  assert.equal(live.draft, "4321")
+  assert.equal(live.moreOpen, "true")
+  assert.equal(live.name, "My Draft Endpoint")
+  assert.equal(live.base, "http://draft.example/v1")
+  assert.equal(live.key, "draft-key")
+  assert.equal(live.search, "demo")
+  assert.equal(live.customOpen, true)
+  assert.equal(live.editorOpen, true)
+  assert.equal(live.advancedPressed, "true")
+  assert.equal(live.detailsOpen, 4)
+}
+
+async function rapidSwitchEndsOnChinese(page: PageContext, origin: string): Promise<void> {
+  await installLanguageMock(page)
+  await page.evaluate(`window.__langDelay = 300; true`)
+  await selectLanguage(page, "en-US")
+  await selectLanguage(page, "zh-CN")
+  const immediate = await readSettingsLiveState(page)
+  assert.equal(immediate.lang, "zh-CN")
+  assert.equal(immediate.workName, "设置")
+  assert.equal(immediate.checked, "zh-CN")
+  assert.equal(immediate.saveHidden, true)
+  assert.equal(immediate.radios.every((radio: any) => radio.disabled === false), true)
+  assert.equal(immediate.groupRole, "radiogroup")
+  assert.equal(immediate.groupLabelled, true)
+  assert.equal(immediate.statusRole, "status")
+  assert.equal(immediate.errorRole, "alert")
+  await page.waitFor(`window.__langCalls.length >= 1`, 5_000)
+  await sleep(360)
+  const during = await readSettingsLiveState(page)
+  assert.equal(during.lang, "zh-CN", "an older response never flips the window back")
+  assert.equal(during.checked, "zh-CN")
+  await page.waitFor(`window.__langCalls.length >= 2`, 10_000)
+  await page.waitFor(`document.querySelector('.setting-row[data-key="language"] .row-feedback')?.textContent === '已保存'`, 10_000)
+  await waitServerLanguage(origin, "zh-CN")
+  const calls = await page.evaluate<any[]>(`window.__langCalls`)
+  assert.deepEqual(calls.map((call) => JSON.parse(call.body).values.language), ["en-US", "zh-CN"])
+  await page.evaluate(`window.__langDelay = 0; true`)
+}
+
+async function failedSwitchRollsBackChinese(page: PageContext, origin: string): Promise<void> {
+  await page.evaluate(`window.__langDelay = 180; window.__langFailNext = true; true`)
+  await selectLanguage(page, "en-US")
+  const optimistic = await readSettingsLiveState(page)
+  assert.equal(optimistic.lang, "en-US")
+  assert.equal(optimistic.workName, "Settings")
+  assert.equal(optimistic.checked, "en-US")
+  assert.equal(optimistic.radios.every((radio: any) => radio.disabled === false), true)
+  await page.waitFor(`document.documentElement.lang === 'zh-CN' && document.querySelector('.setting-row[data-key="language"] .setting-error')?.hidden === false`, 5_000)
+  const rolled = await readSettingsLiveState(page)
+  assert.equal(rolled.lang, "zh-CN")
+  assert.equal(rolled.workName, "设置")
+  assert.equal(rolled.checked, "zh-CN")
+  assert.equal(rolled.errorHidden, false)
+  assert.equal(rolled.errorRole, "alert")
+  assert.equal(rolled.errorText, "保存失败，请重试")
+  assert.equal(rolled.saveHidden, true)
+  assert.equal(rolled.radios.every((radio: any) => radio.disabled === false), true)
+  const saved = await api(origin, "GET", "/api/v1/settings")
+  assert.equal((saved.json.settings as Array<Record<string, unknown>>).find((item) => item.key === "language")?.value, "zh-CN")
+  assertSettingsDraftsKept(rolled)
+  await page.evaluate(`window.__langDelay = 0; true`)
+}
+
+async function successSwitchEnglish(page: PageContext, origin: string): Promise<void> {
+  await selectLanguage(page, "en-US")
+  await page.waitFor(`document.documentElement.lang === 'en-US'`, 5_000)
+  await waitServerLanguage(origin, "en-US")
+  await page.waitFor(`document.querySelector('.setting-row[data-key="language"] .row-feedback')?.textContent === 'Saved'`, 5_000)
+  const live = await readSettingsLiveState(page)
+  assert.equal(live.workName, "Settings")
+  assert.equal(live.checked, "en-US")
+  assert.equal(live.errorHidden, true)
+  assert.equal(live.saveHidden, true)
+  assert.equal(live.radios.some((radio: any) => radio.label === "Language: English"), true)
+  assert.deepEqual(await page.evaluate<string[]>(cjkScan("#settings-panel", true)), [])
+  assertSettingsDraftsKept(live)
+}
+
+async function failedSwitchRollsBackEnglish(page: PageContext, origin: string): Promise<void> {
+  await page.evaluate(`window.__langDelay = 180; window.__langFailNext = true; true`)
+  await selectLanguage(page, "zh-CN")
+  const optimistic = await readSettingsLiveState(page)
+  assert.equal(optimistic.lang, "zh-CN")
+  assert.equal(optimistic.workName, "设置")
+  await page.waitFor(`document.documentElement.lang === 'en-US' && document.querySelector('.setting-row[data-key="language"] .setting-error')?.textContent === 'Save failed. Please try again.'`, 5_000)
+  const rolled = await readSettingsLiveState(page)
+  assert.equal(rolled.workName, "Settings")
+  assert.equal(rolled.checked, "en-US")
+  assert.equal(rolled.errorRole, "alert")
+  assert.equal(rolled.errorHidden, false)
+  assert.equal(rolled.saveHidden, true)
+  assert.deepEqual(await page.evaluate<string[]>(cjkScan("#settings-panel", true)), [])
+  const saved = await api(origin, "GET", "/api/v1/settings")
+  assert.equal((saved.json.settings as Array<Record<string, unknown>>).find((item) => item.key === "language")?.value, "en-US")
+  assertSettingsDraftsKept(rolled)
+  await page.evaluate(`window.__langDelay = 0; true`)
+}
+
+async function resetLanguageToAuto(page: PageContext, origin: string): Promise<void> {
+  await page.evaluate(`(() => {
+    const reset = document.querySelector('.setting-row[data-key="language"] .btn-setting-reset')
+    if (!reset || reset.hidden) throw new Error("language reset is unavailable")
+    reset.click()
+    return true
+  })()`)
+  await page.waitFor(`document.documentElement.lang === 'zh-CN'`, 5_000)
+  await waitServerLanguage(origin, "auto")
+  await page.waitFor(`document.querySelector('.setting-row[data-key="language"] .row-feedback')?.textContent === '已恢复默认'`, 5_000)
+  const live = await readSettingsLiveState(page)
+  assert.equal(live.workName, "设置")
+  assert.equal(live.checked, "auto")
+  assert.equal(live.errorHidden, true)
+  assert.equal(live.saveHidden, true)
+  assertSettingsDraftsKept(live)
+}
+
+test("language selection persists immediately, serializes rapid switches and rolls back failures", async () => {
+  const fixture = await startFixture({ onboarding: "0", seedProvider: true })
+  try {
+    await withBrowser("zh-CN", async (devtools) => {
+      const page = await openPage(devtools, fixture.origin, { width: 1280, height: 900, mobile: false }, "light")
+      await openSettingsZh(page)
+      const draft = await seedSettingsDrafts(page)
+      assert.equal(draft.top, 220)
+      await rapidSwitchEndsOnChinese(page, fixture.origin)
+      await failedSwitchRollsBackChinese(page, fixture.origin)
+      await successSwitchEnglish(page, fixture.origin)
+      await failedSwitchRollsBackEnglish(page, fixture.origin)
+      await resetLanguageToAuto(page, fixture.origin)
+      assert.deepEqual(relevantErrors(devtools), [])
+      await page.close()
+    })
+  } finally {
+    await fixture.running.close()
+    await rmTree(fixture.root)
+    await rmTree(fixture.workspace)
+  }
+})
+
+const LANGUAGE_MATRIX = [
+  { name: "1280-light", width: 1280, height: 900, mobile: false, dpr: 1, scheme: "light" },
+  { name: "1280-dark", width: 1280, height: 900, mobile: false, dpr: 1, scheme: "dark" },
+  { name: "390-light", width: 390, height: 844, mobile: true, dpr: 3, scheme: "light" },
+  { name: "390-dark", width: 390, height: 844, mobile: true, dpr: 3, scheme: "dark" },
+]
+
+async function runLanguageMatrixConfig(fixture: { origin: string; running: RunningServer }, config: typeof LANGUAGE_MATRIX[number]): Promise<void> {
+  await api(fixture.origin, "DELETE", "/api/v1/settings")
+  await withBrowser("zh-CN", async (devtools) => {
+    const page = await openPage(devtools, fixture.origin, { width: config.width, height: config.height, mobile: config.mobile, dpr: config.dpr }, config.scheme as "light" | "dark")
+    try {
+      await openSettingsZh(page)
+      await seedSettingsDrafts(page)
+      await selectLanguage(page, "en-US")
+      await page.waitFor(`document.documentElement.lang === 'en-US'`, 5_000)
+      await waitServerLanguage(fixture.origin, "en-US")
+      await page.waitFor(`document.querySelector('.setting-row[data-key="language"] .row-feedback')?.textContent === 'Saved'`, 5_000)
+      await sleep(120)
+      const en = await readSettingsLiveState(page)
+      assert.equal(en.workName, "Settings")
+      assert.equal(en.saveHidden, true)
+      assert.equal(await page.evaluate<boolean>(`document.documentElement.scrollWidth <= document.documentElement.clientWidth && document.body.scrollWidth <= document.body.clientWidth`), true, `${config.name} English settings has no horizontal overflow`)
+      assert.deepEqual(await page.evaluate<string[]>(cjkScan("#settings-panel", true)), [], `${config.name} English settings has no Chinese leak`)
+      assertSettingsDraftsKept(en)
+      await selectLanguage(page, "zh-CN")
+      await page.waitFor(`document.documentElement.lang === 'zh-CN'`, 5_000)
+      await waitServerLanguage(fixture.origin, "zh-CN")
+      await sleep(160)
+      const zh = await readSettingsLiveState(page)
+      assert.equal(zh.workName, "设置")
+      assert.equal(zh.saveHidden, true)
+      assert.equal(await page.evaluate<boolean>(`document.documentElement.scrollWidth <= document.documentElement.clientWidth && document.body.scrollWidth <= document.body.clientWidth`), true, `${config.name} Chinese settings has no horizontal overflow`)
+      assertSettingsDraftsKept(zh)
+      assert.deepEqual(relevantErrors(devtools), [], `${config.name} has no console errors`)
+    } finally {
+      await page.close()
+    }
+  })
+}
+
+test("language switches apply instantly at 1280 and 390 in both themes without overflow or console errors", async () => {
+  const fixture = await startFixture({ onboarding: "0", seedProvider: true })
+  try {
+    for (const config of LANGUAGE_MATRIX) await runLanguageMatrixConfig(fixture, config)
   } finally {
     await fixture.running.close()
     await rmTree(fixture.root)

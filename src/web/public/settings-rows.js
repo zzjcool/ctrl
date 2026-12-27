@@ -1,19 +1,16 @@
-import { t, onLocaleChange } from "./i18n.js"
+import { t } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { iconMarkup } from "./icons.js"
 
 const rowSignatures = new WeakMap()
 
-let THEME_OPTIONS = [
-  { value: "auto", label: t("settings.follow-system") },
-  { value: "light", label: t("settings.light") },
-  { value: "dark", label: t("settings.dark") },
-]
-onLocaleChange(() => { THEME_OPTIONS = [
-  { value: "auto", label: t("settings.follow-system") },
-  { value: "light", label: t("settings.light") },
-  { value: "dark", label: t("settings.dark") },
-] })
+function themeOptions() {
+  return [
+    { value: "auto", label: t("settings.follow-system") },
+    { value: "light", label: t("settings.light") },
+    { value: "dark", label: t("settings.dark") },
+  ]
+}
 
 const PALETTE_OPTIONS = [
   { value: "candy", label: "candy" },
@@ -147,7 +144,7 @@ function languageOptions() {
 }
 
 function settingRadioControl(setting, draft, kind, onChange) {
-  const base = kind === "theme" ? THEME_OPTIONS : kind === "language" ? languageOptions() : PALETTE_OPTIONS
+  const base = kind === "theme" ? themeOptions() : kind === "language" ? languageOptions() : PALETTE_OPTIONS
   const options = settingOptionList(base, setting, draft)
   const group = el("div", kind === "palette" ? "setting-palette-grid" : "setting-segmented")
   group.setAttribute("role", "radiogroup")
@@ -278,7 +275,7 @@ function settingRowControl(api, state, setting, labelId, descId, onEdit) {
   actions.append(feedback, save, reset)
   const field = settingControlEl(setting, settingDraftOf(state, setting), (value) => {
     state.settingsDrafts[setting.key] = value
-    api.onDraftChange(setting.key)
+    api.onDraftChange(setting.key, value)
     onEdit()
   })
   const controlId = `set-${safeId(setting.key)}`
@@ -305,7 +302,7 @@ function settingRowSync(api, state, setting, parts) {
   const atFallback = settingAtFallbackOf(state, setting)
   const errorText = typeof api.errorText === "function" ? api.errorText(setting.key) : ""
   const feedbackText = typeof api.feedbackText === "function" ? api.feedbackText(setting.key) : ""
-  parts.save.hidden = !dirty
+  parts.save.hidden = setting.key === "language" ? true : !dirty
   parts.reset.hidden = atFallback && !dirty
   parts.reset.classList.toggle("is-idle", dirty && atFallback)
   parts.error.textContent = errorText
@@ -313,6 +310,7 @@ function settingRowSync(api, state, setting, parts) {
   parts.feedback.textContent = feedbackText
   parts.actions.hidden = parts.save.hidden && parts.reset.hidden && feedbackText === ""
   for (const node of parts.control.querySelectorAll("input, select, textarea")) {
+    if (node.type === "radio") node.checked = node.value === settingDraftOf(state, setting)
     if (errorText === "") node.removeAttribute("aria-invalid")
     else node.setAttribute("aria-invalid", "true")
   }

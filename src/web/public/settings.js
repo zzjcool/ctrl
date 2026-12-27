@@ -1,5 +1,6 @@
 import { t, applyLanguageSetting } from "./i18n.js"
 import { SETTINGS_API } from "./constants.js"
+import { localizeSettings, createSettingsLanguage, settingsBoundsError, settingValuePatch } from "./settings-language.js"
 import { el, retryButton, setBusy } from "./web-utils.js"
 import { messageOf, request } from "./api.js"
 import { state, els } from "./store.js"
@@ -16,7 +17,6 @@ const SETTING_BLOCKS = [
 ]
 const SETTING_BLOCK_OTHER = { id: "other", get label() { return t("settings.other") } }
 const SETTINGS_ADVANCED_KEY = "ctrl-settings-advanced"
-
 function byId(id) {
   if (typeof document === "undefined" || typeof document.getElementById !== "function") return null
   return document.getElementById(id)
@@ -56,13 +56,6 @@ function settingDraft(setting) {
 function settingDirty(setting) {
   return settingDraft(setting) !== settingText(setting.value)
 }
-function settingPatch(setting, raw) {
-  if (setting.kind !== "int") return raw
-  if (String(raw).trim() === "") return null
-  const parsed = Number(raw)
-  if (!Number.isFinite(parsed)) return null
-  return Math.trunc(parsed)
-}
 function settingBlockOf(setting) {
   for (const block of SETTING_BLOCKS) {
     if (block.id === setting.block) return block
@@ -90,8 +83,11 @@ function onSettingsApplied(hook) {
 function notifySettingsApplied() {
   for (const hook of settingsAppliedHooks) hook(state.settings)
 }
-function applySettingsPayload(data) {
-  if (data && Array.isArray(data.settings)) state.settings = data.settings.map(readSetting)
+function applySettingsPayload(data, adoptLanguage = false) {
+  if (data && Array.isArray(data.settings)) {
+    state.settings = data.settings.map(readSetting)
+    settingsLanguage.reconcile(state.settings, adoptLanguage === true)
+  }
   if (data && Array.isArray(data.clamped)) state.settingsClamped = data.clamped
   notifySettingsApplied()
 }
@@ -208,6 +204,21 @@ function settingsFlashRow(key, text, ms) {
   settingsRowTimers.set(key, timer)
 }
 
+const settingsLanguage = createSettingsLanguage({
+  state, request, messageOf, settingsApi: SETTINGS_API, applyLanguageSetting,
+  fallbackOf: () => settingText((settingOf("language") || {}).fallback ?? "auto"),
+  clearAllTransient: settingsRowTransientClearAll, flash: settingsFlashRow,
+  setError: (key, text) => { if (text === "") settingsRowErrors.delete(key); else settingsRowErrors.set(key, text) },
+  syncMeta: settingUpdateMeta, render: renderSettings,
+  applyLanguageView: (view, mode) => {
+    const current = settingOf("language")
+    if (!current) return
+    const next = view && typeof view === "object" && typeof view.label === "string"
+      ? readSetting(view)
+      : { ...current, value: view && view.value !== undefined ? view.value : current.fallback, overridden: mode !== "delete" }
+    state.settings = state.settings.map((item) => item.key === "language" ? next : item)
+  },
+})
 function settingUpdateMeta() {
   const count = byId("settings-count")
   if (count) {
@@ -229,17 +240,20 @@ const settingsRows = createSettingRows({
   registerRow: (key, sync) => settingsRowRegistry.set(key, sync),
   errorText: settingsRowError,
   feedbackText: settingsRowFeedbackText,
-  onDraftChange: (key) => {
+  onDraftChange: (key, value) => {
+    if (key === "language") { settingsLanguage.choose(value); return }
     if (key) settingsRowTransientClear(key)
     settingUpdateMeta()
   },
   onHelpToggle: settingsHelpToggle,
   onFold: (blockId) => settingsFoldToggle(blockId),
   onSave: (key, button) => {
+    if (key === "language") return
     setBusy(button, true)
     void saveSetting(key).finally(() => setBusy(button, false))
   },
   onReset: (key, button) => {
+    if (key === "language") { settingsLanguage.reset(); return }
     setBusy(button, true)
     void resetSetting(key).finally(() => setBusy(button, false))
   },
@@ -505,7 +519,6 @@ function settingsFocusRestore(key) {
   node.focus()
 }
 
-
 function settingsInside(node, root) {
   let current = node
   while (current) {
@@ -560,6 +573,7 @@ function renderSettings() {
   renderSettingsFeedback()
   const body = els.settingsBody
   if (!body) return
+  localizeSettings(state.settings)
   const focusedBefore = typeof document === "undefined" ? null : document.activeElement
   const focusedInside = Boolean(focusedBefore && settingsInside(focusedBefore, body))
   const anchors = settingsScrollAnchors()
@@ -652,7 +666,7 @@ function settingsPageOpen() {
 
 async function loadSettings() {
   try {
-    applySettingsPayload(await request(SETTINGS_API))
+    applySettingsPayload(await request(SETTINGS_API), true)
     state.settingsLoaded = true
   } catch (error) {
     state.settingsError = t("settings.failed-to-load-settings-0", [messageOf(error)])
@@ -660,21 +674,10 @@ async function loadSettings() {
   renderSettings()
 }
 
-function settingsBoundsError(setting, value) {
-  const lo = typeof setting.min === "number" ? setting.min : null
-  const hi = typeof setting.max === "number" ? setting.max : null
-  if ((lo !== null && value < lo) || (hi !== null && value > hi)) {
-    if (lo !== null && hi !== null) return t("settings.must-be-between-0-and-1", [lo, hi])
-    if (lo !== null) return t("settings.must-be-at-least-0", [lo])
-    return t("settings.must-be-0", [hi])
-  }
-  return ""
-}
-
 async function saveSetting(key) {
   const setting = settingOf(key)
   if (!setting || state.settingsBusy) return
-  const value = settingPatch(setting, settingDraft(setting))
+  const value = settingValuePatch(setting, settingDraft(setting))
   settingsRowTransientClear(key)
   state.settingsError = ""
   state.settingsClamped = []
@@ -695,7 +698,6 @@ async function saveSetting(key) {
   try {
     applySettingsPayload(await request(SETTINGS_API, { method: "POST", body: { values: { [key]: value } } }))
     delete state.settingsDrafts[key]
-    if (key === "language") { applyLanguageSetting(typeof value === "string" ? value : "auto"); await loadSettings() }
     saved = true
   } catch (error) {
     state.settingsError = error && error.status === 400 ? messageOf(error) : t("settings.save-failed-please-try-again")
@@ -724,7 +726,6 @@ async function resetSetting(key) {
     delete state.settingsDrafts[key]
     settingsRowTransientClear(key)
     notifySettingsApplied()
-    if (key === "language") { applyLanguageSetting((((state.settings.find((item) => item.key === "language") || {}).value) || "auto")); await loadSettings() }
     resetDone = true
   } catch (error) {
     state.settingsError = error && error.status === 400 ? messageOf(error) : t("settings.failed-to-restore-please-try-again")

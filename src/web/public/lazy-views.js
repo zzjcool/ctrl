@@ -467,7 +467,6 @@ export function refreshLocaleViews() {
   const settings = loadedView("settings")
   if (settings) {
     try { settings.renderSettings() } catch {}
-    if (page === "settings") { try { void settings.loadSettings() } catch {} }
   }
   if (page === "observe") {
     const observe = loadedView("observe")
