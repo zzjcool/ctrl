@@ -248,6 +248,7 @@ function openWizard() {
   machinesState.error = ""
   setWizardMode(true)
   const mounted = mountMachineWizard({
+    existingMachines: machinesState.items.filter(isRemoteMachine),
     onCancel: () => {
       setWizardMode(false)
       machinesState.status = ""

@@ -56,6 +56,8 @@ import {
   parseTags,
   parseUsername,
 } from "./service-parse.ts"
+import type { ParsedAuth } from "./service-parse.ts"
+import { importSshConfigIdentity, readSshConfig, sshConfigHome, SshConfigImportError } from "./ssh-config.ts"
 export {
   MachineError,
   activeFocusesOnMachine,
@@ -71,6 +73,7 @@ export type { MachineAuditInput, RoleMachineRef } from "./service-store.ts"
 export interface MachineServiceOptions {
   db: DatabaseSync
   ctrlRoot: string
+  homeDir?: string
   now?: () => Date
 }
 
@@ -85,11 +88,13 @@ export interface MachineCredentialInput {
 export class MachineService {
   private readonly db: DatabaseSync
   private readonly ctrlRoot: string
+  private readonly homeDir: string
   private readonly now: () => Date
 
   constructor(options: MachineServiceOptions) {
     this.db = options.db
     this.ctrlRoot = options.ctrlRoot
+    this.homeDir = options.homeDir ?? sshConfigHome(process.env)
     this.now = options.now ?? (() => new Date())
   }
 
@@ -165,7 +170,7 @@ export class MachineService {
     const roots = parseRoots(input.roots)
     const defaultRoot = parseDefaultRoot(input.defaultRoot, roots)
     const policy = parseMachinePolicyInput(input.policy)
-    const auth = parseAuthInput(input.auth, true) ?? { type: "agent" }
+    const auth = this.resolveCreateAuth(input.auth)
     const id = `mach-${randomUUID()}`
     const stamp = this.stamp()
     let credentialRef: string | null = null
@@ -202,6 +207,67 @@ export class MachineService {
     }
     recordMachineAudit(this.db, { machineId: id, actor, action: "create", detail: { name, host, port, username, authType: auth.type } })
     return this.view(id, { detail: true })
+  }
+
+  private resolveCreateAuth(raw: unknown): ParsedAuth {
+    if (isRecord(raw) && raw.type === "ssh-config-key") {
+      const candidateId = typeof raw.candidateId === "string" ? raw.candidateId.trim() : ""
+      if (candidateId === "") throw new MachineError(400, "auth.candidateId is required for auth.type=ssh-config-key")
+      const rawIndex = raw.identityFileIndex
+      const identityFileIndex = rawIndex === undefined ? 0 : rawIndex
+      if (typeof identityFileIndex !== "number" || !Number.isInteger(identityFileIndex) || identityFileIndex < 0) {
+        throw new MachineError(400, "auth.identityFileIndex must be a non-negative integer")
+      }
+      try {
+        const imported = importSshConfigIdentity({ homeDir: this.homeDir, candidateId, identityFileIndex })
+        return { type: "key", privateKey: imported.privateKey }
+      } catch (error) {
+        if (error instanceof SshConfigImportError) {
+          const code = `machines.error-${error.code.toLowerCase().replaceAll("_", "-")}`
+          throw new MachineError(error.status, error.message, { code })
+        }
+        throw error
+      }
+    }
+    return parseAuthInput(raw, true) ?? { type: "agent" }
+  }
+
+  private uniqueCandidateName(base: string, taken: Set<string>): string {
+    if (!taken.has(base)) return base
+    for (let index = 2; index < 1000; index += 1) {
+      const suffix = `-${index}`
+      const stem = Array.from(base).slice(0, Math.max(1, 80 - suffix.length)).join("")
+      const next = `${stem}${suffix}`
+      if (!taken.has(next)) return next
+    }
+    return base
+  }
+
+  sshConfigCandidates(container = false): Record<string, unknown> {
+    const inventory = readSshConfig(this.homeDir)
+    const existing = this.remoteMachines()
+    const names = new Set(existing.map((machine) => machine.name))
+    const candidates = inventory.candidates.map((candidate) => {
+      const name = this.uniqueCandidateName(candidate.name, names)
+      names.add(name)
+      const duplicate = candidate.user === ""
+        ? undefined
+        : existing.find((machine) =>
+            (machine.host ?? "").toLowerCase() === candidate.host.toLowerCase() &&
+            (machine.port ?? 22) === candidate.port &&
+            machine.username === candidate.user,
+          )
+      return {
+        ...candidate,
+        name,
+        ...(duplicate === undefined ? {} : { duplicateOf: { id: duplicate.id, name: duplicate.name } }),
+      }
+    })
+    return {
+      source: { ...inventory.source, container },
+      candidates,
+      warnings: inventory.warnings,
+    }
   }
 
   update(ref: string, patch: unknown, actor = "human"): Record<string, unknown> {

@@ -1,0 +1,319 @@
+import assert from "node:assert/strict"
+import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
+import { request as httpRequest } from "node:http"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { after, before, test } from "node:test"
+import type { LlmClient, LlmCompleteRequest, LlmResponse } from "../../src/engine/durable.ts"
+import type { ToolContext } from "../../src/engine/types.ts"
+import { startServer, type RunningServer } from "../../src/server/server.ts"
+import { createMachineManageTool } from "../../src/tools/machine-manage.ts"
+import { rmTree } from "../support/scratch.ts"
+
+const TOKEN = "sshcfg-contract-token-8f4c2a91"
+const SECRET_COMMENT = "contract-config-comment-3d7b91"
+const SECRET_PASSPHRASE = "contract-passphrase-5a1e28"
+const KEY_HEADER = ["-----BEGIN", "OPENSSH", "PRIVATE", "KEY-----"].join(" ")
+const KEY_FOOTER = ["-----END", "OPENSSH", "PRIVATE", "KEY-----"].join(" ")
+const KEY_BODY = "Y29udHJhY3Qta2V5LWJvZHktNGY5YzJh"
+const ENCRYPTED_HEADER = ["-----BEGIN", "ENCRYPTED", "PRIVATE", "KEY-----"].join(" ")
+const ENCRYPTED_FOOTER = ["-----END", "ENCRYPTED", "PRIVATE", "KEY-----"].join(" ")
+const FAKE_KEY = `${KEY_HEADER}\n${KEY_BODY}\n${KEY_FOOTER}\n`
+const ENCRYPTED_KEY = `${ENCRYPTED_HEADER}\n${KEY_BODY}\n${ENCRYPTED_FOOTER}\n`
+const EVIL_ORIGIN = "https://evil.example"
+const TOOL_CTX: ToolContext = { cwd: "/tmp", allowBash: false, timeoutMs: 0, maxOutputChars: 0 }
+
+interface Fixture {
+  running: RunningServer
+  root: string
+  workspace: string
+  home: string
+  cookie: string
+}
+
+interface Reply {
+  status: number
+  headers: Record<string, string | string[] | undefined>
+  text: string
+  json: any
+}
+
+function idleLlm(): LlmClient {
+  return {
+    model: "fake-model",
+    async complete(_request: LlmCompleteRequest): Promise<LlmResponse> {
+      return {
+        text: "(nothing to do)",
+        toolCalls: [],
+        usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
+        finishReason: "stop",
+      }
+    },
+  }
+}
+
+function requestOn(
+  fixture: Fixture,
+  method: string,
+  requestPath: string,
+  options: { body?: unknown; headers?: Record<string, string>; authenticated?: boolean } = {},
+): Promise<Reply> {
+  const authenticated = options.authenticated ?? true
+  const payload = options.body === undefined ? undefined : JSON.stringify(options.body)
+  const headers: Record<string, string> = {
+    ...(authenticated ? { cookie: fixture.cookie } : {}),
+    ...(payload === undefined ? {} : { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) }),
+    ...options.headers,
+  }
+  return new Promise<Reply>((resolve, reject) => {
+    const req = httpRequest(
+      { host: "127.0.0.1", port: fixture.running.port, method, path: requestPath, headers },
+      (response) => {
+        const chunks: Buffer[] = []
+        response.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
+        response.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8")
+          let json: unknown
+          try {
+            json = JSON.parse(text)
+          } catch {
+            json = undefined
+          }
+          resolve({ status: response.statusCode ?? 0, headers: response.headers, text, json })
+        })
+      },
+    )
+    req.on("error", reject)
+    if (payload !== undefined) req.write(payload)
+    req.end()
+  })
+}
+
+async function startFixture(home: string, agentName: string): Promise<Fixture> {
+  const root = await mkdtemp(path.join(tmpdir(), "ctrl-ssh-config-contract-root-"))
+  const workspace = await mkdtemp(path.join(tmpdir(), "ctrl-ssh-config-contract-work-"))
+  const running = await startServer({
+    root,
+    agent: agentName,
+    workspace,
+    port: 0,
+    host: "127.0.0.1",
+    authToken: TOKEN,
+    model: "fake-model",
+    dream: false,
+    scheduler: { enabled: false },
+    createLlm: () => idleLlm(),
+    env: { ...process.env, HOME: home },
+  })
+  const fixture: Fixture = { running, root, workspace, home, cookie: "" }
+  const login = await requestOn(fixture, "POST", "/api/v1/auth/login", { body: { token: TOKEN }, authenticated: false })
+  assert.equal(login.status, 200, login.text)
+  const header = login.headers["set-cookie"]
+  fixture.cookie = Array.isArray(header) ? String(header[0]) : String(header)
+  return fixture
+}
+
+async function stopFixture(fixture: Fixture): Promise<void> {
+  await fixture.running.close()
+  await rmTree(fixture.root)
+  await rmTree(fixture.workspace)
+  await rmTree(fixture.home)
+}
+
+async function prepareConfiguredHome(): Promise<string> {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-ssh-config-contract-home-"))
+  const sshDir = path.join(home, ".ssh")
+  await mkdir(sshDir, { recursive: true, mode: 0o700 })
+  const outsideConfig = path.join(home, "outside.conf")
+  await writeFile(
+    path.join(sshDir, "config"),
+    [
+      `# ${SECRET_COMMENT}`,
+      `# passphrase ${SECRET_PASSPHRASE}`,
+      "Host devbox",
+      "  HostName 10.20.30.40",
+      "  User devuser",
+      "  Port 2202",
+      "  IdentityFile ~/.ssh/id_contract_fixture",
+      "  IdentitiesOnly yes",
+      "Host encrypted-box",
+      "  HostName 10.20.30.42",
+      "  User keyuser",
+      "  Port 22",
+      "  IdentityFile ~/.ssh/id_encrypted_fixture",
+      "Include ~/.ssh/included.conf",
+      `Include ${outsideConfig}`,
+      "",
+    ].join("\n"),
+    { mode: 0o600 },
+  )
+  await writeFile(
+    path.join(sshDir, "included.conf"),
+    ["Host included-box", "  HostName 10.20.30.41", "  User includeuser", "  Port 22", ""].join("\n"),
+    { mode: 0o600 },
+  )
+  await writeFile(
+    outsideConfig,
+    ["Host outside-evil", "  HostName 10.20.30.99", "  User root", ""].join("\n"),
+    { mode: 0o600 },
+  )
+  await writeFile(path.join(sshDir, "id_contract_fixture"), FAKE_KEY, { mode: 0o600 })
+  await writeFile(path.join(sshDir, "id_encrypted_fixture"), ENCRYPTED_KEY, { mode: 0o600 })
+  await chmod(path.join(sshDir, "id_contract_fixture"), 0o600)
+  await chmod(path.join(sshDir, "id_encrypted_fixture"), 0o600)
+  return home
+}
+
+let fixture: Fixture
+
+before(async () => {
+  const home = await prepareConfiguredHome()
+  fixture = await startFixture(home, "ssh-config-contract")
+})
+
+after(async () => {
+  await stopFixture(fixture)
+})
+
+async function candidateByAlias(alias: string): Promise<Record<string, any>> {
+  const reply = await requestOn(fixture, "GET", "/api/v1/machines/ssh-config")
+  assert.equal(reply.status, 200, reply.text)
+  const candidate = (reply.json.candidates as Array<Record<string, any>>).find((entry) => entry.alias === alias)
+  assert.ok(candidate, `missing candidate ${alias}`)
+  return candidate
+}
+
+test("machines ssh-config endpoint requires auth and refuses cross-origin requests", async () => {
+  const anonymous = await requestOn(fixture, "GET", "/api/v1/machines/ssh-config", { authenticated: false })
+  assert.equal(anonymous.status, 401)
+  assert.match(String(anonymous.json.error), /unauthorized/i)
+  const evilRead = await requestOn(fixture, "GET", "/api/v1/machines/ssh-config", { headers: { origin: EVIL_ORIGIN } })
+  assert.equal(evilRead.status, 403)
+  const evilWrite = await requestOn(fixture, "POST", "/api/v1/machines", {
+    body: { name: "evil-write", host: "10.0.0.9", username: "root" },
+    headers: { origin: EVIL_ORIGIN },
+  })
+  assert.equal(evilWrite.status, 403)
+})
+
+test("missing ssh config reports exists false with no candidates", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "ctrl-ssh-config-missing-home-"))
+  const missing = await startFixture(home, "ssh-config-missing")
+  try {
+    const reply = await requestOn(missing, "GET", "/api/v1/machines/ssh-config")
+    assert.equal(reply.status, 200, reply.text)
+    assert.equal(reply.json.source.exists, false)
+    assert.equal(reply.json.source.readable, false)
+    assert.deepEqual(reply.json.candidates, [])
+    assert.ok(Array.isArray(reply.json.warnings))
+  } finally {
+    await stopFixture(missing)
+  }
+})
+
+test("ssh-config inventory returns sanitized candidates from safe includes only", async () => {
+  const reply = await requestOn(fixture, "GET", "/api/v1/machines/ssh-config")
+  assert.equal(reply.status, 200, reply.text)
+  assert.equal(reply.json.source.exists, true)
+  assert.equal(reply.json.source.readable, true)
+  const aliases = (reply.json.candidates as Array<{ alias: string }>).map((entry) => entry.alias)
+  assert.ok(aliases.includes("devbox"))
+  assert.ok(aliases.includes("included-box"))
+  assert.equal(aliases.includes("outside-evil"), false)
+  assert.ok((reply.json.warnings as Array<{ code: string }>).some((entry) => entry.code === "include-denied"))
+  const devbox = (reply.json.candidates as Array<Record<string, any>>).find((entry) => entry.alias === "devbox")
+  assert.ok(devbox)
+  assert.match(String(devbox.id), /^sshcfg-/)
+  assert.equal(devbox.user, "devuser")
+  assert.equal(devbox.port, 2202)
+  assert.equal(devbox.auth, "key")
+  assert.equal(devbox.identityFiles.length, 1)
+  assert.equal(devbox.identityFiles[0].modeOk, true)
+  assert.equal(devbox.identityFiles[0].exists, true)
+  assert.equal(devbox.identityFiles[0].basename, "id_contract_fixture")
+  for (const secret of [KEY_HEADER, KEY_BODY, SECRET_COMMENT, SECRET_PASSPHRASE]) {
+    assert.equal(reply.text.includes(secret), false)
+  }
+})
+
+test("ssh-config-key import stores a 0600 credential, audits cleanly and marks duplicates", async () => {
+  const candidate = await candidateByAlias("devbox")
+  const created = await requestOn(fixture, "POST", "/api/v1/machines", {
+    body: {
+      name: "imported-devbox",
+      host: "10.20.30.40",
+      port: 2202,
+      username: "devuser",
+      auth: { type: "ssh-config-key", candidateId: candidate.id, identityFileIndex: 0 },
+    },
+  })
+  assert.equal(created.status, 201, created.text)
+  assert.equal(created.json.hasCredential, true)
+  assert.equal(created.json.authType, "key")
+  assert.equal(Object.hasOwn(created.json, "privateKey"), false)
+  assert.equal(created.text.includes(KEY_BODY), false)
+  const secretsPath = path.join(fixture.root, "secrets", "machines.json")
+  const secretsStat = await stat(secretsPath)
+  assert.equal(secretsStat.mode & 0o777, 0o600)
+  assert.equal((await readFile(secretsPath, "utf8")).includes(KEY_BODY), true)
+  const audit = await requestOn(fixture, "GET", `/api/v1/machines/${String(created.json.id)}/audit`)
+  assert.equal(audit.status, 200, audit.text)
+  assert.equal(audit.text.includes(KEY_BODY), false)
+  const createdAudit = (audit.json.items as Array<Record<string, any>>).find((item) => item.action === "create")
+  assert.ok(createdAudit)
+  assert.equal(createdAudit.detail.authType, "key")
+  const duplicate = await candidateByAlias("devbox")
+  assert.deepEqual(duplicate.duplicateOf, { id: created.json.id, name: "imported-devbox" })
+})
+
+test("ssh-config-key rejects unknown candidates and encrypted keys with error codes", async () => {
+  const missingCandidate = await requestOn(fixture, "POST", "/api/v1/machines", {
+    body: {
+      name: "missing-candidate-machine",
+      host: "10.20.30.50",
+      username: "someone",
+      auth: { type: "ssh-config-key", candidateId: "sshcfg-does-not-exist", identityFileIndex: 0 },
+    },
+  })
+  assert.ok(missingCandidate.status >= 400 && missingCandidate.status < 500, missingCandidate.text)
+  assert.equal(typeof missingCandidate.json.code, "string")
+  assert.ok(missingCandidate.json.code.length > 0)
+
+  const encryptedCandidate = await candidateByAlias("encrypted-box")
+  assert.equal(encryptedCandidate.auth, "key")
+  assert.equal(encryptedCandidate.identityFiles[0].modeOk, true)
+  const encrypted = await requestOn(fixture, "POST", "/api/v1/machines", {
+    body: {
+      name: "encrypted-machine",
+      host: "10.20.30.42",
+      username: "keyuser",
+      auth: { type: "ssh-config-key", candidateId: encryptedCandidate.id, identityFileIndex: 0 },
+    },
+  })
+  assert.ok(encrypted.status >= 400 && encrypted.status < 500, encrypted.text)
+  assert.equal(typeof encrypted.json.code, "string")
+  assert.ok(encrypted.json.code.length > 0)
+  assert.match(String(encrypted.json.code), /encrypted/i)
+  assert.equal(encrypted.text.includes(KEY_BODY), false)
+})
+
+test("ssh-config endpoint rejects non-GET methods with 405", async () => {
+  for (const method of ["POST", "PUT", "DELETE"]) {
+    const reply = await requestOn(fixture, method, "/api/v1/machines/ssh-config", { body: {} })
+    assert.equal(reply.status, 405, reply.text)
+    assert.match(String(reply.json.error), /not allowed/i)
+  }
+})
+
+test("machine_manage exposes no ssh-config import action", async () => {
+  const tool = createMachineManageTool({ db: undefined, ctrlRoot: fixture.root })
+  const schema = tool.parameters as { properties?: { action?: { enum?: string[] } } }
+  const actions = schema.properties?.action?.enum ?? []
+  assert.ok(actions.includes("list"))
+  for (const action of ["ssh-config", "import_ssh_config"]) {
+    assert.equal(actions.includes(action), false)
+    const result = await tool.execute({ action }, TOOL_CTX)
+    assert.equal(result.ok, false)
+    assert.ok(result.output.length > 0)
+  }
+})

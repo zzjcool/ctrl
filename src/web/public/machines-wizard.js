@@ -1,7 +1,8 @@
 import { t, onLocaleChange } from "./i18n.js"
 import { messageOf, request, toast } from "./api.js"
 import { MACHINES_API } from "./constants.js"
-import { normalizeMachine, parseTagInput, validRemotePath } from "./machine-common.js"
+import { findDuplicateMachine, normalizeMachine, parseTagInput, validRemotePath } from "./machine-common.js"
+import { blankSshImport, blankSshImportFields, sshConfigIdentityPicker, sshConfigKeyLabel, sshImportSection } from "./machines-ssh-import.js"
 import { stepTone, stepWord } from "./machines-format.js"
 import { el, fill } from "./web-utils.js"
 
@@ -32,7 +33,9 @@ function blankState() {
       tags: "",
       roots: [{ path: "", access: "rw", label: "" }],
       defaultRoot: "",
+      ...blankSshImportFields(),
     },
+    sshImport: blankSshImport(),
     machine: null,
     test: null,
     probe: null,
@@ -54,7 +57,7 @@ function machinePath(id) {
 }
 
 function authTypeOf(state) {
-  return state.form.authType === "agent" ? "agent" : "key"
+  return state.form.authType === "agent" ? "agent" : state.form.authType === "ssh-config" ? "ssh-config" : "key"
 }
 
 function fieldShell(labelText, control, hint) {
@@ -83,15 +86,16 @@ function authChoice(state, value, label) {
   radio.name = "machine-auth-type"
   radio.value = value
   radio.checked = state.form.authType === value
-  state.refs[value === "agent" ? "authAgent" : "authKey"] = radio
+  state.refs[value === "agent" ? "authAgent" : value === "ssh-config" ? "authConfig" : "authKey"] = radio
   radio.addEventListener("change", () => {
     if (!radio.checked) return
     state.form.authType = value
     state.form.authChoice = value
     const key = state.refs.privateKey
     if (key) key.hidden = value !== "key"
+    const picker = state.refs.identityPicker
+    if (picker) picker.hidden = value !== "ssh-config"
   })
-  if (value === "agent") state.refs.authAgent = radio
   item.append(radio, document.createTextNode(label))
   return item
 }
@@ -102,6 +106,9 @@ function authSection(state) {
   group.setAttribute("role", "radiogroup")
   group.setAttribute("aria-label", t("machines.authentication-method"))
   group.append(authChoice(state, "key", t("machines.import-private-key")), authChoice(state, "agent", t("machines.use-local-ssh-agent")))
+  if (Array.isArray(state.form.sshConfigIdentities) && state.form.sshConfigIdentities.length > 0) {
+    group.append(authChoice(state, "ssh-config", t("machines.use-ssh-config-key-0", [sshConfigKeyLabel(state)])))
+  }
   const key = el("textarea", "machines-input machines-key-input")
   key.id = "machine-private-key"
   key.name = "privateKey"
@@ -113,7 +120,10 @@ function authSection(state) {
   key.value = state.form.privateKey
   key.hidden = state.form.authType !== "key"
   state.refs.privateKey = key
-  wrap.append(el("span", "machine-wizard-label", t("machines.authentication")), group, key, el("span", "machine-wizard-hint", t("machines.key-contents-are-write-only-and-only-the-las")))
+  wrap.append(el("span", "machine-wizard-label", t("machines.authentication")), group)
+  const picker = sshConfigIdentityPicker(state)
+  if (picker) wrap.append(picker)
+  wrap.append(key, el("span", "machine-wizard-hint", t("machines.key-contents-are-write-only-and-only-the-las")))
   return wrap
 }
 
@@ -219,10 +229,16 @@ function syncStepOne(state, includeRoots = true) {
   state.form.defaultRoot = refs.defaultRoot ? refs.defaultRoot.value : state.form.defaultRoot
   const agentChecked = Boolean(refs.authAgent && refs.authAgent.checked)
   const keyChecked = Boolean(refs.authKey && refs.authKey.checked)
+  const configChecked = Boolean(refs.authConfig && refs.authConfig.checked)
   if (refs.privateKey) state.form.privateKey = refs.privateKey.value
+  if (refs.identitySelect) {
+    const parsed = Number.parseInt(refs.identitySelect.value, 10)
+    if (Number.isInteger(parsed)) state.form.sshConfigIdentityIndex = parsed
+  }
   const chosen = state.form.authChoice
-  if (chosen === "agent") state.form.authType = "agent"
-  else if (chosen === "key" || keyChecked) state.form.authType = "key"
+  if (chosen === "agent" || chosen === "key" || chosen === "ssh-config") state.form.authType = chosen
+  else if (keyChecked) state.form.authType = "key"
+  else if (configChecked) state.form.authType = "ssh-config"
   else if (state.form.privateKey.trim() !== "") state.form.authType = "key"
   else if (agentChecked) state.form.authType = "agent"
   if (includeRoots) syncRoots(state)
@@ -250,8 +266,10 @@ function stepOneBody(state, rerender) {
   const hostRow = el("div", "machine-wizard-grid")
   hostRow.append(fieldShell(t("machines.host-address"), state.refs.host), portRow)
   const auth = authSection(state)
+  state.syncDraft = () => syncStepOne(state, false)
   form.append(
     wizardHeader(state, t("machines.connect-machine"), t("machines.direct-ssh-connection-no-inbound-port-requir")),
+    sshImportSection(state, rerender),
     fieldShell(t("capabilities.name"), state.refs.name),
     hostRow,
     usernameRow,
@@ -290,7 +308,15 @@ function validateStepOne(state) {
   if (host === "") return t("machines.enter-a-host-address")
   if (username === "") return t("machines.enter-a-username")
   if (!Number.isInteger(port) || port < 1 || port > 65535) return t("machines.port-must-be-an-integer-from-1-to-65535")
-  if (state.form.authType !== "agent" && state.form.privateKey.trim() === "") return t("machines.importing-a-private-key-requires-pasting-the")
+  if (state.form.authType === "key" && state.form.privateKey.trim() === "") return t("machines.importing-a-private-key-requires-pasting-the")
+  if (state.form.authType === "ssh-config") {
+    const identities = Array.isArray(state.form.sshConfigIdentities) ? state.form.sshConfigIdentities : []
+    const identity = identities.find((entry) => entry.index === state.form.sshConfigIdentityIndex)
+    if (state.form.sshConfigCandidateId === "" || !identity) return t("machines.ssh-config-key-required")
+    if (!identity.exists || !identity.readable || !identity.modeOk) return t("machines.ssh-config-identity-unusable-0", [identity.basename])
+  }
+  const duplicate = findDuplicateMachine(state.existingMachines, host, port, username)
+  if (duplicate) return t("machines.ssh-config-duplicate-blocked-0", [duplicate.name])
   for (const root of state.form.roots) {
     const raw = root.path.trim()
     if (raw === "" && (root.label || "").trim() === "") continue
@@ -313,13 +339,20 @@ function createPayload(state) {
     if (raw === "" && label === "") continue
     roots.push({ path: raw.replace(/\/+$/u, "") || "/", access: root.access === "ro" ? "ro" : "rw", ...(label === "" ? {} : { label }) })
   }
+  const authType = authTypeOf(state)
+  const auth =
+    authType === "key"
+      ? { type: "key", privateKey: state.form.privateKey }
+      : authType === "ssh-config"
+        ? { type: "ssh-config-key", candidateId: state.form.sshConfigCandidateId, identityFileIndex: state.form.sshConfigIdentityIndex }
+        : { type: "agent" }
   const body = {
     name: state.form.name.trim(),
     kind: "ssh",
     host: state.form.host.trim(),
     port: Number.parseInt(state.form.port, 10),
     username: state.form.username.trim(),
-    auth: authTypeOf(state) === "key" ? { type: "key", privateKey: state.form.privateKey } : { type: "agent" },
+    auth,
     tags: parseTagInput(state.form.tags),
     roots,
   }
@@ -727,6 +760,7 @@ export function mountMachineWizard(options) {
   const state = blankState()
   state.onCancel = opts.onCancel
   state.onDone = opts.onDone
+  state.existingMachines = Array.isArray(opts.existingMachines) ? opts.existingMachines : []
   host.replaceChildren()
   host.hidden = false
   renderWizard(state)

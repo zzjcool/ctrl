@@ -185,6 +185,16 @@ function parseTagInput(value) {
   return tags
 }
 
+function findDuplicateMachine(machines, host, port, username) {
+  const targetHost = textOf(host).toLowerCase()
+  const targetUser = textOf(username)
+  if (targetHost === "" || targetUser === "" || !Array.isArray(machines)) return undefined
+  return machines.find((machine) => {
+    if (!machine || typeof machine !== "object" || machine.kind === "local") return false
+    return textOf(machine.host).toLowerCase() === targetHost && Number(machine.port) === Number(port) && textOf(machine.username) === targetUser
+  })
+}
+
 function validRemotePath(value) {
   const path = textOf(value)
   if (path === "") return t("capabilities.path-cannot-be-empty")
@@ -210,6 +220,7 @@ export {
   machineStateTone,
   machineNameOf,
   parseTagInput,
+  findDuplicateMachine,
   validRemotePath,
   shortFingerprint,
   textOf,

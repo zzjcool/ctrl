@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { MachineError, MachineService } from "../machines/service.ts"
+import { sshConfigHome } from "../machines/ssh-config.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -11,7 +12,7 @@ export function isMachinesPath(_pathname: string, segments: string[]): boolean {
 function machinesService(ctx: AppContext): MachineService {
   const db = ctx.memory.handle()
   if (db === undefined) throw new HttpError(503, "memory database is unavailable")
-  return new MachineService({ db, ctrlRoot: ctx.root })
+  return new MachineService({ db, ctrlRoot: ctx.root, homeDir: sshConfigHome(ctx.env) })
 }
 
 async function withMachineErrors<T>(run: () => T | Promise<T>): Promise<T> {
@@ -132,6 +133,14 @@ export async function handleMachinesRoutes(
   const id = segments[2] === undefined ? undefined : decodeMachineId(segments[2])
   const action = segments[3]
   try {
+    if (segments.length === 3 && segments[2] === "ssh-config") {
+      if (method !== "GET") {
+        methodNotAllowed(response, method)
+        return true
+      }
+      sendJson(response, 200, service.sshConfigCandidates(ctx.env.CTRL_CONTAINER === "1"))
+      return true
+    }
     if (id === undefined) {
       await handleCollection(request, response, service, method)
       return true

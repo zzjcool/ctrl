@@ -1,0 +1,42 @@
+{
+  "source": {
+    "path": "/Users/fixture/.ssh/config",
+    "displayPath": "~/.ssh/config",
+    "exists": true,
+    "readable": true,
+    "container": false
+  },
+  "candidates": [
+    {
+      "id": "sshcfg-7f4c2a91d0e6b385",
+      "alias": "fixture-box",
+      "name": "fixture-box",
+      "host": "192.0.2.10",
+      "port": 22,
+      "user": "fixture",
+      "auth": "key",
+      "identitiesOnly": true,
+      "identityFiles": [
+        {
+          "index": 0,
+          "path": "/Users/fixture/.ssh/id_fixture_edge",
+          "displayPath": "~/.ssh/id_fixture_edge",
+          "basename": "id_fixture_edge",
+          "exists": true,
+          "regularFile": true,
+          "readable": true,
+          "modeOk": true
+        }
+      ],
+      "supported": true,
+      "unsupported": [],
+      "issues": []
+    }
+  ],
+  "warnings": [
+    {
+      "code": "include-missing",
+      "detail": "~/.ssh/conf.d/missing.conf"
+    }
+  ]
+}

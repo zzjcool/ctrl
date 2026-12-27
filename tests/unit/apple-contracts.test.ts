@@ -236,6 +236,7 @@ test("all required endpoint ids are declared exactly once", () => {
     "onboarding",
     "agentDetail",
     "focusEvents",
+    "machinesSshConfig",
   ]
   const actualIds = apiContract.endpoints.map((entry) => entry.id)
   assert.equal(new Set(actualIds).size, actualIds.length)
@@ -496,6 +497,12 @@ test("fixtures are valid JSON and match contract required fields", () => {
     assert.equal(typeof setting.notes, "string")
     assert.equal(typeof setting.overridden, "boolean")
   }
+
+  const machinesSshConfig = endpointById("machinesSshConfig")
+  const sshConfigFixture = asRecord(readJsonFixture("machines-ssh-config.json"), "machines-ssh-config")
+  assertFieldsMatch(sshConfigFixture, machinesSshConfig.responseFields, "machines-ssh-config")
+  assert.equal(typeof sshConfigFixture.source, "object")
+  assert.ok(Array.isArray(sshConfigFixture.candidates) && Array.isArray(sshConfigFixture.warnings))
 })
 
 test("phase 1 fixtures are valid JSON and match contract required fields", () => {
@@ -570,7 +577,7 @@ test("SSE fixture frames are valid and match contract hello, snapshot and bus en
 })
 
 test("fixtures contain no secret-like keys and no token or cookie headers", () => {
-  for (const name of ["auth-status.json", "time.json", "agent-events.json", "focus-panel.json", "settings.json", "upload.json", "onboarding.json", "pair-register.json", "agent-detail.json", "focus-events.json", "error-invalid-token.json"]) {
+  for (const name of ["auth-status.json", "time.json", "agent-events.json", "focus-panel.json", "settings.json", "upload.json", "onboarding.json", "pair-register.json", "agent-detail.json", "focus-events.json", "machines-ssh-config.json", "error-invalid-token.json"]) {
     assertNoSecretKeys(readJsonFixture(name), name)
   }
   const sseText = readFixture("sse-frames.txt")
