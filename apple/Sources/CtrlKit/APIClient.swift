@@ -45,18 +45,79 @@ extension CtrlAPIError: LocalizedError {
     }
 }
 
+public typealias APITransport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
+public typealias APISleep = @Sendable (Int) async throws -> Void
+
+public struct APIRetryPolicy: Equatable, Sendable {
+    public var maxAttempts: Int
+    public var baseDelayMs: Int
+    public var maxDelayMs: Int
+    public var retryableStatuses: Set<Int>
+
+    public init(
+        maxAttempts: Int = 3,
+        baseDelayMs: Int = 300,
+        maxDelayMs: Int = 5_000,
+        retryableStatuses: Set<Int> = [408, 429, 500, 502, 503, 504]
+    ) {
+        self.maxAttempts = max(1, maxAttempts)
+        self.baseDelayMs = max(0, baseDelayMs)
+        self.maxDelayMs = max(0, maxDelayMs)
+        self.retryableStatuses = retryableStatuses
+    }
+
+    public static let `default` = APIRetryPolicy()
+
+    public static let none = APIRetryPolicy(maxAttempts: 1)
+
+    public func delayMs(forAttempt attempt: Int) -> Int {
+        guard baseDelayMs > 0, maxDelayMs > 0 else { return 0 }
+        var value = min(baseDelayMs, maxDelayMs)
+        let steps = max(0, min(attempt - 1, 30))
+        for _ in 0..<steps {
+            if value >= maxDelayMs {
+                return maxDelayMs
+            }
+            let doubled = value.multipliedReportingOverflow(by: 2)
+            if doubled.overflow || doubled.partialValue >= maxDelayMs {
+                return maxDelayMs
+            }
+            value = doubled.partialValue
+        }
+        return min(value, maxDelayMs)
+    }
+}
+
 public struct CtrlAPIClient: Sendable {
     public var baseURL: URL
     public var token: String?
     public let session: URLSession
+    private let transport: APITransport
+    private let sleep: APISleep
 
     public static let apiVersion = "v1"
     public static let apiRoot = "/api/v1"
 
-    public init(baseURL: URL, token: String? = nil, session: URLSession? = nil) {
+    public init(
+        baseURL: URL,
+        token: String? = nil,
+        session: URLSession? = nil,
+        transport: APITransport? = nil,
+        sleep: APISleep? = nil
+    ) {
         self.baseURL = baseURL
         self.token = token
-        self.session = session ?? .shared
+        let resolvedSession = session ?? .shared
+        self.session = resolvedSession
+        self.transport = transport ?? { request in
+            try await resolvedSession.data(for: request)
+        }
+        self.sleep = sleep ?? { ms in
+            if ms > 0 {
+                try await Task.sleep(nanoseconds: UInt64(ms) * 1_000_000)
+            }
+        }
     }
 
     public static func percentEncodedRFC3986(_ value: String) -> String {
@@ -168,11 +229,22 @@ public struct CtrlAPIClient: Sendable {
         return rangeRequest(name: name, range: "bytes=\(range.lowerBound)-\(upper)")
     }
 
-    public func authStatus() async throws -> AuthStatus {
-        try await send(buildRequest(method: "GET", path: "/api/v1/auth/status"))
+    public func authStatus(
+        retryPolicy: APIRetryPolicy = .default,
+        sleep: APISleep? = nil
+    ) async throws -> AuthStatus {
+        try await send(
+            buildRequest(method: "GET", path: "/api/v1/auth/status"),
+            retryPolicy: retryPolicy,
+            sleep: sleep
+        )
     }
 
-    public func login(token: String) async throws -> AuthLoginResponse {
+    public func login(
+        token: String,
+        retryPolicy: APIRetryPolicy = .default,
+        sleep: APISleep? = nil
+    ) async throws -> AuthLoginResponse {
         let body = try encodeBody(AuthLoginRequest(token: token))
         return try await send(
             buildRequest(
@@ -180,8 +252,58 @@ public struct CtrlAPIClient: Sendable {
                 path: "/api/v1/auth/login",
                 headers: ["Content-Type": "application/json"],
                 body: body
+            ),
+            retryPolicy: retryPolicy,
+            sleep: sleep
+        )
+    }
+
+    public func logout(
+        retryPolicy: APIRetryPolicy = .default,
+        sleep: APISleep? = nil
+    ) async throws -> AuthLogoutResponse {
+        try await send(
+            buildRequest(method: "POST", path: "/api/v1/auth/logout"),
+            retryPolicy: retryPolicy,
+            sleep: sleep
+        )
+    }
+
+    public func registerPair(code: String) async throws -> PairRegisterResponse {
+        let body = try encodeBody(PairRegisterRequest(code: code))
+        return try await send(
+            buildRequest(
+                method: "POST",
+                path: "/api/v1/auth/pair",
+                headers: ["Content-Type": "application/json"],
+                body: body
             )
         )
+    }
+
+    public func pollPair(code: String) async throws -> PairPollResponse {
+        let encoded = Self.percentEncodedRFC3986(code)
+        return try await send(buildRequest(method: "GET", path: "/api/v1/auth/pair/\(encoded)"))
+    }
+
+    public func onboarding() async throws -> OnboardingState {
+        try await send(buildRequest(method: "GET", path: "/api/v1/onboarding"))
+    }
+
+    public func updateOnboarding(_ patch: OnboardingPatch) async throws -> OnboardingState {
+        let body = try encodeBody(patch)
+        return try await send(
+            buildRequest(
+                method: "PUT",
+                path: "/api/v1/onboarding",
+                headers: ["Content-Type": "application/json"],
+                body: body
+            )
+        )
+    }
+
+    public func agentDetail() async throws -> AgentDetailResponse {
+        try await send(buildRequest(method: "GET", path: "/api/v1/agent"))
     }
 
     public func time() async throws -> TimePayload {
@@ -229,6 +351,17 @@ public struct CtrlAPIClient: Sendable {
     public func focusDetail(id: String) async throws -> FocusDetailResponse {
         let encoded = Self.percentEncodedRFC3986(id)
         return try await send(buildRequest(method: "GET", path: "/api/v1/focus/\(encoded)"))
+    }
+
+    public func focusEvents(id: String, limit: Int = 100) async throws -> FocusEventsResponse {
+        let encoded = Self.percentEncodedRFC3986(id)
+        return try await send(
+            buildRequest(
+                method: "GET",
+                path: "/api/v1/focus/\(encoded)/events",
+                query: [URLQueryItem(name: "limit", value: String(limit))]
+            )
+        )
     }
 
     public func settings() async throws -> SettingsResponse {
@@ -289,18 +422,70 @@ public struct CtrlAPIClient: Sendable {
     public func send<Response: Decodable>(
         _ request: URLRequest,
         decoding type: Response.Type = Response.self,
-        decoder: JSONDecoder = JSONDecoder()
+        retryPolicy: APIRetryPolicy = .default,
+        decoder: JSONDecoder = JSONDecoder(),
+        sleep: APISleep? = nil
     ) async throws -> Response {
-        let data: Data
-        let response: URLResponse
+        let maxAttempts = max(1, retryPolicy.maxAttempts)
+        var attempt = 1
+        while true {
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+            do {
+                let (data, response) = try await transport(request)
+                if Task.isCancelled {
+                    throw CancellationError()
+                }
+                return try decode(type, data: data, response: response, decoder: decoder)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where error.code == .cancelled {
+                throw CancellationError()
+            } catch let error as CtrlAPIError {
+                if case .status(let code, _) = error,
+                   retryPolicy.retryableStatuses.contains(code),
+                   attempt < maxAttempts {
+                    try await waitBeforeRetry(
+                        attempt: attempt,
+                        retryPolicy: retryPolicy,
+                        sleep: sleep ?? self.sleep
+                    )
+                    attempt += 1
+                    continue
+                }
+                throw error
+            } catch {
+                if Task.isCancelled {
+                    throw CancellationError()
+                }
+                throw CtrlAPIError.transport(error.localizedDescription)
+            }
+        }
+    }
+
+    private func waitBeforeRetry(
+        attempt: Int,
+        retryPolicy: APIRetryPolicy,
+        sleep: APISleep
+    ) async throws {
+        if Task.isCancelled {
+            throw CancellationError()
+        }
+        let delay = retryPolicy.delayMs(forAttempt: attempt)
         do {
-            (data, response) = try await session.data(for: request)
+            try await sleep(delay)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            throw CtrlAPIError.transport(error.localizedDescription)
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+            throw error
         }
-        return try decode(type, data: data, response: response, decoder: decoder)
+        if Task.isCancelled {
+            throw CancellationError()
+        }
     }
 
     public func decode<Response: Decodable>(

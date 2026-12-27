@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "status": "pending",
+  "needsOnboarding": true,
+  "step": "welcome",
+  "providerSkipped": false,
+  "firstRun": true,
+  "providerConfigured": false,
+  "dataDir": "/tmp/ctrl-fixture",
+  "workspace": "/tmp/ctrl-fixture/workspace",
+  "container": false,
+  "completedAt": null,
+  "skippedAt": null,
+  "signals": {
+    "providers": 0,
+    "sessions": 0,
+    "events": 0,
+    "focus": 0,
+    "memories": 0,
+    "proposals": 0,
+    "settings": 0,
+    "configFile": false
+  }
+}

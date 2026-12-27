@@ -154,4 +154,224 @@ final class APIClientTests: XCTestCase {
         )
         XCTAssertEqual(time.nowMs, 1_767_323_045_000)
     }
+
+    func testNewEndpointRequestsAndDecode() async throws {
+        let transport = StubTransport { request, _ in
+            let url = request.url!
+            let path = url.path
+            let method = request.httpMethod ?? ""
+            let base = URL(string: "http://127.0.0.1:7333")!
+            switch (method, path) {
+            case ("POST", "/api/v1/auth/logout"):
+                return (Data("{\"ok\":true}".utf8), makeHTTPResponse(url: url, status: 200))
+            case ("POST", "/api/v1/auth/pair"):
+                return (try FixtureLoader.data("fixtures/pair-register.json"), makeHTTPResponse(url: url, status: 200))
+            case ("GET", "/api/v1/auth/pair/ABCD2345"):
+                return (Data("{\"status\":\"approved\",\"token\":\"inline-approved-value\"}".utf8), makeHTTPResponse(url: url, status: 200))
+            case ("GET", "/api/v1/onboarding"):
+                return (try FixtureLoader.data("fixtures/onboarding.json"), makeHTTPResponse(url: url, status: 200))
+            case ("PUT", "/api/v1/onboarding"):
+                return (try FixtureLoader.data("fixtures/onboarding.json"), makeHTTPResponse(url: url, status: 200))
+            case ("GET", "/api/v1/agent"):
+                return (try FixtureLoader.data("fixtures/agent-detail.json"), makeHTTPResponse(url: url, status: 200))
+            case ("GET", "/api/v1/focus/foc id/1/events"):
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                XCTAssertEqual(items, [URLQueryItem(name: "limit", value: "100")])
+                return (try FixtureLoader.data("fixtures/focus-events.json"), makeHTTPResponse(url: url, status: 200))
+            case ("GET", "/api/v1/focus/foc-fixture-0001/events"):
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                XCTAssertEqual(items, [URLQueryItem(name: "limit", value: "25")])
+                return (try FixtureLoader.data("fixtures/focus-events.json"), makeHTTPResponse(url: url, status: 200))
+            default:
+                XCTFail("unexpected request \(method) \(url.absoluteString)")
+                return (Data(), makeHTTPResponse(url: base, status: 500))
+            }
+        }
+        let client = CtrlAPIClient(baseURL: baseURL, token: "request-token", transport: transport.transport)
+        let logout = try await client.logout()
+        XCTAssertTrue(logout.ok)
+        let registered = try await client.registerPair(code: "abcd2345")
+        XCTAssertEqual(registered.status, "pending")
+        XCTAssertEqual(registered.code, "ABCD2345")
+        XCTAssertEqual(registered.expiresInMs, 300_000)
+        let polled = try await client.pollPair(code: "ABCD2345")
+        XCTAssertEqual(polled.status, "approved")
+        XCTAssertEqual(polled.token, "inline-approved-value")
+        let onboarding = try await client.onboarding()
+        XCTAssertTrue(onboarding.needsOnboarding)
+        XCTAssertEqual(onboarding.step, "welcome")
+        let updated = try await client.updateOnboarding(OnboardingPatch(status: "completed", step: "preferences", providerSkipped: true))
+        XCTAssertEqual(updated.status, "pending")
+        let detail = try await client.agentDetail()
+        XCTAssertEqual(detail.agent, "main")
+        XCTAssertEqual(detail.session?["model"]?.stringValue, "fixture-model")
+        let events = try await client.focusEvents(id: "foc id/1")
+        XCTAssertEqual(events.messages.count, 2)
+        let limited = try await client.focusEvents(id: "foc-fixture-0001", limit: 25)
+        XCTAssertEqual(limited.messages.first?.text, "fixture message")
+        let requests = transport.requests
+        XCTAssertEqual(requests.count, 8)
+        XCTAssertEqual(requests[0].value(forHTTPHeaderField: "Authorization"), "Bearer request-token")
+        let registerBody = try JSONDecoder().decode(PairRegisterRequest.self, from: try XCTUnwrap(requests[1].httpBody))
+        XCTAssertEqual(registerBody.code, "abcd2345")
+        XCTAssertEqual(requests[1].value(forHTTPHeaderField: "Content-Type"), "application/json")
+        let patchBody = try JSONDecoder().decode(OnboardingPatch.self, from: try XCTUnwrap(requests[4].httpBody))
+        XCTAssertEqual(patchBody, OnboardingPatch(status: "completed", step: "preferences", providerSkipped: true))
+        XCTAssertEqual(requests[6].url?.query, "limit=100")
+    }
+
+    func testRetryPolicyDefaultsBackoffAndStatuses() {
+        let policy = APIRetryPolicy()
+        XCTAssertEqual(policy.retryableStatuses, [408, 429, 500, 502, 503, 504])
+        XCTAssertGreaterThanOrEqual(policy.maxAttempts, 2)
+        let custom = APIRetryPolicy(maxAttempts: 4, baseDelayMs: 100, maxDelayMs: 250)
+        XCTAssertEqual(custom.delayMs(forAttempt: 1), 100)
+        XCTAssertEqual(custom.delayMs(forAttempt: 2), 200)
+        XCTAssertEqual(custom.delayMs(forAttempt: 3), 250)
+        XCTAssertEqual(custom.delayMs(forAttempt: 10), 250)
+        XCTAssertEqual(APIRetryPolicy(maxAttempts: 0).maxAttempts, 1)
+        XCTAssertEqual(APIRetryPolicy.none.maxAttempts, 1)
+        XCTAssertEqual(APIRetryPolicy(maxAttempts: 2, baseDelayMs: 0, maxDelayMs: 100).delayMs(forAttempt: 1), 0)
+    }
+
+    func testSendRetriesRetryableStatusWithInjectedSleep() async throws {
+        let sleeps = LockedRecorder<Int>()
+        let transport = StubTransport { _, index in
+            let url = URL(string: "http://127.0.0.1:7333/api/v1/auth/status")!
+            if index == 1 {
+                return (Data("{\"error\":\"temporarily unavailable\"}".utf8), makeHTTPResponse(url: url, status: 503))
+            }
+            return (Data("{\"required\":false,\"authenticated\":true}".utf8), makeHTTPResponse(url: url, status: 200))
+        }
+        let policy = APIRetryPolicy(maxAttempts: 3, baseDelayMs: 25, maxDelayMs: 100)
+        let client = CtrlAPIClient(
+            baseURL: baseURL,
+            transport: transport.transport,
+            sleep: { ms in
+                sleeps.append(ms)
+            }
+        )
+        let status = try await client.send(
+            client.buildRequest(method: "GET", path: "/api/v1/auth/status"),
+            decoding: AuthStatus.self,
+            retryPolicy: policy
+        )
+        XCTAssertFalse(status.required)
+        XCTAssertTrue(status.authenticated)
+        XCTAssertEqual(transport.requests.count, 2)
+        XCTAssertEqual(sleeps.values, [25])
+    }
+
+    func testSendStopsAfterMaxAttemptsAndSkipsNonRetryableStatus() async throws {
+        let sleeps = LockedRecorder<Int>()
+        let rateLimited = StubTransport { _, _ in
+            let url = URL(string: "http://127.0.0.1:7333/api/v1/time")!
+            return (Data("{\"error\":\"slow down\"}".utf8), makeHTTPResponse(url: url, status: 429))
+        }
+        let policy = APIRetryPolicy(maxAttempts: 3, baseDelayMs: 10, maxDelayMs: 15)
+        let client = CtrlAPIClient(
+            baseURL: baseURL,
+            transport: rateLimited.transport,
+            sleep: { ms in
+                sleeps.append(ms)
+            }
+        )
+        do {
+            _ = try await client.send(
+                client.buildRequest(method: "GET", path: "/api/v1/time"),
+                decoding: TimePayload.self,
+                retryPolicy: policy
+            )
+            XCTFail("expected failure")
+        } catch let error as CtrlAPIError {
+            XCTAssertEqual(error.statusCode, 429)
+        }
+        XCTAssertEqual(rateLimited.requests.count, 3)
+        XCTAssertEqual(sleeps.values, [10, 15])
+        let sleepCount = sleeps.values.count
+        let unauthorized = StubTransport { _, _ in
+            let url = URL(string: "http://127.0.0.1:7333/api/v1/agent")!
+            return (Data("{\"error\":\"invalid token\"}".utf8), makeHTTPResponse(url: url, status: 401))
+        }
+        let client2 = CtrlAPIClient(
+            baseURL: baseURL,
+            transport: unauthorized.transport,
+            sleep: { ms in
+                sleeps.append(ms)
+            }
+        )
+        do {
+            _ = try await client2.send(
+                client2.buildRequest(method: "GET", path: "/api/v1/agent"),
+                decoding: AgentDetailResponse.self,
+                retryPolicy: policy
+            )
+            XCTFail("expected failure")
+        } catch let error as CtrlAPIError {
+            XCTAssertEqual(error.statusCode, 401)
+        }
+        XCTAssertEqual(unauthorized.requests.count, 1)
+        XCTAssertEqual(sleeps.values.count, sleepCount)
+    }
+
+    func testSendCancellationMapsAndPropagates() async throws {
+        let cancelTransport = StubTransport { _, _ in
+            throw CancellationError()
+        }
+        let client = CtrlAPIClient(baseURL: baseURL, transport: cancelTransport.transport)
+        do {
+            _ = try await client.send(client.buildRequest(method: "GET", path: "/api/v1/agent"), decoding: AgentDetailResponse.self)
+            XCTFail("expected cancellation")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("expected CancellationError, got \(error)")
+        }
+        let urlCancelTransport = StubTransport { _, _ in
+            throw URLError(.cancelled)
+        }
+        let client2 = CtrlAPIClient(baseURL: baseURL, transport: urlCancelTransport.transport)
+        do {
+            _ = try await client2.send(client2.buildRequest(method: "GET", path: "/api/v1/agent"), decoding: AgentDetailResponse.self)
+            XCTFail("expected cancellation")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("expected CancellationError, got \(error)")
+        }
+        let sleeps = LockedRecorder<Int>()
+        let retryTransport = StubTransport { _, _ in
+            let url = URL(string: "http://127.0.0.1:7333/api/v1/agent")!
+            return (Data("{\"error\":\"unavailable\"}".utf8), makeHTTPResponse(url: url, status: 503))
+        }
+        let client3 = CtrlAPIClient(
+            baseURL: baseURL,
+            transport: retryTransport.transport,
+            sleep: { _ in
+                sleeps.append(1)
+                throw CancellationError()
+            }
+        )
+        do {
+            _ = try await client3.send(
+                client3.buildRequest(method: "GET", path: "/api/v1/agent"),
+                decoding: AgentDetailResponse.self,
+                retryPolicy: APIRetryPolicy(maxAttempts: 2, baseDelayMs: 5, maxDelayMs: 5)
+            )
+            XCTFail("expected cancellation")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("expected CancellationError, got \(error)")
+        }
+        XCTAssertEqual(sleeps.values, [1])
+        let task = Task {
+            try await client2.send(client2.buildRequest(method: "GET", path: "/api/v1/agent"), decoding: AgentDetailResponse.self)
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("expected cancellation")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("expected CancellationError, got \(error)")
+        }
+    }
 }

@@ -484,3 +484,375 @@ public struct StreamEnvelope: Codable, Equatable, Sendable {
         self.data = data
     }
 }
+
+public struct AuthLogoutResponse: Codable, Equatable, Sendable {
+    public var ok: Bool
+
+    public init(ok: Bool = true) {
+        self.ok = ok
+    }
+}
+
+public struct PairRegisterRequest: Codable, Equatable, Sendable {
+    public var code: String
+
+    public init(code: String) {
+        self.code = code
+    }
+}
+
+public struct PairRegisterResponse: Codable, Equatable, Sendable {
+    public var status: String
+    public var code: String
+    public var expiresInMs: Int
+
+    public init(status: String = "pending", code: String = "", expiresInMs: Int = 0) {
+        self.status = status
+        self.code = code
+        self.expiresInMs = expiresInMs
+    }
+}
+
+public struct PairPollResponse: Codable, Equatable, Sendable {
+    public var status: String
+    public var token: String?
+
+    public init(status: String, token: String? = nil) {
+        self.status = status
+        self.token = token
+    }
+}
+
+public struct OnboardingSignals: Codable, Equatable, Sendable {
+    public var providers: Int
+    public var sessions: Int
+    public var events: Int
+    public var focus: Int
+    public var memories: Int
+    public var proposals: Int
+    public var settings: Int
+    public var configFile: Bool
+
+    public init(
+        providers: Int = 0,
+        sessions: Int = 0,
+        events: Int = 0,
+        focus: Int = 0,
+        memories: Int = 0,
+        proposals: Int = 0,
+        settings: Int = 0,
+        configFile: Bool = false
+    ) {
+        self.providers = providers
+        self.sessions = sessions
+        self.events = events
+        self.focus = focus
+        self.memories = memories
+        self.proposals = proposals
+        self.settings = settings
+        self.configFile = configFile
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case providers
+        case sessions
+        case events
+        case focus
+        case memories
+        case proposals
+        case settings
+        case configFile
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        providers = try container.decodeIfPresent(Int.self, forKey: .providers) ?? 0
+        sessions = try container.decodeIfPresent(Int.self, forKey: .sessions) ?? 0
+        events = try container.decodeIfPresent(Int.self, forKey: .events) ?? 0
+        focus = try container.decodeIfPresent(Int.self, forKey: .focus) ?? 0
+        memories = try container.decodeIfPresent(Int.self, forKey: .memories) ?? 0
+        proposals = try container.decodeIfPresent(Int.self, forKey: .proposals) ?? 0
+        settings = try container.decodeIfPresent(Int.self, forKey: .settings) ?? 0
+        configFile = try container.decodeIfPresent(Bool.self, forKey: .configFile) ?? false
+    }
+}
+
+public struct OnboardingState: Codable, Equatable, Sendable {
+    public var version: Int
+    public var status: String
+    public var needsOnboarding: Bool
+    public var step: String
+    public var providerSkipped: Bool
+    public var firstRun: Bool
+    public var providerConfigured: Bool
+    public var dataDir: String
+    public var workspace: String
+    public var container: Bool
+    public var completedAt: String?
+    public var skippedAt: String?
+    public var updatedAt: String?
+    public var signals: OnboardingSignals
+
+    public init(
+        version: Int = 1,
+        status: String = "pending",
+        needsOnboarding: Bool = false,
+        step: String = "welcome",
+        providerSkipped: Bool = false,
+        firstRun: Bool = false,
+        providerConfigured: Bool = false,
+        dataDir: String = "",
+        workspace: String = "",
+        container: Bool = false,
+        completedAt: String? = nil,
+        skippedAt: String? = nil,
+        updatedAt: String? = nil,
+        signals: OnboardingSignals = OnboardingSignals()
+    ) {
+        self.version = version
+        self.status = status
+        self.needsOnboarding = needsOnboarding
+        self.step = step
+        self.providerSkipped = providerSkipped
+        self.firstRun = firstRun
+        self.providerConfigured = providerConfigured
+        self.dataDir = dataDir
+        self.workspace = workspace
+        self.container = container
+        self.completedAt = completedAt
+        self.skippedAt = skippedAt
+        self.updatedAt = updatedAt
+        self.signals = signals
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version
+        case status
+        case needsOnboarding
+        case step
+        case providerSkipped
+        case firstRun
+        case providerConfigured
+        case dataDir
+        case workspace
+        case container
+        case completedAt
+        case skippedAt
+        case updatedAt
+        case signals
+    }
+
+    public init(from decoder: Decoder) throws {
+        let keyed = try decoder.container(keyedBy: CodingKeys.self)
+        version = try keyed.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        status = try keyed.decodeIfPresent(String.self, forKey: .status) ?? "pending"
+        needsOnboarding = try keyed.decodeIfPresent(Bool.self, forKey: .needsOnboarding) ?? false
+        step = try keyed.decodeIfPresent(String.self, forKey: .step) ?? "welcome"
+        providerSkipped = try keyed.decodeIfPresent(Bool.self, forKey: .providerSkipped) ?? false
+        firstRun = try keyed.decodeIfPresent(Bool.self, forKey: .firstRun) ?? false
+        providerConfigured = try keyed.decodeIfPresent(Bool.self, forKey: .providerConfigured) ?? false
+        dataDir = try keyed.decodeIfPresent(String.self, forKey: .dataDir) ?? ""
+        workspace = try keyed.decodeIfPresent(String.self, forKey: .workspace) ?? ""
+        container = try keyed.decodeIfPresent(Bool.self, forKey: .container) ?? false
+        completedAt = try keyed.decodeIfPresent(String.self, forKey: .completedAt)
+        skippedAt = try keyed.decodeIfPresent(String.self, forKey: .skippedAt)
+        updatedAt = try keyed.decodeIfPresent(String.self, forKey: .updatedAt)
+        signals = try keyed.decodeIfPresent(OnboardingSignals.self, forKey: .signals) ?? OnboardingSignals()
+    }
+}
+
+public struct OnboardingPatch: Codable, Equatable, Sendable {
+    public var status: String?
+    public var step: String?
+    public var providerSkipped: Bool?
+
+    public init(status: String? = nil, step: String? = nil, providerSkipped: Bool? = nil) {
+        self.status = status
+        self.step = step
+        self.providerSkipped = providerSkipped
+    }
+}
+
+public struct AgentDetailResponse: Codable, Equatable, Sendable {
+    public var agent: String?
+    public var session: JSONValue?
+    public var resumePoint: JSONValue?
+    public var turn: JSONValue?
+    public var memory: JSONValue?
+    public var selfEdit: JSONValue?
+    public var proposals: JSONValue?
+    public var jobs: JSONValue?
+    public var scheduler: JSONValue?
+    public var heartbeat: JSONValue?
+    public var context: JSONValue?
+    public var restartPending: Bool?
+    public var restartDeferred: JSONValue?
+
+    public init(
+        agent: String? = nil,
+        session: JSONValue? = nil,
+        resumePoint: JSONValue? = nil,
+        turn: JSONValue? = nil,
+        memory: JSONValue? = nil,
+        selfEdit: JSONValue? = nil,
+        proposals: JSONValue? = nil,
+        jobs: JSONValue? = nil,
+        scheduler: JSONValue? = nil,
+        heartbeat: JSONValue? = nil,
+        context: JSONValue? = nil,
+        restartPending: Bool? = nil,
+        restartDeferred: JSONValue? = nil
+    ) {
+        self.agent = agent
+        self.session = session
+        self.resumePoint = resumePoint
+        self.turn = turn
+        self.memory = memory
+        self.selfEdit = selfEdit
+        self.proposals = proposals
+        self.jobs = jobs
+        self.scheduler = scheduler
+        self.heartbeat = heartbeat
+        self.context = context
+        self.restartPending = restartPending
+        self.restartDeferred = restartDeferred
+    }
+}
+
+public struct FocusMessage: Codable, Equatable, Sendable {
+    public var id: String?
+    public var focusId: String?
+    public var seq: Int?
+    public var sender: String?
+    public var mode: String?
+    public var text: String?
+    public var meta: JSONValue?
+    public var createdAt: String?
+
+    public init(
+        id: String? = nil,
+        focusId: String? = nil,
+        seq: Int? = nil,
+        sender: String? = nil,
+        mode: String? = nil,
+        text: String? = nil,
+        meta: JSONValue? = nil,
+        createdAt: String? = nil
+    ) {
+        self.id = id
+        self.focusId = focusId
+        self.seq = seq
+        self.sender = sender
+        self.mode = mode
+        self.text = text
+        self.meta = meta
+        self.createdAt = createdAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case focusId
+        case seq
+        case sender
+        case mode
+        case text
+        case meta
+        case createdAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try? container.decodeIfPresent(String.self, forKey: .id)
+        focusId = try? container.decodeIfPresent(String.self, forKey: .focusId)
+        seq = try? container.decodeIfPresent(Int.self, forKey: .seq)
+        sender = try? container.decodeIfPresent(String.self, forKey: .sender)
+        mode = try? container.decodeIfPresent(String.self, forKey: .mode)
+        text = try? container.decodeIfPresent(String.self, forKey: .text)
+        meta = try? container.decodeIfPresent(JSONValue.self, forKey: .meta)
+        createdAt = try? container.decodeIfPresent(String.self, forKey: .createdAt)
+    }
+}
+
+public struct FocusEventsResponse: Codable, Equatable, Sendable {
+    public var id: String?
+    public var title: String?
+    public var goal: String?
+    public var state: String?
+    public var actorState: String?
+    public var actorStatus: String?
+    public var stageSummary: String?
+    public var stages: [String]?
+    public var stageCurrent: String?
+    public var deliverable: String?
+    public var model: String?
+    public var usage: JSONValue?
+    public var activity: JSONValue?
+    public var messages: [FocusMessage]
+
+    public init(
+        id: String? = nil,
+        title: String? = nil,
+        goal: String? = nil,
+        state: String? = nil,
+        actorState: String? = nil,
+        actorStatus: String? = nil,
+        stageSummary: String? = nil,
+        stages: [String]? = nil,
+        stageCurrent: String? = nil,
+        deliverable: String? = nil,
+        model: String? = nil,
+        usage: JSONValue? = nil,
+        activity: JSONValue? = nil,
+        messages: [FocusMessage] = []
+    ) {
+        self.id = id
+        self.title = title
+        self.goal = goal
+        self.state = state
+        self.actorState = actorState
+        self.actorStatus = actorStatus
+        self.stageSummary = stageSummary
+        self.stages = stages
+        self.stageCurrent = stageCurrent
+        self.deliverable = deliverable
+        self.model = model
+        self.usage = usage
+        self.activity = activity
+        self.messages = messages
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case goal
+        case state
+        case actorState
+        case actorStatus
+        case stageSummary
+        case stages
+        case stageCurrent
+        case deliverable
+        case model
+        case usage
+        case activity
+        case messages
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try? container.decodeIfPresent(String.self, forKey: .id)
+        title = try? container.decodeIfPresent(String.self, forKey: .title)
+        goal = try? container.decodeIfPresent(String.self, forKey: .goal)
+        state = try? container.decodeIfPresent(String.self, forKey: .state)
+        actorState = try? container.decodeIfPresent(String.self, forKey: .actorState)
+        actorStatus = try? container.decodeIfPresent(String.self, forKey: .actorStatus)
+        stageSummary = try? container.decodeIfPresent(String.self, forKey: .stageSummary)
+        stages = try? container.decodeIfPresent([String].self, forKey: .stages)
+        stageCurrent = try? container.decodeIfPresent(String.self, forKey: .stageCurrent)
+        deliverable = try? container.decodeIfPresent(String.self, forKey: .deliverable)
+        model = try? container.decodeIfPresent(String.self, forKey: .model)
+        usage = try? container.decodeIfPresent(JSONValue.self, forKey: .usage)
+        activity = try? container.decodeIfPresent(JSONValue.self, forKey: .activity)
+        messages = (try? container.decodeIfPresent([FocusMessage].self, forKey: .messages)) ?? []
+    }
+}

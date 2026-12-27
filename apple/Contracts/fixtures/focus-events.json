@@ -1,0 +1,48 @@
+{
+  "id": "foc-fixture-0001",
+  "title": "Fixture focus",
+  "goal": "fixture goal",
+  "state": "doing",
+  "actorState": "active",
+  "actorStatus": "running",
+  "stageSummary": "fixture stage summary",
+  "stages": [
+    "fixture stage"
+  ],
+  "stageCurrent": "fixture stage",
+  "deliverable": "fixture deliverable",
+  "model": "fixture-model",
+  "usage": {
+    "calls": 1,
+    "totalTokens": 15
+  },
+  "activity": [
+    {
+      "seq": 1,
+      "type": "assistant_message"
+    }
+  ],
+  "messages": [
+    {
+      "id": "msg-fixture-0001",
+      "focusId": "foc-fixture-0001",
+      "seq": 1,
+      "sender": "human",
+      "mode": "normal",
+      "text": "fixture message",
+      "meta": {
+        "source": "fixture"
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z"
+    },
+    {
+      "id": "msg-fixture-0002",
+      "focusId": "foc-fixture-0001",
+      "seq": 2,
+      "sender": "main",
+      "mode": "normal",
+      "text": "fixture reply",
+      "createdAt": "2026-01-02T03:04:06.000Z"
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "agent": "main",
+  "session": {
+    "id": "main",
+    "model": "fixture-model",
+    "cwd": "/tmp/ctrl-fixture",
+    "eventCount": 3,
+    "uptimeSeconds": 120
+  },
+  "resumePoint": null,
+  "turn": {
+    "running": false,
+    "rev": 1,
+    "phase": "done"
+  },
+  "memory": {
+    "memories": 2,
+    "focusOpen": 1
+  },
+  "selfEdit": {
+    "busy": false,
+    "jobId": null,
+    "branch": null,
+    "proposalId": null
+  },
+  "proposals": {
+    "open": 0
+  },
+  "jobs": {
+    "running": 0
+  },
+  "scheduler": {
+    "enabled": true,
+    "jobs": 0
+  },
+  "heartbeat": {
+    "enabled": false
+  },
+  "context": {
+    "tokens": 1200,
+    "limit": 200000
+  },
+  "restartPending": false
+}
