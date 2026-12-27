@@ -1,0 +1,127 @@
+.machine-ssh-import-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.machine-ssh-import-source-btn {
+  flex: 1 1 auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.machine-ssh-import-source-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+
+.machine-ssh-import-source-btn:focus-visible,
+.machine-ssh-local-file-input:focus-visible,
+.machine-ssh-local-paste:focus-visible,
+.machine-private-key-file-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.machine-ssh-import-field,
+.machine-private-key-file-area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.machine-ssh-local-intro,
+.machine-ssh-local-empty,
+.machine-ssh-import-empty,
+.machine-ssh-local-filename,
+.machine-private-key-file-name,
+.machine-private-key-file-hint,
+.machine-ssh-local-file-hint {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.machine-ssh-import-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.machine-ssh-local-file-input,
+.machine-private-key-file-input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+
+.machine-ssh-local-file-input::file-selector-button,
+.machine-private-key-file-input::file-selector-button {
+  min-height: 36px;
+  margin-right: var(--space-3);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.machine-ssh-local-paste {
+  min-height: 120px;
+  overflow-wrap: anywhere;
+}
+
+.machine-ssh-local-error,
+.machine-private-key-file-error {
+  margin: 0;
+}
+
+.machine-private-key-file-area[hidden],
+.machine-ssh-import-empty[hidden],
+.machine-ssh-local-filename[hidden],
+.machine-private-key-file-name[hidden],
+.machine-private-key-file-error[hidden] {
+  display: none;
+}
+
+@media (hover: hover) {
+  .machine-ssh-import-source-btn:hover:not(:disabled) {
+    background: var(--surface-soft);
+    border-color: var(--fg-faint);
+  }
+  .machine-ssh-import-source-btn[aria-pressed="true"]:hover:not(:disabled) {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+  .machine-ssh-local-file-input:hover::file-selector-button,
+  .machine-private-key-file-input:hover::file-selector-button {
+    background: var(--surface-soft);
+    border-color: var(--fg-faint);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .machine-ssh-import-source-btn,
+  .machine-ssh-local-file-input,
+  .machine-ssh-local-paste,
+  .machine-private-key-file-input {
+    transition: none;
+  }
+}

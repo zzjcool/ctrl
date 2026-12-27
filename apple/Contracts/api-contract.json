@@ -738,6 +738,32 @@
         405
       ],
       "notes": "人类认证 API，仅只读解析 ctrl 进程 HOME 下 ~/.ssh/config 及 ~/.ssh 内安全 Include（越界、循环、过深或不可读 Include 被忽略并进入 warnings）；不返回私钥内容；agent 工具无此能力（machine_manage 不接受 ssh-config 导入 action）。Returns {source, candidates, warnings}; candidates expose sanitized metadata and identity file paths only, and duplicate candidates include duplicateOf. POST /api/v1/machines accepts auth {type: 'ssh-config-key', candidateId, identityFileIndex} to import an IdentityFile into the machine credential vault without echoing key material. Non-GET requests return 405."
+    },
+    {
+      "id": "machinesSshConfigParse",
+      "method": "POST",
+      "path": "/api/v1/machines/ssh-config/parse",
+      "sourcePath": "/api/machines/ssh-config/parse",
+      "auth": "required",
+      "requestFields": [
+        "text",
+        "origin"
+      ],
+      "responseFields": [
+        "source",
+        "candidates",
+        "warnings"
+      ],
+      "statusCodes": [
+        200,
+        400,
+        401,
+        403,
+        405,
+        413,
+        415
+      ],
+      "notes": "人类认证 API，仅解析用户上传或粘贴提交的 SSH 配置文本（origin 为 file 或 paste，缺省 file），不读取服务器 Include 或任何本地文件、不保存也不记录上传文本；上传文本上限 128KiB，超出返回 413。非 POST 返回 405，非 JSON 返回 415；agent 工具无此 action（machine_manage 不接受解析 action）。Returns {source, candidates, warnings}; source.kind matches origin and uploaded candidates/identityFiles expose clientOnly metadata without server path lookup; errors use machines.error-ssh-config-text-invalid / machines.error-ssh-config-text-empty / machines.error-ssh-config-text-too-large."
     }
   ],
   "sse": {

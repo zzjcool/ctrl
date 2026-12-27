@@ -6,7 +6,8 @@ import path from "node:path"
 import { after, before, test } from "node:test"
 import { createRoleService } from "../../src/focus/roles.ts"
 import { createRemoteCodingToolDefinitions, type RemoteToolRuntime } from "../../src/machines/remote-tools.ts"
-import { MachineService } from "../../src/machines/service.ts"
+import { MachineError, MachineService } from "../../src/machines/service.ts"
+import { MAX_SSH_CONFIG_TEXT_BYTES } from "../../src/machines/ssh-config.ts"
 import { machinesSecretsFile } from "../../src/machines/secrets.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { resolveFocusPiConfig } from "../../src/runtime/pi-config.ts"
@@ -106,12 +107,13 @@ interface CandidateView {
   port: number
   user: string
   supported: boolean
+  clientOnly?: boolean
   duplicateOf?: { id: string; name: string }
-  identityFiles: Array<{ index: number; displayPath: string; basename: string; exists: boolean; modeOk: boolean }>
+  identityFiles: Array<{ index: number; path: string; displayPath: string; basename: string; exists: boolean; modeOk: boolean; clientOnly?: boolean }>
 }
 
 interface CandidateInventory {
-  source: { container: boolean; exists: boolean; readable: boolean; displayPath: string }
+  source: { kind: string; path: string; container: boolean; exists: boolean; readable: boolean; displayPath: string }
   candidates: CandidateView[]
   warnings: Array<{ code: string; detail?: string }>
 }
@@ -130,6 +132,60 @@ function privateHeading(kind: "BEGIN" | "END", words: string[]): string {
 function encryptedPkcs8Key(): string {
   const words = ["ENCRYPTED", "PRIVATE", "KEY"]
   return [privateHeading("BEGIN", words), "ENCRYPTED_PAYLOAD_MARKER", privateHeading("END", words), ""].join("\n")
+}
+
+function fakeOpenSshKey(marker: string): string {
+  const words = ["OPENSSH", "PRIVATE", "KEY"]
+  return [privateHeading("BEGIN", words), marker, privateHeading("END", words), ""].join("\n")
+}
+
+interface TextEnv {
+  root: string
+  homeDir: string
+  workDir: string
+  db: ReturnType<typeof openMemoryDb>
+  service: MachineService
+}
+
+function setupTextEnv(prefix: string): TextEnv {
+  const root = tempRoot(prefix)
+  const homeDir = path.join(root, "home")
+  const workDir = path.join(root, "work")
+  mkdirSync(homeDir, { recursive: true, mode: 0o700 })
+  mkdirSync(workDir, { recursive: true, mode: 0o700 })
+  const db = openMemoryDb(":memory:")
+  const service = new MachineService({ db, ctrlRoot: root, homeDir })
+  return { root, homeDir, workDir, db, service }
+}
+
+function closeTextEnv(env: TextEnv): void {
+  env.db.close()
+  rmTreeSync(env.root)
+}
+
+function assertMachineError(run: () => unknown, status: number, code: string): { message: string } {
+  try {
+    run()
+  } catch (error) {
+    if (!(error instanceof MachineError)) assert.fail(`unexpected error: ${String(error)}`)
+    assert.equal(error.status, status)
+    assert.equal(error.body?.code, code)
+    return { message: error.message }
+  }
+  assert.fail("expected MachineError")
+}
+
+function createInput(name: string, auth: unknown, workDir: string): Record<string, unknown> {
+  return {
+    name,
+    host: "10.20.30.60",
+    port: 22,
+    username: "root",
+    auth,
+    tags: ["dev"],
+    roots: [{ path: workDir, access: "rw" }],
+    defaultRoot: workDir,
+  }
 }
 
 async function runTool(
@@ -426,6 +482,141 @@ test("imports a config key through MachineService, pins host key and runs remote
     assert.deepEqual(fileSnapshot(env.configPath), configBefore)
   } finally {
     disposal(env)
+  }
+})
+
+test("sshConfigCandidatesFromText annotates duplicates, unique names, warnings and client-only identities", () => {
+  const env = setupTextEnv("ctrl-ssh-import-text-candidates-")
+  try {
+    writePrivate(path.join(env.homeDir, ".ssh", "included.conf"), "Host included-box\n    HostName 10.20.30.41\n    User root\n")
+    const existingDev = env.service.create(createInput("dev-box", { type: "agent" }, env.workDir))
+    env.service.create(createInput("fresh-box", { type: "agent" }, env.workDir))
+    const text = [
+      "# SECRET_UPLOAD_MARKER",
+      "Include ~/.ssh/included.conf",
+      "Host dev-box",
+      "    HostName 10.20.30.60",
+      "    User root",
+      "    Port 22",
+      "    IdentityFile ~/.ssh/id_local",
+      "Host fresh-box",
+      "    HostName 10.0.0.50",
+      "    User deploy",
+    ].join("\n")
+    const inventory = env.service.sshConfigCandidatesFromText(text, undefined) as unknown as CandidateInventory
+    assert.equal(inventory.source.kind, "file")
+    assert.equal(inventory.source.container, false)
+    assert.equal(inventory.source.path, "")
+    assert.equal(inventory.source.displayPath, "")
+    assert.equal(inventory.source.exists, true)
+    assert.equal(inventory.source.readable, true)
+    const dev = candidateByAlias(inventory, "dev-box")
+    assert.equal(dev.name, "dev-box-2")
+    assert.deepEqual(dev.duplicateOf, { id: String(existingDev.id), name: "dev-box" })
+    assert.equal(dev.clientOnly, true)
+    assert.match(dev.id, /^sshcfg-local-[0-9a-f]{16}$/u)
+    assert.equal(dev.identityFiles[0]?.path, "")
+    assert.equal(dev.identityFiles[0]?.displayPath, "~/.ssh/id_local")
+    assert.equal(dev.identityFiles[0]?.exists, false)
+    assert.equal(dev.identityFiles[0]?.clientOnly, true)
+    const fresh = candidateByAlias(inventory, "fresh-box")
+    assert.equal(fresh.name, "fresh-box-2")
+    assert.equal(fresh.duplicateOf, undefined)
+    assert.ok(inventory.warnings.some((entry) => entry.code === "include-unavailable" && entry.detail === "~/.ssh/included.conf"))
+    assert.equal(inventory.candidates.some((entry) => entry.alias === "included-box"), false)
+    const pasted = env.service.sshConfigCandidatesFromText("Host pasted-box\n    User root\n", "paste") as unknown as CandidateInventory
+    assert.equal(pasted.source.kind, "paste")
+    assert.equal(candidateByAlias(pasted, "pasted-box").identityFiles.length, 0)
+    const serialized = JSON.stringify(inventory)
+    assert.equal(serialized.includes("SECRET_UPLOAD_MARKER"), false)
+    assert.equal(serialized.includes(env.homeDir), false)
+    assert.equal(serialized.includes("privateKey"), false)
+  } finally {
+    closeTextEnv(env)
+  }
+})
+
+test("sshConfigCandidatesFromText validates text and origin with stable error codes", () => {
+  const env = setupTextEnv("ctrl-ssh-import-text-errors-")
+  try {
+    for (const origin of ["upload", "server", "", null, 42]) {
+      const failure = assertMachineError(
+        () => env.service.sshConfigCandidatesFromText("Host ok\n    User root\n", origin),
+        400,
+        "machines.error-ssh-config-text-invalid",
+      )
+      assert.equal(failure.message.includes("Host ok"), false)
+    }
+    for (const text of [undefined, null, 42, {}, []]) {
+      assertMachineError(
+        () => env.service.sshConfigCandidatesFromText(text, "file"),
+        400,
+        "machines.error-ssh-config-text-invalid",
+      )
+    }
+    const nulFailure = assertMachineError(
+      () => env.service.sshConfigCandidatesFromText("Host SECRET_NUL_MARKER\u0000", "file"),
+      400,
+      "machines.error-ssh-config-text-invalid",
+    )
+    assert.equal(nulFailure.message.includes("SECRET_NUL_MARKER"), false)
+    assertMachineError(() => env.service.sshConfigCandidatesFromText(" \n\t ", "file"), 400, "machines.error-ssh-config-text-empty")
+    const tooLarge = `Host big\n    User root\n#${"#".repeat(MAX_SSH_CONFIG_TEXT_BYTES)}`
+    const sizeFailure = assertMachineError(
+      () => env.service.sshConfigCandidatesFromText(tooLarge, "file"),
+      413,
+      "machines.error-ssh-config-text-too-large",
+    )
+    assert.equal(sizeFailure.message.includes("Host big"), false)
+    assert.equal(env.service.remoteMachines().length, 0)
+    assert.equal(env.service.list().length, 1)
+  } finally {
+    closeTextEnv(env)
+  }
+})
+
+test("local-file key upload validation rejects bad keys without writes and stores valid keys in a 0600 vault", () => {
+  const env = setupTextEnv("ctrl-ssh-import-local-key-")
+  try {
+    const validKey = fakeOpenSshKey("VALID_LOCAL_KEY_BODY")
+    const encryptedKey = encryptedPkcs8Key()
+    const nonKey = "not a private key SECRET_NOT_KEY_MARKER"
+    const largeKey = `${fakeOpenSshKey("OVERSIZE_KEY_MARKER")}${"A".repeat(MAX_SSH_CONFIG_TEXT_BYTES)}`
+    const secretsPath = machinesSecretsFile(env.root)
+    const cases = [
+      [{ type: "key", privateKey: nonKey, source: "local-file" }, "machines.error-ssh-config-identity-not-key", "SECRET_NOT_KEY_MARKER"],
+      [{ type: "key", key: encryptedKey, source: "local-file" }, "machines.error-ssh-config-identity-encrypted", "ENCRYPTED_PAYLOAD_MARKER"],
+      [{ type: "key", privateKey: largeKey, source: "local-file" }, "machines.error-ssh-config-identity-too-large", "OVERSIZE_KEY_MARKER"],
+      [{ type: "key", privateKey: largeKey }, "machines.error-ssh-config-identity-too-large", "OVERSIZE_KEY_MARKER"],
+    ] as const
+    for (const [index, [auth, code, marker]] of cases.entries()) {
+      const failure = assertMachineError(
+        () => env.service.create(createInput(`rejected-${index}`, auth, env.workDir)),
+        400,
+        code,
+      )
+      assert.equal(failure.message.includes(marker), false)
+      assert.equal(env.service.remoteMachines().length, 0)
+      assert.equal(env.service.list().length, 1)
+      assert.equal(existsSync(secretsPath), false)
+    }
+    const created = env.service.create(createInput("local-key-box", { type: "key", privateKey: validKey, source: "local-file" }, env.workDir))
+    assert.equal(created.authType, "key")
+    assert.equal(created.hasCredential, true)
+    assert.equal(Object.hasOwn(created, "privateKey"), false)
+    assert.equal(JSON.stringify(created).includes("VALID_LOCAL_KEY_BODY"), false)
+    assert.equal(existsSync(secretsPath), true)
+    assert.equal(statSync(secretsPath).mode & 0o777, 0o600)
+    assert.equal(readFileSync(secretsPath, "utf8").includes("VALID_LOCAL_KEY_BODY"), true)
+    const view = env.service.view(String(created.id), { detail: true })
+    assert.equal(JSON.stringify(view).includes("VALID_LOCAL_KEY_BODY"), false)
+    assert.equal(JSON.stringify(view).includes("privateKey"), false)
+    const legacy = env.service.create(createInput("legacy-key-box", { type: "key", privateKey: "fake-key-string" }, env.workDir))
+    assert.equal(legacy.authType, "key")
+    assert.equal(legacy.hasCredential, true)
+    assert.equal(statSync(secretsPath).mode & 0o777, 0o600)
+  } finally {
+    closeTextEnv(env)
   }
 })
 

@@ -7,6 +7,8 @@ import {
   encryptedPrivateKey,
   importSshConfigIdentity,
   looksLikePrivateKey,
+  MAX_SSH_CONFIG_TEXT_BYTES,
+  parseSshConfigText,
   readSshConfig,
   SshConfigImportError,
   sshConfigHome,
@@ -727,4 +729,153 @@ test("import succeeds for a 0600 key, selects identity index, keeps stable ids a
       "SSH_CONFIG_UNAVAILABLE",
     )
   })
+})
+
+test("parseSshConfigText parses submitted text with server-compatible fields, warnings and client identities", () => {
+  const text = [
+    "# SECRET_CONFIG_COMMENT_MARKER",
+    "Host alpha beta",
+    '    HostName "127.0.0.1" # inline',
+    "    User = alice",
+    "    Port=2222",
+    '    IdentityFile "~/.ssh/id_alpha"',
+    "    IdentityFile C:\\keys\\id_win",
+    "    IdentityFile /Users/client/.ssh/id_abs",
+    "    IdentitiesOnly = YeS",
+    "",
+    "Host web-*",
+    "    User wild",
+    "Host !skip",
+    "    User wild",
+    "",
+    "Host proxy-box",
+    "    HostName 10.0.0.5",
+    "    User root",
+    "    ProxyCommand touch /tmp/should-not-run",
+    "    ProxyJump jump.example",
+    "    LocalCommand echo hi",
+    "Match host alpha",
+    "    HostName 10.9.9.9",
+    "    User ignored",
+    "    IdentityFile ~/.ssh/from_match",
+  ].join("\n")
+  const inventory = parseSshConfigText(text)
+  assert.equal(inventory.source.kind, "file")
+  assert.equal(inventory.source.path, "")
+  assert.equal(inventory.source.displayPath, "")
+  assert.equal(inventory.source.exists, true)
+  assert.equal(inventory.source.readable, true)
+  assert.deepEqual(inventory.candidates.map((entry) => entry.alias).sort(), ["alpha", "beta", "proxy-box"])
+  const alpha = candidateByAlias(inventory, "alpha")
+  assert.equal(alpha.host, "127.0.0.1")
+  assert.equal(alpha.user, "alice")
+  assert.equal(alpha.port, 2222)
+  assert.equal(alpha.name, "alpha")
+  assert.equal(alpha.auth, "key")
+  assert.equal(alpha.identitiesOnly, true)
+  assert.equal(alpha.supported, true)
+  assert.equal(alpha.clientOnly, true)
+  assert.match(alpha.id, /^sshcfg-local-[0-9a-f]{16}$/u)
+  assert.ok(alpha.issues.includes("identity-file-client"))
+  assert.equal(alpha.issues.includes("identity-file-missing"), false)
+  assert.deepEqual(alpha.identityFiles.map((entry) => entry.basename), ["id_alpha", "id_win", "id_abs"])
+  assert.deepEqual(alpha.identityFiles.map((entry) => entry.path), ["", "", ""])
+  assert.deepEqual(alpha.identityFiles.map((entry) => entry.displayPath), ["~/.ssh/id_alpha", "C:\\keys\\id_win", "/Users/client/.ssh/id_abs"])
+  assert.ok(alpha.identityFiles.every((entry) => entry.clientOnly === true && !entry.exists && !entry.regularFile && !entry.readable && !entry.modeOk))
+  const proxy = candidateByAlias(inventory, "proxy-box")
+  assert.equal(proxy.supported, false)
+  assert.ok(proxy.unsupported.includes("ProxyCommand"))
+  assert.ok(proxy.unsupported.includes("ProxyJump"))
+  assert.ok(proxy.unsupported.includes("LocalCommand"))
+  assert.ok(proxy.issues.includes("unsupported-transport"))
+  assert.ok(inventory.warnings.some((entry) => entry.code === "match-ignored"))
+  assert.ok(inventory.warnings.some((entry) => entry.code === "wildcard-host" && entry.detail === "web-*"))
+  assert.ok(inventory.warnings.some((entry) => entry.code === "wildcard-host" && entry.detail === "!skip"))
+  assert.ok(inventory.warnings.some((entry) => entry.code === "unsupported-directive" && entry.detail === "ProxyCommand"))
+  const serialized = JSON.stringify(inventory)
+  assert.equal(serialized.includes("SECRET_CONFIG_COMMENT_MARKER"), false)
+  assert.equal(serialized.includes("from_match"), false)
+  const repeat = parseSshConfigText("Host alpha\n    User bob\n", "paste")
+  assert.equal(candidateByAlias(repeat, "alpha").id, alpha.id)
+  assert.equal(repeat.source.kind, "paste")
+})
+
+test("parseSshConfigText skips Includes without reading files and never leaks server identity paths or key material", () => {
+  withHome((home) => {
+    const includedPath = writeAt(home, ".ssh/included.conf", "Host included-box\n    HostName 10.20.30.41\n    User includeuser\n")
+    const keyPath = writeAt(home, ".ssh/id_real", fakeOpenSshKey("SECRET_KEY_BODY_MARKER"), 0o600)
+    const configPath = writeConfig(home, [
+      "Include ~/.ssh/included.conf",
+      "Host shared-box",
+      "    HostName 10.20.30.40",
+      "    User devuser",
+      "    Port 2202",
+      "    IdentityFile ~/.ssh/id_real",
+      "    IdentitiesOnly yes",
+    ])
+    const includedBefore = snapshot(includedPath)
+    const keyBefore = snapshot(keyPath)
+    const configBefore = snapshot(configPath)
+    const server = readSshConfig(home)
+    const serverCandidate = candidateByAlias(server, "shared-box")
+    const uploadText = [
+      "# SECRET_UPLOAD_COMMENT_MARKER",
+      "# -----BEGIN OPENSSH PRIVATE KEY-----",
+      "Include ~/.ssh/included.conf",
+      "Include /etc/passwd",
+      "Host shared-box",
+      "    HostName 10.20.30.40",
+      "    User devuser",
+      "    Port 2202",
+      "    IdentityFile ~/.ssh/id_real",
+      "    IdentitiesOnly yes",
+    ].join("\n")
+    const uploaded = parseSshConfigText(uploadText, "paste")
+    assert.equal(uploaded.source.kind, "paste")
+    assert.deepEqual(uploaded.candidates.map((entry) => entry.alias), ["shared-box"])
+    assert.equal(uploaded.candidates.some((entry) => entry.alias === "included-box"), false)
+    assert.ok(uploaded.warnings.some((entry) => entry.code === "include-unavailable" && entry.detail === "~/.ssh/included.conf"))
+    assert.ok(uploaded.warnings.some((entry) => entry.code === "include-unavailable" && entry.detail === "/etc/passwd"))
+    assert.equal(uploaded.warnings.some((entry) => entry.code === "include-missing" || entry.code === "include-denied"), false)
+    const uploadedCandidate = candidateByAlias(uploaded, "shared-box")
+    for (const field of ["alias", "name", "host", "port", "user", "auth", "identitiesOnly", "supported", "unsupported"] as const) {
+      assert.deepEqual(uploadedCandidate[field], serverCandidate[field])
+    }
+    const identity = uploadedCandidate.identityFiles[0]
+    assert.equal(identity?.clientOnly, true)
+    assert.equal(identity?.path, "")
+    assert.equal(identity?.displayPath, "~/.ssh/id_real")
+    assert.equal(identity?.basename, "id_real")
+    assert.equal(identity?.exists, false)
+    assert.equal(identity?.regularFile, false)
+    assert.equal(identity?.readable, false)
+    assert.equal(identity?.modeOk, false)
+    assert.ok(uploadedCandidate.issues.includes("identity-file-client"))
+    assert.equal(uploadedCandidate.issues.includes("identity-file-missing"), false)
+    const serialized = JSON.stringify(uploaded)
+    for (const secret of [home, "SECRET_KEY_BODY_MARKER", "SECRET_UPLOAD_COMMENT_MARKER", "PRIVATE KEY", "BEGIN OPENSSH"]) {
+      assert.equal(serialized.includes(secret), false)
+    }
+    assert.deepEqual(snapshot(includedPath), includedBefore)
+    assert.deepEqual(snapshot(keyPath), keyBefore)
+    assert.deepEqual(snapshot(configPath), configBefore)
+  })
+})
+
+test("parseSshConfigText validates type, NUL, whitespace and exact 128KiB size boundaries", () => {
+  assertImportError(() => parseSshConfigText(42 as unknown as string), 400, "SSH_CONFIG_TEXT_INVALID")
+  const nulError = assertImportError(() => parseSshConfigText("Host bad-box\u0000\n    User root\n"), 400, "SSH_CONFIG_TEXT_INVALID")
+  assert.equal(nulError.message.includes("bad-box"), false)
+  assertImportError(() => parseSshConfigText(" \n\t\r\n "), 400, "SSH_CONFIG_TEXT_EMPTY")
+  const base = "Host boundary-box\n    User root\n"
+  const boundary = base + "#".repeat(MAX_SSH_CONFIG_TEXT_BYTES - Buffer.byteLength(base, "utf8"))
+  assert.equal(Buffer.byteLength(boundary, "utf8"), MAX_SSH_CONFIG_TEXT_BYTES)
+  const parsed = parseSshConfigText(boundary)
+  assert.equal(candidateByAlias(parsed, "boundary-box").user, "root")
+  const tooLarge = boundary + "#"
+  assert.equal(Buffer.byteLength(tooLarge, "utf8"), MAX_SSH_CONFIG_TEXT_BYTES + 1)
+  const largeError = assertImportError(() => parseSshConfigText(tooLarge), 413, "SSH_CONFIG_TEXT_TOO_LARGE")
+  assert.equal(largeError.message.includes("boundary-box"), false)
+  const unicode = "Host uni-box\n    User root\n#" + "中".repeat(MAX_SSH_CONFIG_TEXT_BYTES)
+  assertImportError(() => parseSshConfigText(unicode), 413, "SSH_CONFIG_TEXT_TOO_LARGE")
 })

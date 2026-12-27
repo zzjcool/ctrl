@@ -1,5 +1,6 @@
 {
   "source": {
+    "kind": "server",
     "path": "/Users/fixture/.ssh/config",
     "displayPath": "~/.ssh/config",
     "exists": true,

@@ -237,6 +237,7 @@ test("all required endpoint ids are declared exactly once", () => {
     "agentDetail",
     "focusEvents",
     "machinesSshConfig",
+    "machinesSshConfigParse",
   ]
   const actualIds = apiContract.endpoints.map((entry) => entry.id)
   assert.equal(new Set(actualIds).size, actualIds.length)
@@ -502,7 +503,30 @@ test("fixtures are valid JSON and match contract required fields", () => {
   const sshConfigFixture = asRecord(readJsonFixture("machines-ssh-config.json"), "machines-ssh-config")
   assertFieldsMatch(sshConfigFixture, machinesSshConfig.responseFields, "machines-ssh-config")
   assert.equal(typeof sshConfigFixture.source, "object")
+  assert.equal(asRecord(sshConfigFixture.source, "machines-ssh-config.source").kind, "server")
   assert.ok(Array.isArray(sshConfigFixture.candidates) && Array.isArray(sshConfigFixture.warnings))
+})
+
+test("machines ssh-config parse fixture matches contract fields and client-only metadata", () => {
+  const machinesSshConfigParse = endpointById("machinesSshConfigParse")
+  assert.equal(machinesSshConfigParse.method, "POST")
+  assert.deepEqual(machinesSshConfigParse.requestFields, ["text", "origin"])
+  assert.deepEqual(machinesSshConfigParse.statusCodes, [200, 400, 401, 403, 405, 413, 415])
+  const sshConfigParseFixture = asRecord(readJsonFixture("machines-ssh-config-parse.json"), "machines-ssh-config-parse")
+  assertFieldsMatch(sshConfigParseFixture, machinesSshConfigParse.responseFields, "machines-ssh-config-parse")
+  const parseSource = asRecord(sshConfigParseFixture.source, "machines-ssh-config-parse.source")
+  assert.ok(["file", "paste"].includes(String(parseSource.kind)))
+  assert.equal(parseSource.path, "")
+  assert.equal(parseSource.displayPath, "")
+  const parseCandidates = asArray(sshConfigParseFixture.candidates, "machines-ssh-config-parse.candidates")
+  assert.ok(parseCandidates.length > 0)
+  const parseCandidate = asRecord(parseCandidates[0], "machines-ssh-config-parse.candidate")
+  assert.equal(parseCandidate.clientOnly, true)
+  assert.match(String(parseCandidate.id), /^sshcfg-local-[0-9a-f]{16}$/u)
+  const parseIdentity = asRecord(asArray(parseCandidate.identityFiles, "machines-ssh-config-parse.identityFiles")[0], "machines-ssh-config-parse.identityFile")
+  assert.equal(parseIdentity.clientOnly, true)
+  assert.equal(parseIdentity.path, "")
+  assert.ok(Array.isArray(sshConfigParseFixture.warnings))
 })
 
 test("phase 1 fixtures are valid JSON and match contract required fields", () => {
@@ -577,7 +601,7 @@ test("SSE fixture frames are valid and match contract hello, snapshot and bus en
 })
 
 test("fixtures contain no secret-like keys and no token or cookie headers", () => {
-  for (const name of ["auth-status.json", "time.json", "agent-events.json", "focus-panel.json", "settings.json", "upload.json", "onboarding.json", "pair-register.json", "agent-detail.json", "focus-events.json", "machines-ssh-config.json", "error-invalid-token.json"]) {
+  for (const name of ["auth-status.json", "time.json", "agent-events.json", "focus-panel.json", "settings.json", "upload.json", "onboarding.json", "pair-register.json", "agent-detail.json", "focus-events.json", "machines-ssh-config.json", "machines-ssh-config-parse.json", "error-invalid-token.json"]) {
     assertNoSecretKeys(readJsonFixture(name), name)
   }
   const sseText = readFixture("sse-frames.txt")

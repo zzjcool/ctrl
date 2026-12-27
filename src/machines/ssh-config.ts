@@ -12,6 +12,7 @@ export interface SshConfigIdentityFile {
   regularFile: boolean
   readable: boolean
   modeOk: boolean
+  clientOnly?: boolean
 }
 
 export interface SshConfigWarning {
@@ -32,9 +33,11 @@ export interface SshConfigCandidate {
   supported: boolean
   unsupported: string[]
   issues: string[]
+  clientOnly?: boolean
 }
 
 export interface SshConfigSource {
+  kind: "server" | "file" | "paste"
   path: string
   displayPath: string
   exists: boolean
@@ -85,7 +88,10 @@ interface ParseState {
   filesRead: number
   totalBytes: number
   ignoredHostPatterns: string[]
+  clientOnly: boolean
 }
+
+export const MAX_SSH_CONFIG_TEXT_BYTES = 128 * 1024
 
 const MAX_INCLUDE_DEPTH = 8
 const MAX_INCLUDE_FILES = 32
@@ -384,7 +390,8 @@ function parseText(state: ParseState, text: string, file: string, depth: number)
     }
     if (state.inMatch) continue
     if (parsed.key === "include") {
-      handleIncludeDirective(state, parsed.values, depth)
+      if (state.clientOnly) for (const raw of parsed.values) addWarning(state, "include-unavailable", raw)
+      else handleIncludeDirective(state, parsed.values, depth)
       continue
     }
     const label = DIRECTIVE_LABELS[parsed.key]
@@ -445,6 +452,22 @@ function identityFileOf(
     regularFile,
     readable,
     modeOk,
+  }
+}
+
+function clientIdentityFileOf(raw: string, index: number): SshConfigIdentityFile | undefined {
+  if (raw === "" || raw.toLowerCase() === "none") return undefined
+  const segments = raw.split(/[\\/]/u).filter((segment) => segment !== "")
+  return {
+    index,
+    path: "",
+    displayPath: safeDetail(raw),
+    basename: segments[segments.length - 1] ?? raw,
+    exists: false,
+    regularFile: false,
+    readable: false,
+    modeOk: false,
+    clientOnly: true,
   }
 }
 
@@ -520,14 +543,18 @@ function candidateOf(state: ParseState, alias: string): SshConfigCandidate {
   else if (!validUser(user)) pushUnique(issues, "user-invalid")
   const identityFiles: SshConfigIdentityFile[] = []
   for (const raw of fields.identityFiles) {
-    const identity = identityFileOf(state.homeDir, raw, identityFiles.length, issues)
+    const identity = state.clientOnly
+      ? clientIdentityFileOf(raw, identityFiles.length)
+      : identityFileOf(state.homeDir, raw, identityFiles.length, issues)
     if (identity !== undefined) identityFiles.push(identity)
   }
+  if (state.clientOnly && identityFiles.length > 0) pushUnique(issues, "identity-file-client")
   if (fields.blocking) pushUnique(issues, "unsupported-transport")
   if (fields.unsupported.length > 0) pushUnique(issues, "unsupported-directive")
   const identitiesOnly = fields.identitiesOnly !== undefined && /^(yes|true|on)$/iu.test(fields.identitiesOnly)
+  const prefix = state.clientOnly ? "sshcfg-local" : "sshcfg"
   return {
-    id: `sshcfg-${createHash("sha256").update(alias).digest("hex").slice(0, 16)}`,
+    id: `${prefix}-${createHash("sha256").update(alias).digest("hex").slice(0, 16)}`,
     alias,
     name: suggestedName(alias),
     host,
@@ -539,6 +566,7 @@ function candidateOf(state: ParseState, alias: string): SshConfigCandidate {
     supported: !fields.blocking && validHost(host),
     unsupported: fields.unsupported,
     issues,
+    ...(state.clientOnly ? { clientOnly: true } : {}),
   }
 }
 
@@ -564,11 +592,57 @@ function emptyInventory(source: SshConfigSource, warnings: SshConfigWarning[] = 
   return { source, candidates: [], warnings }
 }
 
+function createParseState(home: string, sshDir: string, sshDirReal: string | undefined, clientOnly: boolean): ParseState {
+  const globalBlock: ParsedBlock = { patterns: null, directives: [] }
+  return {
+    homeDir: home,
+    sshDir,
+    sshDirReal,
+    blocks: [globalBlock],
+    current: globalBlock,
+    inMatch: false,
+    warnings: [],
+    warningKeys: new Set(),
+    visited: new Set(),
+    filesRead: 0,
+    totalBytes: 0,
+    ignoredHostPatterns: [],
+    clientOnly,
+  }
+}
+
+function inventoryFromState(state: ParseState, source: SshConfigSource): SshConfigInventory {
+  const aliases = collectAliases(state)
+  for (const pattern of state.ignoredHostPatterns) addWarning(state, "wildcard-host", pattern)
+  const candidates = aliases.map((alias) => candidateOf(state, alias))
+  for (const candidate of candidates) {
+    for (const directive of candidate.unsupported) addWarning(state, "unsupported-directive", directive)
+  }
+  return { source, candidates, warnings: state.warnings }
+}
+
+export function parseSshConfigText(text: string, origin: "file" | "paste" = "file"): SshConfigInventory {
+  if (typeof text !== "string" || text.includes("\u0000")) {
+    throw new SshConfigImportError(400, "SSH_CONFIG_TEXT_INVALID", "SSH config text must be a string without NUL characters")
+  }
+  if (text.trim() === "") throw new SshConfigImportError(400, "SSH_CONFIG_TEXT_EMPTY", "SSH config text is empty")
+  if (Buffer.byteLength(text, "utf8") > MAX_SSH_CONFIG_TEXT_BYTES) {
+    throw new SshConfigImportError(413, "SSH_CONFIG_TEXT_TOO_LARGE", "SSH config text is too large")
+  }
+  const home = path.resolve(sshConfigHome())
+  const sshDir = path.join(home, ".ssh")
+  const source: SshConfigSource = { kind: origin, path: "", displayPath: "", exists: true, readable: true }
+  const state = createParseState(home, sshDir, undefined, true)
+  parseText(state, text, "", 0)
+  return inventoryFromState(state, source)
+}
+
 export function readSshConfig(homeDir: string = sshConfigHome()): SshConfigInventory {
   const home = path.resolve(homeDir)
   const sshDir = path.join(home, ".ssh")
   const configPath = path.join(sshDir, "config")
   const source: SshConfigSource = {
+    kind: "server",
     path: configPath,
     displayPath: displayPathOf(home, configPath),
     exists: false,
@@ -603,21 +677,7 @@ export function readSshConfig(homeDir: string = sshConfigHome()): SshConfigInven
   } catch {
     sshDirReal = undefined
   }
-  const globalBlock: ParsedBlock = { patterns: null, directives: [] }
-  const state: ParseState = {
-    homeDir: home,
-    sshDir,
-    sshDirReal,
-    blocks: [globalBlock],
-    current: globalBlock,
-    inMatch: false,
-    warnings: [],
-    warningKeys: new Set(),
-    visited: new Set(),
-    filesRead: 0,
-    totalBytes: 0,
-    ignoredHostPatterns: [],
-  }
+  const state = createParseState(home, sshDir, sshDirReal, false)
   const loaded = readConfigFile(state, configPath, true)
   if (!loaded.ok) {
     source.errorCode = loaded.code === "include-unreadable" ? "unreadable" : loaded.code
@@ -625,13 +685,7 @@ export function readSshConfig(homeDir: string = sshConfigHome()): SshConfigInven
   }
   source.readable = true
   parseText(state, loaded.text, configPath, 0)
-  const aliases = collectAliases(state)
-  for (const pattern of state.ignoredHostPatterns) addWarning(state, "wildcard-host", pattern)
-  const candidates = aliases.map((alias) => candidateOf(state, alias))
-  for (const candidate of candidates) {
-    for (const directive of candidate.unsupported) addWarning(state, "unsupported-directive", directive)
-  }
-  return { source, candidates, warnings: state.warnings }
+  return inventoryFromState(state, source)
 }
 
 function decodeOpenSshCipher(text: string): string | undefined {

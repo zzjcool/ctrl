@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { MachineError, MachineService } from "../machines/service.ts"
-import { sshConfigHome } from "../machines/ssh-config.ts"
+import { MAX_SSH_CONFIG_TEXT_BYTES, sshConfigHome } from "../machines/ssh-config.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { methodNotAllowed, notFound } from "./route-shared.ts"
 import type { AppContext } from "./route-shared.ts"
@@ -133,6 +133,16 @@ export async function handleMachinesRoutes(
   const id = segments[2] === undefined ? undefined : decodeMachineId(segments[2])
   const action = segments[3]
   try {
+    if (segments.length === 4 && segments[2] === "ssh-config" && segments[3] === "parse") {
+      if (method !== "POST") {
+        methodNotAllowed(response, method)
+        return true
+      }
+      const body = await readJson(request, { maxBytes: MAX_SSH_CONFIG_TEXT_BYTES * 2 + 4096 })
+      const parsed = await withMachineErrors(() => service.sshConfigCandidatesFromText(body.text, body.origin))
+      sendJson(response, 200, parsed)
+      return true
+    }
     if (segments.length === 3 && segments[2] === "ssh-config") {
       if (method !== "GET") {
         methodNotAllowed(response, method)

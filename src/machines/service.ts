@@ -57,7 +57,16 @@ import {
   parseUsername,
 } from "./service-parse.ts"
 import type { ParsedAuth } from "./service-parse.ts"
-import { importSshConfigIdentity, readSshConfig, sshConfigHome, SshConfigImportError } from "./ssh-config.ts"
+import {
+  encryptedPrivateKey,
+  importSshConfigIdentity,
+  looksLikePrivateKey,
+  parseSshConfigText,
+  readSshConfig,
+  SshConfigImportError,
+  sshConfigHome,
+  type SshConfigInventory,
+} from "./ssh-config.ts"
 export {
   MachineError,
   activeFocusesOnMachine,
@@ -83,6 +92,13 @@ export interface MachineCredentialInput {
   value?: string
   ref?: string
   type?: string
+}
+
+const MAX_PRIVATE_KEY_BYTES = 128 * 1024
+
+function sshConfigError(error: SshConfigImportError): MachineError {
+  const code = `machines.error-${error.code.toLowerCase().replaceAll("_", "-")}`
+  return new MachineError(error.status, error.message, { code })
 }
 
 export class MachineService {
@@ -220,16 +236,29 @@ export class MachineService {
       }
       try {
         const imported = importSshConfigIdentity({ homeDir: this.homeDir, candidateId, identityFileIndex })
+        this.validatePrivateKey(raw, imported.privateKey)
         return { type: "key", privateKey: imported.privateKey }
       } catch (error) {
-        if (error instanceof SshConfigImportError) {
-          const code = `machines.error-${error.code.toLowerCase().replaceAll("_", "-")}`
-          throw new MachineError(error.status, error.message, { code })
-        }
+        if (error instanceof SshConfigImportError) throw sshConfigError(error)
         throw error
       }
     }
-    return parseAuthInput(raw, true) ?? { type: "agent" }
+    const parsed = parseAuthInput(raw, true) ?? { type: "agent" }
+    if (parsed.type === "key") this.validatePrivateKey(raw, parsed.privateKey as string)
+    return parsed
+  }
+
+  private validatePrivateKey(raw: unknown, privateKey: string): void {
+    if (Buffer.byteLength(privateKey, "utf8") > MAX_PRIVATE_KEY_BYTES) {
+      throw new MachineError(400, "private key is too large", { code: "machines.error-ssh-config-identity-too-large" })
+    }
+    if (!isRecord(raw) || raw.source !== "local-file") return
+    if (!looksLikePrivateKey(privateKey)) {
+      throw new MachineError(400, "private key does not look like a private key", { code: "machines.error-ssh-config-identity-not-key" })
+    }
+    if (encryptedPrivateKey(privateKey)) {
+      throw new MachineError(400, "encrypted private keys are not supported; decrypt the key first", { code: "machines.error-ssh-config-identity-encrypted" })
+    }
   }
 
   private uniqueCandidateName(base: string, taken: Set<string>): string {
@@ -243,8 +272,10 @@ export class MachineService {
     return base
   }
 
-  sshConfigCandidates(container = false): Record<string, unknown> {
-    const inventory = readSshConfig(this.homeDir)
+  private annotateSshCandidates(inventory: SshConfigInventory): {
+    candidates: Array<Record<string, unknown>>
+    warnings: SshConfigInventory["warnings"]
+  } {
     const existing = this.remoteMachines()
     const names = new Set(existing.map((machine) => machine.name))
     const candidates = inventory.candidates.map((candidate) => {
@@ -263,10 +294,39 @@ export class MachineService {
         ...(duplicate === undefined ? {} : { duplicateOf: { id: duplicate.id, name: duplicate.name } }),
       }
     })
+    return { candidates, warnings: inventory.warnings }
+  }
+
+  sshConfigCandidates(container = false): Record<string, unknown> {
+    const inventory = readSshConfig(this.homeDir)
+    const annotated = this.annotateSshCandidates(inventory)
     return {
-      source: { ...inventory.source, container },
-      candidates,
-      warnings: inventory.warnings,
+      source: { ...inventory.source, kind: "server", container },
+      candidates: annotated.candidates,
+      warnings: annotated.warnings,
+    }
+  }
+
+  sshConfigCandidatesFromText(text: unknown, origin: unknown): Record<string, unknown> {
+    if (typeof text !== "string") {
+      throw new MachineError(400, "SSH config text must be a string", { code: "machines.error-ssh-config-text-invalid" })
+    }
+    const resolvedOrigin = origin === undefined ? "file" : origin
+    if (resolvedOrigin !== "file" && resolvedOrigin !== "paste") {
+      throw new MachineError(400, "SSH config origin must be file or paste", { code: "machines.error-ssh-config-text-invalid" })
+    }
+    let inventory: SshConfigInventory
+    try {
+      inventory = parseSshConfigText(text, resolvedOrigin)
+    } catch (error) {
+      if (error instanceof SshConfigImportError) throw sshConfigError(error)
+      throw error
+    }
+    const annotated = this.annotateSshCandidates(inventory)
+    return {
+      source: { ...inventory.source, container: false },
+      candidates: annotated.candidates,
+      warnings: annotated.warnings,
     }
   }
 

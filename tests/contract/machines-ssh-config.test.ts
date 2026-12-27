@@ -305,12 +305,113 @@ test("ssh-config endpoint rejects non-GET methods with 405", async () => {
   }
 })
 
+test("machines ssh-config parse enforces auth, origin, method and content-type", async () => {
+  const path = "/api/v1/machines/ssh-config/parse"
+  const anonymous = await requestOn(fixture, "POST", path, {
+    body: { text: "Host box\n  User root\n" },
+    authenticated: false,
+  })
+  assert.equal(anonymous.status, 401)
+  const evil = await requestOn(fixture, "POST", path, {
+    body: { text: "Host box\n  User root\n" },
+    headers: { origin: EVIL_ORIGIN },
+  })
+  assert.equal(evil.status, 403)
+  for (const method of ["GET", "PUT", "DELETE", "PATCH"]) {
+    const reply = await requestOn(fixture, method, path, method === "GET" ? {} : { body: {} })
+    assert.equal(reply.status, 405, reply.text)
+    assert.match(String(reply.json.error), /not allowed/i)
+  }
+  const wrongType = await requestOn(fixture, "POST", path, {
+    body: { text: "Host box\n  User root\n" },
+    headers: { "content-type": "text/plain" },
+  })
+  assert.equal(wrongType.status, 415, wrongType.text)
+})
+
+test("machines ssh-config parse rejects invalid text, origin and oversized input with error codes", async () => {
+  const cases: Array<[Record<string, unknown>, number, string]> = [
+    [{}, 400, "machines.error-ssh-config-text-invalid"],
+    [{ text: 123 }, 400, "machines.error-ssh-config-text-invalid"],
+    [{ text: "Host bad\n  User root\n", origin: "upload" }, 400, "machines.error-ssh-config-text-invalid"],
+    [{ text: "Host bad\n  User root\n", origin: null }, 400, "machines.error-ssh-config-text-invalid"],
+    [{ text: "Host bad\u0000\n  User root\n" }, 400, "machines.error-ssh-config-text-invalid"],
+    [{ text: " \n\t\r\n " }, 400, "machines.error-ssh-config-text-empty"],
+  ]
+  for (const [body, status, code] of cases) {
+    const reply = await requestOn(fixture, "POST", "/api/v1/machines/ssh-config/parse", { body })
+    assert.equal(reply.status, status, reply.text)
+    assert.equal(reply.json.code, code)
+    assert.equal(reply.text.includes("Host bad"), false)
+  }
+  const oversized = `Host SECRET_BIG_BOX\n  User root\n#${"#".repeat(128 * 1024)}`
+  const large = await requestOn(fixture, "POST", "/api/v1/machines/ssh-config/parse", { body: { text: oversized } })
+  assert.equal(large.status, 413, large.text)
+  assert.equal(large.json.code, "machines.error-ssh-config-text-too-large")
+  assert.equal(large.text.includes("SECRET_BIG_BOX"), false)
+})
+
+test("machines ssh-config parse returns sanitized candidates, duplicates and warnings without reading server Includes", async () => {
+  const existing = await requestOn(fixture, "POST", "/api/v1/machines", {
+    body: { name: "upload-box", host: "10.20.30.77", port: 2299, username: "uploaduser", auth: { type: "agent" } },
+  })
+  assert.equal(existing.status, 201, existing.text)
+  const uploadedText = [
+    `# ${SECRET_COMMENT} UPLOAD_SECRET_MARKER`,
+    `# ${SECRET_PASSPHRASE}`,
+    `# ${KEY_HEADER}`,
+    "Include ~/.ssh/included.conf",
+    "Host upload-box",
+    "  HostName 10.20.30.77",
+    "  Port 2299",
+    "  User uploaduser",
+    "  IdentityFile ~/.ssh/id_upload_fixture",
+    "  IdentitiesOnly yes",
+  ].join("\n")
+  const reply = await requestOn(fixture, "POST", "/api/v1/machines/ssh-config/parse", {
+    body: { text: uploadedText, origin: "paste" },
+  })
+  assert.equal(reply.status, 200, reply.text)
+  assert.equal(reply.json.source.kind, "paste")
+  assert.equal(reply.json.source.container, false)
+  assert.equal(reply.json.source.path, "")
+  assert.equal(reply.json.source.displayPath, "")
+  assert.equal(reply.json.source.exists, true)
+  assert.equal(reply.json.source.readable, true)
+  const candidates = reply.json.candidates as Array<Record<string, any>>
+  assert.equal(Array.isArray(candidates), true)
+  assert.equal(candidates.some((entry) => entry.alias === "included-box"), false)
+  const candidate = candidates.find((entry) => entry.alias === "upload-box")
+  assert.ok(candidate)
+  assert.equal(candidate.name, "upload-box-2")
+  assert.deepEqual(candidate.duplicateOf, { id: existing.json.id, name: "upload-box" })
+  assert.match(String(candidate.id), /^sshcfg-local-[0-9a-f]{16}$/u)
+  assert.equal(candidate.clientOnly, true)
+  assert.equal(candidate.supported, true)
+  assert.equal(candidate.auth, "key")
+  assert.equal(candidate.issues.includes("identity-file-client"), true)
+  assert.equal(candidate.identityFiles[0].clientOnly, true)
+  assert.equal(candidate.identityFiles[0].path, "")
+  assert.equal(candidate.identityFiles[0].displayPath, "~/.ssh/id_upload_fixture")
+  assert.equal(candidate.identityFiles[0].basename, "id_upload_fixture")
+  assert.equal(candidate.identityFiles[0].exists, false)
+  assert.ok((reply.json.warnings as Array<{ code: string; detail?: string }>).some((entry) => entry.code === "include-unavailable" && entry.detail === "~/.ssh/included.conf"))
+  for (const secret of [KEY_BODY, KEY_HEADER, SECRET_COMMENT, SECRET_PASSPHRASE, "UPLOAD_SECRET_MARKER", "included-box", "10.20.30.41"]) {
+    assert.equal(reply.text.includes(secret), false)
+  }
+  const fileReply = await requestOn(fixture, "POST", "/api/v1/machines/ssh-config/parse", {
+    body: { text: "Host file-box\n  HostName 10.20.30.78\n  User root\n", origin: "file" },
+  })
+  assert.equal(fileReply.status, 200, fileReply.text)
+  assert.equal(fileReply.json.source.kind, "file")
+})
+
 test("machine_manage exposes no ssh-config import action", async () => {
   const tool = createMachineManageTool({ db: undefined, ctrlRoot: fixture.root })
   const schema = tool.parameters as { properties?: { action?: { enum?: string[] } } }
   const actions = schema.properties?.action?.enum ?? []
   assert.ok(actions.includes("list"))
-  for (const action of ["ssh-config", "import_ssh_config"]) {
+  for (const action of ["ssh-config", "ssh-config-parse", "ssh_config_parse", "parse_ssh_config", "import_ssh_config"]) {
     assert.equal(actions.includes(action), false)
     const result = await tool.execute({ action }, TOOL_CTX)
     assert.equal(result.ok, false)

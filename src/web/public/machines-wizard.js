@@ -2,7 +2,7 @@ import { t, onLocaleChange } from "./i18n.js"
 import { messageOf, request, toast } from "./api.js"
 import { MACHINES_API } from "./constants.js"
 import { findDuplicateMachine, normalizeMachine, parseTagInput, validRemotePath } from "./machine-common.js"
-import { blankSshImport, blankSshImportFields, sshConfigIdentityPicker, sshConfigKeyLabel, sshImportSection } from "./machines-ssh-import.js"
+import { blankSshImport, blankSshImportFields, clearSensitiveSshImport, privateKeyFilePicker, sshConfigIdentityPicker, sshConfigKeyLabel, sshImportSection, syncPrivateKeyFileVisibility } from "./machines-ssh-import.js"
 import { stepTone, stepWord } from "./machines-format.js"
 import { el, fill } from "./web-utils.js"
 
@@ -95,6 +95,7 @@ function authChoice(state, value, label) {
     if (key) key.hidden = value !== "key"
     const picker = state.refs.identityPicker
     if (picker) picker.hidden = value !== "ssh-config"
+    syncPrivateKeyFileVisibility(state, value === "key")
   })
   item.append(radio, document.createTextNode(label))
   return item
@@ -123,7 +124,7 @@ function authSection(state) {
   wrap.append(el("span", "machine-wizard-label", t("machines.authentication")), group)
   const picker = sshConfigIdentityPicker(state)
   if (picker) wrap.append(picker)
-  wrap.append(key, el("span", "machine-wizard-hint", t("machines.key-contents-are-write-only-and-only-the-las")))
+  wrap.append(key, privateKeyFilePicker(state), el("span", "machine-wizard-hint", t("machines.key-contents-are-write-only-and-only-the-las")))
   return wrap
 }
 
@@ -342,7 +343,7 @@ function createPayload(state) {
   const authType = authTypeOf(state)
   const auth =
     authType === "key"
-      ? { type: "key", privateKey: state.form.privateKey }
+      ? { type: "key", privateKey: state.form.privateKey, ...(state.sshImport.keyFileName !== "" ? { source: "local-file" } : {}) }
       : authType === "ssh-config"
         ? { type: "ssh-config-key", candidateId: state.form.sshConfigCandidateId, identityFileIndex: state.form.sshConfigIdentityIndex }
         : { type: "agent" }
@@ -378,6 +379,8 @@ async function submitStepOne(state) {
     const raw = await request(MACHINES_API, { method: "POST", body: createPayload(state) })
     state.machine = normalizeMachine(raw)
     state.form.privateKey = ""
+    state.sshImport.keyFileName = ""
+    state.sshImport.keyError = ""
     state.busy = ""
     state.step = 2
     state.error = ""
@@ -741,6 +744,7 @@ async function cancelWizard(state) {
   if (state.busy === "delete") return
   const id = state.machine && state.machine.id ? state.machine.id : ""
   state.form.privateKey = ""
+  clearSensitiveSshImport(state)
   if (id !== "") {
     state.busy = "delete"
     state.error = ""

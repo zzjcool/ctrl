@@ -70,12 +70,16 @@ interface Variant {
 
 const TEXT = {
   "zh-CN": {
-    toggle: "从本机 SSH 配置导入",
+    toggle: "导入 SSH 配置",
     sourcePrefix: "来源：",
-    containerPrefix: "ctrl 运行在容器内：读取容器内 ",
-    loading: "正在读取本机 SSH 配置…",
-    empty: "未找到 ~/.ssh/config",
-    unreadable: "无法读取本机 SSH 配置：无权限或不是普通文件",
+    sourceServerPrefix: "来源：ctrl 服务所在机器：",
+    containerPrefix: "ctrl 服务运行在容器内：读取的是容器内 HOME 的 ",
+    containerSuffix: "，不是宿主机或您电脑上的路径",
+    loading: "正在读取 ctrl 服务所在机器的 SSH 配置…",
+    empty: "ctrl 服务所在机器未找到 ~/.ssh/config",
+    notComputer: "不是您电脑上的 ~/.ssh/config",
+    localCta: "改从我的电脑导入 SSH 配置",
+    unreadable: "无法读取 ctrl 服务所在机器上的 SSH 配置：无权限或不是普通文件",
     wildcard: "已跳过通配 Host 模式：*",
     unsupportedDirective: "已忽略不支持的指令：ProxyJump",
     includeDenied: "已拒绝越界的 Include：../outside.conf",
@@ -89,12 +93,16 @@ const TEXT = {
     identityHint: "密钥文件：~/.ssh/client_key",
   },
   "en-US": {
-    toggle: "Import from local SSH config",
+    toggle: "Import SSH config",
     sourcePrefix: "Source: ",
-    containerPrefix: "ctrl runs in a container: reading ",
-    loading: "Reading local SSH config…",
-    empty: "No ~/.ssh/config found",
-    unreadable: "Cannot read local SSH config: permission denied or not a regular file",
+    sourceServerPrefix: "Source: ctrl server machine: ",
+    containerPrefix: "The ctrl server runs in a container: reading ",
+    containerSuffix: " from the container HOME, not the host machine or your computer",
+    loading: "Reading SSH config on the ctrl server machine…",
+    empty: "The ctrl server machine has no ~/.ssh/config",
+    notComputer: "not ~/.ssh/config on your computer",
+    localCta: "Import SSH config from my computer instead",
+    unreadable: "Cannot read SSH config on the ctrl server machine: permission denied or not a regular file",
     wildcard: "Skipped wildcard Host pattern: *",
     unsupportedDirective: "Ignored unsupported directive: ProxyJump",
     includeDenied: "Denied out-of-scope Include: ../outside.conf",
@@ -248,7 +256,7 @@ async function openWork(page: PageContext, name: string): Promise<void> {
     node.click()
     return true
   })()`)
-  await page.waitFor(`!document.querySelector('[data-work-page="${name}"]').hidden`)
+  await page.waitFor(`!document.querySelector('[data-work-page="${name}"]').hidden`, 15_000)
 }
 
 async function installFetchProbe(page: PageContext, delaySshConfigMs: number): Promise<void> {
@@ -424,10 +432,9 @@ async function expectImportLoaded(page: PageContext, locale: "zh-CN" | "en-US"):
   })()`)
   assert.equal(panelFacts.role, "region")
   assert.equal(panelFacts.label, panelFacts.toggleText)
-  assert.ok(panelFacts.toggleText.includes(copy.toggle), `toggle text ${panelFacts.toggleText}`)
+  assert.equal(panelFacts.toggleText, copy.toggle, `toggle text ${panelFacts.toggleText}`)
   const source = await textOf(page, ".machine-ssh-import-source")
-  assert.ok(source.includes(copy.sourcePrefix), `source prefix: ${source}`)
-  assert.ok(source.includes(fixture.configPath) || source.includes("~/.ssh/config"), `source path: ${source}`)
+  assert.equal(source, `${copy.sourceServerPrefix}${fixture.configPath}`, `source text: ${source}`)
 }
 
 async function selectImportBox(page: PageContext, useKeyboard: boolean, locale: "zh-CN" | "en-US"): Promise<void> {
@@ -546,7 +553,7 @@ async function verifyMainEmptyState(page: PageContext): Promise<void> {
   assert.equal(await remoteMachineCount(), 0)
 
   await click(page, "#machines-add")
-  await page.waitFor(`Boolean(document.querySelector('#machine-wizard-form'))`)
+  await page.waitFor(`Boolean(document.querySelector('#machine-wizard-form'))`, 15_000)
   const initialToggle = await page.evaluate<{ expanded: string; controls: string }>(`(() => {
     const toggle = document.getElementById('machine-ssh-import-toggle')
     return {
@@ -568,11 +575,33 @@ async function verifyMainEmptyState(page: PageContext): Promise<void> {
   await page.waitFor(`document.getElementById('machine-ssh-import-toggle')?.getAttribute('aria-expanded') === 'true'`, 10_000)
   assert.equal(await page.evaluate<string>(`document.activeElement?.id || ''`), "machine-ssh-import-toggle")
   await page.waitFor(`Boolean(document.querySelector('#machine-ssh-import-panel [role="status"]'))`, 5_000)
-  assert.match(await textOf(page, '#machine-ssh-import-panel [role="status"]'), /正在读取本机 SSH 配置/u)
-  await page.waitFor(`Boolean(document.querySelector('.machine-ssh-import-empty')) && document.getElementById('machine-ssh-import-panel').innerText.includes('未找到 ~/.ssh/config')`, 15_000)
+  assert.ok((await textOf(page, '#machine-ssh-import-panel [role="status"]')).includes(TEXT["zh-CN"].loading))
+  await page.waitFor(`Boolean(document.getElementById('machine-ssh-import-empty')) && document.getElementById('machine-ssh-import-empty').innerText.includes(${JSON.stringify(TEXT["zh-CN"].empty)})`, 15_000)
   assert.equal(await page.evaluate<string>(`document.activeElement?.id || ''`), "machine-ssh-import-toggle")
   assert.equal(await page.evaluate<string>(`document.getElementById('machine-ssh-import-panel')?.getAttribute('role')`), "region")
-  assert.ok((await textOf(page, ".machine-ssh-import-source")).includes(fixture.configPath))
+  assert.equal(await textOf(page, ".machine-ssh-import-source"), `${TEXT["zh-CN"].sourceServerPrefix}${fixture.configPath}`)
+  const emptyFacts = await page.evaluate<{ text: string; cta: string; serverPressed: string; localPressed: string; serverText: string; localText: string }>(`(() => {
+    const node = document.getElementById('machine-ssh-import-empty')
+    const cta = document.getElementById('machine-ssh-import-local-cta')
+    const server = document.getElementById('machine-ssh-import-source-server')
+    const local = document.getElementById('machine-ssh-import-source-local')
+    return {
+      text: node ? node.innerText : '',
+      cta: cta ? (cta.innerText || '').trim() : '',
+      serverPressed: server ? server.getAttribute('aria-pressed') || '' : '',
+      localPressed: local ? local.getAttribute('aria-pressed') || '' : '',
+      serverText: server ? (server.innerText || '').trim() : '',
+      localText: local ? (local.innerText || '').trim() : '',
+    }
+  })()`)
+  assert.ok(emptyFacts.text.includes("ctrl 进程所在机器的 HOME"), `server HOME explanation: ${emptyFacts.text}`)
+  assert.ok(emptyFacts.text.includes("容器内则是容器内路径"), `container HOME explanation: ${emptyFacts.text}`)
+  assert.ok(emptyFacts.text.includes(TEXT["zh-CN"].notComputer), `not user computer explanation: ${emptyFacts.text}`)
+  assert.equal(emptyFacts.cta, TEXT["zh-CN"].localCta)
+  assert.equal(emptyFacts.serverText, "ctrl 服务所在机器")
+  assert.equal(emptyFacts.localText, "从我的电脑导入")
+  assert.equal(emptyFacts.serverPressed, "true")
+  assert.equal(emptyFacts.localPressed, "false")
   await assertNoOverflow(page, "empty ssh config desktop")
   await page.screenshot(path.join(SHOTS, "machines-ssh-import-empty-desktop-light.png"))
 
@@ -588,11 +617,11 @@ async function verifyMainEmptyState(page: PageContext): Promise<void> {
   assert.equal(await page.evaluate<string>(`document.getElementById('machine-name').value`), "manual-draft")
   assert.equal(await page.evaluate<string>(`document.getElementById('machine-host').value`), "192.0.2.10")
   await click(page, "#machine-ssh-import-manual")
-  await page.waitFor(`Boolean(document.getElementById('machine-ssh-import-toggle')) && !document.getElementById('machine-ssh-import-panel')`)
+  await page.waitFor(`Boolean(document.getElementById('machine-ssh-import-toggle')) && !document.getElementById('machine-ssh-import-panel')`, 10_000)
   assert.equal(await page.evaluate<string>(`document.getElementById('machine-ssh-import-toggle').getAttribute('aria-expanded')`), "false")
   assert.equal(await page.evaluate<string>(`document.activeElement?.id || ''`), "machine-name")
   await click(page, "#machine-ssh-import-toggle")
-  await page.waitFor(`Boolean(document.querySelector('.machine-ssh-import-empty'))`)
+  await page.waitFor(`Boolean(document.querySelector('.machine-ssh-import-empty'))`, 10_000)
 }
 
 async function verifyMainConfigReload(page: PageContext): Promise<void> {
@@ -605,7 +634,7 @@ async function verifyMainConfigReload(page: PageContext): Promise<void> {
     return { role: node ? node.getAttribute('role') || '' : '', text: node ? node.innerText : '' }
   })()`)
   assert.equal(errorFacts.role, "alert")
-  assert.match(errorFacts.text, /无法读取本机 SSH 配置/u)
+  assert.ok(errorFacts.text.includes(TEXT["zh-CN"].unreadable), `directory error text: ${errorFacts.text}`)
   for (const id of ["machine-name", "machine-host", "machine-port", "machine-username"]) {
     assert.equal(await page.evaluate<boolean>(`Boolean(document.getElementById(${JSON.stringify(id)}) && !document.getElementById(${JSON.stringify(id)}).disabled)`), true, `manual field #${id} survives config error`)
   }
@@ -615,18 +644,18 @@ async function verifyMainConfigReload(page: PageContext): Promise<void> {
   await click(page, "#machine-ssh-import-refresh")
   await page.waitFor(`document.querySelectorAll('.machine-ssh-candidate').length === 4`, 15_000)
   const sourceText = await textOf(page, ".machine-ssh-import-source")
-  assert.equal(sourceText, `来源：${fixture.configPath}`)
+  assert.equal(sourceText, `${TEXT["zh-CN"].sourceServerPrefix}${fixture.configPath}`)
 
   try {
     fixture.running.ctx.env.CTRL_CONTAINER = "1"
     await click(page, "#machine-ssh-import-refresh")
-    await page.waitFor(`document.querySelector('.machine-ssh-import-source')?.innerText.includes('ctrl 运行在容器内')`, 15_000)
-    assert.equal(await textOf(page, ".machine-ssh-import-source"), `ctrl 运行在容器内：读取容器内 ${fixture.configPath}`)
+    await page.waitFor(`document.querySelector('.machine-ssh-import-source')?.innerText.includes(${JSON.stringify(TEXT["zh-CN"].containerPrefix)})`, 15_000)
+    assert.equal(await textOf(page, ".machine-ssh-import-source"), `${TEXT["zh-CN"].containerPrefix}${fixture.configPath}${TEXT["zh-CN"].containerSuffix}`)
   } finally {
     delete fixture.running.ctx.env.CTRL_CONTAINER
   }
   await click(page, "#machine-ssh-import-refresh")
-  await page.waitFor(`document.querySelector('.machine-ssh-import-source')?.innerText.includes('来源：')`, 15_000)
+  await page.waitFor(`document.querySelector('.machine-ssh-import-source')?.innerText.includes(${JSON.stringify(TEXT["zh-CN"].sourceServerPrefix)})`, 15_000)
   await page.waitFor(`document.querySelectorAll('.machine-ssh-candidate').length === 4`, 15_000)
 }
 
@@ -735,7 +764,7 @@ async function verifyMainTrust(page: PageContext): Promise<void> {
 
 async function verifyMainSave(page: PageContext): Promise<void> {
   await click(page, ".machine-wizard-next")
-  await page.waitFor(`Boolean(document.querySelector('.machine-wizard-finish'))`)
+  await page.waitFor(`Boolean(document.querySelector('.machine-wizard-finish'))`, 10_000)
   assert.equal(await page.evaluate<string>(`document.querySelector('.machine-root-path')?.value || ''`), fixture.workDir)
   assert.equal(await page.evaluate<string>(`document.getElementById('machine-default-root')?.value || ''`), fixture.workDir)
   await click(page, ".machine-wizard-finish")
@@ -765,7 +794,7 @@ async function verifyMainSave(page: PageContext): Promise<void> {
 
 async function verifyMainDuplicateBlock(page: PageContext): Promise<void> {
   await click(page, "#machines-add")
-  await page.waitFor(`Boolean(document.querySelector('#machine-wizard-form'))`)
+  await page.waitFor(`Boolean(document.querySelector('#machine-wizard-form'))`, 15_000)
   await click(page, "#machine-ssh-import-toggle")
   await page.waitFor(`document.querySelectorAll('.machine-ssh-candidate').length === 4`, 15_000)
   await click(page, "#machine-ssh-import-refresh")
@@ -814,7 +843,7 @@ async function verifyMainEditedAndManual(page: PageContext): Promise<void> {
   assert.equal(await remoteMachineCount(), 1)
 
   await click(page, "#machine-ssh-import-manual")
-  await page.waitFor(`Boolean(document.getElementById('machine-ssh-import-toggle')) && !document.getElementById('machine-ssh-import-panel')`)
+  await page.waitFor(`Boolean(document.getElementById('machine-ssh-import-toggle')) && !document.getElementById('machine-ssh-import-panel')`, 10_000)
   assert.equal(await page.evaluate<string>(`document.getElementById('machine-ssh-import-toggle').getAttribute('aria-expanded')`), "false")
   const editedFields = await page.evaluate<Record<string, string>>(`(() => ({
     name: document.getElementById('machine-name').value,
@@ -886,7 +915,7 @@ async function prepareVariantPage(page: PageContext, variant: Variant): Promise<
 
 async function verifyVariantCandidates(page: PageContext, variant: Variant, copy: (typeof TEXT)[Variant["locale"]]): Promise<void> {
   await click(page, "#machines-add")
-  await page.waitFor(`Boolean(document.querySelector('#machine-wizard-form'))`)
+  await page.waitFor(`Boolean(document.querySelector('#machine-wizard-form'))`, 15_000)
   const beforeOpen = await page.evaluate<{ expanded: string; controls: string; handle: string }>(`(() => {
     const toggle = document.getElementById('machine-ssh-import-toggle')
     return {
@@ -897,7 +926,7 @@ async function verifyVariantCandidates(page: PageContext, variant: Variant, copy
   })()`)
   assert.equal(beforeOpen.expanded, "false")
   assert.equal(beforeOpen.controls, "machine-ssh-import-panel")
-  assert.ok(beforeOpen.handle.includes(copy.toggle), `${variant.name}: toggle label ${beforeOpen.handle}`)
+  assert.equal(beforeOpen.handle, copy.toggle, `${variant.name}: toggle label ${beforeOpen.handle}`)
   await click(page, "#machine-ssh-import-toggle")
   await expectImportLoaded(page, variant.locale)
 

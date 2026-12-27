@@ -1,0 +1,47 @@
+{
+  "source": {
+    "kind": "paste",
+    "path": "",
+    "displayPath": "",
+    "exists": true,
+    "readable": true,
+    "container": false
+  },
+  "candidates": [
+    {
+      "id": "sshcfg-local-6bffcdb846986fb0",
+      "alias": "uploaded-box",
+      "name": "uploaded-box",
+      "host": "192.0.2.20",
+      "port": 2202,
+      "user": "fixture",
+      "auth": "key",
+      "identitiesOnly": false,
+      "identityFiles": [
+        {
+          "index": 0,
+          "path": "",
+          "displayPath": "~/.ssh/id_upload_fixture",
+          "basename": "id_upload_fixture",
+          "exists": false,
+          "regularFile": false,
+          "readable": false,
+          "modeOk": false,
+          "clientOnly": true
+        }
+      ],
+      "supported": true,
+      "unsupported": [],
+      "issues": [
+        "identity-file-client"
+      ],
+      "clientOnly": true
+    }
+  ],
+  "warnings": [
+    {
+      "code": "include-unavailable",
+      "detail": "~/.ssh/conf.d/extra.conf"
+    }
+  ]
+}
