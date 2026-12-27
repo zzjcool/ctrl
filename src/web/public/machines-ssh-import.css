@@ -78,7 +78,7 @@
   background: var(--surface);
   color: var(--fg);
   font-family: var(--font-sans);
-  font-size: var(--text-small);
+  font-size: var(--text-body);
   line-height: 1.2;
   cursor: pointer;
 }
