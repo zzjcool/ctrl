@@ -5,6 +5,7 @@ import type { FocusItem, FocusState } from "../memory/focus.ts"
 import { readMeta, writeMeta } from "../memory/db.ts"
 import { readJobOutcome } from "../jobs/store.ts"
 import type { JobOutcome, JobState, JobView } from "../jobs/store.ts"
+import { focusDeliverableReply } from "../kernel/events/notice.ts"
 import type { FocusNoticeData, FocusNoticeKind } from "../kernel/events/notice.ts"
 import { cleanNoticeSummary, extractReadableSummary } from "../kernel/events/notice.ts"
 import { oneLine } from "../shared/strings.ts"
@@ -272,7 +273,13 @@ function noticeFocus(
 
 function cleanedNotice(notice: FocusNoticeData): FocusNoticeData {
   const summary = cleanNoticeSummary(notice.summary, FOCUS_NOTICE_SUMMARY_MAX)
-  return { ...notice, summary: summary === "" ? fallbackSummary(notice.kind, notice.jobId) : summary }
+  const cleaned: FocusNoticeData = { ...notice, summary: summary === "" ? fallbackSummary(notice.kind, notice.jobId) : summary }
+  if (cleaned.finalReply !== undefined) {
+    const finalReply = focusDeliverableReply(cleaned.finalReply)
+    if (finalReply === undefined) delete cleaned.finalReply
+    else cleaned.finalReply = finalReply
+  }
+  return cleaned
 }
 
 export function focusOfJob(writer: FocusNoticeWriter, job: JobView): FocusItem | undefined {

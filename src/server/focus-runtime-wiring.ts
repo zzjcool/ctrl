@@ -15,6 +15,7 @@ import { allocateFocusWorktreeSlot } from "../focus/worktree.ts"
 import type { JobRunner } from "../jobs/runner.ts"
 import { listJobs, readJob } from "../jobs/store.ts"
 import type { JobView } from "../jobs/store.ts"
+import { focusDeliverableReply } from "../kernel/events/notice.ts"
 import type { FocusNoticeData, FocusNoticeKind as KernelFocusNoticeKind } from "../kernel/events/notice.ts"
 import { getActorFocus } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
@@ -81,6 +82,7 @@ export function serviceNoticeData(notice: FocusNotice, db: MemoryDb): FocusNotic
   const kind = kernelNoticeKind(notice.kind)
   if (kind === undefined) return undefined
   const record = getActorFocus(db, notice.focusId)
+  const finalReply = kind === "done" && record?.triggerId !== undefined ? focusDeliverableReply(record.deliverable) : undefined
   return {
     focusId: notice.focusId,
     kind,
@@ -88,6 +90,7 @@ export function serviceNoticeData(notice: FocusNotice, db: MemoryDb): FocusNotic
     summary: notice.text,
     ...(notice.questionId === undefined ? {} : { questionId: notice.questionId }),
     ...(notice.evidence === undefined ? {} : { evidence: notice.evidence }),
+    ...(finalReply === undefined ? {} : { finalReply }),
   }
 }
 

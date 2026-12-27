@@ -10,6 +10,8 @@ import { writeFocusNotice } from "../../src/server/focus-notice.ts"
 import { cancelInboxMessage, drainInbox, readInboxState } from "../../src/server/inbox.ts"
 import { NOTICE_REPORT_MESSAGE_KIND } from "../../src/server/route-shared.ts"
 import type { FocusNoticeData } from "../../src/kernel/events/notice.ts"
+import { createActorFocus, updateActorFocusState } from "../../src/memory/focus-actor-ledger.ts"
+import { serviceNoticeData } from "../../src/server/focus-runtime-wiring.ts"
 import { startServer } from "../../src/server/server.ts"
 import type { RunningServer } from "../../src/server/server.ts"
 import { noticeWriter } from "../../src/server/wake.ts"
@@ -203,6 +205,7 @@ test("one finished focus wakes a single report turn whose trigger stays out of t
   assert.match(reportPrompt, /本轮直接调用 focus_open \/ focus_message 推进下一步/u)
   assert.match(reportPrompt, /切勿只在正文预告/u)
   assert.match(reportPrompt, /若下一步属于用户已批准的后续阶段且前置已齐备/u)
+  assert.equal(reportPrompt.includes("finalReply:"), false)
   const reports = noticeReports(done)
   assert.equal(reports.length, 1, "the report turn leaves exactly one internal trigger row")
   assert.equal(((reports[0] as Extract<SessionEvent, { type: "user_message" }>).data as { kind?: unknown }).kind, NOTICE_REPORT_MESSAGE_KIND)
@@ -217,6 +220,99 @@ test("one finished focus wakes a single report turn whose trigger stays out of t
     "the timeline goes from the notice row straight to the assistant answer",
   )
   assert.ok(assistantTexts(conversation).includes("已经把结果验收完了，下一步要不要部署？"))
+})
+
+test("a trigger focus finalReply reaches the report prompt intact and is delivered verbatim", async () => {
+  const card = [
+    "```intelligent-ui",
+    "## 📅 每日日程提醒",
+    "",
+    '{@body const [tab, setTab] = useState("今天")}',
+    '<metric label="未来三天安排" value={3} unit="项"/>',
+    '<tabs tabs={["今天", "明天", "后天"]} value={tab} onChange={setTab}/>',
+    '{#if tab === "今天"}',
+    '<alert tone="info" title="今天">18:30 航班</alert>',
+    "{:else}",
+    '<alert tone="info" title="其他">无安排</alert>',
+    "{/if}",
+    '<row><badge tone="success">只读查询</badge></row>',
+    "```",
+  ].join("\n")
+  const fixture = keep(await startCtrl({ script: [{ text: card }] }))
+  debounceMs(fixture, 0)
+  const written = writeNotice(fixture, focusNotice("foc-trigger-card", {
+    title: "每日日程提醒",
+    summary: "已生成卡片",
+    finalReply: card,
+  }))
+  const done = await settledTurn(
+    fixture,
+    (snapshot) => assistantTexts(snapshot).includes(card),
+    "the report turn never delivered finalReply",
+  )
+  assert.equal(fixture.llm.calls.length, 1, "the finalReply never costs a second turn")
+  const reportPrompt = lastUserText(fixture.llm.calls[0] as LlmCompleteRequest)
+  assert.ok(reportPrompt.includes(card), "the complete closed intelligent-ui fence reaches the report prompt")
+  assert.match(reportPrompt, /finalReply:/u)
+  assert.match(reportPrompt, /原样交付/u)
+  assert.match(reportPrompt, /禁止省略、改写、拆散或压缩/u)
+  const conversation = await events(fixture, "?since=0&view=conversation")
+  assert.ok(assistantTexts(conversation).includes(card), "the delivered assistant reply keeps the card intact")
+  const noticesInLog = conversation.events.filter((event) => event.type === "focus_notice")
+  assert.equal(noticesInLog.length, 1, "the existing notice row stays in the timeline once")
+  const noticeData = noticesInLog[0]?.type === "focus_notice" ? noticesInLog[0].data : undefined
+  assert.equal(noticeData?.finalReply, card)
+  assert.equal(readInboxState(fixture.running.ctx).reportedNoticeSeq, written.seq)
+})
+
+test("a trigger focus deliverable becomes the notice finalReply that wakes main", async () => {
+  const fixture = keep(await startCtrl({ script: [{ text: "卡片已交付" }] }))
+  debounceMs(fixture, 0)
+  const db = fixture.running.ctx.memory.handle()
+  assert.ok(db)
+  const card = [
+    "```intelligent-ui",
+    "## 今日日程",
+    "",
+    '{@body const [tab, setTab] = useState("今天")}',
+    '<metric label="未来三天安排" value={2} unit="项"/>',
+    '<tabs tabs={["今天", "明天"]} value={tab} onChange={setTab}/>',
+    '{#if tab === "今天"}',
+    '<alert tone="info" title="今天">18:30 航班</alert>',
+    "{:else}",
+    '<alert tone="info" title="明天">无安排</alert>',
+    "{/if}",
+    "```",
+  ].join("\n")
+  createActorFocus(db, {
+    id: "foc-trigger-delivered",
+    title: "每日日程提醒",
+    goal: "生成卡片",
+    cwd: fixture.workspace,
+    sessionDir: path.join(fixture.workspace, "sessions", "foc-trigger-delivered"),
+    triggerId: "trg-daily",
+    triggerName: "每日日程提醒",
+  })
+  updateActorFocusState(db, "foc-trigger-delivered", "done", { deliverable: `说明\n${card}` })
+  const notice = serviceNoticeData({
+    focusId: "foc-trigger-delivered",
+    kind: "done",
+    text: "focus foc-trigger-delivered done: 卡片已生成",
+    at: "2026-12-27T00:20:00.000Z",
+  }, db)
+  assert.ok(notice)
+  assert.equal(notice.finalReply, `说明\n${card}`)
+  const written = writeNotice(fixture, notice)
+  const done = await settledTurn(
+    fixture,
+    (snapshot) => assistantTexts(snapshot).includes("卡片已交付"),
+    "the trigger focus report never answered",
+  )
+  const reportPrompt = lastUserText(fixture.llm.calls[0] as LlmCompleteRequest)
+  assert.ok(reportPrompt.includes(card), "the full card reached main's report prompt")
+  assert.match(reportPrompt, /原样交付/u)
+  assert.equal(readInboxState(fixture.running.ctx).reportedNoticeSeq, written.seq)
+  assert.equal(done.events.some((event) => event.type === "focus_notice" && event.data?.finalReply === `说明\n${card}`), true)
 })
 
 test("three notices inside the debounce window merge into one report turn", async () => {

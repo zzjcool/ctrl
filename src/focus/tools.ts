@@ -760,13 +760,13 @@ function submitCompletionTool(deps: FocusToolDeps): ToolSpec {
       "The only completion entry for this focus: run the deterministic checks. Passing checks record done; " +
       "a report-only focus with no machine checks records done from its deliverable and evidence; deployRequired focuses still need a deploy check; " +
       "failed checks return details so the focus can fix and retry. " +
-      "summary and deliverable are required; deliverable is markdown saying what was done and what was produced — plain text by default (files, paths, commits, ids/links, test numbers, evidence); include a .previews/*.html report path only when a visualization/long analysis report was actually needed or requested.",
+      "summary and deliverable are required; deliverable is the complete final user-facing delivery — what was done and what was produced, plain text by default (files, paths, commits, ids/links, test numbers, evidence), including a complete closed intelligent-ui fence when the goal requires a card, or a .previews/*.html report path only when a visualization/long analysis report was actually needed or requested. focus_submit_completion settles and hibernates the focus immediately, so no separate final reply is delivered afterwards.",
     parameters: OBJECT_SCHEMA(
       {
         summary: { type: "string", description: "One line summary of the finished work." },
         deliverable: {
           type: "string",
-          description: "Deliverable shown on the focus detail: what was done and what was produced (plain text by default: files, paths, commits, ids/links, test numbers, evidence; a .previews/*.html report path only when visualization/long analysis was actually needed or requested).",
+          description: "Final user-facing delivery shown on the focus detail and in main's automatic report: what was done and what was produced (plain text by default: files, paths, commits, ids/links, test numbers, evidence; a complete closed intelligent-ui fence when the goal requires a card; a .previews/*.html report path only when visualization/long analysis was actually needed or requested). focus_submit_completion settles immediately, so put everything the user should see here.",
         },
         evidence: { type: "array", items: { type: "string" }, description: "Optional supporting evidence." },
       },

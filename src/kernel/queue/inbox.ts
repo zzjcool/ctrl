@@ -51,6 +51,7 @@ export interface InboxNotice {
   proposalId?: string
   questionId?: string
   evidence?: string[]
+  finalReply?: string
 }
 
 export interface NoticeReportBatch {
@@ -177,6 +178,7 @@ function inboxNoticeOf(event: InboxEvent, data: FocusNoticeData): InboxNotice {
     ...(data.proposalId === undefined || data.proposalId === "" ? {} : { proposalId: data.proposalId }),
     ...(data.questionId === undefined || data.questionId === "" ? {} : { questionId: data.questionId }),
     ...(data.evidence === undefined || data.evidence.length === 0 ? {} : { evidence: [...data.evidence] }),
+    ...(data.finalReply === undefined ? {} : { finalReply: data.finalReply }),
   }
 }
 
@@ -188,10 +190,13 @@ export function noticeCursorIn(raw: string | undefined, tailSeq: number): number
 
 const NOTICE_REPORT_TRIGGER_PREFIX = "[ctrl] 自动验收汇报"
 
-function noticeReportLead(count: number): string {
+function noticeReportLead(count: number, hasFinalReply: boolean): string {
   const head = count === 1 ? "后台 Focus 刚交付了 1 条终态结果" : `后台 Focus 刚交付了 ${count} 条终态结果`
+  const action = hasFinalReply
+    ? "请核实后直接原样交付其中的 finalReply（Focus 最终交付原文；若含 ```intelligent-ui 围栏必须完整保留），不要改写成摘要或重复摘要；不含 finalReply 的通知再简短汇报"
+    : "请核实后向用户简短汇报"
   return (
-    `${NOTICE_REPORT_TRIGGER_PREFIX}：${head}，请核实后向用户简短汇报。这不是用户发来的新需求，不要凭空开辟无关实现；` +
+    `${NOTICE_REPORT_TRIGGER_PREFIX}：${head}，${action}。这不是用户发来的新需求，不要凭空开辟无关实现；` +
     "但若这次交付完成了用户已批准多阶段任务的全部前置子项（或解锁了既定的下一阶段），应在本轮直接调用 focus_open / focus_message 推进下一步，切勿只在正文预告「接下来我开…」却不调工具。"
   )
 }
@@ -208,6 +213,7 @@ function noticeReportBlock(notice: InboxNotice): string {
     `proposalId: ${notice.proposalId ?? "无"}`,
     `questionId: ${notice.questionId ?? "无"}`,
     `evidence: ${evidence}`,
+    ...(notice.finalReply === undefined ? [] : ["finalReply:", notice.finalReply]),
   ].join("\n")
 }
 
@@ -217,6 +223,13 @@ const NOTICE_REPORT_RULES = [
   "2. 用简洁中文说明实际结果与关键证据；review 还没给出结案声明、代码已合但没重启、failed 的失败原因都要直接点明。",
   "3. 若下一步属于用户已批准的后续阶段且前置已齐备，本轮直接调用 focus_open / focus_message 推进并写明新 focusId；否则给出明确下一步建议，需要用户拍板时用 ask_user 提供选项。",
   "4. 不要复读原始日志碎片；用户已经在时间线上看过这条通知。",
+].join("\n")
+
+const FINAL_REPLY_RULES = [
+  "finalReply 交付要求（本批只有含 finalReply 的交付时，以本节为准）：",
+  "1. 本批通知中带有 finalReply 的，你的回复必须原样交付该 finalReply 全文（Focus 的最终交付原文）：保留完整的 ```intelligent-ui 围栏、所有行、缩进与闭合标签，禁止省略、改写、拆散或压缩。",
+  "2. 不要再复述 summary，也不要重复输出同一张卡片；仅在怀疑交付未落地时才调用 focus_inspect 核实，核实通过后仍原样交付 finalReply。",
+  "3. 若同一批还有不含 finalReply 的通知或 failed/review/blocked_user 通知，再对它们按普通汇报要求核实并简短补充。",
 ].join("\n")
 
 const NOTICE_DECISION_KINDS: readonly string[] = ["failed", "review", "blocked_user"]
@@ -235,13 +248,16 @@ function coalesceNoticeReport(notices: readonly InboxNotice[]): NoticeReportBatc
   const ordered = [...notices].sort((left, right) => left.seq - right.seq)
   const last = ordered[ordered.length - 1]
   if (last === undefined) return undefined
+  const hasFinalReply = ordered.some((notice) => notice.finalReply !== undefined)
   const blocks = ordered.map(noticeReportBlock)
-  const rules = ordered.some(noticeNeedsDecision) ? `${NOTICE_REPORT_RULES}\n${NOTICE_ESCALATION_RULES}` : NOTICE_REPORT_RULES
+  const needsOtherRules = ordered.some((notice) => notice.finalReply === undefined || noticeNeedsDecision(notice))
+  const baseRules = ordered.some(noticeNeedsDecision) ? `${NOTICE_REPORT_RULES}\n${NOTICE_ESCALATION_RULES}` : NOTICE_REPORT_RULES
+  const rules = hasFinalReply ? (needsOtherRules ? `${FINAL_REPLY_RULES}\n${baseRules}` : FINAL_REPLY_RULES) : baseRules
   return {
     ids: ordered.map((notice) => notice.id),
     seqs: ordered.map((notice) => notice.seq),
     toSeq: last.seq,
-    text: `${noticeReportLead(ordered.length)}\n\n${blocks.join("\n\n")}\n\n${rules}`,
+    text: `${noticeReportLead(ordered.length, hasFinalReply)}\n\n${blocks.join("\n\n")}\n\n${rules}`,
   }
 }
 

@@ -134,6 +134,8 @@ test("the focus prompt defaults to plain-text deliverables and limits HTML repor
     "无外链/CDN",
     "关键 id/链接",
     "确实写了报告才附报告链接",
+    "不会再有最终回复",
+    "必须完整放进 deliverable",
     "查现状/改代码/验证上线/回报",
   ]) {
     assert.ok(prompt.includes(needle), `${needle} in focus prompt`)
@@ -326,10 +328,14 @@ test("focus tool descriptions tell workers and completion to default to plain te
   const submit = byName.get("focus_submit_completion")
   assert.ok(submit !== undefined)
   assert.match(submit.description, /plain text by default/u)
+  assert.match(submit.description, /intelligent-ui fence must be inside deliverable/u)
+  assert.match(submit.description, /no separate final reply/u)
   const submitDeliverable = String(
     (submit.parameters as { properties?: Record<string, Record<string, unknown>> }).properties?.deliverable?.description ?? "",
   )
   assert.match(submitDeliverable, /plain text by default/u)
+  assert.match(submitDeliverable, /intelligent-ui fence/u)
+  assert.match(submitDeliverable, /no later final reply/u)
   assert.match(submitDeliverable, /\.previews\/\*\.html/u)
 })
 

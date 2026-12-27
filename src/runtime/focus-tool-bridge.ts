@@ -148,7 +148,7 @@ const SUBMIT_SCHEMA = objectSchema(
     summary: { type: "string", description: "Concise evidence-backed summary of what was completed." },
     deliverable: {
       type: "string",
-      description: "Deliverable shown on the focus detail: what was done and what was produced (plain text by default: files, paths, commits, ids/links, test numbers, evidence; a .previews/*.html report path only when visualization/long analysis was actually needed or requested).",
+      description: "Final user-facing delivery shown on the focus detail and in main's automatic report: what was done and what was produced (plain text by default: files, paths, commits, ids/links, test numbers, evidence; a .previews/*.html report path only when visualization/long analysis was actually needed or requested). focus_submit_completion settles and hibernates the focus immediately with no later final reply, so include any goal-required content here (for example a complete closed ```intelligent-ui fence requested by the goal).",
     },
     evidence: { type: "array", items: { type: "string" }, description: "Optional evidence lines." },
   },
@@ -243,7 +243,7 @@ export function createRemoteFocusTools(
       ASK_SCHEMA,
       executeRemote,
     ),
-    remoteTool(focusId, "focus_submit_completion", "Submit Completion", "Submit this focus for deterministic acceptance check verification (summary and deliverable are required; deliverable says what was done and what was produced; plain text by default, HTML report only for visualization/long analysis/explicit request). A report-only focus with no machine checks records done from its deliverable and evidence. Must be called when the goal is finished.", SUBMIT_SCHEMA, executeRemote),
+    remoteTool(focusId, "focus_submit_completion", "Submit Completion", "Submit this focus for deterministic acceptance check verification (summary and deliverable are required; deliverable is the complete final user-facing delivery — plain text by default, HTML report only for visualization/long analysis/explicit request, and any goal-required intelligent-ui fence must be inside deliverable). A report-only focus with no machine checks records done from its deliverable and evidence. Must be called when the goal is finished; it settles and hibernates the focus immediately, so no separate final reply is delivered afterwards.", SUBMIT_SCHEMA, executeRemote),
     remoteTool(focusId, SEARCH_CONTEXT_TOOL_NAME, "Search Context", SEARCH_CONTEXT_TOOL_DESCRIPTION, SEARCH_CONTEXT_SCHEMA, executeRemote),
     remoteTool(focusId, RECALL_TOOL_NAME, "Recall", RECALL_TOOL_DESCRIPTION, RECALL_SCHEMA, executeRemote),
     remoteTool(focusId, REMEMBER_TOOL_NAME, "Remember", REMEMBER_TOOL_DESCRIPTION, REMEMBER_SCHEMA, executeRemote),

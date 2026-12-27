@@ -198,6 +198,8 @@ test("system prompt teaches the Intelligent UI protocol and drops OpenUI", () =>
   assert.match(prompt, /chart\(title, labels, values\)/)
   assert.match(prompt, /icon\(name: one of arrow-right\|/)
   assert.match(prompt, /32,768 characters/)
+  assert.match(prompt, /finalReply/)
+  assert.match(prompt, /reply with that finalReply verbatim/)
   assert.deepEqual(Object.keys(IUI_CATALOG).sort(), [...IUI_PROMPT_COMPONENT_KEYS].sort())
   assert.deepEqual([...IUI_ICON_NAMES].sort(), [...IUI_PROMPT_ICON_NAMES].sort())
   const check = checkSystemPrompt(prompt)

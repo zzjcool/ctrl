@@ -7,9 +7,11 @@ import { Session, makeFocusNotice, makeUserMessage, resolvePaths } from "../../s
 import { importEvents } from "../../src/engine/durable/import.ts"
 import { isSessionEventShape } from "../../src/kernel/events/schema.ts"
 import {
+  FOCUS_FINAL_REPLY_MAX,
   FOCUS_NOTICE_KINDS,
   cleanNoticeSummary,
   extractReadableSummary,
+  focusDeliverableReply,
   focusNoticeBody,
   focusNoticeLine,
   isFocusNoticeData,
@@ -84,6 +86,23 @@ test("the optional references ride along without being required", () => {
   assert.equal(isSessionEventShape(event(minimal)), true, "a notice needs only the four fields")
   assert.equal(isSessionEventShape(event({ ...minimal, evidence: [] })), true)
   assert.equal(isSessionEventShape(event({ ...minimal, questionId: "q-1" })), true)
+  assert.equal(isSessionEventShape(event({ ...minimal, finalReply: "done" })), true)
+  assert.equal(isFocusNoticeData({ ...minimal, finalReply: 7 }), false)
+})
+
+test("a focus final reply stays out of the line and index body", () => {
+  const card = "```intelligent-ui\n## 今日\n<alert tone=\"info\">ok</alert>\n```"
+  const withReply = { ...NOTICE, finalReply: card }
+  assert.equal(isSessionEventShape(event(withReply)), true)
+  assert.equal(focusNoticeLine(withReply), focusNoticeLine(NOTICE))
+  assert.equal(focusNoticeBody(withReply), focusNoticeBody(NOTICE))
+  assert.equal(focusDeliverableReply("   "), undefined)
+  assert.equal(focusDeliverableReply("说明\n" + card), "说明\n" + card)
+  const tooLong = "x".repeat(FOCUS_FINAL_REPLY_MAX + 10)
+  assert.equal(focusDeliverableReply(tooLong), undefined)
+  assert.equal(focusDeliverableReply(tooLong + "\n" + card), card)
+  const hugeFence = "```intelligent-ui\n" + "x".repeat(FOCUS_FINAL_REPLY_MAX) + "\n```"
+  assert.equal(focusDeliverableReply(hugeFence), undefined)
 })
 
 test("the notice renders as one readable line carrying its references", () => {

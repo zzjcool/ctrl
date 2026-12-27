@@ -8,6 +8,10 @@ const FOCUS_NOTICE_TEXT_MAX = 600
 
 const NOTICE_SUMMARY_MAX = 200
 
+export const FOCUS_FINAL_REPLY_MAX = 32 * 1024
+
+const INTELLIGENT_UI_FENCE = /```intelligent-ui[^\n]*\n[\s\S]*?```/g
+
 export type FocusNoticeData = {
   focusId: string
   kind: FocusNoticeKind
@@ -17,6 +21,17 @@ export type FocusNoticeData = {
   proposalId?: string
   questionId?: string
   evidence?: string[]
+  finalReply?: string
+}
+
+export function focusDeliverableReply(raw: string | undefined): string | undefined {
+  if (typeof raw !== "string") return undefined
+  const text = raw.trim()
+  if (text === "") return undefined
+  if (text.length <= FOCUS_FINAL_REPLY_MAX) return text
+  const fence = text.match(INTELLIGENT_UI_FENCE)?.at(-1)?.trim()
+  if (fence !== undefined && fence.length <= FOCUS_FINAL_REPLY_MAX) return fence
+  return undefined
 }
 
 function isFocusNoticeKind(value: unknown): value is FocusNoticeKind {
@@ -33,8 +48,9 @@ export function isFocusNoticeData(value: unknown): boolean {
     const field = data[key]
     if (field !== undefined && typeof field !== "string") return false
   }
-  if (data.evidence === undefined) return true
-  return Array.isArray(data.evidence) && data.evidence.every((entry) => typeof entry === "string")
+  if (data.evidence !== undefined && (!Array.isArray(data.evidence) || !data.evidence.every((entry) => typeof entry === "string"))) return false
+  if (data.finalReply !== undefined && typeof data.finalReply !== "string") return false
+  return true
 }
 
 const NOTICE_ID_KEYS = ["jobId", "proposalId", "questionId"] as const

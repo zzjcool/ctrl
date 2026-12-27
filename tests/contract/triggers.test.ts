@@ -531,6 +531,61 @@ test("runNow opens a real focus and exposes trigger fields in focus detail, list
   assert.equal(runs.json.items[0].focusId, focusId)
 })
 
+test("a trigger focus done notice carries its complete finalReply card to the event log", async () => {
+  const created = await createTrigger({
+    name: "final-reply-trigger",
+    timezone: "UTC",
+    template: {
+      title: "Daily card",
+      goal: "Send an Intelligent UI card",
+      stages: ["准备", "交付"],
+      checks: [],
+      deployRequired: false,
+    },
+  })
+  const run = await api("POST", `${TRIGGERS_PATH}/${created.id}/run`, {})
+  assert.equal(run.status, 200, run.text)
+  assert.equal(run.json.outcome, "created")
+  const focusId = String(run.json.run.focusId)
+  const service = running.ctx.focusActors
+  assert.ok(service)
+  const submit = service.createToolsForFocus(focusId).find((tool) => tool.name === "focus_submit_completion")
+  assert.ok(submit)
+  const card = [
+    "```intelligent-ui",
+    "## 每日日程提醒",
+    "",
+    '{@body const [tab, setTab] = useState("今天")}',
+    '<metric label="未来三天安排" value={1} unit="项"/>',
+    '<tabs tabs={["今天", "明天"]} value={tab} onChange={setTab}/>',
+    '{#if tab === "今天"}',
+    '<alert tone="info" title="今天">18:30 示例航班</alert>',
+    "{:else}",
+    '<alert tone="info" title="明天">无安排</alert>',
+    "{/if}",
+    "```",
+  ].join("\n")
+  const submitted = await submit.execute(
+    { summary: "卡片已生成", deliverable: `今日日程：\n${card}`, evidence: ["card checked"] },
+    { cwd: workspace, allowBash: false, timeoutMs: 10_000, maxOutputChars: 8_000 },
+  )
+  assert.equal(submitted.ok, true, submitted.output)
+  const deadline = Date.now() + 3_000
+  let notice: any
+  while (Date.now() < deadline) {
+    const events = await api("GET", "/api/agent/events?since=0")
+    assert.equal(events.status, 200, events.text)
+    notice = (events.json.events as any[]).find(
+      (event) => event.type === "focus_notice" && event.data?.focusId === focusId && event.data?.kind === "done",
+    )
+    if (notice !== undefined) break
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  assert.ok(notice, "the done focus_notice reached the main event log")
+  assert.equal(notice.data.finalReply, `今日日程：\n${card}`)
+  assert.match(notice.data.summary, /卡片已生成/u)
+})
+
 test("overlap skip refuses a second manual run while the first focus is live and runs honor limit", async () => {
   const created = await createTrigger({ name: "overlap-skip", overlap: "skip" })
   const first = await api("POST", `${TRIGGERS_PATH}/${created.id}/run`, {})

@@ -11,7 +11,8 @@ import { openMemoryDb } from "../../src/memory/db.ts"
 import { createActorFocus } from "../../src/memory/focus-actor-ledger.ts"
 import { getFocus, transitionFocus, upsertFocus } from "../../src/memory/focus.ts"
 import { logPath } from "../../src/server/agents.ts"
-import { createWaker, attentionNotice } from "../../src/server/wake.ts"
+import { createWaker, attentionNotice, noticeWriter } from "../../src/server/wake.ts"
+import { writeFocusNotice } from "../../src/server/focus-notice.ts"
 import { pendingWakeNotice } from "../../src/server/focus-notice.ts"
 import { jobPaths, readJobMeta, writeJobMeta } from "../../src/jobs/store.ts"
 import type { JobView } from "../../src/jobs/store.ts"
@@ -234,6 +235,37 @@ test("a blocked focus carries why the human is needed", () => {
     const data = written[0]
     assert.equal(data?.kind, "blocked_user")
     assert.match(data === undefined ? "" : data.summary, /等你选 A 还是 B/u)
+  } finally {
+    rmTreeSync(b.home)
+  }
+})
+
+test("a huge final reply keeps only a complete card and drops plain overflow", () => {
+  const b = bench()
+  try {
+    openFocus(b, "foc-long-card", "open")
+    finishFocus(b, "foc-long-card")
+    const card = "```intelligent-ui\n## 卡片\n<alert tone=\"info\">ok</alert>\n```"
+    const long = "x".repeat(40_000)
+    const writer = noticeWriter(b.ctx)
+    const withCard = writeFocusNotice(writer, {
+      focusId: "foc-long-card",
+      kind: "done",
+      title: "长交付",
+      summary: "卡片在长文末尾",
+      finalReply: `${long}\n${card}`,
+    })
+    assert.equal(withCard.kind, "written")
+    assert.equal(notices(b.home).at(-1)?.finalReply, card)
+    const plain = writeFocusNotice(writer, {
+      focusId: "foc-long-plain",
+      kind: "done",
+      title: "纯文本过长",
+      summary: "太长",
+      finalReply: long,
+    })
+    assert.equal(plain.kind, "written")
+    assert.equal(notices(b.home).at(-1)?.finalReply, undefined)
   } finally {
     rmTreeSync(b.home)
   }

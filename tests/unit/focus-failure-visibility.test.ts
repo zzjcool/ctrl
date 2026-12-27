@@ -8,7 +8,7 @@ import { FocusGuardrails } from "../../src/focus/guardrails.ts"
 import { createFocusActorService } from "../../src/focus/service.ts"
 import type { FocusNotice } from "../../src/focus/service.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
-import { createActorFocus, getActorFocus, listFocusMessages } from "../../src/memory/focus-actor-ledger.ts"
+import { createActorFocus, getActorFocus, listFocusMessages, updateActorFocusState } from "../../src/memory/focus-actor-ledger.ts"
 import type { FocusActorEvent, FocusActorEventKind, FocusActorMessage, FocusActorSpec } from "../../src/ports/focus-actor.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import { DaemonFocusActorRuntime } from "../../src/runtime/focus-client.ts"
@@ -723,6 +723,59 @@ test("service fatal error events write multi-line diagnostics, notice evidence a
     assert.ok(view.messages.some((message) => message.meta?.error !== undefined))
   } finally {
     h.close()
+  }
+})
+
+test("serviceNoticeData carries a trigger focus's final deliverable as finalReply on done only", () => {
+  const home = mkdtempSync(path.join(tmpdir(), "ctrl-focus-final-reply-wiring-"))
+  const db = openMemoryDb(":memory:")
+  try {
+    const card = "```intelligent-ui\n## 今日日程\n<tabs tabs={[\"今天\", \"明天\"]} value={tab} onChange={setTab}/>\n<alert tone=\"info\">18:30 航班</alert>\n```"
+    createActorFocus(db, {
+      id: "foc-trigger-done",
+      title: "daily reminder",
+      goal: "remind",
+      cwd: home,
+      sessionDir: path.join(home, "sessions", "foc-trigger-done"),
+      triggerId: "trg-daily",
+      triggerName: "每日提醒",
+    })
+    updateActorFocusState(db, "foc-trigger-done", "done", { deliverable: `说明\n${card}` })
+    const done = serviceNoticeData({
+      focusId: "foc-trigger-done",
+      kind: "done",
+      text: "focus foc-trigger-done done: finished",
+      at: "2026-12-27T00:20:00.000Z",
+    }, db)
+    assert.ok(done)
+    assert.equal(done.finalReply, `说明\n${card}`)
+    const reviewed = serviceNoticeData({
+      focusId: "foc-trigger-done",
+      kind: "review",
+      text: "focus foc-trigger-done review: check",
+      at: "2026-12-27T00:20:01.000Z",
+    }, db)
+    assert.ok(reviewed)
+    assert.equal(reviewed.finalReply, undefined)
+    createActorFocus(db, {
+      id: "foc-plain-done",
+      title: "plain work",
+      goal: "work",
+      cwd: home,
+      sessionDir: path.join(home, "sessions", "foc-plain-done"),
+    })
+    updateActorFocusState(db, "foc-plain-done", "done", { deliverable: card })
+    const plain = serviceNoticeData({
+      focusId: "foc-plain-done",
+      kind: "done",
+      text: "focus foc-plain-done done: finished",
+      at: "2026-12-27T00:20:02.000Z",
+    }, db)
+    assert.ok(plain)
+    assert.equal(plain.finalReply, undefined, "ordinary non-trigger focus output is not injected into the notice")
+  } finally {
+    db.close()
+    rmTreeSync(home)
   }
 })
 

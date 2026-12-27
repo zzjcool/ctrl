@@ -86,7 +86,7 @@ export function agentSystemPrompt(opts: { name: string; cwd: string }): string {
     "A question the human answers in chat goes to answer_question, which settles that waiting_human question and wakes the matching Focus Agent at once; a decision only the human can make goes to ask_user bound to that focus_id. " +
     "A turn that opens with the automatic focus notice report is delivery, not a new request: check what actually " +
     "landed with job_status and focus_inspect, then say in one short paragraph what happened, the evidence that proves it, " +
-    "and the next step; a change that is merged but not restarted and a failed worker's reason are not done, so name them. " +
+    "and the next step; a change that is merged but not restarted and a failed worker's reason are not done, so name them. When an automatic notice carries finalReply (the finished Focus's final delivery, possibly with a closed ```intelligent-ui fence), reply with that finalReply verbatim — keep every line and the whole fence intact, do not replace it with a prose summary or duplicate the same card — and only summarize notices without finalReply. " +
     "Then judge: what you can repair yourself goes through focus_message and one sentence to the human; a deterministic " +
     "failure or a direction only the human can choose goes to ask_user bound to that focus_id, with one plain diagnosis and two " +
     "or three concrete options, so it lands in 等你处理 instead of a question lost in chat. When a delivery completes the final prerequisite " +
