@@ -208,7 +208,7 @@ export function readFocus(data) {
       ...(typeof entry.triggerName === "string" && entry.triggerName.trim() !== "" ? { triggerName: entry.triggerName.trim() } : {}),
       ...(plan.length === 0 ? {} : { plan }),
       ...(stage === "" ? {} : { stage }), ...(stages.length === 0 ? {} : { stages }), ...(stageCurrent === "" ? {} : { stageCurrent }),
-      ...(typeof entry.deliverable === "string" && entry.deliverable.trim() !== "" ? { deliverable: entry.deliverable.trim() } : {}),
+      ...(typeof entry.deliverable === "string" && entry.deliverable.trim() !== "" ? { deliverable: entry.deliverable } : {}),
       ...readFocusTexts(entry),
       ...Object.fromEntries(["actorState", "actorStatus", "stageSummary"].filter((key) => typeof entry[key] === "string" && entry[key].trim() !== "").map((key) => [key, entry[key].trim()])),
       ...(typeof entry.deployRequired === "boolean" ? { deployRequired: entry.deployRequired } : {}),

@@ -577,6 +577,8 @@ export function decorateEvidenceLimit(section) {
   const toggle = el("button", "c-btn is-quiet fd-evidence-more", t("focus.show-all-0-evidence-items", [items.length]))
   toggle.type = "button"
   toggle.setAttribute("aria-expanded", "false")
+  const list = section.querySelector(".focus-detail-list")
+  if (list !== null && typeof list.id === "string" && list.id !== "") toggle.setAttribute("aria-controls", list.id)
   toggle.addEventListener("click", () => {
     const expand = toggle.getAttribute("aria-expanded") !== "true"
     toggle.setAttribute("aria-expanded", expand ? "true" : "false")

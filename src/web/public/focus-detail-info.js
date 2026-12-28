@@ -89,9 +89,9 @@ export function detailData(item, view) {
   const fresh = sourceAt !== null && extraAt !== null && sourceAt.getTime() > extraAt.getTime()
   const pick = (key) => pickFresh(key, source, extra, fresh)
   const checks = freshField("checks", source, extra, fresh, () => (hasValue(extra.checks) ? extra.checks : hasValue(source.checks) ? source.checks : []))
-  const evidence = freshField("evidence", source, extra, fresh, () => (hasValue(source.evidence) ? source.evidence : hasValue(extra.evidence) ? extra.evidence : []))
+  const evidence = pickFresh("evidence", source, extra, fresh)
   const usage = freshField("usage", source, extra, fresh, () => (extra.usage && typeof extra.usage === "object" ? extra.usage : null))
-  const deliverable = freshField("deliverable", source, extra, fresh, () => fill("deliverable", source, extra))
+  const deliverable = pickFresh("deliverable", source, extra, fresh)
   const roleId = pick("roleId")
   const roleName = pick("roleName")
   const stages = readStageNames(pick("stages"))
@@ -487,6 +487,8 @@ export function evidenceRow(entry) {
 
 export function paintEvidence(item) {
   const list = el("ul", "focus-detail-list")
+  const id = item !== null && typeof item === "object" && typeof item.id === "string" ? item.id : ""
+  if (id !== "") list.id = `focus-evidence-list-${id}`
   for (const entry of Array.isArray(item.evidence) ? item.evidence : []) {
     const row = evidenceRow(entry)
     if (row !== null) list.append(row)

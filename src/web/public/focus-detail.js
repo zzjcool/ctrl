@@ -23,6 +23,7 @@ import {
   sectionNode,
 } from "./focus-detail-info.js"
 import { detailRenderKey } from "./focus-detail-diff.js"
+import { mergeFetchedDetail } from "./focus-detail-full.js"
 import { paintQuestions, hasOpenQuestion, drawerQuestions } from "./focus-detail-questions.js"
 import { renderProse } from "./prose.js"
 import {
@@ -58,7 +59,6 @@ const FOCUS_DETAIL_TARGETS = {
 }
 
 const FOCUS_DETAIL_NEED = { open: "accept", queued: "accept", waiting: "accept", doing: "evidence", review: "", blocked: "why", done: "evidence", dropped: "reason" }
-
 let FOCUS_DETAIL_ASK = {
   accept: t("focus.definition-of-done-accept"),
   evidence: t("focus.one-piece-of-evidence-evidence"),
@@ -71,7 +71,6 @@ onLocaleChange(() => { FOCUS_DETAIL_ASK = {
   why: t("focus.why-it-s-stuck-why"),
   reason: t("focus.why-drop-reason"),
 } })
-
 let FOCUS_DETAIL_ANSWERED_STATE = { answered: t("focus.answered"), withdrawn: t("focus.withdrawn") }
 onLocaleChange(() => { FOCUS_DETAIL_ANSWERED_STATE = { answered: t("focus.answered"), withdrawn: t("focus.withdrawn") } })
 let FOCUS_DETAIL_REOPEN = t("focus.reopen")
@@ -79,8 +78,6 @@ onLocaleChange(() => { FOCUS_DETAIL_REOPEN = t("focus.reopen") })
 let FOCUS_DETAIL_EMPTY = t("focus.please-enter-the-changes-first")
 onLocaleChange(() => { FOCUS_DETAIL_EMPTY = t("focus.please-enter-the-changes-first") })
 const FOCUS_DETAIL_INPUT_ID = "focus-detail-ask-input"
-
-
 const FOCUS_AMEND_INPUT_ID = "focus-detail-amend-input"
 
 let detailId = ""
@@ -182,12 +179,13 @@ export function closeFocusDetail() {
 }
 
 function detailItem(id) {
+  const fetched = state.focusFetched instanceof Map ? state.focusFetched.get(id) : null
+  const full = fetched !== null && typeof fetched === "object" ? fetched : null
   for (const pool of [state.focus, state.focusDoneItems]) {
     const found = (Array.isArray(pool) ? pool : []).find((entry) => entry !== null && typeof entry === "object" && entry.id === id)
-    if (found) return found
+    if (found) return full === null ? found : mergeFetchedDetail(found, full)
   }
-  const fetched = state.focusFetched instanceof Map ? state.focusFetched.get(id) : null
-  return fetched !== null && typeof fetched === "object" ? fetched : null
+  return full
 }
 
 export async function fetchFocusDetail(id) {
@@ -330,13 +328,11 @@ function answeredMeta(question) {
   ]
   return rows.filter(([, value]) => typeof value === "string" && value !== "")
 }
-
 function paintAnsweredMeta(question) {
   const box = el("dl", "focus-detail-meta")
   for (const [key, value] of answeredMeta(question)) box.append(el("dt", "focus-detail-key", key), el("dd", "focus-detail-value", value))
   return box.childElementCount === 0 ? null : sectionNode(t("focus.info"), box)
 }
-
 function paintAnsweredOptions(question) {
   const options = Array.isArray(question.options) ? question.options : []
   if (options.length === 0) return null
@@ -405,14 +401,12 @@ function paintAnsweredDetail(question, nodes) {
   }
   detailNote("")
 }
-
 function detailTitle(data) {
   const title = typeof data.title === "string" ? data.title.trim() : ""
   if (title !== "") return title
   const text = typeof data.text === "string" ? data.text : ""
   return text.split("\n").map((line) => line.trim()).find((line) => line !== "") || ""
 }
-
 function paintDetailHeader(data, nodes, fold, rolling) {
   clearLoading(detailHost())
   if (nodes.badge !== null) {
@@ -478,7 +472,6 @@ function focusOpenQuestion() {
   const target = typeof box.querySelector === "function" ? box.querySelector("input, button") : null
   if (target !== null && typeof target.focus === "function") target.focus()
 }
-
 function mergeDetailItem(id, fresh) {
   if (!(state.focusFetched instanceof Map)) state.focusFetched = new Map()
   state.focusFetched.set(id, fresh)
@@ -492,7 +485,6 @@ function mergeDetailItem(id, fresh) {
     if (ackedAt !== undefined) entry.ackedAt = ackedAt
   }
 }
-
 async function reloadDetail(id) {
   const fresh = await fetchFocusDetail(id)
   if (detailId !== id) return
@@ -527,7 +519,6 @@ async function runActorAction(action, text) {
   if (detailId !== id) return
   await reloadDetail(id)
 }
-
 function buildDetailControls(item, data, fx, open) {
   const box = el("div", "fd-controls-stack")
   const amend = amendSection(item)
@@ -543,7 +534,6 @@ function buildDetailControls(item, data, fx, open) {
   if (moves !== null) box.append(moves)
   return box.childElementCount === 0 ? null : box
 }
-
 function questionCtx() {
   return {
     note: detailNote,
@@ -553,7 +543,6 @@ function questionCtx() {
     refreshFocus,
   }
 }
-
 function detailPrimary(data, item, open) {
   const prefs = {
     hasOpenQuestion: open,
@@ -795,6 +784,15 @@ export function openFocusDetail(id) {
     markDetailOpened()
     restoreDetailScroll(wanted)
     if (detailHasActor(item)) startDetailStream(wanted)
+    const cached = state.focusFetched instanceof Map ? state.focusFetched.get(wanted) : null
+    const current = cached !== null && typeof cached === "object" && typeof cached.updatedAt === "string" && cached.updatedAt === (typeof item.updatedAt === "string" ? item.updatedAt : "")
+    if (!current) {
+      void fetchFocusDetail(wanted).then((fresh) => {
+        if (detailId !== wanted || fresh === null) return
+        mergeDetailItem(wanted, fresh)
+        repaintDetailInfo()
+      })
+    }
   }
   return opened
 }
