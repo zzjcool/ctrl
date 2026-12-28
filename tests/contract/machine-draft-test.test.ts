@@ -291,3 +291,51 @@ test("saved machine draft test rejects legacy roots fields and succeeds without 
   assert.equal(ids.includes(id), true)
   assert.equal(ids.length, 2)
 })
+
+
+test("machines ssh-agent status endpoint is authenticated, method-restricted and reports server-side availability", async () => {
+  const anonymous = await send("GET", "/api/v1/machines/ssh-agent", undefined, {}, false)
+  assert.equal(anonymous.status, 401)
+  const get = await send("GET", "/api/v1/machines/ssh-agent")
+  assert.equal(get.status, 200, get.text)
+  assert.equal(typeof get.json.available, "boolean")
+  if (!get.json.available) {
+    assert.equal(["unset", "unreachable", "empty", "unavailable"].includes(get.json.reason), true)
+  } else {
+    assert.equal(Object.hasOwn(get.json, "reason"), false)
+  }
+  assert.equal(get.text.includes("PRIVATE KEY"), false)
+  assert.equal(get.text.includes("SSH_AUTH_SOCK="), false)
+  const post = await send("POST", "/api/v1/machines/ssh-agent", {})
+  assert.equal(post.status, 405)
+  const foreign = await send("GET", "/api/v1/machines/ssh-agent", undefined, { origin: "https://evil.example" })
+  assert.equal(foreign.status, 403)
+})
+
+test("draft test with agent auth without server-side ssh-agent returns AUTH_AGENT_UNAVAILABLE without /dev/null noise", async (t: TestContext) => {
+  const fixture = skipWithoutSshd(t)
+  if (fixture === undefined) return
+  const savedSock = process.env.SSH_AUTH_SOCK
+  try {
+    delete process.env.SSH_AUTH_SOCK
+    const body = { host: "127.0.0.1", port: fixture.port, username: "root", auth: { type: "agent" } }
+    const scan = await send("POST", "/api/v1/machines/test", body)
+    assert.equal(scan.status, 200, scan.text)
+    assert.equal(scan.json.needsTrust, true)
+    assert.match(String(scan.json.fingerprint), /^SHA256:/u)
+    const result = await send("POST", "/api/v1/machines/test", { ...body, hostKeyFingerprint: scan.json.fingerprint })
+    assert.equal(result.status, 200, result.text)
+    assert.equal(result.json.ok, false)
+    assert.equal(result.json.state, "auth_failed")
+    assert.equal(result.json.errorCode, "AUTH_AGENT_UNAVAILABLE")
+    assert.match(String(result.json.error), /SSH_AUTH_SOCK is not set/u)
+    assert.equal(result.text.includes("/dev/null"), false)
+    assert.equal(result.text.includes("bad permissions"), false)
+    assert.equal(result.json.steps?.hostKey?.ok, true)
+    assert.equal(result.json.steps?.auth?.ok, false)
+    assert.equal(result.json.steps?.probe?.ok, false)
+  } finally {
+    if (savedSock === undefined) delete process.env.SSH_AUTH_SOCK
+    else process.env.SSH_AUTH_SOCK = savedSock
+  }
+})

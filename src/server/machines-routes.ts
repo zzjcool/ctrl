@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { MachineError, MachineService } from "../machines/service.ts"
+import { inspectSshAgent } from "../machines/ssh.ts"
 import { MAX_SSH_CONFIG_TEXT_BYTES, sshConfigHome } from "../machines/ssh-config.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { methodNotAllowed, notFound } from "./route-shared.ts"
@@ -168,6 +169,14 @@ export async function handleMachinesRoutes(
         return true
       }
       sendJson(response, 200, service.sshConfigCandidates(ctx.env.CTRL_CONTAINER === "1"))
+      return true
+    }
+    if (segments.length === 3 && segments[2] === "ssh-agent") {
+      if (method !== "GET") {
+        methodNotAllowed(response, method)
+        return true
+      }
+      sendJson(response, 200, await inspectSshAgent(process.env))
       return true
     }
     if (id === undefined) {

@@ -8,6 +8,7 @@ import { MachineError, isRecord, rejectUnknown } from "./service-store.ts"
 import { parseAuthInput, parseHost, parsePort, parseUsername } from "./service-parse.ts"
 import {
   formatKnownHostsLine,
+  isAuthFailureCode,
   isMachineFailure,
   machineFailure,
   probeSshMachine,
@@ -223,11 +224,11 @@ async function evaluateHostKey(
   }
 }
 
-function resolveCredential(auth: DraftAuth, ctrlRoot: string): { ok: true; credential?: string } | { ok: false; detail: string } {
+function resolveCredential(auth: DraftAuth, ctrlRoot: string): { ok: true; credential?: string } | { ok: false; code: "AUTH_KEY_INVALID"; detail: string } {
   if (auth.kind === "agent") return { ok: true }
   if (auth.kind === "key") return { ok: true, credential: auth.privateKey }
   const value = readMachineCredential(ctrlRoot, auth.ref)
-  if (value === undefined || value === "") return { ok: false, detail: "stored credential is missing or unreadable" }
+  if (value === undefined || value === "") return { ok: false, code: "AUTH_KEY_INVALID", detail: "stored private key credential is missing or unreadable; re-import the private key" }
   return { ok: true, credential: value }
 }
 
@@ -263,10 +264,10 @@ function cleanupTemp(root: string): void {
 function probeFailureResult(probe: SshProbeOutcome, steps: DraftTestSteps): Record<string, unknown> {
   const code = probe.errorCode ?? "CONNECTION_LOST"
   const error = probe.error ?? `${code}: SSH connection failed`
-  if (code === "AUTH_FAILED" || code === "HOST_KEY_CHANGED" || code === "HOST_KEY_UNKNOWN") {
+  if (isAuthFailureCode(code) || code === "HOST_KEY_CHANGED" || code === "HOST_KEY_UNKNOWN") {
     steps.auth = { ok: false, error }
     if (code === "HOST_KEY_CHANGED") steps.hostKey = { ...steps.hostKey, ok: false, state: "changed", error }
-    const state = code === "AUTH_FAILED" ? "auth_failed" : code === "HOST_KEY_CHANGED" ? "host_key_changed" : "unknown"
+    const state = isAuthFailureCode(code) ? "auth_failed" : code === "HOST_KEY_CHANGED" ? "host_key_changed" : "unknown"
     return withHostKeyMeta({ ok: false, state, needsTrust: code === "HOST_KEY_UNKNOWN", errorCode: code, error, steps }, steps)
   }
   steps.auth = { ok: false, error }
@@ -311,9 +312,9 @@ async function runDraftTest(spec: DraftSpec, existing: Machine | undefined, opti
   if (!hostKey.ok) return hostKey.result
   const credential = resolveCredential(spec.auth, options.ctrlRoot)
   if (!credential.ok) {
-    const error = `AUTH_FAILED: ${credential.detail}`
+    const error = `${credential.code}: ${credential.detail}`
     steps.auth = { ok: false, error }
-    return withHostKeyMeta({ ok: false, state: "auth_failed", needsTrust: false, errorCode: "AUTH_FAILED", error, steps }, steps)
+    return withHostKeyMeta({ ok: false, state: "auth_failed", needsTrust: false, errorCode: credential.code, error, steps }, steps)
   }
   const machine = draftMachineOf(spec, existing, hostKey.id)
   const tempRoot = createTempKnownHosts(hostKey.id, hostKey.candidate)

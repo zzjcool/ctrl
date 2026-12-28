@@ -3,9 +3,9 @@ import { messageOf, request, toast } from "./api.js"
 import { MACHINES_API } from "./constants.js"
 import { findDuplicateMachine, normalizeMachine, parseTagInput } from "./machine-common.js"
 import { blankSshImport, blankSshImportFields, clearSensitiveSshImport, privateKeyFilePicker, sshConfigIdentityPicker, sshConfigKeyLabel, sshImportSection, syncPrivateKeyFileVisibility } from "./machines-ssh-import.js"
-import { stepTone, stepWord } from "./machines-format.js"
+import { fetchSshAgentStatus, sshAgentHintText, stepTone, stepWord } from "./machines-format.js"
 import { el, fill } from "./web-utils.js"
-import { draftPayload, draftTestPanel, matchesConfirmed, requestDraftTest } from "./machines-draft-test.js"
+import { draftPayload, draftTestPanel, machineErrorDetail, matchesConfirmed, requestDraftTest } from "./machines-draft-test.js"
 
 let STEP_LABELS = [
   ["1", t("machines.connection")],
@@ -26,7 +26,7 @@ function blankState() {
       host: "",
       port: "22",
       username: "",
-      authType: "agent",
+      authType: "key",
       authChoice: "",
       privateKey: "",
       tags: "",
@@ -43,6 +43,7 @@ function blankState() {
     probeFor: "",
     draftTest: { result: null, error: "", seq: 0, confirmed: null },
     draftAbort: null,
+    agentStatus: null,
     closed: false,
     refs: {},
   }
@@ -110,6 +111,13 @@ function authSection(state) {
   if (Array.isArray(state.form.sshConfigIdentities) && state.form.sshConfigIdentities.length > 0) {
     group.append(authChoice(state, "ssh-config", t("machines.use-ssh-config-key-0", [sshConfigKeyLabel(state)])))
   }
+  const agentStatus = el("p", "machine-wizard-hint machine-agent-status")
+  agentStatus.id = "machine-agent-status"
+  agentStatus.setAttribute("role", "status")
+  agentStatus.hidden = !state.agentStatus
+  agentStatus.dataset.agentAvailable = state.agentStatus ? (state.agentStatus.available ? "true" : "false") : ""
+  agentStatus.textContent = state.agentStatus ? sshAgentHintText(state.agentStatus) : ""
+  state.refs.agentStatus = agentStatus
   const key = el("textarea", "machines-input machines-key-input")
   key.id = "machine-private-key"
   key.name = "privateKey"
@@ -121,7 +129,7 @@ function authSection(state) {
   key.value = state.form.privateKey
   key.hidden = state.form.authType !== "key"
   state.refs.privateKey = key
-  wrap.append(el("span", "machine-wizard-label", t("machines.authentication")), group)
+  wrap.append(el("span", "machine-wizard-label", t("machines.authentication")), group, el("p", "machine-wizard-hint machine-agent-hint", t("machines.agent-hint")), agentStatus)
   const picker = sshConfigIdentityPicker(state)
   if (picker) wrap.append(picker)
   wrap.append(key, privateKeyFilePicker(state), el("span", "machine-wizard-hint", t("machines.key-contents-are-write-only-and-only-the-las")))
@@ -422,7 +430,8 @@ function testSteps(state) {
     row.append(el("span", "machine-step-label", label), el("span", "machine-step-state", text))
     wrap.append(row)
   }
-  if (typeof result.error === "string" && result.error !== "") wrap.append(el("p", "panel-note is-fail machine-test-error", result.error))
+  const testError = machineErrorDetail(result)
+  if (testError !== "") wrap.append(el("p", "panel-note is-fail machine-test-error", testError))
   if (result.state === "host_key_changed" || result.errorCode === "HOST_KEY_CHANGED") {
     wrap.append(el("p", "panel-note is-fail machine-hostkey-blocked", t("machines.host-key-has-changed-connection-blocked-veri")))
   }
@@ -505,7 +514,7 @@ function healthRows(health) {
 
 function probeResult(probe) {
   if (!probe.ok) {
-    const fail = el("p", "panel-note is-fail machine-probe-error", probe.error || probe.errorCode || t("machines.probe-failed"))
+    const fail = el("p", "panel-note is-fail machine-probe-error", machineErrorDetail(probe) || probe.error || probe.errorCode || t("machines.probe-failed"))
     return fail
   }
   return healthRows(probe)
@@ -548,7 +557,7 @@ async function runTest(state) {
       state.status = t("machines.test-passed")
     } else {
       state.status = ""
-      state.error = (result && (result.error || result.errorCode)) || t("machines.connection-test-failed")
+      state.error = machineErrorDetail(result) || t("machines.connection-test-failed")
     }
     if (result && result.machine) state.machine = normalizeMachine(result.machine)
     renderWizard(state)
@@ -602,7 +611,7 @@ async function runProbe(state, force) {
     state.probeFor = state.machine.id
     state.busy = ""
     state.status = result && result.ok ? t("machines.probe-completed-2") : ""
-    if (!result || !result.ok) state.error = (result && (result.error || result.errorCode)) || t("machines.probe-failed")
+    if (!result || !result.ok) state.error = machineErrorDetail(result) || t("machines.probe-failed")
     renderWizard(state)
   } catch (error) {
     state.busy = ""
@@ -659,5 +668,14 @@ export function mountMachineWizard(options) {
   host.replaceChildren()
   host.hidden = false
   renderWizard(state)
+  void fetchSshAgentStatus().then((status) => {
+    if (state.closed) return
+    state.agentStatus = status
+    const node = state.refs.agentStatus
+    if (!node) return
+    node.hidden = false
+    node.textContent = sshAgentHintText(status)
+    node.dataset.agentAvailable = status.available ? "true" : "false"
+  })
   return true
 }

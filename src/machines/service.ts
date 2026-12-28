@@ -21,6 +21,7 @@ import {
 import {
   ensureKnownHostsDir,
   formatKnownHostsLine,
+  isAuthFailureCode,
   isMachineFailure,
   knownHostsEntryName,
   probeSshMachine,
@@ -231,7 +232,7 @@ export class MachineService {
       }
       try {
         const imported = importSshConfigIdentity({ homeDir: this.homeDir, candidateId, identityFileIndex })
-        this.validatePrivateKey(raw, imported.privateKey)
+        this.validatePrivateKey(raw, imported.privateKey, true)
         return { type: "key", privateKey: imported.privateKey }
       } catch (error) {
         if (error instanceof SshConfigImportError) throw sshConfigError(error)
@@ -243,11 +244,14 @@ export class MachineService {
     return parsed
   }
 
-  private validatePrivateKey(raw: unknown, privateKey: string): void {
+  private validatePrivateKey(raw: unknown, privateKey: string, requireFormat = false): void {
     if (Buffer.byteLength(privateKey, "utf8") > MAX_PRIVATE_KEY_BYTES) {
       throw new MachineError(400, "private key is too large", { code: "machines.error-ssh-config-identity-too-large" })
     }
-    if (!isRecord(raw) || raw.source !== "local-file") return
+    if (!requireFormat && (!isRecord(raw) || raw.source !== "local-file")) return
+    if (privateKey.trim() === "") {
+      throw new MachineError(400, "private key is empty", { code: "machines.error-ssh-config-identity-empty" })
+    }
     if (!looksLikePrivateKey(privateKey)) {
       throw new MachineError(400, "private key does not look like a private key", { code: "machines.error-ssh-config-identity-not-key" })
     }
@@ -445,6 +449,7 @@ export class MachineService {
       if (typeof raw !== "string" || raw.trim() === "") {
         throw new MachineError(400, "privateKey is required to import a key")
       }
+      this.validatePrivateKey(input, raw, true)
       nextRef = machineCredentialRef(machine.id)
       writeMachineCredential(this.ctrlRoot, nextRef, raw)
     }
@@ -641,7 +646,7 @@ export class MachineService {
     }
     const outcome = await probeSshMachine(machine, this.ctrlRoot, { pinned: true })
     if (!outcome.ok) {
-      const state = outcome.errorCode === "HOST_KEY_CHANGED" ? "host_key_changed" : outcome.errorCode === "AUTH_FAILED" ? "auth_failed" : outcome.errorCode === "MACHINE_OFFLINE" ? "offline" : machine.state
+      const state = outcome.errorCode === "HOST_KEY_CHANGED" ? "host_key_changed" : isAuthFailureCode(outcome.errorCode) ? "auth_failed" : outcome.errorCode === "MACHINE_OFFLINE" ? "offline" : machine.state
       if (state !== machine.state) this.db.prepare("UPDATE machines SET state = ?, updated_at = ? WHERE id = ?").run(state, this.stamp(), machine.id)
       recordMachineAudit(this.db, { machineId: machine.id, actor: "human", action: "probe", ok: false, detail: { errorCode: outcome.errorCode ?? "UNKNOWN" } })
       return { ok: false, errorCode: outcome.errorCode, error: outcome.error, latencyMs: outcome.latencyMs }

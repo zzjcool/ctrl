@@ -8,8 +8,9 @@ import { closeDetail, openDetail, setDetailTitle } from "./work.js"
 import { isRemoteMachine, machineNameOf, machineStateLabel, machineStateTone, normalizeMachine, parseTagInput } from "./machine-common.js"
 import { formatHash } from "./route.js"
 import { absoluteTime } from "./time-format.js"
-import { actionLabel, auditDetailText, conflictReasons, credentialText, healthSummary, hostKeyText, stepTone, stepWord } from "./machines-format.js"
+import { actionLabel, auditDetailText, conflictReasons, credentialText, fetchSshAgentStatus, healthSummary, hostKeyText, sshAgentHintText, stepTone, stepWord } from "./machines-format.js"
 import { machineCredentialForm, machineEditForm, editDraftProblem } from "./machines-edit-ui.js"
+import { machineErrorDetail } from "./machines-draft-test.js"
 
 let detail = null
 const hooks = {
@@ -45,6 +46,7 @@ function detailState(id, machine) {
     credentialOpen: false,
     credentialType: "agent",
     credentialError: "",
+    agentStatus: null,
     credentialDraftKey: "",
     editDraftTest: { result: null, error: "", seq: 0, confirmed: null },
     credentialDraftTest: { result: null, error: "", seq: 0, confirmed: null },
@@ -108,8 +110,9 @@ function testNode(state) {
   const wrap = el("div", "machine-test-result")
   if (state.test) {
     wrap.append(testStepsNode(state.test))
-    if (typeof state.test.error === "string" && state.test.error !== "") {
-      wrap.append(el("p", "panel-note is-fail machine-test-error", state.test.error))
+    const testError = machineErrorDetail(state.test)
+    if (testError !== "") {
+      wrap.append(el("p", "panel-note is-fail machine-test-error", testError))
     }
   }
   if (state.trust && typeof state.trust.fingerprint === "string") {
@@ -407,6 +410,15 @@ export async function openMachineDetail(id) {
     fill(target, [machineDetailSkeleton()])
   }
   void loadDetail(state)
+  void fetchSshAgentStatus().then((status) => {
+    if (detail !== state) return
+    state.agentStatus = status
+    const node = byId("machine-credential-agent-status")
+    if (!node) return
+    node.hidden = false
+    node.textContent = sshAgentHintText(status)
+    node.dataset.agentAvailable = status.available ? "true" : "false"
+  })
   return true
 }
 

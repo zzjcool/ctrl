@@ -1,4 +1,6 @@
 import { t, onLocaleChange } from "./i18n.js"
+import { request } from "./api.js"
+import { MACHINES_API } from "./constants.js"
 import { absoluteTime } from "./time-format.js"
 
 let ACTION_LABELS = {
@@ -82,4 +84,20 @@ function stepTone(step) {
   return step.ok ? "ok" : "fail"
 }
 
-export { actionLabel, credentialText, healthSummary, hostKeyText, auditDetailText, conflictReasons, stepWord, stepTone }
+async function fetchSshAgentStatus() {
+  try {
+    const data = await request(`${MACHINES_API}/ssh-agent`)
+    const value = data && typeof data === "object" ? data : {}
+    const reason = value.reason === "unset" || value.reason === "unreachable" || value.reason === "empty" || value.reason === "unavailable" ? value.reason : ""
+    return { available: value.available === true, reason }
+  } catch {
+    return { available: false, reason: "unavailable" }
+  }
+}
+
+function sshAgentHintText(status) {
+  if (status && status.available === true) return t("machines.agent-status-available")
+  return t("machines.agent-status-unavailable")
+}
+
+export { actionLabel, credentialText, healthSummary, hostKeyText, auditDetailText, conflictReasons, stepWord, stepTone, fetchSshAgentStatus, sshAgentHintText }

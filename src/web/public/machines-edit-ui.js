@@ -1,6 +1,7 @@
 import { t } from "./i18n.js"
 import { messageOf } from "./api.js"
 import { el } from "./web-utils.js"
+import { sshAgentHintText } from "./machines-format.js"
 import { draftTestPanel, matchesConfirmed, requestDraftTest } from "./machines-draft-test.js"
 
 function focusDraftControl(selector) {
@@ -244,6 +245,13 @@ export function machineCredentialForm(state, actions) {
   error.setAttribute("role", "alert")
   error.hidden = state.credentialError === ""
   error.textContent = state.credentialError
+  const agentHint = el("p", "machine-wizard-hint machine-agent-hint", t("machines.agent-hint"))
+  const agentStatus = el("p", "machine-wizard-hint machine-agent-status")
+  agentStatus.id = "machine-credential-agent-status"
+  agentStatus.setAttribute("role", "status")
+  agentStatus.hidden = !state.agentStatus
+  agentStatus.dataset.agentAvailable = state.agentStatus ? (state.agentStatus.available ? "true" : "false") : ""
+  agentStatus.textContent = state.agentStatus ? sshAgentHintText(state.agentStatus) : ""
   const testNode = draftTestPanel({
     result: state.credentialDraftTest.result,
     error: state.credentialDraftTest.error,
@@ -263,7 +271,7 @@ export function machineCredentialForm(state, actions) {
   cancel.addEventListener("click", () => actions.closeCredential(state))
   const actionsRow = el("div", "machine-detail-actions")
   actionsRow.append(cancel, test, save)
-  box.append(fields.select, fields.keyBox, error)
+  box.append(fields.select, fields.keyBox, agentHint, agentStatus, error)
   if (testNode) box.append(testNode)
   box.append(actionsRow)
   return box

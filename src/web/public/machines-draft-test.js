@@ -35,11 +35,22 @@ function draftSummaryText(result) {
   const code = typeof result.errorCode === "string" ? result.errorCode : ""
   if (result.needsTrust || code === "HOST_KEY_UNKNOWN") return t("machines.host-key-pending-confirmation")
   if (result.state === "host_key_changed" || code === "HOST_KEY_CHANGED") return t("machines.host-key-changed-connection-blocked")
+  if (code === "AUTH_AGENT_UNAVAILABLE") return t("machines.draft-test-auth-agent-unavailable")
+  if (code === "AUTH_KEY_INVALID") return t("machines.draft-test-auth-key-invalid")
   if (code === "AUTH_FAILED") return t("machines.draft-test-auth-failed")
   if (code === "MACHINE_OFFLINE") return t("machines.draft-test-offline")
   if (code === "TIMEOUT") return t("machines.draft-test-timeout")
   if (code === "CANCELLED") return t("machines.draft-test-cancelled")
   return t("machines.connection-test-failed")
+}
+
+function machineErrorDetail(result) {
+  if (!result || typeof result !== "object") return ""
+  const code = typeof result.errorCode === "string" ? result.errorCode : ""
+  if (code === "AUTH_AGENT_UNAVAILABLE") return t("machines.error-detail-auth-agent-unavailable")
+  if (code === "AUTH_KEY_INVALID") return t("machines.error-detail-auth-key-invalid")
+  if (code === "AUTH_FAILED") return t("machines.error-detail-auth-failed")
+  return typeof result.error === "string" ? result.error : code
 }
 
 function draftStepsNode(result) {
@@ -80,6 +91,8 @@ function draftTrustBox(result, onConfirm, busy) {
   return box
 }
 
+export { machineErrorDetail }
+
 export function draftTestPanel(input) {
   const options = input && typeof input === "object" ? input : {}
   const result = options.result || null
@@ -108,8 +121,9 @@ export function draftTestPanel(input) {
   head.setAttribute("role", result.ok ? "status" : "alert")
   wrap.append(head)
   wrap.append(draftStepsNode(result))
-  if (typeof result.error === "string" && result.error !== "" && result.error !== summary) {
-    wrap.append(el("p", "machine-wizard-note machine-draft-detail", result.error))
+  const detail = machineErrorDetail(result)
+  if (detail !== "" && detail !== summary) {
+    wrap.append(el("p", "machine-wizard-note machine-draft-detail", detail))
   }
   const blocked = result.state === "host_key_changed" || result.errorCode === "HOST_KEY_CHANGED"
   if (result.needsTrust === true && !blocked) {
