@@ -92,6 +92,10 @@ test("a streaming tool row has a quote control that follows its args and keeps o
   const meta = row.querySelector(".row-meta")
   assert.equal(meta.children[0].className, "row-time row-time-reserve")
   assert.equal(meta.children[1].className, "row-quote-btn")
+  assert.equal(meta.getAttribute("data-time-pending"), "true", "the streaming meta stays pending while its clock is reserved")
+  assert.equal(meta.children[0].getAttribute("aria-hidden"), "true")
+  assert.equal(meta.children[1].getAttribute("aria-hidden"), "true", "the quote control stays hidden with the pending clock")
+  assert.equal(meta.children[1].getAttribute("tabindex"), "-1")
   assert.match(rowQuote.quoteRefOfRow(row).text, /tool bash/u)
   assert.match(rowQuote.quoteRefOfRow(row).text, /ec/u)
   toolStream.applyToolStreamFrame({ sessionId: "s1", text: "", kind: "tool", reset: false, tool: { index: 0, callId: "stream-1", name: "bash", args: '{"cmd":"echo"}', chars: 14 } })
@@ -101,12 +105,48 @@ test("a streaming tool row has a quote control that follows its args and keeps o
   assert.equal(row.querySelectorAll(".row-time").length, 1)
   assert.equal(row.querySelectorAll(".row-meta").length, 1)
   assert.equal(row.children.length, 2)
+  assert.equal(meta.getAttribute("data-time-pending"), "false", "the settled meta reveals clock and quote together")
+  assert.notEqual(meta.children[0].textContent.trim(), "", "the settled clock is filled")
+  assert.equal(meta.children[0].getAttribute("aria-hidden"), null)
+  assert.equal(meta.children[1].getAttribute("aria-hidden"), null)
+  assert.equal(meta.children[1].getAttribute("tabindex"), null)
   const upgraded = rowQuote.quoteRefOfRow(row)
   assert.equal(upgraded.seq, 30)
   assert.equal(upgraded.role, "tool")
   assert.match(upgraded.text, /tool bash/u)
   app.appendEvents([{ seq: 31, ts: "2026-01-02T03:04:08.000Z", type: "tool_result", data: { callId: "stream-1", name: "bash", ok: true, output: "done" } }])
   assert.match(rowQuote.quoteRefOfRow(row).text, /→ done$/u)
+})
+
+test("an empty clock keeps the quote control hidden until a real time replaces it", () => {
+  reset()
+  const doc = (globalThis as unknown as { document: { createElement: (tag: string) => any } }).document
+  const row = doc.createElement("div")
+  const empty = doc.createElement("time")
+  empty.className = "row-time"
+  const meta = rowQuote.placeQuoteClock(row, empty, { role: "assistant", text: "草稿" })
+  const button = row.querySelector(".row-quote-btn")
+  assert.equal(meta.getAttribute("data-time-pending"), "true")
+  assert.equal(button.getAttribute("aria-hidden"), "true")
+  assert.equal(button.getAttribute("tabindex"), "-1")
+  const time = doc.createElement("time")
+  time.className = "row-time"
+  time.textContent = "12:34"
+  const again = rowQuote.placeQuoteClock(row, time, { role: "assistant", text: "完成" })
+  assert.equal(again, meta, "the pending meta node is reused")
+  assert.equal(meta.getAttribute("data-time-pending"), "false")
+  assert.equal(meta.children[0].textContent, "12:34")
+  assert.equal(meta.children[0].className, "row-time")
+  assert.equal(button.getAttribute("aria-hidden"), null)
+  assert.equal(button.getAttribute("tabindex"), null)
+  const hiddenRow = doc.createElement("div")
+  const hiddenTime = doc.createElement("time")
+  hiddenTime.className = "row-time"
+  hiddenTime.textContent = "12:34"
+  hiddenTime.hidden = true
+  const hiddenMeta = rowQuote.placeQuoteClock(hiddenRow, hiddenTime, { role: "assistant", text: "隐藏" })
+  assert.equal(hiddenMeta.getAttribute("data-time-pending"), "true")
+  assert.equal(hiddenRow.querySelector(".row-quote-btn").getAttribute("aria-hidden"), "true")
 })
 
 test("quote blocks preserve non-message roles through send and parse", () => {

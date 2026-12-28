@@ -147,7 +147,7 @@ test("every clock row carries one icon-only quote control on the shared meta lin
   for (const event of [userEvent, agentEvent, errorEvent, toolCall, toolResult, compaction]) {
     const record = app.buildRow(event)
     assert.ok(record, `${event.type} builds a row`)
-    const meta = record.el.children[1] as { className: string; children: any[] }
+    const meta = record.el.children[1] as { className: string; children: any[]; getAttribute: (name: string) => string | null }
     assert.equal(meta.className, "row-meta", `${event.type} groups clock and quote control on one line`)
     assert.equal(meta.children.length, 2)
     const clock = meta.children[0]
@@ -161,6 +161,8 @@ test("every clock row carries one icon-only quote control on the shared meta lin
     assert.match(String(button.innerHTML), /stroke-width="1\.5"/)
     assert.equal(button.getAttribute("aria-label"), "引用这条消息")
     assert.equal(button.title, "引用")
+    assert.equal(meta.getAttribute("data-time-pending"), "false", `${event.type} is not pending when its clock is ready`)
+    assert.equal(button.getAttribute("aria-hidden"), null, `${event.type} quote control is exposed with its clock`)
   }
   const thinking = app.buildThinking()
   const thinkingMeta = thinking.row.children[1] as { className: string; children: any[] }
@@ -170,9 +172,11 @@ test("every clock row carries one icon-only quote control on the shared meta lin
   assert.equal(thinkingMeta.children[1].textContent, "")
   const notice = app.recordOf({ seq: 7, ts: "2026-01-02T03:04:11.000Z", type: "focus_notice", data: { focusId: "f1", kind: "done", title: "交付", summary: "完成" } })
   assert.ok(notice)
-  const noticeMeta = notice.el.children[1] as { className: string; children: any[] }
+  const noticeMeta = notice.el.children[1] as { className: string; children: any[]; getAttribute: (name: string) => string | null }
   assert.equal(noticeMeta.className, "row-meta")
   assert.equal(noticeMeta.children[1].className, "row-quote-btn")
+  assert.equal(noticeMeta.getAttribute("data-time-pending"), "false")
+  assert.equal(noticeMeta.children[1].getAttribute("aria-hidden"), null)
 })
 
 test("the quote control is a small token icon with swipe actions on touch and reduced motion off switches", () => {
@@ -187,6 +191,8 @@ test("the quote control is a small token icon with swipe actions on touch and re
   assert.equal(declared(button, "background"), "transparent")
   assert.equal(declared(button, "color"), "var(--fg-dim)")
   assert.equal(/box-shadow|transform/.test(button), false, "the desktop icon has no shadow or movement")
+  const pendingMeta = ruleBody(quoteCss, ".row-meta[data-time-pending=\"true\"]")
+  assert.equal(declared(pendingMeta, "visibility"), "hidden", "a pending clock hides the whole meta line until time is ready")
   const hover = cssRules(quoteCss).find((rule) => rule.selector === ".row-quote-btn:hover")?.body ?? ""
   assert.match(hover, /background: var\(--accent-soft\)/)
   assert.match(hover, /color: var\(--accent\)/)

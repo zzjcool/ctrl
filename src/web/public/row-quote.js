@@ -193,6 +193,34 @@ export function quoteRefOfRow(row) {
   return makeMessageQuoteRef(seq, row.__quoteRole || "assistant", text)
 }
 
+function timeReady(time) {
+  if (!time) return false
+  const classes = String(time.className ?? "").split(/\s+/)
+  if (classes.includes("row-time-reserve")) return false
+  if (time.hidden === true) return false
+  if (typeof time.hasAttribute === "function" && time.hasAttribute("hidden")) return false
+  if (typeof time.getAttribute === "function" && time.getAttribute("aria-hidden") === "true") return false
+  return String(time.textContent ?? "").trim() !== ""
+}
+
+function setMetaPending(meta, pending) {
+  if (!meta) return
+  if (typeof meta.setAttribute === "function") meta.setAttribute("data-time-pending", pending ? "true" : "false")
+  const button = directChild(meta, "row-quote-btn")
+  if (!button) return
+  if (pending) {
+    if (typeof button.setAttribute === "function") {
+      button.setAttribute("aria-hidden", "true")
+      button.setAttribute("tabindex", "-1")
+    }
+    return
+  }
+  if (typeof button.removeAttribute === "function") {
+    button.removeAttribute("aria-hidden")
+    button.removeAttribute("tabindex")
+  }
+}
+
 function createButton(row) {
   const button = el("button", "row-quote-btn")
   button.type = "button"
@@ -222,8 +250,13 @@ export function placeQuoteClock(row, time, target) {
         if (typeof time.className === "string") oldTime.className = time.className
         if (typeof time.dateTime === "string") oldTime.dateTime = time.dateTime
         if (typeof time.textContent === "string") oldTime.textContent = time.textContent
-        if (typeof oldTime.removeAttribute === "function") oldTime.removeAttribute("aria-hidden")
+        if (typeof time.getAttribute === "function" && time.getAttribute("aria-hidden") === "true") {
+          if (typeof oldTime.setAttribute === "function") oldTime.setAttribute("aria-hidden", "true")
+        } else if (typeof oldTime.removeAttribute === "function") {
+          oldTime.removeAttribute("aria-hidden")
+        }
       }
+      setMetaPending(oldMeta, !timeReady(oldTime))
       if (row.dataset) row.dataset.quoteRow = "true"
       if (target) setTarget(row, target)
       return oldMeta
@@ -233,6 +266,7 @@ export function placeQuoteClock(row, time, target) {
   const meta = el("div", "row-meta")
   meta.appendChild(time)
   meta.appendChild(createButton(row))
+  setMetaPending(meta, !timeReady(time))
   row.appendChild(meta)
   if (row.dataset) row.dataset.quoteRow = "true"
   if (target) setTarget(row, target)
