@@ -423,6 +423,7 @@ async function runDraftTest(spec: DraftSpec, existing: Machine | undefined, opti
       homeDir: options.homeDir,
       timeoutMs: DRAFT_PROBE_TIMEOUT_MS,
       pinned: true,
+      reuse: false,
     })
     if (!probe.ok) return probeFailureResult(probe, steps)
     steps.auth = { ok: true }

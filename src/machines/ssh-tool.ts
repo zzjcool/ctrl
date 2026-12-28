@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { statSync } from "node:fs"
 
 export function runTool(command: string, args: string[], timeoutMs: number, env: NodeJS.ProcessEnv = process.env): Promise<{ code: number | null; stdout: Buffer; stderr: Buffer; timedOut: boolean }> {
   return new Promise((resolve) => {
@@ -35,6 +36,11 @@ export interface SshAgentStatus {
 export async function inspectSshAgent(env: NodeJS.ProcessEnv = process.env, timeoutMs = 4_000): Promise<SshAgentStatus> {
   const socket = typeof env.SSH_AUTH_SOCK === "string" ? env.SSH_AUTH_SOCK.trim() : ""
   if (socket === "") return { available: false, reason: "unset" }
+  try {
+    if (!statSync(socket).isSocket()) return { available: false, reason: "unreachable" }
+  } catch {
+    return { available: false, reason: "unreachable" }
+  }
   const result = await runTool("ssh-add", ["-l"], timeoutMs, env)
   if (result.timedOut) return { available: false, reason: "unavailable" }
   if (result.code === 0) return { available: true }

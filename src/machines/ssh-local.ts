@@ -160,7 +160,8 @@ export async function resolveLocalSshConfig(
   const home = localSshHome(options.env, options.homeDir)
   const env = localSshEnv(home, options.env)
   const configPath = readableLocalConfigPath(home)
-  const args = ["-G", ...(configPath === undefined ? [] : ["-F", configPath]), "-o", "BatchMode=yes", "--", host]
+  if (configPath === undefined) return { hostname: host }
+  const args = ["-G", "-F", configPath, "-o", "BatchMode=yes", "--", host]
   const result = await runTool("ssh", args, options.timeoutMs ?? 4_000, env)
   if (result.timedOut || result.code !== 0) return { hostname: host }
   let hostname = host

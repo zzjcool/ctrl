@@ -107,6 +107,7 @@ async function discoverHostKeysViaProxy(
         maxOutputBytes: 64 * 1024,
         strictHostKeyChecking: "accept-new",
         knownHostsRoot: tempRoot,
+        reuse: false,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
         ...(options.credential === undefined ? {} : { credential: options.credential }),
         ...(options.proxyPassword === undefined ? {} : { proxyPassword: options.proxyPassword }),
@@ -193,7 +194,7 @@ export interface SshProbeOutcome {
 export async function probeSshMachine(
   machine: Machine,
   ctrlRoot: string,
-  options: { signal?: AbortSignal; timeoutMs?: number; pinned?: boolean; credential?: string; homeDir?: string; env?: NodeJS.ProcessEnv; proxyPassword?: string; proxyActive?: boolean } = {},
+  options: { signal?: AbortSignal; timeoutMs?: number; pinned?: boolean; credential?: string; homeDir?: string; env?: NodeJS.ProcessEnv; proxyPassword?: string; proxyActive?: boolean; reuse?: boolean } = {},
 ): Promise<SshProbeOutcome> {
   const started = Date.now()
   const pinned = options.pinned ?? readPinnedHostKey(ctrlRoot, machine) !== undefined
@@ -216,6 +217,7 @@ export async function probeSshMachine(
       ...(options.proxyPassword === undefined ? {} : { proxyPassword: options.proxyPassword }),
       homeDir,
       ...(options.env === undefined ? {} : { env: options.env }),
+      ...(options.reuse === undefined ? {} : { reuse: options.reuse }),
       maxOutputBytes: 64 * 1024,
     })
   } catch (error) {

@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs"
+import net from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -10,6 +12,11 @@ import { proxySocksHostPort } from "./proxy.ts"
 import { SSH_CONNECT_TIMEOUT_SEC, machineFailure, shellQuote, validateSshPrivateKey } from "./ssh-core.ts"
 import { inspectLocalSshEnvironment, localIdentityArgs, localSshEnv, localSshHome, localSshUnavailableMessage, readableLocalConfigPath, resolveLocalSshConfig } from "./ssh-local.ts"
 import { inspectSshAgent, sshAgentUnavailableMessage } from "./ssh-tool.ts"
+
+export const SSH_CONTROL_PERSIST_SEC = 120
+export const SSH_CONTROL_PATH_MAX = 100
+const SSH_CONTROL_HASH_LENGTH = 32
+const LOCAL_IDENTITY_FINGERPRINT_NAMES = ["id_rsa", "id_ecdsa", "id_ecdsa_sk", "id_ed25519", "id_ed25519_sk", "id_xmss"] as const
 
 export interface SshExecResult {
   exitCode: number | null
@@ -34,6 +41,7 @@ export interface SshExecOptions {
   strictHostKeyChecking?: "yes" | "accept-new"
   proxyPassword?: string
   knownHostsRoot?: string
+  reuse?: boolean
 }
 
 interface PreparedKey {
@@ -60,6 +68,149 @@ export interface SshBaseOptions {
   defaultIdentityFiles?: string[]
   strictHostKeyChecking?: "yes" | "accept-new"
   knownHostsRoot?: string
+  reuse?: boolean
+  controlPersistSec?: number
+  authFingerprint?: string
+  proxyPasswordDigest?: string
+}
+
+function sha256Hex(value: string | Buffer): string {
+  return createHash("sha256").update(value).digest("hex")
+}
+
+function fileContentDigest(file: string): string {
+  try {
+    return sha256Hex(readFileSync(file))
+  } catch {
+    return "missing"
+  }
+}
+
+export function sshControlDir(): string {
+  const uid = typeof process.getuid === "function" ? process.getuid() : 0
+  const base = process.platform === "win32" ? tmpdir() : "/tmp"
+  return path.join(base, `ctrl-ssh-mux-${uid}`)
+}
+
+export function ensureSshControlDir(): string | undefined {
+  const dir = sshControlDir()
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const stat = lstatSync(dir)
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return undefined
+    if (typeof process.getuid === "function" && stat.uid !== process.getuid()) return undefined
+    if ((stat.mode & 0o777) !== 0o700) chmodSync(dir, 0o700)
+    return dir
+  } catch {
+    return undefined
+  }
+}
+
+export function sshControlPath(machine: Machine, ctrlRoot: string, options: SshBaseOptions = {}): string {
+  const proxy = machine.proxy
+  const proxyDescriptor =
+    proxy === undefined
+      ? null
+      : proxy.type === "jump"
+        ? { type: "jump", jump: proxy.jump }
+        : proxy.type === "command"
+          ? { type: "command", commandDigest: sha256Hex(proxy.command) }
+          : { type: "socks5", host: proxy.host, port: proxy.port, usernameDigest: sha256Hex(proxy.username ?? "") }
+  const knownRoot = options.knownHostsRoot ?? ctrlRoot
+  const payload = {
+    version: 1,
+    machineId: machine.id,
+    host: machine.host ?? "",
+    port: machine.port ?? 22,
+    username: machine.username ?? "",
+    credentialRef: machine.credentialRef ?? "",
+    authFingerprint: options.authFingerprint ?? "",
+    proxy: proxyDescriptor,
+    proxyPasswordDigest: options.proxyPasswordDigest ?? "",
+    knownHostsRoot: path.resolve(knownRoot),
+    knownHostsFile: knownHostsFile(knownRoot),
+    hostKeyAlias: knownHostsAlias(machine.id),
+    strictHostKeyChecking: options.strictHostKeyChecking ?? "yes",
+    localConfig: options.localConfig ?? "",
+    defaultIdentityFiles: options.defaultIdentityFiles ?? [],
+  }
+  const hash = sha256Hex(JSON.stringify(payload)).slice(0, SSH_CONTROL_HASH_LENGTH)
+  return path.join(sshControlDir(), hash)
+}
+
+export async function removeStaleSshControlSocket(controlPath: string): Promise<boolean> {
+  let stat
+  try {
+    stat = lstatSync(controlPath)
+  } catch {
+    return false
+  }
+  if (stat.isSymbolicLink() || stat.isDirectory()) return false
+  if (typeof process.getuid === "function" && stat.uid !== process.getuid()) return false
+  if (stat.isSocket()) {
+    const live = await new Promise<boolean>((resolve) => {
+      const socket = net.connect({ path: controlPath })
+      const timer = setTimeout(() => {
+        socket.destroy()
+        resolve(true)
+      }, 150)
+      timer.unref?.()
+      socket.once("connect", () => {
+        clearTimeout(timer)
+        socket.destroy()
+        resolve(true)
+      })
+      socket.once("error", () => {
+        clearTimeout(timer)
+        resolve(false)
+      })
+    })
+    if (live) return false
+  } else if (!stat.isFile()) {
+    return false
+  }
+  try {
+    unlinkSync(controlPath)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function isSshMuxFailure(stderr: string): boolean {
+  return /ControlSocket|ControlPath|multiplex|mux_client_|muxserver_/iu.test(stderr)
+}
+
+function localAuthFingerprint(homeDir: string, localConfig: string | undefined, defaultIdentityFiles: string[]): string {
+  const identityPaths = new Set(defaultIdentityFiles)
+  for (const name of LOCAL_IDENTITY_FINGERPRINT_NAMES) identityPaths.add(path.join(homeDir, ".ssh", name))
+  const identityDigest = [...identityPaths].sort().map((file) => `${file}:${fileContentDigest(file)}`).join("|")
+  const configDigest = localConfig === undefined ? "none" : `${localConfig}:${fileContentDigest(localConfig)}`
+  return sha256Hex(`local\u0000${homeDir}\u0000${configDigest}\u0000${identityDigest}`)
+}
+
+async function runExecSsh(
+  machine: Machine,
+  ctrlRoot: string,
+  baseOptions: SshBaseOptions,
+  reuse: boolean,
+  remoteCommand: string,
+  prepared: PreparedKey | undefined,
+  timeoutMs: number,
+  maxOutputBytes: number,
+  options: SshExecOptions,
+  env: NodeJS.ProcessEnv,
+): Promise<SshExecResult> {
+  const buildArgs = (reuseEnabled: boolean): string[] => [...sshBaseArgs(machine, ctrlRoot, prepared?.file, { ...baseOptions, reuse: reuseEnabled }), remoteCommand]
+  let result = await runSshProcess(buildArgs(reuse), timeoutMs, maxOutputBytes, options, env)
+  if (reuse && !result.aborted && !result.timedOut && result.exitCode === 255 && options.signal?.aborted !== true) {
+    const stderrText = result.stderr.toString("utf8")
+    if (isSshMuxFailure(stderrText)) {
+      await removeStaleSshControlSocket(sshControlPath(machine, ctrlRoot, baseOptions))
+      result = await runSshProcess(buildArgs(false), timeoutMs, maxOutputBytes, options, env)
+    }
+  }
+  return result
 }
 
 function socks5HelperCommand(): string {
@@ -90,8 +241,11 @@ export function sshBaseArgs(machine: Machine, ctrlRoot: string, keyFile?: string
   const localMode = keyFile === undefined && machine.credentialRef === LOCAL_SSH_AUTH_REF
   const args: string[] = []
   if (!localMode) args.push("-F", "/dev/null")
-  else if (options.localConfig !== undefined) args.push("-F", options.localConfig)
+  else args.push("-F", options.localConfig ?? "/dev/null")
   args.push(...proxySshArgs(machine.proxy))
+  const reuse = options.reuse !== false
+  const controlPath = reuse ? sshControlPath(machine, ctrlRoot, options) : undefined
+  const persistSec = Math.max(1, Math.floor(options.controlPersistSec ?? SSH_CONTROL_PERSIST_SEC))
   args.push(
     "-o", "BatchMode=yes",
     "-o", `StrictHostKeyChecking=${options.strictHostKeyChecking ?? "yes"}`,
@@ -107,8 +261,9 @@ export function sshBaseArgs(machine: Machine, ctrlRoot: string, keyFile?: string
     "-o", "ServerAliveInterval=15",
     "-o", "ServerAliveCountMax=3",
     "-o", "LogLevel=ERROR",
-    "-o", "ControlMaster=no",
-    "-o", "ControlPath=none",
+    ...(controlPath === undefined
+      ? ["-o", "ControlMaster=no", "-o", "ControlPath=none"]
+      : ["-o", "ControlMaster=auto", "-o", `ControlPath=${controlPath}`, "-o", `ControlPersist=${persistSec}`]),
     "-o", "PreferredAuthentications=publickey",
     "-o", "PasswordAuthentication=no",
     "-o", "KbdInteractiveAuthentication=no",
@@ -187,7 +342,6 @@ function buildSshResult(state: SshProcessState, code: number | null, signal: Nod
 
 function runSshProcess(
   args: string[],
-  prepared: PreparedKey | undefined,
   timeoutMs: number,
   maxOutputBytes: number,
   options: SshExecOptions,
@@ -199,7 +353,6 @@ function runSshProcess(
     try {
       child = spawn("ssh", args, { stdio: ["pipe", "pipe", "pipe"], env })
     } catch (error) {
-      cleanupKeyFile(prepared)
       reject(machineFailure("MACHINE_OFFLINE", error instanceof Error ? error.message : String(error)))
       return
     }
@@ -212,6 +365,13 @@ function runSshProcess(
     options.signal?.addEventListener("abort", onAbort, { once: true })
     const timer = setTimeout(() => { state.timedOut = true; kill() }, timeoutMs)
     timer.unref?.()
+    const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
+      if (state.settled) return
+      state.settled = true
+      clearTimeout(timer)
+      options.signal?.removeEventListener("abort", onAbort)
+      resolve(buildSshResult(state, code, signal))
+    }
     child.stdout?.on("data", (chunk: Buffer) => consumeSshChunk(state, chunk, "out", maxOutputBytes, options))
     child.stderr?.on("data", (chunk: Buffer) => consumeSshChunk(state, chunk, "err", maxOutputBytes, options))
     child.once("error", (error) => {
@@ -219,16 +379,16 @@ function runSshProcess(
       state.settled = true
       clearTimeout(timer)
       options.signal?.removeEventListener("abort", onAbort)
-      cleanupKeyFile(prepared)
       reject(machineFailure("CONNECTION_LOST", error.message))
     })
+    child.once("exit", (code, signal) => {
+      if (!state.timedOut && !state.aborted) return
+      try { child.stdout?.destroy() } catch {}
+      try { child.stderr?.destroy() } catch {}
+      finish(code, signal as NodeJS.Signals | null)
+    })
     child.once("close", (code, signal) => {
-      if (state.settled) return
-      state.settled = true
-      clearTimeout(timer)
-      options.signal?.removeEventListener("abort", onAbort)
-      cleanupKeyFile(prepared)
-      resolve(buildSshResult(state, code, signal as NodeJS.Signals | null))
+      finish(code, signal as NodeJS.Signals | null)
     })
     try {
       child.stdin?.on("error", () => undefined)
@@ -253,13 +413,13 @@ export async function execSsh(
   const homeDir = localSshHome(options.env, options.homeDir)
   const env = localSshEnv(homeDir, options.env)
   const socks5 = machine.proxy?.type === "socks5" ? machine.proxy : undefined
-  if (socks5 !== undefined) {
-    const proxyPassword = options.proxyPassword ?? readMachineCredential(ctrlRoot, machineProxyPasswordRef(machine.id))
-    if (proxyPassword !== undefined && proxyPassword !== "") {
-      env.CTRL_SOCKS5_USER = socks5.username ?? ""
-      env.CTRL_SOCKS5_PASSWORD = proxyPassword
-    }
+  const proxyPassword = socks5 === undefined ? undefined : options.proxyPassword ?? readMachineCredential(ctrlRoot, machineProxyPasswordRef(machine.id))
+  if (socks5 !== undefined && proxyPassword !== undefined && proxyPassword !== "") {
+    env.CTRL_SOCKS5_USER = socks5.username ?? ""
+    env.CTRL_SOCKS5_PASSWORD = proxyPassword
   }
+  const proxyPasswordDigest = socks5 === undefined ? "" : sha256Hex(proxyPassword ?? "")
+  let authFingerprint = ""
   let prepared: PreparedKey | undefined
   let localConfig: string | undefined
   let defaultIdentityFiles: string[] = []
@@ -273,6 +433,7 @@ export async function execSsh(
     const invalid = validateSshPrivateKey(credential)
     if (invalid !== undefined) throw machineFailure("AUTH_KEY_INVALID", invalid)
     prepared = prepareKeyFile(credential)
+    authFingerprint = sha256Hex(`key\u0000${credential}`)
   } else if (localMode) {
     const status = await inspectLocalSshEnvironment(env, homeDir)
     if (!status.available) {
@@ -280,22 +441,34 @@ export async function execSsh(
     }
     localConfig = readableLocalConfigPath(homeDir)
     defaultIdentityFiles = localIdentityArgs(homeDir)
+    authFingerprint = localAuthFingerprint(homeDir, localConfig, defaultIdentityFiles)
     if (options.signal?.aborted) return abortedSshResult()
   } else {
     const agent = await inspectSshAgent(env)
     if (!agent.available) {
       throw machineFailure("AUTH_AGENT_UNAVAILABLE", sshAgentUnavailableMessage(agent.reason ?? "unavailable"))
     }
+    authFingerprint = sha256Hex(`agent\u0000${env.SSH_AUTH_SOCK ?? ""}`)
     if (options.signal?.aborted) return abortedSshResult()
   }
+  const reuseAllowed = options.reuse !== false && options.strictHostKeyChecking !== "accept-new" && (options.knownHostsRoot === undefined || path.resolve(options.knownHostsRoot) === path.resolve(ctrlRoot))
+  const reuse = reuseAllowed && ensureSshControlDir() !== undefined
   const baseOptions: SshBaseOptions = {
     ...(localConfig === undefined ? {} : { localConfig }),
     ...(defaultIdentityFiles.length === 0 ? {} : { defaultIdentityFiles }),
     ...(options.strictHostKeyChecking === undefined ? {} : { strictHostKeyChecking: options.strictHostKeyChecking }),
     ...(options.knownHostsRoot === undefined ? {} : { knownHostsRoot: options.knownHostsRoot }),
+    reuse,
+    authFingerprint,
+    proxyPasswordDigest,
   }
-  const args = [...sshBaseArgs(machine, ctrlRoot, prepared?.file, baseOptions), remoteCommand]
-  return await runSshProcess(args, prepared, options.timeoutMs ?? 20_000, options.maxOutputBytes ?? Number.POSITIVE_INFINITY, options, env)
+  const timeoutMs = options.timeoutMs ?? 20_000
+  const maxOutputBytes = options.maxOutputBytes ?? Number.POSITIVE_INFINITY
+  try {
+    return await runExecSsh(machine, ctrlRoot, baseOptions, reuse, remoteCommand, prepared, timeoutMs, maxOutputBytes, options, env)
+  } finally {
+    cleanupKeyFile(prepared)
+  }
 }
 
 export function classifySshStderr(stderr: string, pinned: boolean, options: { local?: boolean; proxy?: boolean } = {}): MachineErrorCode {

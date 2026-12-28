@@ -34,6 +34,17 @@ function freePort(): Promise<number> {
   })
 }
 
+function childPids(pid: number): number[] {
+  try {
+    const raw = readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim()
+    if (raw === "") return []
+    const direct = raw.split(/\s+/u).map(Number).filter((value) => Number.isFinite(value))
+    return direct.flatMap((child) => [child, ...childPids(child)])
+  } catch {
+    return []
+  }
+}
+
 function waitPort(port: number, timeoutMs = 5_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
   return new Promise((resolve, reject) => {
@@ -125,19 +136,28 @@ export async function startSshdFixture(): Promise<SshdFixture | undefined> {
     let child: ChildProcess | undefined
     const logPath = path.join(dir, "sshd.log")
     const start = async (): Promise<void> => {
-      const spawned = spawn(sshd, ["-D", "-f", configPath, "-E", logPath], { stdio: "ignore" })
+      const spawned = spawn(sshd, ["-D", "-f", configPath, "-E", logPath], { stdio: "ignore", detached: true })
       child = spawned
       try {
         await waitPort(port)
       } catch (error) {
-        spawned.kill("SIGKILL")
+        try { if (spawned.pid !== undefined) process.kill(-spawned.pid, "SIGKILL") } catch {}
         child = undefined
         throw error
       }
     }
     const stop = (): void => {
       if (child === undefined) return
-      try { child.kill("SIGTERM") } catch {}
+      const pid = child.pid
+      if (pid !== undefined) {
+        const descendants = childPids(pid)
+        for (const target of [...descendants.reverse(), pid]) {
+          try { process.kill(target, "SIGTERM") } catch {}
+        }
+        try { process.kill(-pid, "SIGTERM") } catch {}
+      } else {
+        try { child.kill("SIGTERM") } catch {}
+      }
       child = undefined
     }
     await start()

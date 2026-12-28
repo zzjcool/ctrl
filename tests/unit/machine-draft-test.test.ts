@@ -424,11 +424,11 @@ test("ssh arguments never use /dev/null as an identity file and preserve key and
   assert.equal(keyArgs.includes("IdentitiesOnly=yes"), true)
   const localMachine = { ...machine, credentialRef: "auth://local" }
   const localArgs = sshBaseArgs(localMachine, "/tmp/ctrl-root")
-  assert.equal(localArgs.includes("-F"), false)
+  assert.deepEqual(localArgs.slice(0, 2), ["-F", "/dev/null"])
   assert.equal(localArgs.includes("IdentityFile=/dev/null"), false)
   assert.equal(localArgs.includes("IdentityFile=none"), false)
   assert.equal(localArgs.includes("IdentitiesOnly=yes"), false)
-  assert.equal(localArgs.includes("/dev/null"), false)
+  assert.equal(localArgs.includes("-i"), false)
   const configuredArgs = sshBaseArgs(localMachine, "/tmp/ctrl-root", undefined, {
     localConfig: "/tmp/ctrl-home/.ssh/config",
     defaultIdentityFiles: ["/tmp/ctrl-home/.ssh/id_ed25519"],
