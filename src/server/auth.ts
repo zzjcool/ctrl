@@ -271,6 +271,7 @@ const PUBLIC_PATHS = new Set([
   "/tool-duration.css",
   "/tool-stream.css",
   "/triggers.css",
+  "/machine-metrics.css",
   "/machines-draft-test.css",
   "/machines-ssh-import.css",
   "/view-focus.css",

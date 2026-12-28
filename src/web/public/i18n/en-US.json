@@ -2285,5 +2285,12 @@
   "machines.error-detail-auth-local-unavailable": "No readable ~/.ssh/config or usable default key was found under the ctrl process HOME={0}; place your key/config in {0}/.ssh (for example id_rsa or config), or import a private key.",
   "machines.error-detail-auth-key-invalid-local": "The local default SSH key is invalid or has unsafe permissions; check default key permissions under ctrl process HOME={0} .ssh (chmod 600) or import a private key.",
   "machines.error-detail-auth-failed-local": "Local SSH authentication failed; check ~/.ssh/config, default keys under ctrl process HOME={0}, username and remote authorized_keys, or import a private key.",
-  "roles.focus-agent-unified-hint": "Focus Agent tools are defined once by the system and run automatically; no per-role setup is needed."
+  "roles.focus-agent-unified-hint": "Focus Agent tools are defined once by the system and run automatically; no per-role setup is needed.",
+  "machines.audit-count-0": "{0} total",
+  "machines.show-all-audit-0": "Show all ({0})",
+  "machines.collapse-audit": "Collapse",
+  "machines.cpu": "CPU",
+  "machines.memory": "Mem",
+  "machines.net-down": "Down",
+  "machines.net-up": "Up"
 }

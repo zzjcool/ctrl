@@ -11,6 +11,11 @@ import { absoluteTime } from "./time-format.js"
 import { actionLabel, auditDetailText, conflictReasons, credentialText, fetchLocalSshStatus, fetchSshAgentStatus, healthSummary, hostKeyText, localSshHintText, sshAgentHintText, stepTone, stepWord } from "./machines-format.js"
 import { machineCredentialForm, machineEditForm, editDraftProblem } from "./machines-edit-ui.js"
 import { machineErrorDetail } from "./machines-draft-test.js"
+import { createVirtualList } from "./virtual-list.js"
+
+const AUDIT_DEFAULT_VISIBLE = 3
+const AUDIT_PAGE_LIMIT = 200
+const AUDIT_VIRTUAL_THRESHOLD = 40
 
 let detail = null
 const hooks = {
@@ -34,7 +39,7 @@ function detailState(id, machine) {
   return {
     id,
     machine,
-    audit: { items: [], loaded: false, loading: true, error: "" },
+    audit: { items: [], total: 0, loaded: false, loading: true, error: "", expanded: false, loadingMore: false },
     test: null,
     probe: null,
     status: "",
@@ -54,12 +59,56 @@ function detailState(id, machine) {
     editAbort: null,
     credentialAbort: null,
     trust: null,
+    auditVirtual: null,
     refs: {},
   }
 }
 
-function machineAuditPath(id) {
-  return `${MACHINES_API}/${encodeURIComponent(id)}/audit`
+function machineAuditPath(id, limit, offset) {
+  const params = new URLSearchParams()
+  if (typeof limit === "number" && Number.isFinite(limit)) params.set("limit", String(Math.max(1, Math.floor(limit))))
+  if (typeof offset === "number" && Number.isFinite(offset) && offset > 0) params.set("offset", String(Math.floor(offset)))
+  const query = params.toString()
+  return `${MACHINES_API}/${encodeURIComponent(id)}/audit${query === "" ? "" : `?${query}`}`
+}
+
+function auditPayload(data) {
+  const value = data !== null && typeof data === "object" ? data : {}
+  const items = Array.isArray(value.items) ? value.items : []
+  const total = typeof value.total === "number" && Number.isFinite(value.total) ? Math.max(items.length, Math.floor(value.total)) : items.length
+  return { items, total }
+}
+
+function auditRowNode(item) {
+  const row = el("li", "machine-audit-row")
+  if (item && item.id !== undefined && item.id !== null) row.dataset.auditId = String(item.id)
+  const time = item && typeof item.ts === "string" ? absoluteTime(item.ts) : ""
+  const action = actionLabel(item && item.action)
+  const head = el("span", "machine-audit-head", `${time} · ${(item && item.actor) || "human"} · ${action} · ${item && item.ok ? t("machines.success") : t("tools.failed")}`)
+  row.append(head)
+  const detail = auditDetailText(item ? item.detail : undefined)
+  if (detail !== "") row.append(el("span", "machine-audit-detail", detail))
+  return row
+}
+
+async function fetchAllAudit(id) {
+  const seen = new Map()
+  let offset = 0
+  let total = 0
+  let guard = 0
+  for (;;) {
+    const payload = auditPayload(await request(machineAuditPath(id, AUDIT_PAGE_LIMIT, offset)))
+    total = Math.max(total, payload.total)
+    for (const item of payload.items) {
+      const key = item && item.id !== undefined && item.id !== null ? `id:${String(item.id)}` : `${offset}:${seen.size}`
+      if (!seen.has(key)) seen.set(key, item)
+    }
+    offset += payload.items.length
+    guard += 1
+    if (payload.items.length === 0 || offset >= total || guard >= 1000) break
+  }
+  const items = Array.from(seen.values())
+  return { items, total: Math.max(total, items.length) }
 }
 
 function machinePath(id) {
@@ -199,32 +248,97 @@ function rolesSection(state) {
 
 function auditSection(state) {
   const audit = state.audit
-  const children = []
+  const section = el("section", "machine-detail-section")
+  const head = el("div", "machine-detail-section-head")
+  head.append(el("h3", "machine-detail-section-title", t("machines.audit")))
+  if (audit.loaded && audit.total > 0) head.append(el("span", "machine-audit-count", t("machines.audit-count-0", [audit.total])))
+  section.append(head)
   if (audit.loading && !audit.loaded) {
-    children.push(el("p", "machine-detail-note", t("machines.loading-audit")))
-    return sectionNode(t("machines.audit"), children)
+    section.append(el("p", "machine-detail-note", t("machines.loading-audit")))
+    return section
   }
   if (audit.error !== "") {
-    const fail = el("p", "panel-note is-fail", t("machines.failed-to-load-audit-0", [audit.error]))
-    children.push(fail)
+    section.append(el("p", "panel-note is-fail", t("machines.failed-to-load-audit-0", [audit.error])))
   }
-  if (audit.items.length === 0 && audit.error === "") {
-    children.push(el("p", "machine-detail-note", t("machines.no-audit-records-yet")))
-    return sectionNode(t("machines.audit"), children)
+  if (audit.items.length === 0) {
+    if (audit.error === "" && audit.loaded) section.append(el("p", "machine-detail-note", t("machines.no-audit-records-yet")))
+    return section
   }
+  const expanded = audit.expanded === true
+  const visible = expanded ? audit.items : audit.items.slice(0, AUDIT_DEFAULT_VISIBLE)
   const list = el("ul", "machine-audit-list")
-  for (const item of audit.items) {
-    const row = el("li", "machine-audit-row")
-    const time = typeof item.ts === "string" ? absoluteTime(item.ts) : ""
-    const action = actionLabel(item.action)
-    const head = el("span", "machine-audit-head", `${time} · ${item.actor || "human"} · ${action} · ${item.ok ? t("machines.success") : t("tools.failed")}`)
-    row.append(head)
-    const detail = auditDetailText(item.detail)
-    if (detail !== "") row.append(el("span", "machine-audit-detail", detail))
-    list.append(row)
+  list.id = "machine-audit-list"
+  const deferredVirtual = expanded && visible.length > AUDIT_VIRTUAL_THRESHOLD
+  if (!deferredVirtual) {
+    for (const item of visible) list.append(auditRowNode(item))
   }
-  children.push(list)
-  return sectionNode(t("machines.audit"), children)
+  section.append(list)
+  if (audit.total > AUDIT_DEFAULT_VISIBLE || expanded) {
+    const toggle = el("button", "machine-btn machine-btn-quiet machine-audit-toggle")
+    toggle.type = "button"
+    toggle.setAttribute("aria-controls", "machine-audit-list")
+    toggle.setAttribute("aria-expanded", expanded ? "true" : "false")
+    toggle.setAttribute("aria-busy", audit.loadingMore ? "true" : "false")
+    toggle.textContent = audit.loadingMore ? t("iui.loading") : expanded ? t("machines.collapse-audit") : t("machines.show-all-audit-0", [audit.total])
+    toggle.addEventListener("click", () => void toggleAudit(state))
+    section.append(toggle)
+  }
+  return section
+}
+
+function destroyAuditVirtual(state) {
+  if (state.auditVirtual) {
+    state.auditVirtual.destroy()
+    state.auditVirtual = null
+  }
+}
+
+function mountAuditVirtual(state, host) {
+  destroyAuditVirtual(state)
+  const audit = state.audit
+  if (!audit.expanded || audit.items.length <= AUDIT_VIRTUAL_THRESHOLD) return
+  const list = host.querySelector("#machine-audit-list")
+  if (list === null) return
+  const virtual = createVirtualList({
+    host: list,
+    scroller: null,
+    threshold: AUDIT_VIRTUAL_THRESHOLD,
+    overscan: 6,
+    estimateHeight: 48,
+    keyOf: (item, index) => `${item && item.id !== undefined && item.id !== null ? String(item.id) : "audit"}-${index}`,
+    renderItem: (item) => auditRowNode(item),
+  })
+  state.auditVirtual = virtual
+  virtual.sync(audit.items, { reset: true, immediate: true })
+}
+
+async function toggleAudit(state) {
+  const audit = state.audit
+  if (audit.loadingMore) return
+  if (audit.expanded) {
+    audit.expanded = false
+    audit.error = ""
+    renderDetail(state)
+    return
+  }
+  audit.expanded = true
+  audit.error = ""
+  if (audit.items.length >= audit.total) {
+    renderDetail(state)
+    return
+  }
+  audit.loadingMore = true
+  renderDetail(state)
+  try {
+    const all = await fetchAllAudit(state.id)
+    if (detail !== state) return
+    state.audit = { ...state.audit, items: all.items, total: all.total, loaded: true, loading: false, loadingMore: false, error: "" }
+    renderDetail(state)
+  } catch (error) {
+    if (detail !== state) return
+    state.audit = { ...state.audit, expanded: false, loadingMore: false, error: messageOf(error) }
+    renderDetail(state)
+  }
 }
 
 function headerNode(state) {
@@ -301,6 +415,8 @@ function renderDetail(state) {
   const host = byId("machines-detail")
   if (!host || detail !== state) return
   clearLoading(host)
+  const active = typeof document === "undefined" ? null : document.activeElement
+  const restoreAuditFocus = Boolean(active && active.classList && active.classList.contains("machine-audit-toggle"))
   const wrap = el("div", "machine-detail")
   wrap.append(headerNode(state))
   if (state.confirmingDelete) wrap.append(deleteConfirm(state))
@@ -314,7 +430,13 @@ function renderDetail(state) {
   wrap.append(connectionSection(state))
   wrap.append(rolesSection(state))
   wrap.append(auditSection(state))
+  destroyAuditVirtual(state)
   fill(host, [wrap])
+  mountAuditVirtual(state, host)
+  if (restoreAuditFocus) {
+    const next = host.querySelector(".machine-audit-toggle")
+    if (next && typeof next.focus === "function") next.focus({ preventScroll: true })
+  }
 }
 
 function setStatus(state, text) {
@@ -336,15 +458,25 @@ function applyMachine(state, raw) {
 }
 
 async function loadAudit(state) {
+  const expanded = state.audit.expanded === true
   state.audit.loading = true
   try {
-    const data = await request(machineAuditPath(state.id))
+    let items = []
+    let total = 0
+    if (expanded) {
+      const all = await fetchAllAudit(state.id)
+      items = all.items
+      total = all.total
+    } else {
+      const payload = auditPayload(await request(machineAuditPath(state.id, AUDIT_DEFAULT_VISIBLE, 0)))
+      items = payload.items
+      total = payload.total
+    }
     if (detail !== state) return
-    const items = data && Array.isArray(data.items) ? data.items : []
-    state.audit = { items, loaded: true, loading: false, error: "" }
+    state.audit = { ...state.audit, items, total, loaded: true, loading: false, loadingMore: false, error: "" }
   } catch (error) {
     if (detail !== state) return
-    state.audit = { items: state.audit.items, loaded: state.audit.loaded, loading: false, error: messageOf(error) }
+    state.audit = { ...state.audit, loading: false, error: messageOf(error) }
   }
 }
 
@@ -352,20 +484,20 @@ async function loadDetail(state) {
   try {
     const [raw, audit] = await Promise.all([
       request(machinePath(state.id)),
-      request(machineAuditPath(state.id)).then((data) => ({ data, error: "" })).catch((error) => ({ data: null, error: messageOf(error) })),
+      request(machineAuditPath(state.id, AUDIT_DEFAULT_VISIBLE, 0)).then((data) => ({ data, error: "" })).catch((error) => ({ data: null, error: messageOf(error) })),
     ])
     if (detail !== state) return
     const machine = normalizeMachine(raw)
     state.machine = machine
     hooks.applyMachine(machine)
-    const items = audit.data && Array.isArray(audit.data.items) ? audit.data.items : []
-    state.audit = { items, loaded: true, loading: false, error: audit.error }
+    const payload = auditPayload(audit.data)
+    state.audit = { ...state.audit, items: payload.items, total: payload.total, loaded: true, loading: false, loadingMore: false, error: audit.error }
     setDetailTitle(machineNameOf(machine) || machine.name || t("focus.local-machine"))
     renderDetail(state)
   } catch (error) {
     if (detail !== state) return
     if (state.machine) {
-      state.audit = { items: [], loaded: true, loading: false, error: messageOf(error) }
+      state.audit = { ...state.audit, items: [], total: 0, loaded: true, loading: false, loadingMore: false, error: messageOf(error) }
       renderDetail(state)
       return
     }
@@ -397,6 +529,7 @@ export async function openMachineDetail(id) {
   const existing = hooks.machineById(key)
   const machine = existing ? normalizeMachine(existing) : null
   const opened = openDetail("machines", key, () => {
+    if (detail) destroyAuditVirtual(detail)
     detail = null
   }, machine ? machine.name : t("focus.machine"))
   if (!opened) return false

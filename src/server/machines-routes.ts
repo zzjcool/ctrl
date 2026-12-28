@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { MachineError, MachineService } from "../machines/service.ts"
+import { createMachineMetricsCollector, unavailableMetricsSample, MACHINE_METRICS_LOCAL_MAX_AGE_MS, type MachineMetricsCollector, type MachineMetricsSample } from "../machines/metrics.ts"
+import { latestHostSample } from "./host-metrics.ts"
 import { inspectLocalSshEnvironment, inspectSshAgent } from "../machines/ssh.ts"
 import { MAX_SSH_CONFIG_TEXT_BYTES, sshConfigHome } from "../machines/ssh-config.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
@@ -10,10 +12,43 @@ export function isMachinesPath(_pathname: string, segments: string[]): boolean {
   return segments[0] === "api" && segments[1] === "machines"
 }
 
+const metricsCollectors = new WeakMap<AppContext, MachineMetricsCollector>()
+
+function localMachineMetricsSample(nowMs: number): MachineMetricsSample {
+  const sample = latestHostSample()
+  const at = sample === null ? Number.NaN : Date.parse(sample.at)
+  if (sample === null || !Number.isFinite(at) || nowMs - at > MACHINE_METRICS_LOCAL_MAX_AGE_MS) return unavailableMetricsSample("UNAVAILABLE", nowMs)
+  if (sample.memory === null && sample.cpu === null && sample.network === null) return unavailableMetricsSample("UNAVAILABLE", nowMs)
+  return {
+    available: true,
+    sampledAt: sample.at,
+    cpuPercent: sample.cpu?.percent ?? null,
+    memUsedBytes: sample.memory?.usedBytes ?? null,
+    memTotalBytes: sample.memory?.totalBytes ?? null,
+    memPercent: sample.memory?.percent ?? null,
+    netRxBps: sample.network?.rxBytesPerSec ?? null,
+    netTxBps: sample.network?.txBytesPerSec ?? null,
+    error: null,
+  }
+}
+
+function metricsCollectorFor(ctx: AppContext): MachineMetricsCollector {
+  const existing = metricsCollectors.get(ctx)
+  if (existing !== undefined) return existing
+  const created = createMachineMetricsCollector({
+    ctrlRoot: ctx.root,
+    homeDir: sshConfigHome(ctx.env),
+    env: ctx.env,
+    sampleLocal: () => localMachineMetricsSample(Date.now()),
+  })
+  metricsCollectors.set(ctx, created)
+  return created
+}
+
 function machinesService(ctx: AppContext): MachineService {
   const db = ctx.memory.handle()
   if (db === undefined) throw new HttpError(503, "memory database is unavailable")
-  return new MachineService({ db, ctrlRoot: ctx.root, homeDir: sshConfigHome(ctx.env) })
+  return new MachineService({ db, ctrlRoot: ctx.root, homeDir: sshConfigHome(ctx.env), metrics: metricsCollectorFor(ctx) })
 }
 
 async function withMachineErrors<T>(run: () => T | Promise<T>): Promise<T> {
@@ -106,11 +141,18 @@ async function handleAction(
     sendJson(response, 200, result)
     return true
   }
+  if (action === "metrics") {
+    if (method !== "GET") return methodNotAllowed(response, method), true
+    sendJson(response, 200, await withMachineErrors(() => service.metrics(id)))
+    return true
+  }
   if (action === "audit") {
     if (method !== "GET") return methodNotAllowed(response, method), true
     const rawLimit = url.searchParams.get("limit")
     const limit = rawLimit === null ? 100 : Number.parseInt(rawLimit, 10)
-    sendJson(response, 200, await withMachineErrors(() => service.audit(id, Number.isFinite(limit) ? limit : 100)))
+    const rawOffset = url.searchParams.get("offset")
+    const offset = rawOffset === null ? 0 : Number.parseInt(rawOffset, 10)
+    sendJson(response, 200, await withMachineErrors(() => service.audit(id, Number.isFinite(limit) ? limit : 100, Number.isFinite(offset) ? offset : 0)))
     return true
   }
   notFound(response)

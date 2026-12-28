@@ -77,7 +77,7 @@ function installDoc(doc: unknown) {
 
 test("a source page that already links every view sheet needs no extra request", async () => {
   const { doc, created } = makeDoc({
-    links: ["/styles.css", "/work.css", "/memory.css", "/settings.css", "/model-providers.css", "/triggers.css"],
+    links: ["/styles.css", "/work.css", "/memory.css", "/settings.css", "/model-providers.css", "/triggers.css", "/machine-metrics.css"],
   })
   installDoc(doc)
   try {

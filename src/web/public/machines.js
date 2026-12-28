@@ -7,11 +7,17 @@ import { el, fill, retryButton } from "./web-utils.js"
 import { isRemoteMachine, machineNameOf, machineStateLabel, machineStateTone, normalizeMachine } from "./machine-common.js"
 import { configureMachineDetail, openMachineDetail } from "./machines-detail.js"
 import { mountMachineWizard } from "./machines-wizard.js"
+import { MACHINE_METRICS_POLL_MS, createRollingMetricValue, machineMetricTexts, normalizeMachineMetrics, unavailableMachineMetrics } from "./machine-metrics.js"
 
-const machinesState = { items: [], loaded: false, loading: false, error: "", status: "", testing: new Set(), wizard: false }
+const machinesState = { items: [], loaded: false, loading: false, error: "", status: "", testing: new Set(), wizard: false, metrics: new Map() }
 
 let wired = false
 let machinesPromise = null
+let metricsTimer = null
+let metricsRun = 0
+let metricsActive = false
+let activeMetricControllers = []
+let metricCards = new Map()
 
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
@@ -60,6 +66,41 @@ function stateChip(machine) {
   return chip
 }
 
+function metricGroup(key, labelKey, kind) {
+  const group = el("span", "machine-metric")
+  group.dataset.metric = key
+  const value = createRollingMetricValue(kind)
+  group.append(el("span", "machine-metric-label", t(labelKey)), value.node)
+  return { group, value }
+}
+
+function cardAriaLabel(machine, texts) {
+  const base = t("machines.view-machine-0", [machine.name])
+  return `${base} · ${t("machines.cpu")} ${texts.cpu} · ${t("machines.memory")} ${texts.memDetail} · ${t("machines.net-down")} ${texts.down} · ${t("machines.net-up")} ${texts.up}`
+}
+
+function applyMetricCard(card, sample) {
+  const metrics = sample ?? null
+  const available = metrics !== null && metrics.available === true
+  card.metricsRow.dataset.metricsState = metrics === null ? "loading" : available ? "ready" : "unavailable"
+  const texts = machineMetricTexts(metrics)
+  card.cpu.update(texts.cpu)
+  card.mem.update(texts.mem, texts.memDetail)
+  card.down.update(texts.down)
+  card.up.update(texts.up)
+  card.main.setAttribute("aria-label", cardAriaLabel(card.machine, texts))
+}
+
+function disconnectMetricCards() {
+  for (const controller of activeMetricControllers) {
+    try {
+      controller.disconnect()
+    } catch {}
+  }
+  activeMetricControllers = []
+  metricCards = new Map()
+}
+
 function machineCard(machine) {
   const row = el("li", "machine-row")
   row.dataset.machineId = machine.id
@@ -68,13 +109,19 @@ function machineCard(machine) {
   const card = el("div", "machine-card")
   const main = el("button", "machine-card-main")
   main.type = "button"
-  main.setAttribute("aria-label", t("machines.view-machine-0", [machine.name]))
   main.addEventListener("click", () => {
     void openMachineDetail(machine.id)
   })
   const top = el("span", "machine-card-top")
   top.append(el("span", "machine-name", machine.name), el("span", "machine-kind", machine.kind === "local" ? t("machines.local") : "SSH"), stateChip(machine))
   const desc = el("span", "machine-desc", descriptorOf(machine))
+  const metricsRow = el("span", "machine-metrics")
+  metricsRow.dataset.metricsFor = machine.id
+  const cpu = metricGroup("cpu", "machines.cpu", "percent")
+  const mem = metricGroup("mem", "machines.memory", "percent")
+  const down = metricGroup("down", "machines.net-down", "rate")
+  const up = metricGroup("up", "machines.net-up", "rate")
+  metricsRow.append(cpu.group, mem.group, down.group, up.group)
   const meta = el("span", "machine-meta")
   if (machine.tags.length > 0) {
     const tags = el("span", "machine-tags")
@@ -84,10 +131,103 @@ function machineCard(machine) {
   const roles = el("span", "machine-role-count", t("machines.0-roles", [machine.roleCount]))
   meta.append(roles)
   if (machinesState.testing.has(machine.id)) meta.append(el("span", "machine-testing", t("machines.testing")))
-  main.append(top, desc, meta)
+  main.append(top, desc, metricsRow, meta)
   card.append(main)
   row.append(card)
+  const refs = { machine, main, metricsRow, cpu: cpu.value, mem: mem.value, down: down.value, up: up.value }
+  activeMetricControllers.push(cpu.value, mem.value, down.value, up.value)
+  metricCards.set(machine.id, refs)
+  applyMetricCard(refs, machinesState.metrics.get(machine.id))
   return row
+}
+
+function machinesPanelVisible() {
+  if (typeof document === "undefined") return false
+  if (document.visibilityState === "hidden") return false
+  if (machinesState.wizard) return false
+  const panel = byId("machines-panel")
+  if (panel === null || panel.hidden) return false
+  if (typeof document.querySelector === "function") {
+    const page = document.querySelector('[data-work-page="machines"]')
+    if (page && page.hidden) return false
+  }
+  return true
+}
+
+function clearMetricsTimer() {
+  if (metricsTimer !== null) {
+    clearTimeout(metricsTimer)
+    metricsTimer = null
+  }
+}
+
+function stopMetrics() {
+  metricsRun += 1
+  metricsActive = false
+  clearMetricsTimer()
+}
+
+async function fetchMachineMetric(machine, run) {
+  let sample
+  try {
+    const data = await request(`${MACHINES_API}/${encodeURIComponent(machine.id)}/metrics`)
+    sample = normalizeMachineMetrics(data)
+  } catch {
+    sample = unavailableMachineMetrics("FETCH_FAILED")
+  }
+  if (run !== metricsRun) return
+  machinesState.metrics.set(machine.id, sample)
+  const card = metricCards.get(machine.id)
+  if (card) applyMetricCard(card, sample)
+}
+
+async function fetchAllMetrics(run) {
+  const items = machinesState.items.slice()
+  await Promise.all(items.map((machine) => fetchMachineMetric(machine, run)))
+  if (run !== metricsRun) return
+  for (const id of Array.from(machinesState.metrics.keys())) {
+    if (!items.some((machine) => machine.id === id)) machinesState.metrics.delete(id)
+  }
+}
+
+async function tickMetrics(run) {
+  metricsTimer = null
+  if (run !== metricsRun) return
+  if (!machinesPanelVisible()) {
+    metricsActive = false
+    return
+  }
+  try {
+    await fetchAllMetrics(run)
+  } finally {
+    if (run !== metricsRun) return
+    if (!machinesPanelVisible()) {
+      metricsActive = false
+      return
+    }
+    metricsTimer = window.setTimeout(() => {
+      void tickMetrics(run)
+    }, MACHINE_METRICS_POLL_MS)
+  }
+}
+
+function startMetrics(delay = 0) {
+  if (!machinesPanelVisible() || metricsActive) return
+  const run = metricsRun
+  metricsActive = true
+  metricsTimer = window.setTimeout(() => {
+    void tickMetrics(run)
+  }, delay)
+}
+
+function restartMetrics(delay = 0) {
+  stopMetrics()
+  startMetrics(delay)
+}
+
+function syncMetricsVisibility() {
+  if (machinesPanelVisible()) startMetrics(0)
+  else stopMetrics()
 }
 
 function countText() {
@@ -121,6 +261,8 @@ function setWizardMode(open) {
   const wizard = byId("machines-wizard")
   if (panel) panel.classList.toggle("is-wizard", open)
   if (wizard) wizard.hidden = !open
+  if (open) stopMetrics()
+  else startMetrics(0)
 }
 
 export function renderMachines() {
@@ -135,12 +277,14 @@ export function renderMachines() {
   if (machinesState.wizard) return
   if (machinesState.loading && !machinesState.loaded) {
     if (empty) empty.hidden = true
+    disconnectMetricCards()
     fill(list, machineSkeletonRows())
     markLoading(panel, t("machines.loading-machines"))
     return
   }
   clearLoading(panel)
   const items = machinesState.items
+  disconnectMetricCards()
   fill(list, items.map(machineCard))
   if (empty) empty.hidden = items.some((item) => isRemoteMachine(item)) || !machinesState.loaded
 }
@@ -168,6 +312,7 @@ export function refreshMachines() {
       machinesState.loading = false
       if (machinesPromise === pending) machinesPromise = null
       renderMachines()
+      restartMetrics(0)
     })
   machinesPromise = pending
   return pending
@@ -271,6 +416,13 @@ function wireMachines() {
   if (add) add.addEventListener("click", () => openWizard())
   const testAll = byId("machines-test-all")
   if (testAll) testAll.addEventListener("click", () => void testAllMachines())
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", syncMetricsVisibility)
+  }
+  const panel = byId("machines-panel")
+  if (panel !== null && typeof MutationObserver === "function") {
+    new MutationObserver(syncMetricsVisibility).observe(panel, { attributes: true, attributeFilter: ["hidden"] })
+  }
 }
 
 export function machinesPageOpen() {
@@ -280,6 +432,7 @@ export function machinesPageOpen() {
     return
   }
   renderMachines()
+  startMetrics(0)
 }
 
 export { machinesState, normalizeMachine, openMachineDetail, machineNameOf }

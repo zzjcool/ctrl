@@ -109,11 +109,11 @@ function lengthKey(text) {
 }
 
 function splitText(text) {
+  if (text.endsWith("%")) return { number: text.slice(0, -1), space: "", unit: "%" }
   const space = text.indexOf(" ")
   if (space < 0) return { number: text, space: "", unit: "" }
   return { number: text.slice(0, space), space: " ", unit: text.slice(space + 1) }
 }
-
 function parseNumberValue(text) {
   const cleaned = text.trim().replace(/,/g, "")
   const match = /^(-?\d+(?:\.\d+)?)([kKmM]?)$/.exec(cleaned)

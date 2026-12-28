@@ -2285,5 +2285,12 @@
   "machines.error-detail-auth-local-unavailable": "ctrl 进程实际检查的 HOME={0} 下没有可读的 ~/.ssh/config 或可用默认密钥；请将密钥/配置放到 {0}/.ssh（例如 id_rsa 或 config），或改用导入私钥。",
   "machines.error-detail-auth-key-invalid-local": "本机默认 SSH 密钥无效或权限过宽；请检查 ctrl 进程 HOME={0} 下 .ssh 默认密钥权限（chmod 600）或改用导入私钥。",
   "machines.error-detail-auth-failed-local": "本机 SSH 认证失败；请检查 ctrl 进程 HOME={0} 下的 ~/.ssh/config、默认密钥、用户名与远端 authorized_keys，或改用导入私钥。",
-  "roles.focus-agent-unified-hint": "Focus Agent 工具由系统统一定义并自动执行，无需逐角色配置。"
+  "roles.focus-agent-unified-hint": "Focus Agent 工具由系统统一定义并自动执行，无需逐角色配置。",
+  "machines.audit-count-0": "共 {0} 条",
+  "machines.show-all-audit-0": "查看全部（{0}）",
+  "machines.collapse-audit": "收起",
+  "machines.cpu": "CPU",
+  "machines.memory": "内存",
+  "machines.net-down": "下行",
+  "machines.net-up": "上行"
 }

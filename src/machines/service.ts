@@ -57,6 +57,7 @@ import {
 } from "./service-parse.ts"
 import type { ParsedAuth } from "./service-parse.ts"
 import { testMachineDraft } from "./draft-test.ts"
+import { createMachineMetricsCollector, type MachineMetricsCollector, type MachineMetricsPayload } from "./metrics.ts"
 import {
   encryptedPrivateKey,
   importSshConfigIdentity,
@@ -84,6 +85,7 @@ export interface MachineServiceOptions {
   ctrlRoot: string
   homeDir?: string
   now?: () => Date
+  metrics?: MachineMetricsCollector
 }
 
 export interface MachineCredentialInput {
@@ -106,12 +108,14 @@ export class MachineService {
   private readonly ctrlRoot: string
   private readonly homeDir: string
   private readonly now: () => Date
+  private readonly metricsCollector: MachineMetricsCollector
 
   constructor(options: MachineServiceOptions) {
     this.db = options.db
     this.ctrlRoot = options.ctrlRoot
     this.homeDir = options.homeDir ?? sshConfigHome(process.env)
     this.now = options.now ?? (() => new Date())
+    this.metricsCollector = options.metrics ?? createMachineMetricsCollector({ ctrlRoot: this.ctrlRoot, homeDir: this.homeDir })
   }
 
   private stamp(): string {
@@ -675,16 +679,27 @@ export class MachineService {
     }
   }
 
-  audit(ref: string, limit = 100): Record<string, unknown> {
+  async metrics(ref: string): Promise<MachineMetricsPayload> {
+    const machine = this.getOrThrow(ref)
+    const sample = await this.metricsCollector.sample(machine)
+    return { machineId: machine.id, generatedAt: this.stamp(), ttlMs: this.metricsCollector.ttlMs, ...sample }
+  }
+
+  audit(ref: string, limit = 100, offset = 0): Record<string, unknown> {
     const machine = this.getOrThrow(ref)
     const capped = Math.max(1, Math.min(Math.floor(limit), 500))
+    const start = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0
     let rows: Array<Record<string, unknown>> = []
+    let total = 0
     try {
+      const counted = this.db.prepare("SELECT COUNT(*) AS total FROM machine_audit WHERE machine_id = ?").get(machine.id) as { total?: unknown } | undefined
+      total = Math.max(0, Math.floor(Number(counted?.total ?? 0)))
       rows = this.db
-        .prepare("SELECT id, ts, machine_id, actor, action, detail_json, ok FROM machine_audit WHERE machine_id = ? ORDER BY id DESC LIMIT ?")
-        .all(machine.id, capped) as Array<Record<string, unknown>>
+        .prepare("SELECT id, ts, machine_id, actor, action, detail_json, ok FROM machine_audit WHERE machine_id = ? ORDER BY id DESC LIMIT ? OFFSET ?")
+        .all(machine.id, capped, start) as Array<Record<string, unknown>>
     } catch {
       rows = []
+      total = 0
     }
     const items = rows.map((row) => {
       let detail: unknown
@@ -711,7 +726,7 @@ export class MachineService {
         ...(detail === undefined ? {} : { detail }),
       }
     })
-    return { machineId: machine.id, machineName: machine.name, items }
+    return { machineId: machine.id, machineName: machine.name, items, total, limit: capped, offset: start }
   }
 
   verifyRoleMachineAccess(roleId: string | undefined, machine: Machine): { ok: true; role: unknown } | { ok: false; code: string; message: string } {

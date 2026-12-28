@@ -1,0 +1,141 @@
+.machine-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-micro);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.machine-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.machine-metric-label {
+  color: var(--fg-faint);
+}
+
+.machine-metrics[data-metrics-state="unavailable"] .machine-metric-value {
+  color: var(--fg-faint);
+}
+
+.machine-metric-value {
+  display: inline-flex;
+  align-items: flex-start;
+  height: calc(var(--text-micro) * 1.5);
+  overflow: hidden;
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.machine-metric-value[data-metric="percent"] {
+  width: calc(4ch);
+}
+
+.machine-metric-value[data-metric="rate"] {
+  width: calc(8ch + 4px);
+}
+
+.machine-metric-value .num-part {
+  display: inline-block;
+  flex: 0 0 auto;
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.machine-metric-value[data-metric="percent"] .num-part {
+  width: calc(3ch);
+}
+
+.machine-metric-value[data-metric="rate"] .num-part {
+  width: calc(4ch);
+}
+
+.machine-metric-value .num-unit {
+  display: inline-block;
+  flex: 0 0 auto;
+  text-align: left;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.machine-metric-value[data-metric="percent"] .num-unit {
+  width: calc(1ch);
+}
+
+.machine-metric-value[data-metric="rate"] .num-unit {
+  width: calc(4ch);
+}
+
+.machine-metric-value .num-cell {
+  position: relative;
+  display: inline-block;
+  width: calc(1ch);
+  height: calc(var(--text-micro) * 1.5);
+  line-height: calc(var(--text-micro) * 1.5);
+  overflow: hidden;
+  text-align: center;
+  vertical-align: top;
+}
+
+.machine-metric-value .num-cell.is-empty {
+  width: 0;
+}
+
+.machine-metric-value .num-cell.is-space {
+  width: 4px;
+}
+
+.machine-metric-value .num-glyph {
+  display: block;
+  width: 100%;
+  line-height: calc(var(--text-micro) * 1.5);
+  text-align: center;
+}
+
+.machine-metric-value .num-wheel {
+  display: block;
+  width: 100%;
+  will-change: transform;
+}
+
+.machine-metric-value .num-wheel .num-digit {
+  display: block;
+  width: 100%;
+  height: calc(var(--text-micro) * 1.5);
+  line-height: calc(var(--text-micro) * 1.5);
+  text-align: center;
+}
+
+.machine-metric-value .num-part .num-cell.is-rolling {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, currentColor 30%, currentColor 70%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, currentColor 30%, currentColor 70%, transparent 100%);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .machine-metric-value .num-wheel {
+    transform: none;
+    transition: none;
+    animation: none;
+  }
+
+  .machine-metric-value .num-part .num-cell.is-rolling {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
