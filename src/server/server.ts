@@ -864,7 +864,7 @@ function startLoops(ctx: AppContext, config: ServerConfig, sweepIntervalMs: numb
 export async function startServer(config: ServerConfig = {}): Promise<RunningServer> {
   bootTrace("listen:start")
   const { server, ctx } = createAppServer(config)
-  void ctx.focusActors?.reattachActive().catch((error: unknown) => process.stderr.write(`ctrl: focus actors could not reattach: ${errorMessage(error)}\n`)).then(() => ctx.focusActors?.recoverIdleActive({ immediate: true })).catch((error: unknown) => process.stderr.write(`ctrl: focus idle recovery failed: ${errorMessage(error)}\n`))
+  const startupRecovery = ctx.focusActors?.reattachActive().catch((error: unknown) => process.stderr.write(`ctrl: focus actors could not reattach: ${errorMessage(error)}\n`)).then(() => ctx.focusActors?.recoverIdleActive({ immediate: true })).catch((error: unknown) => process.stderr.write(`ctrl: focus idle recovery failed: ${errorMessage(error)}\n`))
   const host = resolveListenHost(config.host, config.env ?? process.env)
   const requestedPort = config.port ?? DEFAULT_PORT
   await new Promise<void>((resolve, reject) => {
@@ -884,11 +884,11 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
   } catch (error) {
     process.stderr.write(`ctrl: could not register the known-good checkpoints: ${errorMessage(error)}\n`)
   }
+  await startupRecovery
   flushPendingWake({
     db: () => ctx.memory.handle(),
     deliver: (text) => deliverPendingNoticeText(ctx, text),
   })
-
   const sweepIntervalMs =
     Number.isFinite(config.sweepIntervalMs) && (config.sweepIntervalMs ?? 0) > 0
       ? Math.floor(config.sweepIntervalMs as number)
