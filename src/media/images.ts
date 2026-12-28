@@ -187,7 +187,6 @@ export function expandImageTextWithPolicy(
     const read = readImagePart(file)
     if (read.ok) {
       images.push(read.part)
-      if (meta !== undefined) missing.push(`[image attachment: ${attachmentReferenceName(meta)} (${file})]`)
     } else {
       const failure = imageFailureMarker(read.reason, file)
       missing.push(meta === undefined ? failure : `${failure} (${attachmentReferenceName(meta)})`)

@@ -401,7 +401,7 @@ function previewImageMount(doc, body, sources, seq) {
   for (const source of sources) {
     const img = doc.createElement("img")
     img.setAttribute("src", source)
-    img.setAttribute("alt", previewImageName(source))
+    img.setAttribute("alt", previewDisplayName(previewImageName(source)))
     img.addEventListener("error", () => {
       if (seq !== previewSeq) return
       const broken = previewImageSrc(img)
@@ -603,7 +603,7 @@ export function openPreview(file, trigger) {
   previewOverlayFor(doc).open()
   panel.setAttribute("aria-hidden", "false")
   const label = previewElement(doc, PREVIEW_NAME)
-  if (label) label.textContent = pastePreviewTitle(trigger, direct !== "" ? previewImageName(direct) : previewDisplayName(path))
+  if (label) label.textContent = pastePreviewTitle(trigger, previewDisplayName(direct !== "" ? previewImageName(direct) : path))
   const tab = previewElement(doc, PREVIEW_TAB)
   if (tab) {
     const imageHref = previewImages.length > 0 && path !== "" ? mediaUrl(path) : ""

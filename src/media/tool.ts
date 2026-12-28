@@ -2,7 +2,8 @@ import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { VIEW_IMAGE_TOOL } from "../shared/media-markers.ts"
 import type { ImageAttachments } from "./attachments.ts"
 import { viewableImage } from "./images.ts"
-import { mediaDisplayNameForFile, mediaMetaForFile } from "./names.ts"
+import { fallbackOriginalName, mediaDisplayNameForFile, mediaMetaForFile } from "./names.ts"
+import path from "node:path"
 import { formatBatchSummary, parseStringBatch } from "../shared/tool-batch.ts"
 import { countLimit, limitExceededMessage } from "../shared/limits.ts"
 
@@ -26,7 +27,11 @@ export const VIEW_IMAGE_BATCH_MAX_HARD = VIEW_IMAGE_BATCH_LIMIT.hard
 
 
 function attachmentSuffix(file: string): string {
-  if (mediaMetaForFile(file) === undefined) return ""
+  const meta = mediaMetaForFile(file)
+  if (meta === undefined) return ""
+  const ext = path.extname(meta.storedName).slice(1)
+  const kind = meta.kind === "image" || meta.kind === "video" || meta.kind === "text" ? meta.kind : "binary"
+  if (meta.originalName === fallbackOriginalName(ext, kind)) return ""
   return ` (${mediaDisplayNameForFile(file)})`
 }
 
