@@ -11,6 +11,7 @@ const {
   createBroadcastBridge,
   extendLeaderUntil,
   followBlockedReason,
+  followInterruptedReason,
   followReady,
   parseBroadcastMessage,
   previewSurfaceOpen,
@@ -141,6 +142,36 @@ test("preview and overlay surfaces block follow while open and release when clos
   }
   assert.equal(overlaySurfaceOpen(dialogDoc), true)
   assert.equal(overlaySurfaceOpen(null), false)
+})
+
+test("followInterruptedReason finishes hidden tabs, cancels user interactions and continues idle followers", () => {
+  const ready = {
+    prepared: true,
+    loaded: true,
+    locked: false,
+    hidden: false,
+    hasTimeline: true,
+    localOverride: false,
+    restoring: false,
+    desired: false,
+    sendInFlight: false,
+    editing: false,
+    selecting: false,
+    pointerDown: false,
+    previewOpen: false,
+    overlayOpen: false,
+    now: 100,
+    leaderUntil: 0,
+  }
+  assert.equal(followInterruptedReason(ready), "continue")
+  assert.equal(followInterruptedReason({ ...ready, hidden: true }), "finish")
+  assert.equal(followInterruptedReason({ ...ready, localOverride: true }), "cancel")
+  assert.equal(followInterruptedReason({ ...ready, selecting: true }), "cancel")
+  assert.equal(followInterruptedReason({ ...ready, pointerDown: true }), "cancel")
+  assert.equal(followInterruptedReason({ ...ready, previewOpen: true }), "cancel")
+  assert.equal(followInterruptedReason({ ...ready, overlayOpen: true }), "cancel")
+  assert.equal(followInterruptedReason({ ...ready, leaderUntil: 200 }), "cancel")
+  assert.equal(followInterruptedReason({ ...ready, prepared: false }), "cancel")
 })
 
 test("parseBroadcastMessage accepts only reading position records and keeps their stamp", () => {

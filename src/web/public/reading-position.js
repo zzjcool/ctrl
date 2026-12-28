@@ -4,9 +4,9 @@ import { setInitialTimelineAround } from "./timeline.js"
 import { releaseEarlierHold } from "./timeline-earlier.js"
 import { setWorkVisibilityHook } from "./work.js"
 import { captureReadingSnapshot, freshSeenFloor, chooseReadingPosition, effectiveSeenSeq, hasUnreadAfter, isLegacyAnchorless, maxDurableSeq, normalizeReadingPosition, positionKey } from "./reading-anchor.js"
-import { FOLLOW_RETRY_MS, classifyRemotePosition, createBroadcastBridge, editingTarget, extendLeaderUntil, followBlockedReason, overlaySurfaceOpen, previewSurfaceOpen, selectionActive } from "./reading-follow.js"
+import { FOLLOW_RETRY_MS, classifyRemotePosition, createBroadcastBridge, editingTarget, extendLeaderUntil, followBlockedReason, followInterruptedReason, overlaySurfaceOpen, previewSurfaceOpen, selectionActive } from "./reading-follow.js"
 import { READING_POSITION_PATH, POSITION_CACHE_KEY, ensureOrigin, getOrigin, getClientId, readCache, writeCache, createOwnerLink } from "./reading-ownership.js"
-import { appliedKeyValue, baselineKeyValue, setAppliedKey, setBaselineKey, isRestoring, programmaticTopValue, programmaticUntilValue, clearProgrammaticTop, resetProgrammaticInput, noteProgrammaticScroll, applyPositionToTimeline, applyUnreadPosition, ensureReadingAnchorLoaded, finishRestore, clearUnreadLock } from "./reading-apply.js"
+import { appliedKeyValue, baselineKeyValue, setAppliedKey, setBaselineKey, isRestoring, programmaticTopValue, programmaticUntilValue, clearProgrammaticTop, resetProgrammaticInput, noteProgrammaticScroll, applyPositionToTimeline, applyUnreadPosition, ensureReadingAnchorLoaded, finishRestore, clearUnreadLock, cancelSmoothFollow, finishSmoothFollow, isSmoothFollowing } from "./reading-apply.js"
 import { bindReadingPosition } from "./reading-wire.js"
 import { configureReadingProgress, evaluateReadingProgress, pauseReadingProgress, queueReadingProgressCheck, readingBaselineSeen, readingProgressSeen, resetReadingProgress, syncReadingProgressSeen } from "./reading-progress.js"
 export { noteProgrammaticScroll }
@@ -116,7 +116,7 @@ function handleOwnerState(change) {
     resetReadingProgress(readingBaselineSeen(current))
   }
   if (change.source === "expired" || change.source === "release") sawRemoteOwner = false
-  if (change.nowOwner) sawRemoteOwner = false
+  if (change.nowOwner) { sawRemoteOwner = false; cancelSmoothFollow() }
   if (change.acquired) {
     clearClaimRetry()
     if (pendingReport && owner && owner.isOwner()) {
@@ -168,7 +168,7 @@ function applyRemotePosition(position, options) {
     writeCache(position, false)
     return true
   }
-  const applied = applyPositionToTimeline(position, options || { keeper: false })
+  const applied = applyPositionToTimeline(position, { ...(options || { keeper: false }), smooth: true, smoothGuard: () => { const current = followStateNow(); current.localOverride = localHold; return followInterruptedReason(current) } })
   if (!applied) return false
   current = withLatest(position)
   knownRevision = Math.max(knownRevision, position.revision)
@@ -295,6 +295,7 @@ function maybeOwnerAutoFollow() {
 function markInput(event, schedule) {
   if (!event || event.isTrusted !== true) return
   clearUnreadLock()
+  cancelSmoothFollow()
   finishRestore()
   releaseEarlierHold()
   userIntent = true
@@ -312,9 +313,8 @@ function processTimelineScroll(event) {
     const top = timeline ? Number(timeline.scrollTop) : 0
     const pTop = programmaticTopValue()
     if (pTop !== null && Math.abs(top - pTop) < 0.5) {
-      clearProgrammaticTop()
-      maybeOwnerAutoFollow()
-    } else if (nowMs() >= programmaticUntilValue() && event && event.isTrusted === false) localHold = true
+      clearProgrammaticTop(); maybeOwnerAutoFollow(); if (pendingRemote) flushRemote()
+    } else if (nowMs() >= programmaticUntilValue() && event && event.isTrusted === false) { localHold = true; cancelSmoothFollow() }
     return
   }
   if (nowMs() < programmaticUntilValue()) return
@@ -327,7 +327,7 @@ function processTimelineScroll(event) {
 function onTimelineScroll(event) {
   if (isRestoring()) return
   const trusted = Boolean(event && event.isTrusted === true)
-  if (!trusted) pendingScrollUntrusted = true
+  if (!trusted && !isSmoothFollowing()) pendingScrollUntrusted = true
   pendingScrollTrusted = pendingScrollEvent === null ? trusted : pendingScrollTrusted && trusted
   pendingScrollEvent = event
   if (scrollFrame) return
@@ -757,7 +757,7 @@ function clearHiddenInput() {
   leaderUntil = 0; pointerDown = false; pointerMoved = false; pendingScrollUntrusted = false; sawRemoteOwner = false
 }
 function onVisibilityChange() {
-  if (typeof document !== "undefined" && document.visibilityState === "hidden") { clearHiddenInput(); pauseReadingProgress(); if (desired) void flushSend(true); return }
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") { finishSmoothFollow(); clearHiddenInput(); pauseReadingProgress(); if (desired) void flushSend(true); return }
   clearHiddenInput(); void resyncReadingPosition({ force: false })
 }
 function onStorageEvent(event) { if (!event || event.key !== POSITION_CACHE_KEY) return; const cached = readCache(); if (cached) handleRemotePosition(cached, { source: "storage", broadcastAt: Date.now() }) }
@@ -784,8 +784,8 @@ export function wireReadingPosition() {
     onBeforeUnload: () => { if (desired) writeCache(desired, true) },
     onKey: onDocumentKey,
     onJump: onJumpClick,
-    onSelectionChange: () => { if (selectionActive()) finishRestore(); else flushRemote() },
-    onFocusIn: (event) => { if (editingTarget(event && event.target)) finishRestore() },
+    onSelectionChange: () => { if (selectionActive()) { finishRestore(); cancelSmoothFollow() } else flushRemote() },
+    onFocusIn: (event) => { if (editingTarget(event && event.target)) { finishRestore(); cancelSmoothFollow() } },
     onResume: retryFollowIfPending,
     onPointerUp: () => onPointerEnd(),
     onPointerCancel: () => onPointerEnd(),

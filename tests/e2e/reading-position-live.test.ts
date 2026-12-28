@@ -388,7 +388,11 @@ async function waitFollow(
       Number(lastVisible.gap) > 60 &&
       anchorMatches(lastSaved, lastVisible, seqTol, ratioTol)
     ) {
-      return { saved: lastSaved, visible: lastVisible, elapsed: Date.now() - start }
+      await sleep(50)
+      const stable = await visibleOf(page)
+      if (Math.abs(Number(stable.scrollTop) - Number(lastVisible.scrollTop)) <= 0.5 && anchorMatches(lastSaved, stable, seqTol, ratioTol)) {
+        return { saved: lastSaved, visible: stable, elapsed: Date.now() - start }
+      }
     }
     await sleep(70)
   }
@@ -904,6 +908,10 @@ async function bcFollowCase(
   await forceVisible(b)
   await sleep(40)
   await scrollUpTrusted(a, DESKTOP_LIGHT)
+  await waitPosition(running, (position) => position.revision > prevRevision && position.atBottom === false && Boolean(position.anchor), 1_500)
+  await b.devtools.send("Target.activateTarget", { targetId: b.targetId })
+  await forceVisible(b)
+  await sleep(40)
   let last: Record<string, any> = {}
   while (Date.now() - started < timeoutMs) {
     const va = await visibleOf(a)
@@ -912,9 +920,13 @@ async function bcFollowCase(
     if (anchorMatches(va, vb, 2, 0.2) && Number(va.gap) > 60 && Number(vb.gap) > 60) {
       const saved = await waitPosition(running, (position) => position.revision > prevRevision && position.atBottom === false && Boolean(position.anchor), 1_500)
       if (anchorMatches(saved, va, 2, 0.2) && anchorMatches(saved, vb, 2, 0.2)) {
-        const elapsed = Date.now() - started
-        assert.ok(elapsed < timeoutMs, `same-profile follower took ${elapsed}ms`)
-        return { saved, visibleA: va, visibleB: vb, elapsed }
+        await sleep(50)
+        const stable = await visibleOf(b)
+        if (Math.abs(Number(stable.scrollTop) - Number(vb.scrollTop)) <= 0.5 && anchorMatches(saved, stable, 2, 0.2)) {
+          const elapsed = Date.now() - started
+          assert.ok(elapsed < timeoutMs, `same-profile follower took ${elapsed}ms`)
+          return { saved, visibleA: va, visibleB: stable, elapsed }
+        }
       }
     }
     await sleep(30)
@@ -938,7 +950,7 @@ test("same-profile tabs follow through BroadcastChannel and storage with SSE blo
     await waitStreamLive(a)
     assert.equal(await b.evaluate<string>(`document.body.dataset.conn`), "polling")
     await installProbe(b)
-    const bc = await bcFollowCase(a, b, fixture.running, base.revision, 1_200)
+    const bc = await bcFollowCase(a, b, fixture.running, base.revision, 5_000)
     await sleep(120)
     assert.equal(frames.length, 0, `SSE frame leaked into blocked B: ${JSON.stringify(frames)}`)
     const bPuts = await b.evaluate<number>(`window.__liveProbe.readingPuts.length`)
@@ -957,7 +969,7 @@ test("same-profile tabs follow through BroadcastChannel and storage with SSE blo
     await b.devtools.send("Emulation.setEmulatedMedia", { media: "", features: reducedMotionFeatures("dark") }, b.sessionId)
     await b.waitFor(`window.matchMedia('(prefers-reduced-motion: reduce)').matches === true`, 2_000)
     assert.equal(await b.evaluate<string>(`getComputedStyle(document.documentElement).scrollBehavior`), "auto")
-    const reduced = await bcFollowCase(a, b, fixture.running, bc.saved.revision, 1_200)
+    const reduced = await bcFollowCase(a, b, fixture.running, bc.saved.revision, 5_000)
     await sleep(120)
     const stable = await visibleOf(b)
     assert.ok(Math.abs(Number(stable.scrollTop) - Number(reduced.visibleB.scrollTop)) <= 1, `reduced-motion B settled without long animation ${reduced.visibleB.scrollTop} -> ${stable.scrollTop}`)

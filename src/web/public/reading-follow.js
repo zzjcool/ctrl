@@ -97,6 +97,18 @@ export function followBlockedReason(state) {
   return ""
 }
 
+export function followInterruptedReason(state) {
+  const s = state && typeof state === "object" ? state : {}
+  if (s.prepared !== true || s.loaded !== true || s.locked === true || s.hasTimeline !== true) return "cancel"
+  if (s.hidden === true) return "finish"
+  if (s.localOverride === true || s.restoring === true || s.desired === true || s.sendInFlight === true) return "cancel"
+  if (s.editing === true || s.selecting === true || s.pointerDown === true || s.previewOpen === true || s.overlayOpen === true) return "cancel"
+  const now = Number.isFinite(s.now) ? s.now : 0
+  const leader = Number.isFinite(s.leaderUntil) ? s.leaderUntil : 0
+  if (leader > now) return "cancel"
+  return "continue"
+}
+
 export function followReady(state) {
   return followBlockedReason(state) === ""
 }
