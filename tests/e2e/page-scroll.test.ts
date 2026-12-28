@@ -106,15 +106,7 @@ async function seedRoles(machineId: string): Promise<string> {
       workdir: fixture.workspace,
       systemPrompt: longText(`role-${index}`, 30),
     }
-    if (index === 0) {
-      body.machinePolicy = {
-        version: 1,
-        machines: { mode: "selected", ids: [machineId], tags: [], default: machineId },
-        tools: { read: true, grep: true, find: true, ls: true, write: true, edit: true, bash: true, codemode: true },
-        approval: { remoteBash: "allow", remoteWrite: "allow", machineManage: "deny" },
-        limits: { bashTimeoutSec: 120, maxConcurrent: 2 },
-      }
-    }
+    if (index === 0) body.machines = ["local", machineId]
     const role = await api("POST", "/api/v1/roles", body)
     if (index === 0) firstId = String(role.id)
   }
@@ -398,6 +390,7 @@ async function checkRoleDetail(page: PageContext, variant: Variant): Promise<voi
   await assertListScrolls(page, "#roles-panel", variant, "roles list")
   await click(page, `.role-card[data-role-id="${fixture.roleId}"]`)
   await page.waitFor(`Boolean(document.querySelector('#roles-detail .role-form'))`, 15_000)
+  await page.waitFor(`document.querySelectorAll('#roles-detail .role-recent-skeleton').length === 0`, 15_000)
   await sleep(250)
   await assertDetailScrolls(page, "#roles-detail", variant, "role-detail")
   await assertActionHit(page, "#roles-detail .role-btn-primary", `${variant.name} role save`)

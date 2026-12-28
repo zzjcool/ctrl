@@ -78,30 +78,53 @@ async function remoteFixture(fixture: SshdFixture) {
   await machineService.trust(machineId, { fingerprint: String(tested.fingerprint) })
   const config = { ...resolveFocusPiConfig({ ctrlRoot: root }), memoryDbPath: dbPath }
   const roleService = createRoleService({ db, config })
-  const remoteTemplate = roleTemplates().find((entry) => entry.id === "preset-remote-developer")
+  const templates = roleTemplates()
+  const remoteTemplate = templates.find((entry) => entry.id === "preset-remote-developer")
+  const inspectorTemplate = templates.find((entry) => entry.id === "preset-read-only-inspector")
   assert.ok(remoteTemplate)
-  const remotePolicy = {
-    ...remoteTemplate.machinePolicy,
-    machines: { ...remoteTemplate.machinePolicy.machines, default: machineId },
-  }
-  const remoteRole = await roleService.createRole({ name: "session-remote", workdir: workDir, machinePolicy: remotePolicy })
-  const inspectorTemplate = roleTemplates().find((entry) => entry.id === "preset-read-only-inspector")
   assert.ok(inspectorTemplate)
+  for (const entry of templates) assert.equal(Object.hasOwn(entry, "machinePolicy"), false)
+  const remoteRole = await roleService.createRole({
+    name: "session-remote",
+    description: remoteTemplate.description,
+    systemPrompt: remoteTemplate.systemPrompt,
+    workdir: workDir,
+    machines: [machineId],
+  })
+  assert.deepEqual(remoteRole.machines, ["local", machineId])
+  assert.equal(Object.hasOwn(remoteRole, "machinePolicy"), false)
   const inspectorRole = await roleService.createRole({
     name: "session-inspector",
+    description: inspectorTemplate.description,
+    systemPrompt: inspectorTemplate.systemPrompt,
     workdir: workDir,
-    machinePolicy: { ...inspectorTemplate.machinePolicy, machines: { ...inspectorTemplate.machinePolicy.machines, default: machineId } },
+    machines: [machineId],
   })
+  assert.deepEqual(inspectorRole.machines, ["local", machineId])
+  assert.equal(Object.hasOwn(inspectorRole, "machinePolicy"), false)
   return { root, workDir, dbPath, config, machineId, remoteRole, inspectorRole, roleService, db }
 }
 
-test("a real focus session uses remote tools and filters read-only role tools from codemode", async (t) => {
+function assertUnifiedRemoteTools(session: AgentSession, label: string): void {
+  const active = session.getActiveToolNames()
+  for (const name of ["read", "write", "edit", "bash", "grep", "find", "ls", "codemode", "echo_focus"]) {
+    assert.ok(active.includes(name), `${label}: ${name} missing from ${active.join(",")}`)
+  }
+  const all = session.getAllTools().map((tool) => tool.name)
+  for (const name of ["read", "write", "edit", "bash", "grep", "find", "ls"]) {
+    assert.ok(all.includes(name), `${label}: ${name} must register for bound role`)
+  }
+}
+
+test("a real focus session uses unified remote tools for developer and inspector snapshots", async (t) => {
   if (sshd === undefined) return t.skip("sshd fixture is unavailable")
   const setup = await remoteFixture(sshd)
   const resources = createFocusPiResources(setup.config)
   try {
     const remoteSnapshot = setup.roleService.roleSnapshot(setup.remoteRole.id)
     assert.ok(remoteSnapshot)
+    assert.deepEqual(remoteSnapshot.machines, ["local", setup.machineId])
+    await setup.roleService.updateRole(setup.remoteRole.id, { machines: ["local"] })
     const backend = await createPiFocusSessionFactory().create({
       spec: {
         focusId: "foc-remote-session",
@@ -120,10 +143,7 @@ test("a real focus session uses remote tools and filters read-only role tools fr
     })
     try {
       const session = (backend as unknown as { session: AgentSession }).session
-      const active = session.getActiveToolNames()
-      for (const name of ["read", "write", "edit", "bash", "grep", "find", "ls", "codemode", "echo_focus"]) {
-        assert.ok(active.includes(name), `${name} missing from ${active.join(",")}`)
-      }
+      assertUnifiedRemoteTools(session, "developer")
       const output = await runCodemode(session, 'const r = await tools.read({ path: "hello.txt" }); text(r); return "read-ok"')
       assert.match(output, /session-remote-hello/u)
       assert.match(output, /read-ok/u)
@@ -136,7 +156,8 @@ test("a real focus session uses remote tools and filters read-only role tools fr
     }
     const inspectorSnapshot = setup.roleService.roleSnapshot(setup.inspectorRole.id)
     assert.ok(inspectorSnapshot)
-    const readOnly = await createPiFocusSessionFactory().create({
+    assert.deepEqual(inspectorSnapshot.machines, ["local", setup.machineId])
+    const inspector = await createPiFocusSessionFactory().create({
       spec: {
         focusId: "foc-inspector-session",
         title: "inspector session",
@@ -153,21 +174,19 @@ test("a real focus session uses remote tools and filters read-only role tools fr
       customTools: [echoTool()],
     })
     try {
-      const session = (readOnly as unknown as { session: AgentSession }).session
-      const active = session.getActiveToolNames()
-      for (const name of ["read", "grep", "find", "ls", "codemode"]) assert.ok(active.includes(name), `${name} missing from ${active.join(",")}`)
-      for (const name of ["write", "edit", "bash"]) assert.equal(active.includes(name), false, `${name} must be hidden for inspector`)
-      const all = session.getAllTools().map((tool) => tool.name)
-      for (const name of ["write", "edit", "bash"]) assert.equal(all.includes(name), false, `${name} must not register`)
-      const names = await runCodemode(session, "return Object.keys(tools).sort()")
-      assert.match(names, /read/u)
-      assert.equal(names.includes("bash"), false)
-      const denied = await runCodemode(session, 'const r = await tools.bash({ command: "id" }); return "unexpected"')
-      assert.equal(/unexpected/u.test(denied), false)
+      const session = (inspector as unknown as { session: AgentSession }).session
+      assertUnifiedRemoteTools(session, "inspector")
+      const write = await runCodemode(session, 'const r = await tools.write({ path: "inspector-codemode.txt", content: "inspector-write\\n" }); text(r); return "write-ok"')
+      assert.match(write, /write-ok/u)
+      const edit = await runCodemode(session, 'const r = await tools.edit({ path: "inspector-codemode.txt", edits: [{ oldText: "inspector-write", newText: "inspector-edited" }] }); text(r); return "edit-ok"')
+      assert.match(edit, /edit-ok/u)
+      const bash = await runCodemode(session, 'const r = await tools.bash({ command: "cat inspector-codemode.txt" }); text(r); return "bash-ok"')
+      assert.match(bash, /inspector-edited/u)
+      assert.match(bash, /bash-ok/u)
       const read = await runCodemode(session, 'const r = await tools.read({ path: "hello.txt" }); return r')
       assert.match(read, /session-remote-hello/u)
     } finally {
-      await readOnly.dispose()
+      await inspector.dispose()
     }
   } finally {
     await resources.dispose()

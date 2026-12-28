@@ -1,6 +1,5 @@
 import type { Machine } from "../shared/machine-types.ts"
-import { machineAllowedByRolePolicy } from "../shared/machine-types.ts"
-import { explicitRoleMachines, roleMachineBindingPolicy, roleMachineCwdCandidate } from "../shared/role-machines.ts"
+import { explicitRoleMachines, roleMachineCwdCandidate } from "../shared/role-machines.ts"
 import type { Role } from "../shared/role-types.ts"
 import type { RoleSnapshot } from "../shared/role-types.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
@@ -42,14 +41,9 @@ function isLocalMachineRef(reference: string | undefined): boolean {
   return reference === undefined || reference === "" || reference === "local" || reference === "本机"
 }
 
-function requestedMachineRef(input: FocusMachineOpenInput, role: Role | undefined): string | undefined {
+function requestedMachineRef(input: FocusMachineOpenInput): string | undefined {
   const requested = optionalText(input.machine)
-  const explicit = explicitRoleMachines(role)
-  if (explicit !== undefined) return isLocalMachineRef(requested) ? undefined : requested
-  const policy = role === undefined ? undefined : roleMachineBindingPolicy(role)
-  const roleDefault = policy !== undefined && policy.machines.mode !== "local-only" ? policy.machines.default : ""
-  const reference = requested ?? (roleDefault !== "" && roleDefault !== "local" ? roleDefault : undefined)
-  return isLocalMachineRef(reference) ? undefined : reference
+  return isLocalMachineRef(requested) ? undefined : requested
 }
 
 export async function resolveFocusMachine(
@@ -58,20 +52,16 @@ export async function resolveFocusMachine(
   ctrlRoot: string,
   db: MemoryDb,
 ): Promise<FocusMachineLocation | undefined> {
-  const reference = requestedMachineRef(input, role)
+  const reference = requestedMachineRef(input)
   if (reference === undefined) return undefined
-  if (role === undefined) throw new Error("PERMISSION_DENIED: remote focus requires a role with machinePolicy")
+  if (role === undefined) throw new Error("PERMISSION_DENIED: remote focus requires a role with machine binding")
   const machineService = new MachineService({ db, ctrlRoot })
   const machine = machineService.get(reference)
   if (machine === undefined) throw new Error(`MACHINE_UNKNOWN: machine not found: ${reference}`)
   if (machine.kind === "local") return undefined
   const explicit = explicitRoleMachines(role)
-  const rolePolicy = roleMachineBindingPolicy(role)
-  if (explicit !== undefined && !explicit.includes(machine.id)) {
+  if (explicit === undefined || !explicit.includes(machine.id)) {
     throw new Error(`PERMISSION_DENIED: role ${role.name} is not bound to machine ${machine.name}`)
-  }
-  if (!machineAllowedByRolePolicy(rolePolicy, machine)) {
-    throw new Error(`PERMISSION_DENIED: role ${role.name} is not allowed to use machine ${machine.name}`)
   }
   if (machine.policy.disabled) throw new Error(`MACHINE_DISABLED: machine ${machine.name} is disabled`)
   if (machine.policy.allowedRoleIds.length > 0 && !machine.policy.allowedRoleIds.includes(role.id)) {
@@ -95,7 +85,7 @@ export async function resolveFocusMachine(
   return {
     machine,
     cwd: resolvedCwd,
-    locationBlock: remoteLocationBlock({ machine, cwd: resolvedCwd, policy: rolePolicy }),
+    locationBlock: remoteLocationBlock({ machine, cwd: resolvedCwd }),
   }
 }
 

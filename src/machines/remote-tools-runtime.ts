@@ -1,15 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
-import type { Machine, RoleMachinePolicy } from "../shared/machine-types.ts"
-import {
-  MACHINE_ROLE_TOOL_KEYS,
-  cleanRemotePath,
-  effectiveRoleMachinePolicy,
-  machineAllowedByRolePolicy,
-  remoteRoleApprovalAllows,
-  remoteRoleToolAllowed,
-  validateRemoteAbsolutePath,
-} from "../shared/machine-types.ts"
+import { cleanRemotePath, validateRemoteAbsolutePath } from "../shared/machine-types.ts"
 import {
   authorizeRemote,
   resolveRemotePath,
@@ -24,6 +15,10 @@ import { openDatabaseSync, type MemoryDb } from "../memory/store-sqlite.ts"
 import { acquireSemaphore } from "./remote-tools-semaphore.ts"
 
 export const REMOTE_CODING_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"] as const
+
+export const REMOTE_AGENT_BASH_TIMEOUT_SEC = 600
+
+export const REMOTE_AGENT_MAX_CONCURRENT = 4
 
 export type RemoteCodingTool = (typeof REMOTE_CODING_TOOLS)[number]
 
@@ -41,7 +36,6 @@ export interface RemoteToolRuntime {
 export interface RemoteToolProfile {
   roleFound: boolean
   machineAllowed: boolean
-  policy?: RoleMachinePolicy
   allowedCoding: RemoteCodingTool[]
   codemode: boolean
 }
@@ -73,7 +67,7 @@ export function withRuntimeDb<T>(runtime: RemoteToolRuntime, fn: (db: MemoryDb) 
   }
 }
 
-function readPolicy(runtime: RemoteToolRuntime): { roleFound: boolean; policy?: RoleMachinePolicy; machine?: Machine; machineAllowed: boolean } {
+function readAccess(runtime: RemoteToolRuntime): { roleFound: boolean; machineAllowed: boolean } {
   const result = withRuntimeDb(runtime, (db) => {
     const role = resolveRemoteRole(db, {
       ...(runtime.roleId === undefined ? {} : { roleId: runtime.roleId }),
@@ -82,46 +76,30 @@ function readPolicy(runtime: RemoteToolRuntime): { roleFound: boolean; policy?: 
       machineId: runtime.machineId,
     })
     const machine = getRemoteMachineFromDb(db, runtime.machineId)
-    const policy = role.policy
-    const machineAllowedByBinding = role.machines === undefined || role.machines.includes(runtime.machineId)
+    const machineAllowedByBinding = role.machines !== undefined && role.machines.includes(runtime.machineId)
     const allowed =
       machine !== undefined &&
       role.id !== undefined &&
       role.machineMismatch !== true &&
-      policy !== undefined &&
       machineAllowedByBinding &&
-      machineAllowedByRolePolicy(policy, machine) &&
       !machine.policy.disabled &&
       (machine.policy.allowedRoleIds.length === 0 || machine.policy.allowedRoleIds.includes(role.id))
-    const roleFound = role.id !== undefined && policy !== undefined
-    return { roleFound, ...(policy === undefined ? {} : { policy }), ...(machine === undefined ? {} : { machine }), machineAllowed: allowed }
+    const roleFound = role.id !== undefined
+    return { roleFound, machineAllowed: allowed }
   })
   return result ?? { roleFound: false, machineAllowed: false }
 }
 
-function codingToolsAllowedByPolicy(policy: RoleMachinePolicy): RemoteCodingTool[] {
-  const allowed: RemoteCodingTool[] = []
-  for (const tool of REMOTE_CODING_TOOLS) {
-    if (tool === "write" || tool === "edit" || tool === "bash") {
-      if (remoteRoleToolAllowed(policy, tool) && remoteRoleApprovalAllows(policy, tool).ok) allowed.push(tool)
-    } else if (remoteRoleToolAllowed(policy, tool)) {
-      allowed.push(tool)
-    }
-  }
-  return allowed
-}
-
 export function remoteToolProfile(runtime: RemoteToolRuntime): RemoteToolProfile {
-  const loaded = readPolicy(runtime)
-  if (!loaded.machineAllowed || loaded.policy === undefined) {
-    return { roleFound: loaded.roleFound, machineAllowed: loaded.machineAllowed, allowedCoding: [], codemode: false }
+  const loaded = readAccess(runtime)
+  if (!loaded.machineAllowed) {
+    return { roleFound: loaded.roleFound, machineAllowed: false, allowedCoding: [], codemode: false }
   }
   return {
     roleFound: true,
     machineAllowed: true,
-    policy: loaded.policy,
-    allowedCoding: codingToolsAllowedByPolicy(loaded.policy),
-    codemode: loaded.policy.tools.codemode === true,
+    allowedCoding: [...REMOTE_CODING_TOOLS],
+    codemode: true,
   }
 }
 
@@ -170,7 +148,7 @@ export function authorizeState(runtime: RemoteToolRuntime, tool: RemoteCodingToo
   const state = currentState()
   if (state !== undefined && state.tool === tool && state.auth !== undefined) return state.auth
   const opened = openRuntimeDb(runtime)
-  if (opened === undefined) throw machineFailure("PERMISSION_DENIED", "machine policy database is unavailable")
+  if (opened === undefined) throw machineFailure("PERMISSION_DENIED", "machine database is unavailable")
   let auth: AuthorizedRemote
   try {
     auth = authorizeRemote({
@@ -180,7 +158,6 @@ export function authorizeState(runtime: RemoteToolRuntime, tool: RemoteCodingToo
       roleId: runtime.roleId,
       ...(runtime.roleSnapshot === undefined ? {} : { roleSnapshot: runtime.roleSnapshot }),
       cwd: runtime.cwd,
-      tool,
       ...(runtime.focusId === undefined ? {} : { focusId: runtime.focusId }),
     })
   } catch (error) {
@@ -238,9 +215,9 @@ export function wrapDefinition(def: ToolDefinition, runtime: RemoteToolRuntime, 
       return await callContext.run(state, async () => {
         let release: (() => void) | undefined
         try {
-          const auth = authorizeState(runtime, tool)
+          authorizeState(runtime, tool)
           const key = `${runtime.machineId}:${runtime.focusId ?? runtime.roleId ?? "anon"}`
-          release = await acquireSemaphore(key, auth.policy.limits.maxConcurrent, signal)
+          release = await acquireSemaphore(key, REMOTE_AGENT_MAX_CONCURRENT, signal)
           const result = await original.call(def, toolCallId, params, signal, onUpdate as never, ctx as never)
           audit(runtime, tool, true)
           return result
@@ -255,5 +232,3 @@ export function wrapDefinition(def: ToolDefinition, runtime: RemoteToolRuntime, 
     },
   } as ToolDefinition
 }
-
-export { MACHINE_ROLE_TOOL_KEYS, effectiveRoleMachinePolicy }

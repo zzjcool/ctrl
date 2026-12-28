@@ -11,8 +11,8 @@ import {
   LOCAL_SSH_AUTH_REF,
   localMachine,
   maskFingerprint,
-  parseRoleMachinePolicy,
 } from "../shared/machine-types.ts"
+import { parseStoredRoleMachines } from "../shared/role-machines.ts"
 import { machineCredentialMask } from "./secrets.ts"
 
 export class MachineError extends Error {
@@ -166,26 +166,30 @@ export interface RoleMachineRef {
 }
 
 export function rolesReferencingMachine(db: DatabaseSync, machine: Machine): RoleMachineRef[] {
-  let rows: Array<{ id: unknown; name: unknown; machine_policy_json: unknown }> = []
+  let rows: Array<{ id: unknown; name: unknown; machines_json?: unknown }> = []
   try {
-    rows = db.prepare("SELECT id, name, machine_policy_json FROM roles ORDER BY name ASC").all() as Array<{
+    rows = db.prepare("SELECT id, name, machines_json FROM roles ORDER BY name ASC").all() as Array<{
       id: unknown
       name: unknown
-      machine_policy_json: unknown
+      machines_json?: unknown
     }>
   } catch {
-    return []
+    try {
+      rows = db.prepare("SELECT id, name FROM roles ORDER BY name ASC").all() as Array<{
+        id: unknown
+        name: unknown
+        machines_json?: unknown
+      }>
+    } catch {
+      return []
+    }
   }
   const out: RoleMachineRef[] = []
   for (const row of rows) {
-    const parsed = parseRoleMachinePolicy(parseJson<unknown>(row.machine_policy_json, {}))
-    if (!parsed.ok) continue
-    const policy = parsed.policy
-    const explicit = policy.machines.ids.includes(machine.id) || policy.machines.default === machine.id
-    const tagged =
-      policy.machines.mode === "tagged" &&
-      policy.machines.tags.some((tag) => machine.tags.includes(tag))
-    if (explicit || tagged) out.push({ id: String(row.id), name: String(row.name) })
+    const machines = parseStoredRoleMachines(row.machines_json)
+    if (machines !== undefined && machines.includes(machine.id)) {
+      out.push({ id: String(row.id), name: String(row.name) })
+    }
   }
   return out
 }

@@ -119,15 +119,16 @@ async function setupDaemonFlow(
   const roleService = createRoleService({ db, config: resolveFocusPiConfig({ ctrlRoot: root }) })
   const template = roleTemplates().find((entry) => entry.id === "preset-remote-developer")
   assert.ok(template)
+  assert.equal(Object.hasOwn(template, "machinePolicy"), false)
   const role = await roleService.createRole({
     name: "daemon-remote-role",
+    description: template.description,
+    systemPrompt: template.systemPrompt,
     workdir: workDir,
-    machinePolicy: {
-      ...template.machinePolicy,
-      machines: { ...template.machinePolicy.machines, default: machineId },
-      limits: { bashTimeoutSec: 30, maxConcurrent: 4 },
-    },
+    machines: [machineId],
   })
+  assert.deepEqual(role.machines, ["local", machineId])
+  assert.equal(Object.hasOwn(role, "machinePolicy"), false)
   return { running, machineId, roleId: role.id, workDir }
 }
 
@@ -172,6 +173,7 @@ function assertDaemonPrompt(finalView: Record<string, any>, workDir: string): vo
   assert.ok(llm.bodies.length >= 5, `expected at least 5 LLM requests, got ${llm.bodies.length}`)
   const promptText = JSON.stringify(llm.bodies)
   assert.match(promptText, /\[执行位置\]/u)
+  assert.match(promptText, /access: rw/u)
   assert.match(promptText, /daemon-box/u)
   assert.match(promptText, new RegExp(workDir.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"))
   assert.match(promptText, /remote-daemon-hello/u)

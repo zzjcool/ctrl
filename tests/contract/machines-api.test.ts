@@ -205,29 +205,34 @@ async function verifyContractRoles(id: string): Promise<string> {
   assert.equal(templates.status, 200)
   const names = templates.json.templates.map((template: { name: string }) => template.name)
   assert.deepEqual(names, ["本机助手", "远程开发者", "只读巡检"])
+  for (const template of templates.json.templates as Array<Record<string, unknown>>) {
+    assert.equal(template.machinePolicy, undefined)
+    assert.equal("machinePolicy" in template, false)
+    assert.equal(typeof template.systemPrompt, "string")
+  }
   const inspector = templates.json.templates.find((template: { id: string }) => template.id === "preset-read-only-inspector")
-  assert.equal(inspector.machinePolicy.tools.bash, false)
-  assert.equal(inspector.machinePolicy.tools.write, false)
-  assert.equal(inspector.machinePolicy.tools.read, true)
-  assert.equal(inspector.machinePolicy.approval.remoteBash, "deny")
+  assert.equal(inspector.machinePolicy, undefined)
+  assert.match(String(inspector.systemPrompt), /只读巡检/u)
+
+  const retiredCreate = await send("POST", "/api/v1/roles", {
+    name: "contract-retired-policy",
+    machinePolicy: { version: 1, machines: { mode: "selected", ids: [id], tags: [], default: id } },
+  })
+  assert.equal(retiredCreate.status, 400, retiredCreate.text)
+  assert.match(String(retiredCreate.json.error), /machinePolicy is retired; bind machines with machines; Focus Agent tools are unified/u)
 
   const role = await send("POST", "/api/v1/roles", {
     name: "contract-remote-role",
     workdir: "/srv/app",
-    machinePolicy: {
-      version: 1,
-      machines: { mode: "selected", ids: [id], tags: [], default: id },
-      tools: { read: true, grep: true, find: true, ls: true, write: true, edit: true, bash: true, codemode: true },
-      approval: { remoteBash: "allow", remoteWrite: "allow", machineManage: "deny" },
-      limits: { bashTimeoutSec: 120, maxConcurrent: 2 },
-    },
+    machines: [id],
   })
   assert.equal(role.status, 201, role.text)
-  assert.equal(role.json.machinePolicy.machines.mode, "selected")
-  assert.deepEqual(role.json.machinePolicy.machines.ids, [id])
+  assert.deepEqual(role.json.machines, ["local", id])
+  assert.equal(role.json.machinePolicy, undefined)
   const getRole = await send("GET", `/api/v1/roles/${role.json.id}`)
   assert.equal(getRole.status, 200)
-  assert.equal(getRole.json.machinePolicy.machines.default, id)
+  assert.deepEqual(getRole.json.machines, ["local", id])
+  assert.equal(getRole.json.machinePolicy, undefined)
   const bound = await send("POST", "/api/v1/roles", {
     name: "contract-bound-role",
     workdir: "/srv/remote-only",
@@ -235,41 +240,34 @@ async function verifyContractRoles(id: string): Promise<string> {
   })
   assert.equal(bound.status, 201, bound.text)
   assert.deepEqual(bound.json.machines, ["local", id])
-  assert.equal(bound.json.machinePolicy.machines.mode, "selected")
-  assert.deepEqual(bound.json.machinePolicy.machines.ids, [id])
-  assert.equal(bound.json.machinePolicy.machines.default, "local")
+  assert.equal(bound.json.machinePolicy, undefined)
   const boundGet = await send("GET", `/api/v1/roles/${bound.json.id}`)
   assert.deepEqual(boundGet.json.machines, ["local", id])
   const boundInvalid = await send("PATCH", `/api/v1/roles/${bound.json.id}`, { machines: ["missing-machine"] })
   assert.equal(boundInvalid.status, 400)
   assert.match(boundInvalid.json.error, /unknown machine/u)
+  const retiredUpdate = await send("PATCH", `/api/v1/roles/${role.json.id}`, {
+    machinePolicy: { version: 1, machines: { mode: "selected", ids: ["mach-missing"], tags: [], default: "mach-missing" } },
+  })
+  assert.equal(retiredUpdate.status, 400, retiredUpdate.text)
+  assert.match(String(retiredUpdate.json.error), /machinePolicy is retired; bind machines with machines; Focus Agent tools are unified/u)
   const boundCleared = await send("PATCH", `/api/v1/roles/${bound.json.id}`, { machines: ["local"] })
   assert.equal(boundCleared.status, 200, boundCleared.text)
   assert.deepEqual(boundCleared.json.machines, ["local"])
-  assert.equal(boundCleared.json.machinePolicy.machines.mode, "local-only")
+  assert.equal(boundCleared.json.machinePolicy, undefined)
+  const clearedGet = await send("GET", `/api/v1/roles/${bound.json.id}`)
+  assert.equal(clearedGet.status, 200)
+  assert.deepEqual(clearedGet.json.machines, ["local"])
+  assert.equal(clearedGet.json.machinePolicy, undefined)
   await send("DELETE", `/api/v1/roles/${bound.json.id}`)
   const legacyRole = await send("POST", "/api/v1/roles", { name: "contract-legacy-role", workdir: workspace })
   assert.equal(legacyRole.status, 201, legacyRole.text)
+  assert.equal(legacyRole.json.machines, undefined)
   assert.equal(legacyRole.json.machinePolicy, undefined)
   const legacyUpdate = await send("PATCH", `/api/v1/roles/${legacyRole.json.id}`, { description: "still local" })
   assert.equal(legacyUpdate.status, 200, legacyUpdate.text)
+  assert.equal(legacyUpdate.json.machines, undefined)
   assert.equal(legacyUpdate.json.machinePolicy, undefined)
-  const invalidPolicy = await send("PATCH", `/api/v1/roles/${role.json.id}`, {
-    machinePolicy: { version: 1, machines: { mode: "selected", ids: ["mach-missing"], tags: [], default: "mach-missing" } },
-  })
-  assert.equal(invalidPolicy.status, 400)
-  const updatedRole = await send("PATCH", `/api/v1/roles/${role.json.id}`, {
-    machinePolicy: {
-      version: 1,
-      machines: { mode: "tagged", ids: [], tags: ["dev"], default: id },
-      tools: { read: true, grep: true, find: true, ls: true, write: false, edit: false, bash: false, codemode: true },
-      approval: { remoteBash: "deny", remoteWrite: "deny", machineManage: "deny" },
-      limits: { bashTimeoutSec: 60, maxConcurrent: 2 },
-    },
-  })
-  assert.equal(updatedRole.status, 200, updatedRole.text)
-  assert.equal(updatedRole.json.machinePolicy.machines.mode, "tagged")
-  assert.equal(updatedRole.json.machines, undefined)
   return String(role.json.id)
 }
 

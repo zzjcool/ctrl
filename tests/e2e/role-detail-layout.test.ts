@@ -19,6 +19,7 @@ const DESKTOP: Viewport = { width: 1280, height: 900, mobile: false, dpr: 1 }
 
 interface Copy {
   config: string
+  machine: string
   recent: string
   count: string
   showAll: string
@@ -27,8 +28,8 @@ interface Copy {
 }
 
 const COPY: Record<"zh-CN" | "en-US", Copy> = {
-  "zh-CN": { config: "角色配置", recent: "最近执行的 Focus", count: "共 34 个", showAll: "查看全部（共 34 个）", collapse: "收起", states: ["已完成", "在跑", "已放弃"] },
-  "en-US": { config: "Role configuration", recent: "Recent Focus runs", count: "34 total", showAll: "Show all (34 total)", collapse: "Collapse", states: ["Done", "Running", "Dropped"] },
+  "zh-CN": { config: "角色配置", machine: "工作机器", recent: "最近执行的 Focus", count: "共 34 个", showAll: "查看全部（共 34 个）", collapse: "收起", states: ["已完成", "在跑", "已放弃"] },
+  "en-US": { config: "Role configuration", machine: "Working machine", recent: "Recent Focus runs", count: "34 total", showAll: "Show all (34 total)", collapse: "Collapse", states: ["Done", "Running", "Dropped"] },
 }
 
 async function setServerSetting(baseUrl: string, values: Record<string, string>): Promise<void> {
@@ -122,6 +123,9 @@ async function orderFacts(page: PageContext): Promise<any> {
       hasPrompt: Boolean(config.querySelector('textarea[name="systemPrompt"]')),
       groups: config.querySelectorAll('.role-group').length,
       policies: config.querySelectorAll('.role-policy-section').length,
+      policyTitles: [...config.querySelectorAll('.role-policy-section h3')].map((node) => node.textContent.trim()),
+      legacyPolicyControls: config.querySelectorAll('.role-tool-check,.role-tool-approval,.role-policy-mode,.role-policy-tags-input,.role-machine-default,.role-policy-summary,.role-policy-json').length,
+      hasToolsCopy: /工具与权限|Tools & permissions/.test(config.innerText),
       recentInputs: recent.querySelectorAll('input,textarea,select').length,
       configTop: configBox.top,
       configBottom: configBox.bottom,
@@ -247,7 +251,10 @@ function assertOrder(facts: any, copy: Copy, label: string): void {
   assert.equal(facts.headings.includes(copy.config), true, `${label}: config section names itself`)
   assert.equal(facts.hasName && facts.hasDescription && facts.hasWorkdir && facts.hasPrompt, true, `${label}: all main config fields stay visible`)
   assert.equal(facts.groups, 3, `${label}: capability groups stay visible`)
-  assert.equal(facts.policies, 2, `${label}: policy sections stay visible`)
+  assert.equal(facts.policies, 1, `${label}: working machine section stays visible`)
+  assert.deepEqual(facts.policyTitles, [copy.machine], `${label}: working machine heading`)
+  assert.equal(facts.legacyPolicyControls, 0, `${label}: retired policy controls stay gone`)
+  assert.equal(facts.hasToolsCopy, false, `${label}: retired tools copy stays gone`)
   assert.equal(facts.recentInputs, 0, `${label}: recent section holds no config inputs`)
   assert.ok(facts.configTop < facts.recentTop, `${label}: config sits visually above recent focus`)
   assert.ok(facts.configBottom <= facts.recentTop + 0.5, `${label}: config and recent never overlap`)

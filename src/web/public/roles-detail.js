@@ -8,9 +8,8 @@ import { paintRoleDetailSkeleton } from "./roles-skeleton.js"
 import { el, fill, retryButton } from "./web-utils.js"
 import { closeDetail, openDetail, setDetailTitle } from "./work.js"
 import { isRemoteMachine, normalizeMachine } from "./machine-common.js"
-import { defaultPolicy, normalizePolicy, payloadPolicy, validatePolicy } from "./roles-policy.js"
-import { buildPolicySections, syncPolicyInputs, updateDerived } from "./role-policy-section.js"
-import { selectedMachineIds, selectedMachinesFrom, syncExplicitPolicy } from "./role-machines-ui.js"
+import { buildPolicySections } from "./role-policy-section.js"
+import { selectedMachineIds, selectedMachinesFrom } from "./role-machines-ui.js"
 
 let NEW_LABEL = t("roles.new-role")
 onLocaleChange(() => { NEW_LABEL = t("roles.new-role") })
@@ -86,8 +85,6 @@ function blankRole() {
     mcpServers: [],
     extensions: [],
     machines: ["local"],
-    machinePolicy: defaultPolicy(),
-    legacyPolicy: false,
     createdAt: "",
     updatedAt: "",
   }
@@ -112,10 +109,7 @@ function createState(key, mode, role) {
     optionsError: "",
     form: { name: base.name, description: base.description, workdir: base.workdir, systemPrompt: base.systemPrompt },
     selected: selectedOf(base),
-    policy: normalizePolicy(base.machinePolicy),
-    legacyPolicy: base.legacyPolicy === true || !Object.hasOwn(base, "machinePolicy"),
-    explicitMachines: mode === "new" || Array.isArray(base.machines),
-    selectedMachines: new Set(mode === "new" ? ["local"] : Array.isArray(base.machines) ? base.machines : ["local"]),
+    selectedMachines: new Set(mode === "new" ? ["local"] : selectedMachinesFrom(base)),
     machines: [],
     machinesError: "",
     refs: { inputs: {}, groups: {} },
@@ -151,7 +145,7 @@ async function loadRole(id) {
   }
 }
 
-async function loadMachinesForPolicy() {
+async function loadMachines() {
   try {
     const data = await request(MACHINES_API)
     const source = data !== null && typeof data === "object" ? data : {}
@@ -181,7 +175,7 @@ export async function openRoleDetail(id) {
     .then((options) => ({ options, error: "" }))
     .catch((error) => ({ options: null, error: messageOf(error) }))
   const roleTask = isNew || cached !== null ? Promise.resolve({ role: cached, error: "" }) : loadRole(key)
-  const machinesTask = loadMachinesForPolicy()
+  const machinesTask = loadMachines()
   const [optionResult, roleResult, machineResult] = await Promise.all([optionsTask, roleTask, machinesTask])
   if (detail !== state) return true
   if (!isNew && roleResult.role === null) {
@@ -196,11 +190,7 @@ export async function openRoleDetail(id) {
   state.optionsError = optionResult.error
   state.machines = machineResult.machines
   state.machinesError = machineResult.error
-  state.policy = normalizePolicy(role.machinePolicy !== undefined ? role.machinePolicy : state.policy)
-  state.legacyPolicy = role.legacyPolicy === true || role.machinePolicy === undefined || (role.machinePolicy === null && !isNew)
-  state.explicitMachines = isNew || Array.isArray(role.machines)
-  state.selectedMachines = new Set(selectedMachinesFrom(state, role))
-  if (state.explicitMachines) syncExplicitPolicy(state)
+  state.selectedMachines = new Set(selectedMachinesFrom(role))
   state.form = { name: role.name, description: role.description, workdir: role.workdir, systemPrompt: role.systemPrompt }
   state.selected = selectedOf(role)
   clearLoading(host)
@@ -238,7 +228,6 @@ function buildTextInput(state, field, placeholder, maxLength) {
     state.form[field] = input.value
     input.classList.remove("is-invalid")
     clearValidation(state)
-    if (field === "workdir") updateDerived(state)
   })
   state.refs[field] = input
   return input
@@ -476,7 +465,6 @@ function savedRole(state, saved, payload) {
     mcpServers: Array.isArray(raw.mcpServers) ? raw.mcpServers : payload.mcpServers,
     extensions: Array.isArray(raw.extensions) ? raw.extensions : payload.extensions,
     ...(raw.machines === undefined && Array.isArray(payload.machines) ? { machines: payload.machines } : {}),
-    ...(raw.machinePolicy === undefined ? { machinePolicy: payload.machinePolicy } : {}),
   })
 }
 
@@ -493,18 +481,10 @@ async function submitForm(state) {
     }
     return
   }
-  syncPolicyInputs(state)
-  const policyError = validatePolicy(state.policy, state.machines)
-  if (policyError !== "") {
-    setFormError(state, policyError)
+  const unknown = selectedMachineIds(state).find((id) => id !== "local" && !state.machines.some((machine) => machine.id === id && isRemoteMachine(machine)))
+  if (unknown !== undefined) {
+    setFormError(state, t("roles.fixed-machine-references-a-nonexistent-machi", [unknown]))
     return
-  }
-  if (state.explicitMachines) {
-    const unknown = selectedMachineIds(state).find((id) => id !== "local" && !state.machines.some((machine) => machine.id === id && isRemoteMachine(machine)))
-    if (unknown !== undefined) {
-      setFormError(state, t("roles.fixed-machine-references-a-nonexistent-machi", [unknown]))
-      return
-    }
   }
   setFormError(state, "")
   state.saving = true
@@ -517,8 +497,7 @@ async function submitForm(state) {
     skills: orderedNames(state, "skills"),
     mcpServers: orderedNames(state, "mcpServers"),
     extensions: orderedNames(state, "extensions"),
-    ...(state.explicitMachines ? { machines: selectedMachineIds(state) } : {}),
-    ...(state.legacyPolicy && state.policy.machines.mode === "local-only" ? {} : { machinePolicy: payloadPolicy(state.policy) }),
+    machines: selectedMachineIds(state),
   }
   try {
     const saved =

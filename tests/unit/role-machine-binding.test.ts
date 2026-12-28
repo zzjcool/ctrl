@@ -9,13 +9,13 @@ import { RoleError, createRoleService } from "../../src/focus/roles.ts"
 import { createFocusActorService } from "../../src/focus/service.ts"
 import { buildFocusSystemPrompt } from "../../src/focus/service-helpers.ts"
 import { MachineService } from "../../src/machines/service.ts"
-import { createRemoteCodingToolDefinitions, remoteToolProfile } from "../../src/machines/remote-tools.ts"
+import { createRemoteCodingToolDefinitions, remoteToolProfile, REMOTE_CODING_TOOLS } from "../../src/machines/remote-tools.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { createActorFocus, getActorFocus } from "../../src/memory/focus-actor-ledger.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import { resolveFocusPiConfig } from "../../src/runtime/pi-config.ts"
 import { ensureCtrlPiAgentDir } from "../../src/shared/ctrl-pi.ts"
-import { defaultRoleMachinePolicy, roleTemplates } from "../../src/shared/machine-types.ts"
+import { roleTemplates } from "../../src/shared/machine-types.ts"
 import { normalizeTriggerTemplate } from "../../src/triggers/model.ts"
 import { createTriggerService } from "../../src/triggers/service.ts"
 import type { TriggerServiceDeps } from "../../src/triggers/service-types.ts"
@@ -104,17 +104,6 @@ async function addMachine(h: Harness, fixture: SshdFixture, name: string, root: 
   return id
 }
 
-function fullPolicy(remoteIds: string[]) {
-  const base = defaultRoleMachinePolicy()
-  return {
-    ...base,
-    machines: { mode: "selected" as const, ids: remoteIds, tags: [], default: "local" },
-    tools: { ...base.tools, write: true, edit: true, bash: true },
-    approval: { remoteBash: "allow" as const, remoteWrite: "allow" as const, machineManage: "deny" as const },
-    limits: { bashTimeoutSec: 15, maxConcurrent: 2 },
-  }
-}
-
 async function createBoundRole(h: Harness, name: string, machines: string[]) {
   return await h.roles.createRole({ name, workdir: "/srv/remote-only", machines })
 }
@@ -132,7 +121,7 @@ async function runTool(
   return { isError: result.isError === true, text: (result.content ?? []).map((item) => item.text ?? "").join("\n") }
 }
 
-test("role machines multi-select validates, syncs legacy policy and keeps legacy roles", async (t) => {
+test("role machines binding validates, normalizes and rejects legacy machine policies", async (t) => {
   if (sshd === undefined) return t.skip("sshd fixture is unavailable")
   const h = harness()
   try {
@@ -140,24 +129,24 @@ test("role machines multi-select validates, syncs legacy policy and keeps legacy
     const m2 = await addMachine(h, sshd, "bind-b", h.root)
     const plain = await h.roles.createRole({ name: "plain" })
     assert.equal(plain.machines, undefined)
-    assert.equal(plain.machinePolicy, undefined)
-    const legacyTemplate = roleTemplates().find((entry) => entry.id === "preset-remote-developer")
-    assert.ok(legacyTemplate)
-    const legacy = await h.roles.createRole({
-      name: "legacy-tagged",
-      machinePolicy: { ...legacyTemplate.machinePolicy, machines: { mode: "tagged", ids: [], tags: ["dev"], default: "local" } },
-    })
-    assert.equal(legacy.machines, undefined)
-    assert.equal(legacy.machinePolicy?.machines.mode, "tagged")
+    assert.equal("machinePolicy" in plain, false)
+    await assert.rejects(
+      () => h.roles.createRole({
+        name: "retired-policy",
+        machinePolicy: { version: 1, machines: { mode: "tagged", ids: [], tags: ["dev"], default: "local" } },
+      }),
+      (error: unknown) =>
+        error instanceof RoleError &&
+        error.status === 400 &&
+        error.message === "machinePolicy is retired; bind machines with machines; Focus Agent tools are unified",
+    )
     const bound = await h.roles.createRole({ name: "bound", workdir: "/srv/remote-only", machines: [m2, "local", m1, m2] })
     assert.deepEqual(bound.machines, ["local", m2, m1])
     assert.equal(bound.workdir, "/srv/remote-only")
-    assert.equal(bound.machinePolicy?.machines.mode, "selected")
-    assert.deepEqual(bound.machinePolicy?.machines.ids, [m2, m1])
-    assert.equal(bound.machinePolicy?.machines.default, "local")
+    assert.equal("machinePolicy" in bound, false)
     const cleared = await h.roles.createRole({ name: "local-only-explicit", machines: [] })
     assert.deepEqual(cleared.machines, ["local"])
-    assert.equal(cleared.machinePolicy, undefined)
+    assert.equal("machinePolicy" in cleared, false)
     await assert.rejects(
       () => h.roles.createRole({ name: "bad-machine", machines: ["missing-machine"] }),
       (error: unknown) => error instanceof RoleError && error.status === 400 && /unknown machine/u.test(error.message),
@@ -168,20 +157,86 @@ test("role machines multi-select validates, syncs legacy policy and keeps legacy
     )
     const updated = await h.roles.updateRole(bound.id, { machines: ["local"] })
     assert.deepEqual(updated.machines, ["local"])
-    assert.equal(updated.machinePolicy?.machines.mode, "local-only")
-    assert.deepEqual(updated.machinePolicy?.machines.ids, [])
+    assert.equal("machinePolicy" in updated, false)
     const rebound = await h.roles.updateRole(bound.id, { machines: [m2] })
     assert.deepEqual(rebound.machines, ["local", m2])
-    assert.deepEqual(rebound.machinePolicy?.machines.ids, [m2])
-    const legacyPatched = await h.roles.updateRole(legacy.id, {
-      machinePolicy: { ...legacy.machinePolicy, machines: { mode: "selected", ids: [m1], tags: [], default: "local" } },
-    })
-    assert.equal(legacyPatched.machines, undefined)
-    assert.equal(legacyPatched.machinePolicy?.machines.mode, "selected")
+    assert.equal("machinePolicy" in rebound, false)
+    await assert.rejects(
+      () => h.roles.updateRole(bound.id, {
+        machinePolicy: { version: 1, machines: { mode: "selected", ids: [m1], tags: [], default: "local" } },
+      }),
+      (error: unknown) =>
+        error instanceof RoleError &&
+        error.status === 400 &&
+        error.message === "machinePolicy is retired; bind machines with machines; Focus Agent tools are unified",
+    )
     await assert.rejects(
       () => h.roles.updateRole(bound.id, { machines: ["ghost"] }),
       (error: unknown) => error instanceof RoleError && error.status === 400 && /unknown machine/u.test(error.message),
     )
+  } finally {
+    h.close()
+  }
+})
+
+test("bound roles get all remote tools regardless prompt while unbound, disabled and restricted machines are rejected", async (t) => {
+  if (sshd === undefined) return t.skip("sshd fixture is unavailable")
+  const h = harness()
+  try {
+    const m1 = await addMachine(h, sshd, "bind-a", h.root)
+    const m2 = await addMachine(h, sshd, "bind-b", h.root)
+    const work1 = path.join(h.root, "bind-a-work")
+    const inspectorTemplate = roleTemplates().find((entry) => entry.id === "preset-read-only-inspector")
+    assert.ok(inspectorTemplate)
+    assert.equal("machinePolicy" in inspectorTemplate, false)
+    const inspector = await h.roles.createRole({
+      name: "inspector-bound",
+      systemPrompt: inspectorTemplate.systemPrompt,
+      workdir: work1,
+      machines: [m1],
+    })
+    assert.deepEqual(inspector.machines, ["local", m1])
+    const plain = await h.roles.createRole({ name: "plain-bound", workdir: work1, machines: [m1] })
+    const pi = await import("@earendil-works/pi-coding-agent")
+    for (const roleId of [inspector.id, plain.id]) {
+      const profile = remoteToolProfile({ machineId: m1, roleId, cwd: work1, ctrlRoot: h.root, db: h.db })
+      assert.equal(profile.machineAllowed, true)
+      assert.equal(profile.codemode, true)
+      assert.deepEqual(profile.allowedCoding, [...REMOTE_CODING_TOOLS])
+      const defs = createRemoteCodingToolDefinitions(pi, { machineId: m1, roleId, cwd: work1, ctrlRoot: h.root, db: h.db })
+      assert.deepEqual(defs.map((def) => def.name).sort(), [...REMOTE_CODING_TOOLS].sort())
+    }
+    const localOnly = await h.roles.createRole({ name: "local-only-role", workdir: h.localDir })
+    const localProfile = remoteToolProfile({ machineId: m1, roleId: localOnly.id, cwd: work1, ctrlRoot: h.root, db: h.db })
+    assert.equal(localProfile.machineAllowed, false)
+    assert.equal(localProfile.codemode, false)
+    assert.deepEqual(localProfile.allowedCoding, [])
+    const localDefs = createRemoteCodingToolDefinitions(pi, { machineId: m1, roleId: localOnly.id, cwd: work1, ctrlRoot: h.root, db: h.db })
+    assert.equal(localDefs.length, 0)
+    await assert.rejects(
+      () => h.service.openFocus({ title: "local role remote", goal: "local role cannot open remote", stages: ["执行", "验收"], role: localOnly.id, machine: m1, cwd: work1 }),
+      /PERMISSION_DENIED|not bound|not allowed/u,
+    )
+    h.machineService.update(m1, { disabled: true })
+    const disabledProfile = remoteToolProfile({ machineId: m1, roleId: inspector.id, cwd: work1, ctrlRoot: h.root, db: h.db })
+    assert.equal(disabledProfile.machineAllowed, false)
+    assert.deepEqual(disabledProfile.allowedCoding, [])
+    await assert.rejects(
+      () => h.service.openFocus({ title: "disabled machine", goal: "disabled machine rejects focus", stages: ["执行", "验收"], role: inspector.id, machine: m1, cwd: work1 }),
+      /MACHINE_DISABLED/u,
+    )
+    h.machineService.update(m1, { disabled: false })
+    const other = await h.roles.createRole({ name: "other-role", workdir: work1, machines: [m2] })
+    h.machineService.update(m1, { allowedRoleIds: [other.id] })
+    const restrictedProfile = remoteToolProfile({ machineId: m1, roleId: inspector.id, cwd: work1, ctrlRoot: h.root, db: h.db })
+    assert.equal(restrictedProfile.machineAllowed, false)
+    await assert.rejects(
+      () => h.service.openFocus({ title: "restricted machine", goal: "allowedRoleIds rejects focus", stages: ["执行", "验收"], role: inspector.id, machine: m1, cwd: work1 }),
+      /PERMISSION_DENIED.*allowedRoleIds/u,
+    )
+    h.machineService.update(m1, { allowedRoleIds: [inspector.id] })
+    const allowed = await h.service.openFocus({ title: "allowed machine", goal: "allowedRoleIds permits focus", stages: ["执行", "验收"], role: inspector.id, machine: m1, cwd: work1 })
+    assert.equal(allowed.machineId, m1)
   } finally {
     h.close()
   }
@@ -217,7 +272,6 @@ async function seedBindingScenario(h: Harness): Promise<{
     systemPrompt: "绑定角色提示",
     workdir: "/srv/remote-only",
     machines: [m1, m2],
-    machinePolicy: fullPolicy([m1, m2]),
     skills: ["bind-skill"],
     mcpServers: ["bind-mcp"],
     extensions: ["bind-ext"],
@@ -264,7 +318,7 @@ test("focus defaults explicit machine roles to local and snapshots capabilities"
       }),
       /ROOT_NOT_FOUND.*remote working directory does not exist/u,
     )
-    const noWorkdirRole = await h.roles.createRole({ name: "no-workdir", machines: [seed.m1], machinePolicy: fullPolicy([seed.m1]) })
+    const noWorkdirRole = await h.roles.createRole({ name: "no-workdir", machines: [seed.m1] })
     const repoFallback = await h.service.openFocus({
       title: "repo fallback cwd",
       goal: "fall back to repo",
@@ -305,7 +359,7 @@ test("explicit machine roles reject unbound machines and legacy local roles reje
   const h = harness()
   try {
     const seed = await seedBindingScenario(h)
-    const onlyOne = await h.roles.createRole({ name: "only-m1", machines: [seed.m1], machinePolicy: fullPolicy([seed.m1]) })
+    const onlyOne = await h.roles.createRole({ name: "only-m1", machines: [seed.m1] })
     await assert.rejects(
       () => h.service.openFocus({ title: "unbound", goal: "unbound machine", stages: ["执行", "验收"], role: onlyOne.id, machine: seed.m2, cwd: seed.work2 }),
       /PERMISSION_DENIED|not bound|not allowed/u,
@@ -373,19 +427,15 @@ test("existing focus keeps snapshotted machine and cwd after role edits", async 
       name: "renamed-role",
       workdir: seed.work2,
       machines: [seed.m2],
-      machinePolicy: {
-        ...fullPolicy([seed.m2]),
-        tools: { ...fullPolicy([seed.m2]).tools, write: false, edit: false, bash: false },
-        approval: { remoteBash: "deny", remoteWrite: "deny", machineManage: "deny" },
-      },
     })
     assert.deepEqual(updatedRole.machines, ["local", seed.m2])
+    assert.equal("machinePolicy" in updatedRole, false)
     const unchanged = getActorFocus(h.db, remoteFocus.id)
     assert.ok(unchanged)
     assert.equal(unchanged.roleName, "bind-role")
     assert.equal(unchanged.roleSnapshot?.name, "bind-role")
     assert.equal(unchanged.roleSnapshot?.workdir, "/srv/remote-only")
-    assert.equal(unchanged.roleSnapshot?.machines?.includes(seed.m1), true)
+    assert.deepEqual(unchanged.roleSnapshot?.machines, ["local", seed.m1, seed.m2])
     assert.equal(unchanged.machineId, seed.m1)
     assert.equal(unchanged.cwd, seed.work1)
     await assertSnapshottedRemoteExecution(h, seed, remoteFocus.id)
@@ -403,7 +453,7 @@ test("existing focus keeps snapshotted machine and cwd after role edits", async 
     })
     assert.equal(newRemote.machineId, seed.m2)
     assert.deepEqual(newRemote.roleSnapshot?.machines, ["local", seed.m2])
-    assert.equal(newRemote.roleSnapshot?.machinePolicy?.tools.bash, false)
+    assert.equal("machinePolicy" in (newRemote.roleSnapshot ?? {}), false)
     const moved = await h.service.updateFocus({ focusId: remoteFocus.id, cwd: seed.second1 })
     assert.equal(moved.ok, true)
     assert.equal(moved.ok && moved.focus.cwd, seed.second1)
@@ -458,7 +508,7 @@ test("trigger template normalization validates machine binding and cwd format", 
   try {
     const m1 = await addMachine(h, sshd, "bind-a", h.root)
     const m2 = await addMachine(h, sshd, "bind-b", h.root)
-    const role = await h.roles.createRole({ name: "trigger-role", machines: [m1], machinePolicy: fullPolicy([m1]) })
+    const role = await h.roles.createRole({ name: "trigger-role", machines: [m1] })
     const base = { title: "定时焦点", goal: "巡检", stages: ["执行", "验收"], checks: [], deployRequired: false }
     const normalized = normalizeTriggerTemplate(h.db, { ...base, role: role.id, machine: m1 })
     assert.equal(normalized.machine, m1)
@@ -475,19 +525,19 @@ test("trigger template normalization validates machine binding and cwd format", 
   }
 })
 
-test("trigger creation validates remote cwd over SSH and accepts role defaults", async (t) => {
+test("trigger creation validates remote cwd over SSH and keeps machine explicit", async (t) => {
   if (sshd === undefined) return t.skip("sshd fixture is unavailable")
   const h = harness()
   const opened: Array<Record<string, unknown>> = []
   try {
     const m1 = await addMachine(h, sshd, "bind-a", h.root)
     const work1 = path.join(h.root, "bind-a-work")
-    const role = await h.roles.createRole({ name: "trigger-role", machines: [m1], machinePolicy: fullPolicy([m1]) })
-    const roleWithWorkdir = await h.roles.createRole({ name: "trigger-workdir-role", workdir: work1, machines: [m1], machinePolicy: fullPolicy([m1]) })
+    const role = await h.roles.createRole({ name: "trigger-role", machines: [m1] })
+    const roleWithWorkdir = await h.roles.createRole({ name: "trigger-workdir-role", workdir: work1, machines: [m1] })
     const defaultRemoteRole = await h.roles.createRole({
       name: "trigger-default-remote",
       workdir: work1,
-      machinePolicy: { ...fullPolicy([m1]), machines: { mode: "selected" as const, ids: [m1], tags: [], default: m1 } },
+      machines: [m1],
     })
     const base = { title: "定时焦点", goal: "巡检", stages: ["执行", "验收"], checks: [], deployRequired: false }
     const service = triggerServiceFor(h, opened)
@@ -540,8 +590,8 @@ test("trigger creation rejects missing, file and disallowed cwd over SSH", async
     const m2 = await addMachine(h, sshd, "bind-b", h.root)
     const work1 = path.join(h.root, "bind-a-work")
     const work2 = path.join(h.root, "bind-b-work")
-    const role = await h.roles.createRole({ name: "trigger-role", machines: [m1], machinePolicy: fullPolicy([m1]) })
-    const missingWorkdirRole = await h.roles.createRole({ name: "trigger-missing-workdir", workdir: "/srv/remote-only", machines: [m1], machinePolicy: fullPolicy([m1]) })
+    const role = await h.roles.createRole({ name: "trigger-role", machines: [m1] })
+    const missingWorkdirRole = await h.roles.createRole({ name: "trigger-missing-workdir", workdir: "/srv/remote-only", machines: [m1] })
     const base = { title: "定时焦点", goal: "巡检", stages: ["执行", "验收"], checks: [], deployRequired: false }
     const service = triggerServiceFor(h, opened)
     const create = (name: string, template: Record<string, unknown>) =>
@@ -563,7 +613,7 @@ test("trigger update validates cwd and run opens focus with cwd", async (t) => {
     const m1 = await addMachine(h, sshd, "bind-a", h.root)
     const work1 = path.join(h.root, "bind-a-work")
     const second1 = path.join(h.root, "bind-a-second")
-    const role = await h.roles.createRole({ name: "trigger-role", machines: [m1], machinePolicy: fullPolicy([m1]) })
+    const role = await h.roles.createRole({ name: "trigger-role", machines: [m1] })
     const base = { title: "定时焦点", goal: "巡检", stages: ["执行", "验收"], checks: [], deployRequired: false }
     const service = triggerServiceFor(h, opened)
     const created = await service.createTrigger({

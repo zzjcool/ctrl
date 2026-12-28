@@ -96,6 +96,16 @@ async function setField(page: PageContext, selector: string, value: string): Pro
   })()`)
 }
 
+async function setChecked(page: PageContext, selector: string, checked: boolean): Promise<void> {
+  await page.evaluate(`(() => {
+    const node = document.querySelector(${JSON.stringify(selector)})
+    if (!node) throw new Error('missing checkbox ' + ${JSON.stringify(selector)})
+    node.checked = ${JSON.stringify(checked)}
+    node.dispatchEvent(new Event('change', { bubbles: true }))
+    return true
+  })()`)
+}
+
 async function pressEnter(page: PageContext): Promise<void> {
   const base = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
   await page.devtools.send("Input.dispatchKeyEvent", { ...base, type: "keyDown", text: "\r" }, page.sessionId)
@@ -304,6 +314,11 @@ async function verifyMachineDetail(page: PageContext): Promise<void> {
 async function verifyRemoteRole(page: PageContext): Promise<void> {
   await openWork(page, "roles")
   await page.waitFor(`Boolean(document.getElementById('roles-template-new')) && document.getElementById('roles-count').textContent.includes('个角色')`, 15_000)
+  const templates = await api("GET", "/api/v1/roles/templates")
+  assert.equal(templates.status, 200, templates.text)
+  for (const template of templates.json.templates) {
+    assert.equal("machinePolicy" in template, false, `template ${template.id} omits machinePolicy`)
+  }
   await click(page, "#roles-template-new")
   await page.waitFor(`document.querySelectorAll('.role-template').length === 3`, 10_000)
   const templatesText = await textOf(page, "#roles-templates")
@@ -316,50 +331,80 @@ async function verifyRemoteRole(page: PageContext): Promise<void> {
   const rolesList = await api("GET", "/api/v1/roles")
   const createdRole = rolesList.json.roles.find((entry: any) => entry.name === "远程开发者")
   assert.ok(createdRole, "template created the remote developer role")
+  assert.deepEqual(createdRole.machines, ["local"])
+  assert.equal("machinePolicy" in createdRole, false)
   roleId = String(createdRole.id)
   await click(page, `.role-card[data-role-id="${roleId}"]`)
   await page.waitFor(`Boolean(document.querySelector('#roles-detail .role-form'))`, 10_000)
+  await page.waitFor(`Boolean(document.querySelector('#roles-detail input.role-available-machine[value="${machineId}"]'))`, 15_000)
   const roleSections = await page.evaluate<string[]>(`Array.from(document.querySelectorAll('#roles-detail .role-policy-section')).map((node) => node.innerText)`)
-  assert.equal(roleSections.length, 2, `role editor exposes two policy sections, got ${JSON.stringify(roleSections.map((s) => s.slice(0, 30)))}`)
+  assert.equal(roleSections.length, 1, `role editor exposes one machine section, got ${JSON.stringify(roleSections.map((s) => s.slice(0, 30)))}`)
   assert.match(roleSections[0], /工作机器/u)
-  assert.match(roleSections[1], /工具与权限/u)
-  assert.equal(await page.evaluate<string>(`document.querySelector('.role-policy-mode').value`), "tagged")
-  assert.equal(await page.evaluate<string>(`document.querySelector('.role-policy-tags-input').value`), "dev")
-  await setField(page, '#roles-detail input[name="workdir"]', fixture.workDir)
-  await page.evaluate(`(() => {
-    const select = document.querySelector('.role-machine-default')
-    select.value = ${JSON.stringify(machineId)}
-    select.dispatchEvent(new Event('change', { bubbles: true }))
-    return true
+  assert.match(roleSections[0], /可用机器/u)
+  const removedRoleUi = await page.evaluate<{ legacy: number; tool: number; copy: string }>(`(() => {
+    const root = document.querySelector('#roles-detail')
+    return {
+      legacy: root.querySelectorAll('.role-policy-mode, .role-policy-tags-input, .role-machine-default, .role-policy-summary, .role-policy-json').length,
+      tool: root.querySelectorAll('.role-tool-check, .role-tool-approval').length,
+      copy: root.innerText,
+    }
   })()`)
-  await page.waitFor(`document.querySelector('.role-policy-summary, .role-policy-effect, .role-policy-derived') ? true : true`)
+  assert.equal(removedRoleUi.legacy, 0, "role editor has no retired machine policy controls")
+  assert.equal(removedRoleUi.tool, 0, "role editor has no tool permission controls")
+  assert.equal(/工具与权限|Tools & permissions/.test(removedRoleUi.copy), false, "role editor omits retired tools copy")
+  await setChecked(page, `#roles-detail input.role-available-machine[value="${machineId}"]`, true)
+  await page.waitFor(`Boolean(document.querySelector('#roles-detail input.role-available-machine[value="${machineId}"]')?.checked)`, 10_000)
+  await setField(page, '#roles-detail input[name="workdir"]', fixture.workDir)
   assert.match(await textOf(page, "#roles-detail"), /dev-box/u)
   await assertNoOverflow(page, "role editor desktop")
   await page.screenshot(path.join(SHOTS, "role-editor-desktop-light.png"))
   await click(page, ".role-btn-primary")
   await waitApi(async () => {
     const role = await auditRoles(roleId)
-    return role?.machinePolicy?.machines?.default === machineId ? role : undefined
-  }, "role save with default machine")
+    return Array.isArray(role?.machines) && role.machines.includes("local") && role.machines.includes(machineId) ? role : undefined
+  }, "role save with bound machine")
   const savedRole = await auditRoles(roleId)
-  assert.equal(savedRole.machinePolicy.machines.mode, "tagged")
-  assert.deepEqual(savedRole.machinePolicy.machines.tags, ["dev"])
-  assert.equal(savedRole.machinePolicy.machines.default, machineId)
+  assert.deepEqual(savedRole.machines, ["local", machineId])
+  assert.equal("machinePolicy" in savedRole, false)
+  assert.equal(savedRole.machinePolicy, undefined)
 }
 
 async function verifyLegacyRoleSave(page: PageContext, legacyId: string): Promise<void> {
   await page.waitFor(`Boolean(document.querySelector('.role-card[data-role-id="${legacyId}"]'))`, 15_000)
   await click(page, `.role-card[data-role-id="${legacyId}"]`)
   await page.waitFor(`Boolean(document.querySelector('#roles-detail .role-form'))`, 10_000)
-  assert.equal(await page.evaluate<string>(`document.querySelector('.role-policy-mode').value`), "local-only")
-  assert.match(await textOf(page, "#roles-detail"), /仅本机/u)
+  await page.waitFor(`Boolean(document.querySelector('#roles-detail input.role-available-machine[value="${machineId}"]'))`, 15_000)
+  const facts = await page.evaluate<{ localDisabled: boolean; localChecked: boolean; remoteChecked: boolean; legacyControls: number; toolControls: number; text: string }>(`(() => {
+    const root = document.querySelector('#roles-detail')
+    const local = root.querySelector('input.role-available-machine[value="local"]')
+    const remote = root.querySelector('input.role-available-machine[value="${machineId}"]')
+    return {
+      localDisabled: Boolean(local && local.disabled),
+      localChecked: Boolean(local && local.checked),
+      remoteChecked: Boolean(remote && remote.checked),
+      legacyControls: root.querySelectorAll('.role-policy-mode, .role-policy-tags-input, .role-machine-default, .role-policy-summary, .role-policy-json').length,
+      toolControls: root.querySelectorAll('.role-tool-check, .role-tool-approval').length,
+      text: root.innerText,
+    }
+  })()`)
+  assert.equal(facts.localDisabled, true, "legacy role editor locks local machine on")
+  assert.equal(facts.localChecked, true, "legacy role editor checks local machine")
+  assert.equal(facts.remoteChecked, false, "legacy role editor leaves remote machine unchecked")
+  assert.equal(facts.legacyControls, 0, "legacy role editor has no retired machine policy controls")
+  assert.equal(facts.toolControls, 0, "legacy role editor has no tool permission controls")
+  assert.equal(facts.text.includes("仅本机"), false, "legacy role editor omits local-only badge")
+  assert.equal(/工具与权限|Tools & permissions/.test(facts.text), false, "legacy role editor omits retired tools copy")
   await click(page, ".role-btn-primary")
-  await waitApi(async () => {
+  const legacySaved = await waitApi(async () => {
     const roles = await api("GET", "/api/v1/roles")
     const row = roles.json.roles.find((entry: any) => entry.id === legacyId)
-    return row && !row.machinePolicy ? row : undefined
-  }, "legacy role save keeps local-only default")
+    return row && Array.isArray(row.machines) && row.machines.length === 1 && row.machines[0] === "local" ? row : undefined
+  }, "legacy role save persists local machines")
+  assert.deepEqual(legacySaved.machines, ["local"])
+  assert.equal("machinePolicy" in legacySaved, false)
   const legacyAfter = await api("GET", `/api/v1/roles/${legacyId}`)
+  assert.deepEqual(legacyAfter.json.machines, ["local"])
+  assert.equal("machinePolicy" in legacyAfter.json, false)
   assert.equal(legacyAfter.json.machinePolicy, undefined)
   await api("DELETE", `/api/v1/roles/${legacyId}`)
 }
@@ -523,8 +568,11 @@ async function verifyVariantWorkPages(page: PageContext, variant: UiVariant): Pr
     await page.waitFor(`document.getElementById('roles-count').textContent.includes('个角色') && Boolean(document.querySelector('.role-card[data-role-id="${roleId}"]'))`, 15_000)
     await click(page, `.role-card[data-role-id="${roleId}"]`)
     await page.waitFor(`Boolean(document.querySelector('#roles-detail .role-form'))`, 15_000)
-    assert.match(await textOf(page, "#roles-detail"), /工作机器/u)
-    assert.match(await textOf(page, "#roles-detail"), /工具与权限/u)
+    const roleText = await textOf(page, "#roles-detail")
+    assert.match(roleText, /工作机器/u)
+    assert.equal(roleText.includes("工具与权限") || roleText.includes("Tools & permissions"), false, `${variant.name}: role editor omits tools and permissions`)
+    assert.equal(await page.evaluate<number>(`document.querySelectorAll('#roles-detail .role-policy-section').length`), 1, `${variant.name}: role editor has one policy section`)
+    assert.equal(await page.evaluate<number>(`document.querySelectorAll('#roles-detail .role-tool-check, #roles-detail .role-tool-approval, #roles-detail .role-policy-mode, #roles-detail .role-policy-tags-input, #roles-detail .role-machine-default, #roles-detail .role-policy-summary, #roles-detail .role-policy-json').length`), 0, `${variant.name}: role editor has no legacy policy controls`)
     await assertNoOverflow(page, `${variant.name} role editor`)
     await page.screenshot(path.join(SHOTS, `role-editor-${variant.name}.png`))
 
@@ -566,10 +614,28 @@ test("machines wizard, detail, role policy editor and delete conflict work in a 
   const eventsFrom = fixture.devtools.events.length
   const page = await openPage(fixture.devtools, fixture.url, DESKTOP, "light")
   try {
-    const legacy = await api("POST", "/api/v1/roles", { name: "legacy-ui", description: "old role", workdir: fixture.workspace })
+    const legacy = await api("POST", "/api/v1/roles", { name: "legacy-ui", description: "old role", workdir: fixture.workspace, machines: ["local"] })
     assert.equal(legacy.status, 201, legacy.text)
-    assert.equal(legacy.json.machinePolicy, undefined)
+    assert.equal("machinePolicy" in legacy.json, false)
     const legacyId = String(legacy.json.id)
+    const db = fixture.running.ctx.memory.handle()
+    assert.ok(db)
+    const legacyPolicy = JSON.stringify({
+      version: 1,
+      machines: { mode: "tagged", ids: [], tags: ["dev"], default: "local" },
+      tools: { read: true, grep: true, find: true, ls: true, write: true, edit: true, bash: true, codemode: true },
+      approval: { remoteBash: "allow", remoteWrite: "allow", machineManage: "deny" },
+      limits: { bashTimeoutSec: 120, maxConcurrent: 2 },
+    })
+    const roleColumns = (db.prepare("PRAGMA table_info(roles)").all() as Array<Record<string, unknown>>).map((row) => String(row.name ?? ""))
+    if (roleColumns.includes("machine_policy_json")) {
+      db.prepare("UPDATE roles SET machines_json = NULL, machine_policy_json = ? WHERE id = ?").run(legacyPolicy, legacyId)
+    } else {
+      db.prepare("UPDATE roles SET machines_json = NULL WHERE id = ?").run(legacyId)
+    }
+    const seededLegacy = await api("GET", `/api/v1/roles/${legacyId}`)
+    assert.equal(seededLegacy.status, 200, seededLegacy.text)
+    assert.equal("machinePolicy" in seededLegacy.json, false)
     await runMachineWizard(page)
     await verifyMachineDetail(page)
     await verifyRemoteRole(page)

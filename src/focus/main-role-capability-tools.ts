@@ -32,7 +32,6 @@ const ALL_KEYS = [
   "mcpServers",
   "extensions",
   "machines",
-  "machinePolicy",
 ] as const
 
 const CAPABILITY_ACTION_KEYS: Record<string, readonly string[]> = {
@@ -47,12 +46,12 @@ const CAPABILITY_ACTION_KEYS: Record<string, readonly string[]> = {
 const ROLE_ACTION_KEYS: Record<string, readonly string[]> = {
   list: [],
   get: ["id"],
-  create: ["name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions", "machines", "machinePolicy"],
-  update: ["id", "name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions", "machines", "machinePolicy"],
+  create: ["name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions", "machines"],
+  update: ["id", "name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions", "machines"],
   delete: ["id"],
 }
 
-const ROLE_CREATE_FIELDS = ["name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions", "machines", "machinePolicy"] as const
+const ROLE_CREATE_FIELDS = ["name", "description", "systemPrompt", "workdir", "skills", "mcpServers", "extensions", "machines"] as const
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -369,7 +368,7 @@ async function executeRole(
       if (args[key] !== undefined) patch[key] = args[key]
     }
     if (Object.keys(patch).length === 0) {
-      return fail("at least one field must be provided: name, description, systemPrompt, workdir, skills, mcpServers, extensions, machines or machinePolicy")
+      return fail("at least one field must be provided: name, description, systemPrompt, workdir, skills, mcpServers, extensions or machines")
     }
     try {
       const resolved = resolveRoleOrFail(service, id.value)
@@ -416,8 +415,7 @@ const ROLE_CAPABILITY_PARAMETERS = {
     force: { type: "boolean", description: "unlink roles on delete" },
     systemPrompt: { type: "string", description: "role prompt, at most 32000 chars (longer rejected)" },
     workdir: { type: "string", description: "role default working directory: absolute path; for local-only roles it must exist on this machine, for remote machine-binding roles it is resolved on the selected remote machine when a Focus opens" },
-    machines: { type: "array", items: { type: "string" }, description: "explicit available machine ids (local plus remote machine ids); Focus creation accepts only these machines and defaults to local when no machine is specified; clears to [\"local\"]; legacy machinePolicy-only roles omit this field" },
-    machinePolicy: { type: "object", description: "legacy-compatible tool/approval policy: {version:1,machines:{mode:'local-only'|'selected'|'tagged'|'any',ids,tags,default},tools:{read,grep,find,ls,write,edit,bash,codemode,...},approval:{remoteBash,remoteWrite,machineManage},limits:{bashTimeoutSec,maxConcurrent}}; tools/approval stay authoritative, machines section syncs to explicit machines; omitted/{} = local-only legacy behavior" },
+    machines: { type: "array", items: { type: "string" }, description: "explicit available machine ids (local plus remote machine ids); Focus creation accepts only these machines and defaults to local when no machine is specified; clears to [\"local\"]; omitted or unset = local-only" },
     skills: { type: "array", items: { type: "string" }, description: "role skill names: up to 64 registered capability names (non-empty strings; unknown names or overflow rejected)" },
     mcpServers: { type: "array", items: { type: "string" }, description: "role MCP names: up to 64 registered capability names (non-empty strings; unknown names or overflow rejected)" },
     extensions: { type: "array", items: { type: "string" }, description: "role extension names: up to 64 registered capability names (non-empty strings; unknown names or overflow rejected)" },

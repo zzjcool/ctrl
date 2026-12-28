@@ -1,5 +1,5 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
-import type { Machine, RoleMachinePolicy } from "../shared/machine-types.ts"
+import type { Machine } from "../shared/machine-types.ts"
 import { scriptCommand } from "./remote-env.ts"
 import { execSsh, machineFailure, shellQuote } from "./ssh.ts"
 import {
@@ -14,6 +14,7 @@ import {
   sshFailureFromResult,
 } from "./remote-tools-fs.ts"
 import {
+  REMOTE_AGENT_BASH_TIMEOUT_SEC,
   REMOTE_CODING_TOOLS,
   authorizeState,
   currentSignal,
@@ -32,7 +33,7 @@ function bashOperations(runtime: RemoteToolRuntime) {
       options: { onData: (data: Buffer) => void; signal?: AbortSignal; timeout?: number },
     ): Promise<{ exitCode: number | null }> => {
       const auth = authorizeState(runtime, "bash")
-      const limitSec = auth.policy.limits.bashTimeoutSec
+      const limitSec = REMOTE_AGENT_BASH_TIMEOUT_SEC
       const requested = typeof options.timeout === "number" && options.timeout > 0 ? options.timeout : limitSec
       const timeoutSec = Math.max(1, Math.min(requested, limitSec))
       const remoteCwd = cwd === "" ? runtime.cwd : cwd
@@ -281,13 +282,12 @@ export function remoteCodingExcludedTools(profile: RemoteToolProfile): string[] 
   return [...new Set(excluded)]
 }
 
-export function remoteLocationBlock(input: { machine: Machine; cwd: string; policy?: RoleMachinePolicy }): string {
-  const access = input.policy?.tools.write || input.policy?.tools.edit ? "rw" : "ro"
+export function remoteLocationBlock(input: { machine: Machine; cwd: string }): string {
   return [
     "[执行位置]",
     `machine: ${input.machine.name} (${input.machine.id}, ssh)`,
     `workdir: ${input.cwd}`,
-    `access: ${access}`,
+    "access: rw",
     "connection: online",
     "所有 read/write/edit/bash/grep/find/ls 都在该机器执行；远端失败不会回落本机。切机器请新开 Focus。",
   ].join("\n")

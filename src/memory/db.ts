@@ -19,7 +19,7 @@ import { ensureCapabilitiesTable } from "../capabilities/schema.ts"
 import { migrateMemoryPointersOnce } from "./pointers.ts"
 import { ensureSessionReadPositionTable, migrateReadingPositionSeenAnchor } from "./store-read-position.ts"
 import { ensureTriggerColumns, ensureTriggersTables, ensureUsageTriggerColumn } from "./store-triggers.ts"
-import { migrateMachines, migrateRoleMachines } from "./machines-schema.ts"
+import { migrateMachines, migrateRoleMachines, migrateRoleMachinesFromLegacyPolicy } from "./machines-schema.ts"
 
 export {
   MEMORIES_ACTIVE_HASH_INDEX,
@@ -30,7 +30,6 @@ export {
   ensureMemoryOpsTable,
   migrateMemoriesV11,
 } from "./store-sqlite.ts"
-
 export function ensureMemoryOriginColumn(db: MemoryDb): void {
   const columns = db.prepare("PRAGMA table_info(memories)").all() as Array<Record<string, unknown>>
   if (columns.length === 0) return
@@ -120,6 +119,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(64, "machines-and-locations", migrateMachines),
   migration(65, "role-machines-binding", migrateRoleMachines),
   migration(66, "machines-drop-roots-config", migrateMachinesDropRootsConfig),
+  migration(67, "role-machines-legacy-policy", migrateRoleMachinesFromLegacyPolicy),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0

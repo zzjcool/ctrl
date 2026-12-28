@@ -4,7 +4,6 @@ import { ROLES_API, ROLE_TEMPLATES_API } from "./constants.js"
 import { clearLoading, markLoading } from "./skeleton.js"
 import { roleSkeletonRows } from "./roles-skeleton.js"
 import { el, fill, retryButton } from "./web-utils.js"
-import { normalizePolicy, payloadPolicy, effectSummary } from "./roles-policy.js"
 
 const rolesState = {
   roles: [],
@@ -48,8 +47,6 @@ export function normalizeRole(raw) {
     mcpServers: normalizeNames(value.mcpServers),
     extensions: normalizeNames(value.extensions),
     ...(Array.isArray(value.machines) ? { machines: normalizeNames(value.machines) } : {}),
-    machinePolicy: normalizePolicy(value.machinePolicy),
-    legacyPolicy: value.machinePolicy === undefined || value.machinePolicy === null,
     createdAt: text("createdAt"),
     updatedAt: text("updatedAt"),
   }
@@ -262,7 +259,6 @@ function normalizeTemplate(raw) {
     description: text("description"),
     systemPrompt: text("systemPrompt"),
     workdir: text("workdir"),
-    machinePolicy: normalizePolicy(value.machinePolicy),
     builtinPreset: value.builtinPreset === true,
   }
 }
@@ -277,7 +273,6 @@ function templateCard(template) {
   top.append(el("span", "role-template-name", template.name), el("span", "role-template-badge", t("roles.template")))
   card.append(top)
   if (template.description !== "") card.append(el("span", "role-template-desc", template.description))
-  card.append(el("span", "role-template-summary", effectSummary(template.machinePolicy, [])))
   card.addEventListener("click", () => void createRoleFromTemplate(template))
   return card
 }
@@ -361,7 +356,7 @@ async function createRoleFromTemplate(template) {
     skills: [],
     mcpServers: [],
     extensions: [],
-    machinePolicy: payloadPolicy(template.machinePolicy),
+    machines: ["local"],
   }
   try {
     const saved = await request(ROLES_API, { method: "POST", body })
@@ -373,7 +368,7 @@ async function createRoleFromTemplate(template) {
       description: typeof raw.description === "string" ? raw.description : template.description,
       workdir: typeof raw.workdir === "string" ? raw.workdir : template.workdir,
       systemPrompt: typeof raw.systemPrompt === "string" ? raw.systemPrompt : template.systemPrompt,
-      machinePolicy: raw.machinePolicy === undefined ? body.machinePolicy : raw.machinePolicy,
+      machines: Array.isArray(raw.machines) ? raw.machines : body.machines,
     })
     rolesState.templateBusy = ""
     rolesState.templatesOpen = false

@@ -5,6 +5,7 @@ import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { MEMORY_MIGRATIONS, SCHEMA_VERSION, migrate, openMemoryDb } from "../../src/memory/db.ts"
+import { ensureFocusArchiveTable } from "../../src/memory/focus-archive.ts"
 import { addMemory } from "../../src/memory/memories.ts"
 import {
   appliedMigrations,
@@ -261,7 +262,7 @@ test("migrations past schema 38 add deliverable and acked_by to focus and focus_
       if (item.version > 38) continue
       applied.run(item.version, item.name, stamp)
     }
-    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66])
+    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67])
     for (const table of ["focus", "focus_archive"]) {
       const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>).map((row) =>
         String(row.name ?? ""),
@@ -342,13 +343,114 @@ test("migration 66 clears stored roots and default_root while preserving machine
     legacy.close()
     const db = openMemoryDb(file)
     try {
-      assert.equal(SCHEMA_VERSION, 66)
-      assert.equal(Number(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value), 66)
+      assert.equal(SCHEMA_VERSION, 67)
+      assert.equal(Number(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value), 67)
       const row = db.prepare("SELECT name, tags_json, roots_json, default_root FROM machines WHERE id = 'mach-old'").get() as Record<string, unknown>
       assert.equal(row.name, "old-box")
       assert.equal(row.tags_json, '["dev"]')
       assert.equal(row.roots_json, "[]")
       assert.equal(row.default_root, "")
+    } finally {
+      db.close()
+    }
+  } finally {
+    cleanup(file)
+  }
+})
+
+function seedMigration67LegacyRoles(seed: ReturnType<typeof openMemoryDb>): void {
+  const stamp = "2026-01-01T00:00:00.000Z"
+  const insertMachine = seed.prepare(
+    "INSERT INTO machines(id, name, kind, host, port, username, tags_json, created_at, updated_at) VALUES (?, ?, 'ssh', ?, ?, ?, ?, ?, ?)",
+  )
+  insertMachine.run("mach-dev", "dev-box", "127.0.0.1", 22, "root", '["dev"]', stamp, stamp)
+  insertMachine.run("mach-prod", "prod-box", "127.0.0.1", 22, "root", '["prod"]', stamp, stamp)
+  const policy = (machines: Record<string, unknown>) => JSON.stringify({ version: 1, machines })
+  const insertRole = seed.prepare(
+    "INSERT INTO roles (id, name, workdir, skills_json, mcp_servers_json, extensions_json, machines_json, machine_policy_json, created_at, updated_at) VALUES (?, ?, '', '[]', '[]', '[]', ?, ?, ?, ?)",
+  )
+  insertRole.run("role-local-only", "legacy-local-only", null, policy({ mode: "local-only", ids: [], tags: [], default: "local" }), stamp, stamp)
+  insertRole.run("role-selected", "legacy-selected", null, policy({ mode: "selected", ids: ["mach-dev"], tags: [], default: "mach-prod" }), stamp, stamp)
+  insertRole.run("role-tagged", "legacy-tagged", null, policy({ mode: "tagged", ids: [], tags: ["dev"], default: "local" }), stamp, stamp)
+  insertRole.run("role-any", "legacy-any", null, policy({ mode: "any", ids: [], tags: [], default: "local" }), stamp, stamp)
+  insertRole.run("role-empty", "legacy-empty", "", policy({ mode: "tagged", ids: [], tags: ["prod"], default: "local" }), stamp, stamp)
+  insertRole.run("role-explicit", "legacy-explicit", JSON.stringify(["local", "mach-prod"]), policy({ mode: "selected", ids: ["mach-dev"], tags: [], default: "local" }), stamp, stamp)
+  ensureFocusArchiveTable(seed)
+  const legacySnapshot = (id: string, name: string, machinePolicy: Record<string, unknown>) =>
+    JSON.stringify({
+      id,
+      name,
+      description: "",
+      systemPrompt: "",
+      workdir: "",
+      skills: [],
+      mcpServers: [],
+      extensions: [],
+      machinePolicy,
+      createdAt: stamp,
+      updatedAt: stamp,
+    })
+  seed
+    .prepare("INSERT INTO focus (id, text, title, state, role_snapshot_json, machine_id, updated_at) VALUES (?, ?, ?, 'open', ?, ?, ?)")
+    .run(
+      "foc-legacy-tagged",
+      "legacy tagged",
+      "legacy tagged",
+      legacySnapshot("role-tagged", "legacy-tagged", { version: 1, machines: { mode: "tagged", ids: [], tags: ["dev"], default: "local" } }),
+      "mach-prod",
+      stamp,
+    )
+  seed
+    .prepare("INSERT INTO focus_archive (archived_at, id, text, title, state, role_snapshot_json, machine_id, updated_at) VALUES (?, ?, ?, ?, 'done', ?, ?, ?)")
+    .run(
+      stamp,
+      "foc-legacy-any",
+      "legacy any",
+      "legacy any",
+      legacySnapshot("role-any", "legacy-any", { version: 1, machines: { mode: "any", ids: [], tags: [], default: "local" } }),
+      "mach-dev",
+      stamp,
+    )
+}
+
+test("migration 67 converts legacy role machine policies and snapshots into explicit machines", () => {
+  const file = tempDbFile()
+  try {
+    const seed = openMemoryDb(file)
+    seedMigration67LegacyRoles(seed)
+    seed.exec("DELETE FROM schema_migrations WHERE version = 67")
+    seed.prepare("UPDATE meta SET value = '66' WHERE key = 'schema_version'").run()
+    seed.close()
+    const db = openMemoryDb(file)
+    try {
+      assert.equal(SCHEMA_VERSION, 67)
+      assert.equal(Number(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value), 67)
+      const roleColumns = (db.prepare("PRAGMA table_info(roles)").all() as Array<Record<string, unknown>>).map((row) => String(row.name ?? ""))
+      assert.ok(roleColumns.includes("machines_json"))
+      assert.ok(roleColumns.includes("machine_policy_json"))
+      const expectedRoles: Array<[string, string[]]> = [
+        ["role-local-only", ["local"]],
+        ["role-selected", ["local", "mach-dev", "mach-prod"]],
+        ["role-tagged", ["local", "mach-dev"]],
+        ["role-any", ["local", "mach-dev", "mach-prod"]],
+        ["role-empty", ["local", "mach-prod"]],
+        ["role-explicit", ["local", "mach-prod"]],
+      ]
+      for (const [id, expected] of expectedRoles) {
+        const row = db.prepare("SELECT machines_json, machine_policy_json FROM roles WHERE id = ?").get(id) as { machines_json?: string | null; machine_policy_json?: string | null }
+        assert.deepEqual(JSON.parse(String(row.machines_json)), expected, id)
+        assert.equal(row.machine_policy_json, "{}", id)
+      }
+      const snapshotOf = (table: string, id: string) => {
+        const row = db.prepare(`SELECT role_snapshot_json FROM ${table} WHERE id = ?`).get(id) as Record<string, unknown>
+        return JSON.parse(String(row.role_snapshot_json)) as Record<string, unknown>
+      }
+      const focusSnapshot = snapshotOf("focus", "foc-legacy-tagged")
+      assert.deepEqual(focusSnapshot.machines, ["local", "mach-dev", "mach-prod"])
+      assert.equal("machinePolicy" in focusSnapshot, false)
+      const archiveSnapshot = snapshotOf("focus_archive", "foc-legacy-any")
+      assert.deepEqual(archiveSnapshot.machines, ["local", "mach-dev", "mach-prod"])
+      assert.equal("machinePolicy" in archiveSnapshot, false)
     } finally {
       db.close()
     }

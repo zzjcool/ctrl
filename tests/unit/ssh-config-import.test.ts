@@ -13,7 +13,6 @@ import { openMemoryDb } from "../../src/memory/db.ts"
 import { resolveFocusPiConfig } from "../../src/runtime/pi-config.ts"
 import { handleMachinesRoutes } from "../../src/server/machines-routes.ts"
 import type { AppContext } from "../../src/server/route-shared.ts"
-import { roleTemplates } from "../../src/shared/machine-types.ts"
 import { startSshdFixture, type SshdFixture } from "../support/sshd.ts"
 import { rmTreeSync } from "../support/scratch.ts"
 
@@ -413,14 +412,9 @@ async function verifySshConfigMachine(env: ImportEnv, fixture: SshdFixture, id: 
 async function runRemoteToolsForImportedMachine(env: ImportEnv, id: string): Promise<void> {
   const config = resolveFocusPiConfig({ ctrlRoot: env.root })
   const roleService = createRoleService({ db: env.db, config })
-  const template = roleTemplates().find((entry) => entry.id === "preset-remote-developer")
-  assert.ok(template)
-  const policy = {
-    ...template.machinePolicy,
-    machines: { ...template.machinePolicy.machines, default: id },
-    limits: { bashTimeoutSec: 2, maxConcurrent: 2 },
-  }
-  const role = await roleService.createRole({ name: "ssh-import-dev", workdir: env.workDir, machinePolicy: policy })
+  const role = await roleService.createRole({ name: "ssh-import-dev", workdir: env.workDir, machines: [id] })
+  assert.deepEqual(role.machines, ["local", id])
+  assert.equal(Object.hasOwn(role, "machinePolicy"), false)
 
   const pi = await import("@earendil-works/pi-coding-agent")
   const runtime: RemoteToolRuntime = {

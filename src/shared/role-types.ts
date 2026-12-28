@@ -1,6 +1,5 @@
 import type { CapabilityKind, CapabilitySource } from "./capability-types.ts"
-import { parseRoleMachinePolicy, type RoleMachinePolicy } from "./machine-types.ts"
-import { explicitRoleMachines } from "./role-machines.ts"
+import { explicitRoleMachines, normalizeRoleMachinesList } from "./role-machines.ts"
 
 export interface RoleCapabilitySnapshot {
   id: string
@@ -26,7 +25,6 @@ export interface Role {
   extensions: string[]
   capabilities?: RoleCapabilitySnapshot[]
   machines?: string[]
-  machinePolicy?: RoleMachinePolicy
   createdAt: string
   updatedAt: string
 }
@@ -142,9 +140,9 @@ export function parseRoleSnapshot(value: unknown): Role | undefined {
   }
   const capabilities = parseCapabilityList(record.capabilities)
   if (capabilities === null) return undefined
-  const machines = explicitRoleMachines(record)
-  if (record.machines !== undefined && machines === undefined) return undefined
-  const machinePolicy = parseStoredMachinePolicy(record.machinePolicy)
+  const explicit = explicitRoleMachines(record)
+  if (record.machines !== undefined && explicit === undefined) return undefined
+  const machines = explicit ?? legacySnapshotMachines(record.machinePolicy)
   return {
     id,
     name,
@@ -156,10 +154,25 @@ export function parseRoleSnapshot(value: unknown): Role | undefined {
     extensions,
     ...(capabilities === undefined ? {} : { capabilities }),
     ...(machines === undefined ? {} : { machines }),
-    ...(machinePolicy === undefined ? {} : { machinePolicy }),
     createdAt,
     updatedAt,
   }
+}
+
+function legacySnapshotMachines(raw: unknown): string[] | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
+  const machines = (raw as Record<string, unknown>).machines
+  if (typeof machines !== "object" || machines === null || Array.isArray(machines)) return undefined
+  const record = machines as Record<string, unknown>
+  const mode = typeof record.mode === "string" ? record.mode : "local-only"
+  if (mode === "local-only") return ["local"]
+  if (mode !== "selected") return undefined
+  const ids: string[] = []
+  if (Array.isArray(record.ids)) {
+    for (const entry of record.ids) if (typeof entry === "string") ids.push(entry)
+  }
+  if (typeof record.default === "string") ids.push(record.default)
+  return normalizeRoleMachinesList(ids)
 }
 
 export function cloneRole(role: Role): Role {
@@ -174,19 +187,9 @@ export function cloneRole(role: Role): Role {
     extensions: [...role.extensions],
     ...(role.capabilities === undefined ? {} : { capabilities: structuredClone(role.capabilities) }),
     ...(role.machines === undefined ? {} : { machines: [...role.machines] }),
-    ...(role.machinePolicy === undefined ? {} : { machinePolicy: structuredClone(role.machinePolicy) }),
     createdAt: role.createdAt,
     updatedAt: role.updatedAt,
   }
-}
-
-export function parseStoredMachinePolicy(value: unknown): RoleMachinePolicy | undefined {
-  if (value === undefined || value === null) return undefined
-  if (typeof value === "object" && !Array.isArray(value) && Object.keys(value as Record<string, unknown>).length === 0) {
-    return undefined
-  }
-  const parsed = parseRoleMachinePolicy(value)
-  return parsed.ok ? parsed.policy : undefined
 }
 
 export function roleSnapshotKey(role: Role | undefined): string {
@@ -202,6 +205,5 @@ export function roleSnapshotKey(role: Role | undefined): string {
     extensions: role.extensions,
     ...(role.capabilities === undefined ? {} : { capabilities: role.capabilities }),
     ...(role.machines === undefined ? {} : { machines: role.machines }),
-    ...(role.machinePolicy === undefined ? {} : { machinePolicy: role.machinePolicy }),
   })
 }

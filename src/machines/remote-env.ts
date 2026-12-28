@@ -1,71 +1,45 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { Machine, RoleMachinePolicy } from "../shared/machine-types.ts"
+import type { Machine } from "../shared/machine-types.ts"
 import type { RoleSnapshot } from "../shared/role-types.ts"
 import { parseRoleSnapshot } from "../shared/role-types.ts"
-import { explicitRoleMachines, parseStoredRoleMachines, roleMachineBindingPolicy } from "../shared/role-machines.ts"
+import { explicitRoleMachines, parseStoredRoleMachines } from "../shared/role-machines.ts"
 import {
   LOCAL_MACHINE_ID,
   cleanRemotePath,
-  effectiveRoleMachinePolicy,
-  machineAllowedByRolePolicy,
-  remoteRoleApprovalAllows,
-  remoteRoleToolAllowed,
   validateRemoteAbsolutePath,
 } from "../shared/machine-types.ts"
 import { getRemoteMachineFromDb, machineView, recordMachineAudit } from "./service.ts"
 import { base64Text, classifySshStderr, execSsh, isMachineFailure, machineFailure, readPinnedHostKey, shellQuote } from "./ssh.ts"
 
-export function parsePolicyJson(raw: unknown): RoleMachinePolicy | undefined {
-  if (typeof raw !== "string" || raw.trim() === "") return undefined
-  try {
-    const value = JSON.parse(raw) as unknown
-    if (typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 0) return undefined
-    return effectiveRoleMachinePolicy({ machinePolicy: value })
-  } catch {
-    return undefined
-  }
-}
-
-export interface RoleMachinePolicyRow {
+interface RemoteRoleRow {
   id: string
   name: string
-  policy: RoleMachinePolicy
   machines?: string[]
-  raw: RoleMachinePolicy | undefined
 }
 
-function readRolePolicyRaw(db: DatabaseSync, roleId: string): Record<string, unknown> | undefined {
+function readRoleRow(db: DatabaseSync, roleId: string): RemoteRoleRow | undefined {
+  let row: Record<string, unknown> | undefined
   try {
-    return db
-      .prepare("SELECT id, name, machine_policy_json, machines_json FROM roles WHERE id = ?")
-      .get(roleId) as Record<string, unknown> | undefined
+    row = db.prepare("SELECT id, name, machines_json FROM roles WHERE id = ?").get(roleId) as Record<string, unknown> | undefined
   } catch {
     try {
-      return db.prepare("SELECT id, name, machine_policy_json FROM roles WHERE id = ?").get(roleId) as Record<string, unknown> | undefined
+      row = db.prepare("SELECT id, name FROM roles WHERE id = ?").get(roleId) as Record<string, unknown> | undefined
     } catch {
       return undefined
     }
   }
-}
-
-export function loadRolePolicyRow(db: DatabaseSync, roleId: string): RoleMachinePolicyRow | undefined {
-  const row = readRolePolicyRaw(db, roleId)
   if (row === undefined) return undefined
-  const rawPolicy = parsePolicyJson(row.machine_policy_json)
   const machines = parseStoredRoleMachines(row.machines_json)
   return {
     id: String(row.id),
     name: String(row.name),
-    policy: roleMachineBindingPolicy({ machines, machinePolicy: rawPolicy }),
     ...(machines === undefined ? {} : { machines }),
-    raw: rawPolicy,
   }
 }
 
 export interface ResolvedRemoteRole {
   id?: string
   name?: string
-  policy?: RoleMachinePolicy
   machines?: string[]
   machineMismatch?: boolean
   fromSnapshot?: boolean
@@ -83,7 +57,6 @@ function roleFromSnapshot(snapshot: RoleSnapshot): ResolvedRemoteRole {
   return {
     id: snapshot.id,
     name: snapshot.name,
-    policy: roleMachineBindingPolicy(snapshot),
     ...(machines === undefined ? {} : { machines }),
     fromSnapshot: true,
   }
@@ -136,19 +109,17 @@ export function resolveRemoteRole(
     if (focus.snapshot !== undefined) return roleFromSnapshot(focus.snapshot)
   }
   if (input.roleId === undefined || input.roleId === "") return {}
-  const row = loadRolePolicyRow(db, input.roleId)
+  const row = readRoleRow(db, input.roleId)
   if (row === undefined) return {}
   return {
     id: row.id,
     name: row.name,
-    policy: row.policy,
     ...(row.machines === undefined ? {} : { machines: row.machines }),
   }
 }
 
 export interface AuthorizedRemote {
   machine: Machine
-  policy: RoleMachinePolicy
   roleId: string
   roleName: string
   cwd: string
@@ -161,7 +132,6 @@ export interface AuthorizeRemoteInput {
   roleId: string | undefined
   roleSnapshot?: RoleSnapshot
   cwd: string
-  tool?: string
   focusId?: string
   actor?: string
 }
@@ -169,9 +139,9 @@ export interface AuthorizeRemoteInput {
 function authorizeRoleForMachine(
   input: AuthorizeRemoteInput,
   machine: Machine,
-): { id: string; name: string; policy: RoleMachinePolicy } {
+): { id: string; name: string } {
   if ((input.roleId === undefined || input.roleId === "") && input.roleSnapshot === undefined) {
-    throw machineFailure("PERMISSION_DENIED", "remote focus requires a role with machinePolicy")
+    throw machineFailure("PERMISSION_DENIED", "remote focus requires a role with machine binding")
   }
   const resolved = resolveRemoteRole(input.db, {
     ...(input.roleId === undefined ? {} : { roleId: input.roleId }),
@@ -182,14 +152,14 @@ function authorizeRoleForMachine(
   if (resolved.machineMismatch === true) {
     throw machineFailure("PERMISSION_DENIED", `machine ${machine.name} is not the fixed machine for this focus`)
   }
-  if (resolved.id === undefined || resolved.name === undefined || resolved.policy === undefined) {
+  if (resolved.id === undefined || resolved.name === undefined) {
     throw machineFailure("PERMISSION_DENIED", "role no longer exists; reopen the Focus with a valid role")
   }
-  const explicitAllows = resolved.machines === undefined || resolved.machines.includes(machine.id)
-  if (!explicitAllows || !machineAllowedByRolePolicy(resolved.policy, machine)) {
-    throw machineFailure("PERMISSION_DENIED", `role ${resolved.name} is not allowed to use machine ${machine.name}`)
+  const explicitAllows = resolved.machines !== undefined && resolved.machines.includes(machine.id)
+  if (!explicitAllows) {
+    throw machineFailure("PERMISSION_DENIED", `role ${resolved.name} is not bound to machine ${machine.name}`)
   }
-  return { id: resolved.id, name: resolved.name, policy: resolved.policy }
+  return { id: resolved.id, name: resolved.name }
 }
 
 export function authorizeRemote(input: AuthorizeRemoteInput): AuthorizedRemote {
@@ -208,18 +178,9 @@ export function authorizeRemote(input: AuthorizeRemoteInput): AuthorizedRemote {
   if (readPinnedHostKey(input.ctrlRoot, machine) === undefined) {
     throw machineFailure("HOST_KEY_UNKNOWN", `machine ${machine.name} host key is not trusted`)
   }
-  if (input.tool !== undefined) {
-    if (!remoteRoleToolAllowed(role.policy, input.tool)) {
-      throw machineFailure("PERMISSION_DENIED", `role ${role.name} does not allow remote tool ${input.tool}`)
-    }
-    const approval = remoteRoleApprovalAllows(role.policy, input.tool)
-    if (!approval.ok) {
-      throw machineFailure("PERMISSION_DENIED", approval.reason)
-    }
-  }
   const cwdProblem = validateRemoteAbsolutePath(input.cwd)
   if (cwdProblem !== undefined) throw machineFailure("ROOT_NOT_FOUND", `invalid remote cwd: ${cwdProblem}`)
-  return { machine, policy: role.policy, roleId: role.id, roleName: role.name, cwd: cleanRemotePath("/", input.cwd) }
+  return { machine, roleId: role.id, roleName: role.name, cwd: cleanRemotePath("/", input.cwd) }
 }
 
 export interface RemotePathResolution {

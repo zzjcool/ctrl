@@ -1,10 +1,5 @@
-import {
-  LOCAL_MACHINE_ID,
-  effectiveRoleMachinePolicy,
-  machineAllowedByRolePolicy,
-  parseRoleMachinePolicy,
-} from "./machine-types.ts"
-import type { Machine, RoleMachinePolicy } from "./machine-types.ts"
+import { LOCAL_MACHINE_ID } from "./machine-types.ts"
+import type { Machine } from "./machine-types.ts"
 
 export const ROLE_MACHINES_MAX = 64
 
@@ -80,45 +75,6 @@ export function remoteMachineIds(machines: readonly string[]): string[] {
   return machines.filter((id) => id !== LOCAL_MACHINE_ID)
 }
 
-export function policyWithMachineBinding(
-  policy: RoleMachinePolicy,
-  machines: readonly string[],
-): RoleMachinePolicy {
-  const next = structuredClone(policy)
-  const ids = remoteMachineIds(normalizeRoleMachinesList(machines))
-  if (ids.length === 0) {
-    next.machines = { mode: "local-only", ids: [], tags: [], default: LOCAL_MACHINE_ID }
-  } else {
-    next.machines = { mode: "selected", ids, tags: [], default: LOCAL_MACHINE_ID }
-  }
-  return next
-}
-
-export function roleMachineBindingPolicy(role: { machines?: string[]; machinePolicy?: unknown } | undefined): RoleMachinePolicy {
-  const policy = effectiveRoleMachinePolicy(role)
-  const explicit = explicitRoleMachines(role)
-  if (explicit === undefined) return policy
-  return policyWithMachineBinding(policy, explicit)
-}
-
-export function roleAllowsMachine(
-  role: { id?: string; name?: string; machines?: string[]; machinePolicy?: unknown } | undefined,
-  machine: Machine,
-): boolean {
-  if (machine.kind === "local" || machine.id === LOCAL_MACHINE_ID) return true
-  if (role === undefined) return false
-  const explicit = explicitRoleMachines(role)
-  if (explicit !== undefined && !explicit.includes(machine.id)) return false
-  return machineAllowedByRolePolicy(roleMachineBindingPolicy(role), machine)
-}
-
-export function machineAllowedByRole(
-  role: { id?: string; name?: string; machines?: string[]; machinePolicy?: unknown } | undefined,
-  machine: Machine,
-): boolean {
-  return roleAllowsMachine(role, machine)
-}
-
 export function roleMachineCwdCandidate(
   roleWorkdir: string | undefined,
   repo: string | undefined,
@@ -128,12 +84,12 @@ export function roleMachineCwdCandidate(
   return undefined
 }
 
-export function parseRolePolicyWithMachines(
-  policyValue: unknown,
-  machines: readonly string[] | undefined,
-): { ok: true; policy: RoleMachinePolicy } | { ok: false; error: string } {
-  const parsed = parseRoleMachinePolicy(policyValue)
-  if (!parsed.ok) return parsed
-  if (machines === undefined) return parsed
-  return { ok: true, policy: policyWithMachineBinding(parsed.policy, machines) }
+export function roleAllowsMachine(
+  role: { id?: string; name?: string; machines?: string[] } | undefined,
+  machine: Machine,
+): boolean {
+  if (machine.kind === "local" || machine.id === LOCAL_MACHINE_ID) return true
+  if (role === undefined) return false
+  const explicit = explicitRoleMachines(role)
+  return explicit !== undefined && explicit.includes(machine.id)
 }

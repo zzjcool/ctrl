@@ -27,7 +27,6 @@ function normalizeRoleRow(raw) {
     mcpServers: list("mcpServers"),
     extensions: list("extensions"),
     ...(Array.isArray(value.machines) ? { machines: list("machines") } : {}),
-    machinePolicy: value.machinePolicy !== null && typeof value.machinePolicy === "object" ? value.machinePolicy : undefined,
   }
 }
 
@@ -40,14 +39,6 @@ function selectedRole() {
 function allowedRemoteIds(role) {
   if (role === undefined) return null
   if (Array.isArray(role.machines)) return new Set(role.machines.filter((id) => id !== "local"))
-  const policy = role.machinePolicy
-  const mode = policy && policy.machines && typeof policy.machines === "object" ? policy.machines.mode : "local-only"
-  if (mode === "selected" && Array.isArray(policy.machines.ids)) return new Set(policy.machines.ids)
-  if (mode === "tagged") {
-    const tags = Array.isArray(policy.machines.tags) ? policy.machines.tags : []
-    return new Set(machines.filter((machine) => (machine.tags ?? []).some((tag) => tags.includes(tag))).map((machine) => machine.id))
-  }
-  if (mode === "any") return new Set(machines.map((machine) => machine.id))
   return new Set()
 }
 
@@ -137,14 +128,6 @@ function updateLocationNote() {
   note.textContent = machine !== undefined ? t("focus.location-note-unbound-remote") : t("focus.location-note-default")
 }
 
-function enabledTools(role) {
-  const tools = role.machinePolicy && role.machinePolicy.tools && typeof role.machinePolicy.tools === "object"
-    ? role.machinePolicy.tools
-    : { read: true, grep: true, find: true, ls: true, write: false, edit: false, bash: false, codemode: true }
-  const names = ["read", "grep", "find", "ls", "write", "edit", "bash", "codemode"].filter((key) => tools[key] === true)
-  return names.length === 0 ? t("focus.role-tools-none") : names.join("/")
-}
-
 function updateRoleSummary() {
   const summary = byId("focus-role-summary")
   if (summary === null) return
@@ -155,7 +138,7 @@ function updateRoleSummary() {
     return
   }
   summary.hidden = false
-  summary.textContent = t("focus.role-summary", [role.skills.length, role.mcpServers.length, role.extensions.length, enabledTools(role)])
+  summary.textContent = t("focus.role-summary", [role.skills.length, role.mcpServers.length, role.extensions.length])
 }
 
 function updateLocationUi() {

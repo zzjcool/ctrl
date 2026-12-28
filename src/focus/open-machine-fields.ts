@@ -3,7 +3,7 @@ import type { JsonSchema } from "../engine/types.ts"
 export const FOCUS_OPEN_MACHINE_PROPERTIES: Record<string, JsonSchema> = {
   machine: {
     type: "string",
-    description: "Optional machine id or exact name (or local). With a role it must be one of the role's available machines; omitted defaults to local. Legacy machinePolicy-only roles keep their default machine. The chosen machine is fixed for the Focus lifecycle.",
+    description: "Optional machine id or exact name (or local). With a role it must be one of the role's available machines; omitted defaults to local. The chosen machine is fixed for the Focus lifecycle.",
   },
   cwd: {
     type: "string",

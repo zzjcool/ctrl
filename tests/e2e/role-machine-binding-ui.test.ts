@@ -230,14 +230,13 @@ async function createRoleInUi(page: PageContext, name: string): Promise<void> {
   await click(page, "#roles-new")
   await page.waitFor(`Boolean(document.querySelector('#roles-detail .role-form'))`, 15_000)
   assert.equal(await page.evaluate<number>(`document.querySelectorAll('#roles-detail .role-group').length`), 3)
+  assert.equal(await page.evaluate<number>(`document.querySelectorAll('#roles-detail .role-policy-section').length`), 1)
+  assert.equal(await page.evaluate<number>(`document.querySelectorAll('#roles-detail .role-tool-check, #roles-detail .role-tool-approval, #roles-detail .role-policy-mode, #roles-detail .role-policy-tags-input, #roles-detail .role-machine-default, #roles-detail .role-policy-summary, #roles-detail .role-policy-json').length`), 0)
+  assert.equal((await textOf(page, "#roles-detail")).includes("工具与权限"), false, "role editor omits tools and permissions")
   await setField(page, '#roles-detail input[name="name"]', name)
   await page.waitFor(`Boolean(document.querySelector('#roles-detail input.role-available-machine[value="${machineId}"]'))`, 15_000)
   await setChecked(page, `#roles-detail input.role-available-machine[value="${machineId}"]`, true)
-  await setChecked(page, '#roles-detail input.role-tool-check[data-tool="write"]', true)
-  await setChecked(page, '#roles-detail input.role-tool-check[data-tool="edit"]', true)
-  await setChecked(page, '#roles-detail input.role-tool-check[data-tool="bash"]', true)
-  await setField(page, '#roles-detail select.role-tool-approval[data-approval="remoteBash"]', "allow")
-  await setField(page, '#roles-detail select.role-tool-approval[data-approval="remoteWrite"]', "allow")
+  await page.waitFor(`Boolean(document.querySelector('#roles-detail input.role-available-machine[value="${machineId}"]')?.checked)`, 10_000)
   await click(page, "#roles-detail .role-btn-primary")
   const role = await waitApi(async () => {
     const reply = await api("GET", "/api/v1/roles")
@@ -245,13 +244,8 @@ async function createRoleInUi(page: PageContext, name: string): Promise<void> {
   }, "UI-created role")
   roleId = String(role.id)
   assert.deepEqual(role.machines, ["local", machineId])
-  assert.equal(role.machinePolicy?.machines.mode, "selected")
-  assert.deepEqual(role.machinePolicy?.machines.ids, [machineId])
-  assert.equal(role.machinePolicy?.machines.default, "local")
-  assert.equal(role.machinePolicy?.tools.write, true)
-  assert.equal(role.machinePolicy?.tools.bash, true)
-  assert.equal(role.machinePolicy?.approval.remoteBash, "allow")
-  assert.equal(role.machinePolicy?.approval.remoteWrite, "allow")
+  assert.equal(role.machinePolicy, undefined)
+  assert.equal("machinePolicy" in role, false)
 }
 
 async function createFocusInUi(page: PageContext): Promise<void> {
@@ -394,6 +388,9 @@ async function verifyVariant(variant: { name: string; viewport: Viewport; scheme
     const expected = variant.locale === "zh-CN" ? "可用机器" : "Available machines"
     const detailText = await textOf(page, "#roles-detail")
     assert.ok(detailText.includes(expected), `${variant.name}: available machines heading in ${detailText.slice(0, 240)}`)
+    assert.equal(detailText.includes("工具与权限") || detailText.includes("Tools & permissions"), false, `${variant.name}: role editor omits tools and permissions`)
+    assert.equal(await page.evaluate<number>(`document.querySelectorAll('#roles-detail .role-policy-section').length`), 1, `${variant.name}: role editor has one policy section`)
+    assert.equal(await page.evaluate<number>(`document.querySelectorAll('#roles-detail .role-tool-check, #roles-detail .role-tool-approval, #roles-detail .role-policy-mode, #roles-detail .role-policy-tags-input, #roles-detail .role-machine-default, #roles-detail .role-policy-summary, #roles-detail .role-policy-json').length`), 0, `${variant.name}: role editor has no legacy policy controls`)
     const state = await page.evaluate<{ localDisabled: boolean; localChecked: boolean; remoteChecked: boolean }>(`(() => {
       const local = document.querySelector('#roles-detail input.role-available-machine[value="local"]')
       const remote = document.querySelector('#roles-detail input.role-available-machine[value="${machineId}"]')
@@ -440,7 +437,8 @@ async function verifyVariant(variant: { name: string; viewport: Viewport; scheme
     assert.equal(cwdUi.placeholder.includes("/home/user/project"), true, `${variant.name}: cwd example placeholder ${cwdUi.placeholder}`)
     assert.equal(cwdUi.hintHidden, false, `${variant.name}: remote cwd hint visible`)
     assert.equal(cwdUi.hintMatches, true, `${variant.name}: remote cwd hint localized: ${cwdUi.hint}`)
-    assert.ok((await textOf(page, "#focus-role-summary")).length > 0, `${variant.name}: role capability summary`)
+    const expectedSummary = variant.locale === "zh-CN" ? "能力：0 skills · 0 MCP · 0 扩展" : "Capabilities: 0 skills · 0 MCP · 0 extensions"
+    assert.equal((await textOf(page, "#focus-role-summary")).trim(), expectedSummary, `${variant.name}: role capability summary`)
     await assertNoOverflow(page, `${variant.name} focus creation`)
     if (variant.viewport.mobile) {
       await assertTouchTargets(page, `${variant.name} focus creation`, ["#focus-role", "#focus-machine", "#focus-cwd"])

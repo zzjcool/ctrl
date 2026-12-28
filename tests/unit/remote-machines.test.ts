@@ -15,7 +15,7 @@ import { openMemoryDb } from "../../src/memory/db.ts"
 import { FakeFocusActorRuntime } from "../../src/ports/fake-focus-actor.ts"
 import type { FocusActorSpec } from "../../src/ports/focus-actor.ts"
 import { resolveFocusPiConfig } from "../../src/runtime/pi-config.ts"
-import { defaultRoleMachinePolicy, roleTemplates } from "../../src/shared/machine-types.ts"
+import { roleTemplates } from "../../src/shared/machine-types.ts"
 import { createMachineManageTool } from "../../src/tools/machine-manage.ts"
 import type { ToolContext } from "../../src/engine/types.ts"
 import { FocusGuardrails } from "../../src/focus/guardrails.ts"
@@ -55,7 +55,6 @@ interface RemoteSetup {
   machine: Record<string, unknown>
   roleService: ReturnType<typeof createRoleService>
   roleId: string
-  policy: ReturnType<typeof defaultRoleMachinePolicy>
 }
 
 async function setupRemote(fixture: SshdFixture, name = "dev-box", tags: string[] = ["dev", "inspect"]): Promise<RemoteSetup> {
@@ -85,14 +84,8 @@ async function setupRemote(fixture: SshdFixture, name = "dev-box", tags: string[
   assert.equal(online.ok, true)
   const config = resolveFocusPiConfig({ ctrlRoot: root })
   const roleService = createRoleService({ db, config })
-  const template = roleTemplates().find((entry) => entry.id === "preset-remote-developer")
-  assert.ok(template)
-  const policy = {
-    ...template.machinePolicy,
-    machines: { ...template.machinePolicy.machines, default: machineId },
-    limits: { bashTimeoutSec: 2, maxConcurrent: 2 },
-  }
-  const role = await roleService.createRole({ name: `remote-dev-${name}`, workdir: workDir, machinePolicy: policy })
+  const role = await roleService.createRole({ name: `remote-dev-${name}`, workdir: workDir, machines: [machineId] })
+  assert.deepEqual(role.machines, ["local", machineId])
   return {
     root,
     workDir,
@@ -104,7 +97,6 @@ async function setupRemote(fixture: SshdFixture, name = "dev-box", tags: string[
     machine: service.view(machineId, { detail: true }),
     roleService,
     roleId: role.id,
-    policy,
   }
 }
 
@@ -179,17 +171,18 @@ test("machine_manage is a single read-only control-plane tool in P1", async () =
   assert.equal(unknown.ok, false)
   const extra = await tool.execute({ action: "list", surprise: true }, TOOL_CTX)
   assert.equal(extra.ok, false)
-  const roleTemplate = roleTemplates().find((entry) => entry.id === "preset-remote-developer")
+  const templates = roleTemplates()
+  for (const entry of templates) assert.equal(Object.hasOwn(entry, "machinePolicy"), false)
+  const roleTemplate = templates.find((entry) => entry.id === "preset-remote-developer")
   assert.ok(roleTemplate)
   const roles = createRoleService({ db, config: resolveFocusPiConfig({ ctrlRoot: root }) })
   const copied = await roles.createRole({
     name: "template-copy",
-    workdir: "/srv/app",
-    machinePolicy: roleTemplate.machinePolicy,
+    workdir: root,
+    machines: ["local", String(created.id)],
   })
-  assert.equal(copied.machinePolicy?.machines.mode, "tagged")
-  assert.deepEqual(copied.machinePolicy?.machines.tags, ["dev"])
-  assert.equal(copied.machinePolicy?.machines.default, "")
+  assert.deepEqual(copied.machines, ["local", String(created.id)])
+  assert.equal(Object.hasOwn(copied, "machinePolicy"), false)
   db.close()
   rmTreeSync(root)
 })
@@ -285,10 +278,10 @@ async function checkRemoteToolBasics(
   assert.equal(failed.structured?.exit_code, 7)
   assert.match(failed.text, /boom/u)
   const started = Date.now()
-  const timedOut = await runTool(fixture, tools, "bash", { command: "sleep 10", timeout: 10 }, setup.workDir)
+  const timedOut = await runTool(fixture, tools, "bash", { command: "sleep 5", timeout: 1 }, setup.workDir)
   assert.equal(timedOut.isError, true)
   assert.match(`${timedOut.thrown ?? timedOut.text}`, /TIMEOUT|timed out/u)
-  assert.ok(Date.now() - started < 8_000)
+  assert.ok(Date.now() - started < 4_000)
   const controller = new AbortController()
   setTimeout(() => controller.abort(), 200)
   const cancelled = await runTool(fixture, tools, "bash", { command: "sleep 10", timeout: 10 }, setup.workDir, controller.signal)
@@ -313,7 +306,7 @@ async function checkRemoteToolBasics(
   assert.equal(leak.includes(fixture.clientKey.slice(0, 40)), false)
 }
 
-test("real sshd remote tools cover read/write/edit/bash, failures, timeout, cancel, OS permissions, policy and reconnect", async (t) => {
+test("real sshd remote tools cover read/write/edit/bash, failures, timeout, cancel, OS permissions, unified role tools and reconnect", async (t) => {
   const fixture = skipWithoutSshd(t)
   if (fixture === undefined) return
   const setup = await setupRemote(fixture, "tools-box")
@@ -322,6 +315,7 @@ test("real sshd remote tools cover read/write/edit/bash, failures, timeout, canc
   await checkRemoteToolBasics(fixture, tools, setup)
   const profileBefore = remoteToolProfile({ machineId: setup.machineId, roleId: setup.roleId, cwd: setup.workDir, ctrlRoot: setup.root, db: setup.db })
   assert.deepEqual(profileBefore.allowedCoding, ["read", "write", "edit", "bash", "grep", "find", "ls"])
+  assert.equal(profileBefore.codemode, true)
   const legacy = await setup.roleService.createRole({ name: "legacy-local-tools", workdir: setup.root })
   const legacyProfile = remoteToolProfile({ machineId: setup.machineId, roleId: legacy.id, cwd: setup.workDir, ctrlRoot: setup.root, db: setup.db })
   assert.deepEqual(legacyProfile.allowedCoding, [])
@@ -330,23 +324,28 @@ test("real sshd remote tools cover read/write/edit/bash, failures, timeout, canc
   assert.equal(legacyDefs.size, 0)
   const inspectorTemplate = roleTemplates().find((entry) => entry.id === "preset-read-only-inspector")
   assert.ok(inspectorTemplate)
+  assert.equal(Object.hasOwn(inspectorTemplate, "machinePolicy"), false)
   const inspector = await setup.roleService.createRole({
     name: "inspector-role",
     workdir: setup.workDir,
-    machinePolicy: { ...inspectorTemplate.machinePolicy, machines: { ...inspectorTemplate.machinePolicy.machines, default: setup.machineId } },
+    machines: [setup.machineId],
   })
   const inspectorProfile = remoteToolProfile({ machineId: setup.machineId, roleId: inspector.id, cwd: setup.workDir, ctrlRoot: setup.root, db: setup.db })
-  assert.deepEqual(inspectorProfile.allowedCoding, ["read", "grep", "find", "ls"])
+  assert.deepEqual(inspectorProfile.allowedCoding, ["read", "write", "edit", "bash", "grep", "find", "ls"])
   assert.equal(inspectorProfile.codemode, true)
   const inspectorDefs = await toolsFor(setup, fixture, inspector.id)
-  assert.deepEqual([...inspectorDefs.keys()].sort(), ["find", "grep", "ls", "read"])
+  assert.deepEqual([...inspectorDefs.keys()].sort(), ["bash", "edit", "find", "grep", "ls", "read", "write"])
   const inspectorRead = await runTool(fixture, inspectorDefs, "read", { path: "hello.txt" }, setup.workDir)
   assert.equal(inspectorRead.text.trim(), "remote-hello")
-  const disabledPolicy = { ...setup.policy, machines: { ...setup.policy.machines, mode: "local-only" as const, ids: [], tags: [], default: "local" } }
-  await setup.roleService.updateRole(setup.roleId, { machinePolicy: disabledPolicy })
+  const inspectorWrite = await runTool(fixture, inspectorDefs, "write", { path: "inspector.txt", content: "inspector-write\n" }, setup.workDir)
+  assert.equal(inspectorWrite.isError, false, inspectorWrite.thrown ?? inspectorWrite.text)
+  const inspectorBash = await runTool(fixture, inspectorDefs, "bash", { command: "cat inspector.txt" }, setup.workDir)
+  assert.equal(inspectorBash.isError, false, inspectorBash.thrown ?? inspectorBash.text)
+  assert.match(inspectorBash.text, /inspector-write/u)
+  await setup.roleService.updateRole(setup.roleId, { machines: ["local"] })
   const revoked = await runTool(fixture, tools, "read", { path: "hello.txt" }, setup.workDir)
   assert.match(revoked.thrown ?? revoked.text, /PERMISSION_DENIED/u)
-  await setup.roleService.updateRole(setup.roleId, { machinePolicy: setup.policy })
+  await setup.roleService.updateRole(setup.roleId, { machines: [setup.machineId] })
   setup.service.update(setup.machineId, { disabled: true })
   const disabled = await runTool(fixture, tools, "read", { path: "hello.txt" }, setup.workDir)
   assert.match(disabled.thrown ?? disabled.text, /MACHINE_DISABLED/u)
@@ -448,7 +447,7 @@ test("validateRemoteDirectory distinguishes invalid path, missing, non-directory
   }
 })
 
-test("Focus open binds remote machine plus cwd, validates policy and propagates location to workers", async (t) => {
+test("Focus open binds remote machine plus cwd, validates binding and propagates location to workers", async (t) => {
   const fixture = skipWithoutSshd(t)
   if (fixture === undefined) return
   const setup = await setupRemote(fixture, "focus-box")
@@ -469,8 +468,10 @@ test("Focus open binds remote machine plus cwd, validates policy and propagates 
     assert.ok(openedSpecs[0]?.machineId === setup.machineId)
     assert.ok(openedSpecs[0]?.systemPrompt?.includes("[执行位置]"))
     assert.ok(openedSpecs[0]?.systemPrompt?.includes("focus-box"))
+    assert.match(openedSpecs[0]?.systemPrompt ?? "", /access: rw/u)
     const messageText = runtime.messagesOf(focus.id)[0]?.text ?? ""
     assert.match(messageText, /\[执行位置\]/u)
+    assert.match(messageText, /access: rw/u)
     assert.match(messageText, new RegExp(setup.workDir.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"))
     const inspect = service.inspectFocus(focus.id) as { machineId?: string; machineName?: string; cwd: string }
     assert.equal(inspect.machineId, setup.machineId)
@@ -513,7 +514,7 @@ test("remote focus cwd validation uses SSH and update checks the same rules", as
     const focus = await service.openFocus({ ...base, cwd: setup.workDir })
     const roleWorkdirFocus = await service.openFocus({ ...base, title: "role workdir" })
     assert.equal(roleWorkdirFocus.cwd, setup.workDir)
-    const noCwdRole = await setup.roleService.createRole({ name: "no-cwd-role", machinePolicy: setup.policy })
+    const noCwdRole = await setup.roleService.createRole({ name: "no-cwd-role", machines: [setup.machineId] })
     await assert.rejects(
       () => service.openFocus({ ...base, role: noCwdRole.id }),
       /ROOT_NOT_FOUND: remote cwd is required for machine focus-cwd-box; enter an absolute working directory/u,
@@ -523,17 +524,20 @@ test("remote focus cwd validation uses SSH and update checks the same rules", as
     assert.equal(localFocus.machineId, undefined)
     assert.equal(localFocus.cwd, setup.root)
     await assert.rejects(
+      () => service.openFocus({ ...base, role: localRole.id }),
+      /PERMISSION_DENIED: role local-only-focus is not bound to machine focus-cwd-box/u,
+    )
+    await assert.rejects(
       () => service.openFocus({ title: "no role", goal: "x", stages: ["开始", "结束"], machine: setup.machineId, cwd: setup.workDir }),
-      /PERMISSION_DENIED/u,
+      /PERMISSION_DENIED: remote focus requires a role with machine binding/u,
     )
     const untrusted = setup.service.create({ name: "untrusted-box", host: "127.0.0.1", port: fixture.port, username: "root", tags: ["dev"] })
-    const anyPolicy = { ...setup.policy, machines: { ...setup.policy.machines, mode: "any" as const, default: "local" } }
-    await setup.roleService.updateRole(setup.roleId, { machinePolicy: anyPolicy })
+    await setup.roleService.updateRole(setup.roleId, { machines: [setup.machineId, String(untrusted.id)] })
     await assert.rejects(
       () => service.openFocus({ ...base, title: "untrusted", machine: String(untrusted.id) }),
       /HOST_KEY_UNKNOWN/u,
     )
-    await setup.roleService.updateRole(setup.roleId, { machinePolicy: setup.policy })
+    await setup.roleService.updateRole(setup.roleId, { machines: [setup.machineId] })
     const outsideFocus = await service.openFocus({ ...base, title: "outside", cwd: "/etc" })
     assert.equal(outsideFocus.cwd, "/etc")
     await assert.rejects(() => service.openFocus({ ...base, title: "missing", cwd: `${setup.workDir}/missing` }), /ROOT_NOT_FOUND: remote working directory does not exist/u)
@@ -587,14 +591,25 @@ test("remote acceptance checks run command, file and git on the workspace while 
   assert.equal(failing.passed, false)
   const inspectorTemplate = roleTemplates().find((entry) => entry.id === "preset-read-only-inspector")
   assert.ok(inspectorTemplate)
+  assert.equal(Object.hasOwn(inspectorTemplate, "machinePolicy"), false)
   const inspector = await setup.roleService.createRole({
     name: "readonly-check",
     workdir: setup.workDir,
-    machinePolicy: { ...inspectorTemplate.machinePolicy, machines: { ...inspectorTemplate.machinePolicy.machines, default: setup.machineId } },
+    machines: [setup.machineId],
+  })
+  const allowed = await verifyRemoteChecks(
+    [{ kind: "command", run: "cat hello.txt" }],
+    { cwd: setup.workDir, runtime: { ...runtime, roleId: inspector.id }, localVerify },
+  )
+  assert.equal(allowed.passed, true, JSON.stringify(allowed))
+  const localOnly = await setup.roleService.createRole({
+    name: "local-only-check",
+    workdir: setup.root,
+    machines: ["local"],
   })
   const denied = await verifyRemoteChecks(
     [{ kind: "command", run: "cat hello.txt" }],
-    { cwd: setup.workDir, runtime: { ...runtime, roleId: inspector.id }, localVerify },
+    { cwd: setup.workDir, runtime: { ...runtime, roleId: localOnly.id }, localVerify },
   )
   assert.equal(denied.passed, false)
   assert.match(denied.failureSummary ?? "", /PERMISSION_DENIED/u)

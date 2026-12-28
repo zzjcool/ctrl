@@ -6,10 +6,9 @@ import {
   LOCAL_MACHINE_ID,
   LOCAL_SSH_AUTH_REF,
   localMachine,
-  machineAllowedByRolePolicy,
   maskFingerprint,
-  parseRoleMachinePolicy,
 } from "../shared/machine-types.ts"
+import { parseStoredRoleMachines } from "../shared/role-machines.ts"
 import {
   deleteMachineCredential,
   ensureMachinesDirs,
@@ -40,7 +39,6 @@ import {
   listRemoteMachinesFromDb,
   machineView,
   machineRowByName,
-  parseJson,
   recordMachineAudit,
   rejectUnknown,
   rolesReferencingMachine,
@@ -154,19 +152,11 @@ export class MachineService {
   rolesFor(machine: Machine): RoleMachineRef[] {
     if (machine.kind === "local") {
       try {
-        const rows = this.db.prepare("SELECT id, name, machine_policy_json FROM roles ORDER BY name ASC").all() as Array<{
+        const rows = this.db.prepare("SELECT id, name FROM roles ORDER BY name ASC").all() as Array<{
           id: unknown
           name: unknown
-          machine_policy_json: unknown
         }>
-        return rows
-          .filter((row) => {
-            if (row.machine_policy_json === undefined || row.machine_policy_json === null) return true
-            const parsed = parseRoleMachinePolicy(parseJson<unknown>(row.machine_policy_json, {}))
-            if (!parsed.ok) return true
-            return parsed.policy.machines.default === LOCAL_MACHINE_ID || parsed.policy.machines.mode === "local-only" || parsed.policy.machines.default === ""
-          })
-          .map((row) => ({ id: String(row.id), name: String(row.name) }))
+        return rows.map((row) => ({ id: String(row.id), name: String(row.name) }))
       } catch {
         return []
       }
@@ -726,7 +716,7 @@ export class MachineService {
 
   verifyRoleMachineAccess(roleId: string | undefined, machine: Machine): { ok: true; role: unknown } | { ok: false; code: string; message: string } {
     if (machine.kind === "local") return { ok: true, role: undefined }
-    if (roleId === undefined) return { ok: false, code: "PERMISSION_DENIED", message: "PERMISSION_DENIED: remote focus requires a role with machinePolicy" }
+    if (roleId === undefined) return { ok: false, code: "PERMISSION_DENIED", message: "PERMISSION_DENIED: remote focus requires a role with machine binding" }
     let row: Record<string, unknown> | undefined
     try {
       row = this.db.prepare("SELECT * FROM roles WHERE id = ?").get(roleId) as Record<string, unknown> | undefined
@@ -734,16 +724,15 @@ export class MachineService {
       row = undefined
     }
     if (row === undefined) return { ok: false, code: "PERMISSION_DENIED", message: "PERMISSION_DENIED: role no longer exists" }
-    const parsed = parseRoleMachinePolicy(parseJson<unknown>(row.machine_policy_json, {}))
-    if (!parsed.ok || !machineAllowedByRolePolicy(parsed.policy, machine)) {
-      return { ok: false, code: "PERMISSION_DENIED", message: "PERMISSION_DENIED: role machine policy does not allow this machine" }
+    const machines = parseStoredRoleMachines(row.machines_json)
+    if (machines === undefined || !machines.includes(machine.id)) {
+      return { ok: false, code: "PERMISSION_DENIED", message: `PERMISSION_DENIED: role ${String(row.name)} is not bound to machine ${machine.name}` }
     }
-    const policy = parsed.policy
     if (machine.policy.disabled) return { ok: false, code: "MACHINE_DISABLED", message: "MACHINE_DISABLED: machine is disabled" }
     if (machine.policy.allowedRoleIds.length > 0 && !machine.policy.allowedRoleIds.includes(roleId)) {
       return { ok: false, code: "PERMISSION_DENIED", message: "PERMISSION_DENIED: machine allowedRoleIds does not include this role" }
     }
-    return { ok: true, role: { id: String(row.id), name: String(row.name), policy } }
+    return { ok: true, role: { id: String(row.id), name: String(row.name) } }
   }
 }
 
