@@ -6,20 +6,30 @@ import { test, type TestContext } from "node:test"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { MachineService } from "../../src/machines/service.ts"
 import {
+  DARWIN_METRICS_SCRIPT,
   MACHINE_METRICS_CACHE_TTL_MS,
+  MACHINE_METRICS_DARWIN_SSH_TIMEOUT_MS,
   MACHINE_METRICS_FAILURE_MAX_MS,
   MACHINE_METRICS_FAILURE_TTL_MS,
   MACHINE_METRICS_MAX_CONCURRENT,
   MACHINE_METRICS_SSH_TIMEOUT_MS,
+  REMOTE_METRICS_SCRIPT,
   computeCpuPercent,
   computeNetRates,
   createMachineMetricsCollector,
+  isDarwinMachine,
   memoryMetrics,
   parseCpuStat,
+  parseDarwinCpuUsage,
+  parseDarwinMemory,
+  parseDarwinMetrics,
+  parseDarwinMetricsReadings,
+  parseDarwinNetStat,
   parseMemInfo,
   parseNetDev,
   parseRemoteMetrics,
   parseRemoteMetricsReadings,
+  remoteMetricsScriptFor,
   type MachineMetricsSample,
 } from "../../src/machines/metrics.ts"
 import { machineFailure } from "../../src/machines/ssh.ts"
@@ -52,6 +62,49 @@ const REMOTE_SCRIPT_SAMPLE = [
   " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed",
   "    lo: 1999999 1 0 0 0 0 0 0 1999999 1 0 0 0 0 0 0",
   "  eth0: 3000 20 0 0 0 0 0 0 1500 15 0 0 0 0 0 0",
+  "__END__",
+].join("\n")
+
+const DARWIN_TOTAL_BYTES = 32 * 1024 * 1024 * 1024
+const DARWIN_USED_BYTES = (861228 + 165657 + 97798) * 16384
+
+const DARWIN_SCRIPT_SAMPLE = [
+  "__CTRL_METRICS__",
+  "__NET1__",
+  "Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll",
+  "lo0        16384 <Link#1>                       1000     0     900000     1000     0     900000     0",
+  "en0        1500  <Link#14>   <mac>                 100     0      10000       50     0       5000     0",
+  "en0        1500  192.168.8   192.168.8.118         100     -      10000       50     -       5000     -",
+  "en1        1500  <Link#15>   <mac>                  10     0       2000        5     0       1000     0",
+  "awdl0      1500  <Link#16>   <mac>                   2     0       5000        2     0       5000     0",
+  "utun3      1500  <Link#17>   <mac>                  99     0      99999       99     0      99999     0",
+  "anpi0      1500  <Link#4>    <mac>                   0     0          0        0     0          0     0",
+  "bridge0    1500  <Link#18>   <mac>                  50     0      50000       50     0      50000     0",
+  "en0        1500  fe80::1      fe80:1::1             100     -      10000       50     -       5000     -",
+  "__T1__",
+  "1000000000000000",
+  "__TOP__",
+  "Processes: 920 total, 2 running, 918 sleeping, 4029 threads",
+  "CPU usage: 2.96% user, 12.10% sys, 84.93% idle",
+  "__VM__",
+  "Mach Virtual Memory Statistics: (page size of 16384 bytes)",
+  "Pages free:                                    17937.",
+  "Pages active:                                 861228.",
+  "Pages inactive:                               893968.",
+  "Pages speculative:                              8407.",
+  "Pages throttled:                                   0.",
+  "Pages wired down:                             165657.",
+  "Pages purgeable:                               23004.",
+  "Pages occupied by compressor:                  97798.",
+  "__MEM__",
+  String(DARWIN_TOTAL_BYTES),
+  "__T2__",
+  "1000001500000000",
+  "__NET2__",
+  "Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll",
+  "lo0        16384 <Link#1>                       2000     0    1800000     2000     0    1800000     0",
+  "en0        1500  <Link#14>   <mac>                 200     0      25000       90     0      12500     0",
+  "en1        1500  <Link#15>   <mac>                  10     0       2000        5     0       1000     0",
   "__END__",
 ].join("\n")
 
@@ -151,6 +204,122 @@ test("remote output falls back to the script delay when timestamps are unusable"
   assert.equal(sample.netTxBps, 1000)
 })
 
+test("darwin cpu parser handles labeled percentages, spacing and missing or malformed samples", () => {
+  assert.equal(parseDarwinCpuUsage("Processes: 920 total\nCPU usage: 2.96% user, 12.10% sys, 84.93% idle\n"), 15.1)
+  assert.equal(parseDarwinCpuUsage("CPU usage: 5% user, 5% sys, 90% idle"), 10)
+  assert.equal(parseDarwinCpuUsage("  cpu usage: 10% user, 5% sys  "), 15)
+  assert.equal(parseDarwinCpuUsage("CPU usage: 150% user, 5% sys, 145% idle"), null)
+  assert.equal(parseDarwinCpuUsage("Processes: 1 total"), null)
+  assert.equal(parseDarwinCpuUsage("CPU usage: unavailable"), null)
+  assert.equal(parseDarwinCpuUsage(""), null)
+})
+
+test("darwin memory parser reads vm_stat pages and hw.memsize with safe fallbacks", () => {
+  const vm = DARWIN_SCRIPT_SAMPLE.slice(DARWIN_SCRIPT_SAMPLE.indexOf("__VM__\n"), DARWIN_SCRIPT_SAMPLE.indexOf("__MEM__\n"))
+  const memory = parseDarwinMemory(vm, String(DARWIN_TOTAL_BYTES))
+  assert.deepEqual(memory, { totalBytes: DARWIN_TOTAL_BYTES, availableBytes: DARWIN_TOTAL_BYTES - DARWIN_USED_BYTES })
+  const fallback = parseDarwinMemory([
+    "Mach Virtual Memory Statistics: (page size of 16384 bytes)",
+    "Pages free: 100.",
+    "Pages inactive: 200.",
+    "Pages speculative: 50.",
+  ].join("\n"), String(16384 * 1000))
+  assert.deepEqual(fallback, { totalBytes: 16384 * 1000, availableBytes: (100 + 200 + 50) * 16384 })
+  assert.equal(parseDarwinMemory("Pages active: 1.", String(DARWIN_TOTAL_BYTES)), null)
+  assert.equal(parseDarwinMemory(vm, "error"), null)
+  assert.equal(parseDarwinMemory(vm, "0"), null)
+  assert.equal(parseDarwinMemory("", ""), null)
+  const clamped = parseDarwinMemory([
+    "Mach Virtual Memory Statistics: (page size of 16384 bytes)",
+    "Pages active: 1000.",
+    "Pages wired down: 1000.",
+  ].join("\n"), String(16384 * 100))
+  assert.deepEqual(clamped, { totalBytes: 16384 * 100, availableBytes: 0 })
+})
+
+test("darwin netstat parser aggregates physical interfaces once and ignores virtual, loopback and malformed rows", () => {
+  const text = DARWIN_SCRIPT_SAMPLE.slice(DARWIN_SCRIPT_SAMPLE.indexOf("__NET1__\n"), DARWIN_SCRIPT_SAMPLE.indexOf("__T1__\n"))
+  assert.deepEqual(parseDarwinNetStat(text), { rx: 12000, tx: 6000 })
+  assert.equal(parseDarwinNetStat("netstat: permission denied"), null)
+  assert.equal(parseDarwinNetStat("lo0 16384 <Link#1> 1 0 999 1 0 999 0"), null)
+  assert.equal(parseDarwinNetStat("en0 1500 <Link#14> <mac> not numbers"), null)
+})
+
+test("darwin metrics sample parses cpu, memory and real-interval network rates into one payload", () => {
+  const readings = parseDarwinMetricsReadings(DARWIN_SCRIPT_SAMPLE)
+  assert.ok(readings)
+  assert.equal(readings.cpuPercent, 15.1)
+  assert.deepEqual(readings.net1, { rx: 12000, tx: 6000 })
+  assert.deepEqual(readings.net2, { rx: 27000, tx: 13500 })
+  assert.equal(readings.t1, 1000000000000000)
+  assert.equal(readings.t2, 1000001500000000)
+  const sample = parseDarwinMetrics(DARWIN_SCRIPT_SAMPLE, 1_700_000_000_000)
+  assert.ok(sample)
+  assert.equal(sample.available, true)
+  assert.equal(sample.sampledAt, new Date(1_700_000_000_000).toISOString())
+  assert.equal(sample.cpuPercent, 15.1)
+  assert.equal(sample.memUsedBytes, DARWIN_USED_BYTES)
+  assert.equal(sample.memTotalBytes, DARWIN_TOTAL_BYTES)
+  assert.equal(sample.memPercent, 53.6)
+  assert.equal(sample.netRxBps, 10000)
+  assert.equal(sample.netTxBps, 5000)
+  assert.equal(sample.error, null)
+  assert.equal(JSON.stringify(sample).includes("192.168.8"), false)
+})
+
+test("darwin metrics keep partial samples usable and reject errors, missing baseline and counter resets safely", () => {
+  const noNet2 = DARWIN_SCRIPT_SAMPLE.slice(0, DARWIN_SCRIPT_SAMPLE.indexOf("__NET2__")) + "__NET2__\n__END__\n"
+  const baseline = parseDarwinMetrics(noNet2, 1)
+  assert.ok(baseline)
+  assert.equal(baseline.available, true)
+  assert.equal(baseline.cpuPercent, 15.1)
+  assert.equal(baseline.netRxBps, null)
+  assert.equal(baseline.netTxBps, null)
+  const resetText = DARWIN_SCRIPT_SAMPLE.replace("en0        1500  <Link#14>   <mac>                 200     0      25000       90     0      12500     0", "en0        1500  <Link#14>   <mac>                 200     0       9000       90     0      12000     0")
+  const reset = parseDarwinMetrics(resetText, 1)
+  assert.ok(reset)
+  assert.equal(reset.available, true)
+  assert.equal(reset.netRxBps, null)
+  assert.equal(reset.netTxBps, null)
+  const noCpu = DARWIN_SCRIPT_SAMPLE.replace("CPU usage: 2.96% user, 12.10% sys, 84.93% idle", "CPU usage: unavailable")
+  const withoutCpu = parseDarwinMetrics(noCpu, 1)
+  assert.ok(withoutCpu)
+  assert.equal(withoutCpu.available, true)
+  assert.equal(withoutCpu.cpuPercent, null)
+  assert.equal(withoutCpu.memPercent, 53.6)
+  const noMem = DARWIN_SCRIPT_SAMPLE.replace("page size of 16384 bytes", "page size unknown")
+  const withoutMem = parseDarwinMetrics(noMem, 1)
+  assert.ok(withoutMem)
+  assert.equal(withoutMem.available, true)
+  assert.equal(withoutMem.memPercent, null)
+  assert.equal(parseDarwinMetrics("__CTRL_METRICS__\n__END__\n", 1), null)
+  const emptyMarkers = parseDarwinMetrics("__CTRL_METRICS__\n__TOP__\nnot a top sample\n__END__\n", 1)
+  assert.ok(emptyMarkers)
+  assert.equal(emptyMarkers.available, false)
+  assert.equal(emptyMarkers.error, "UNAVAILABLE")
+  assert.equal(parseDarwinMetrics("ssh: connection reset", 1), null)
+  assert.equal(parseDarwinMetrics("", 1), null)
+})
+
+test("darwin machines select the single read-only darwin script and longer hard timeout without changing linux", () => {
+  const mac = darwinMachine("mach-darwin")
+  assert.equal(isDarwinMachine(mac), true)
+  assert.equal(isDarwinMachine({ ...mac, health: { checkedAt: "2026-01-01T00:00:00.000Z", os: "linux" } }), false)
+  assert.equal(isDarwinMachine(remoteMachine("mach-linux")), false)
+  assert.equal(remoteMetricsScriptFor(mac), DARWIN_METRICS_SCRIPT)
+  assert.equal(remoteMetricsScriptFor(remoteMachine("mach-linux")), REMOTE_METRICS_SCRIPT)
+  assert.match(DARWIN_METRICS_SCRIPT, /netstat -ibn/)
+  assert.match(DARWIN_METRICS_SCRIPT, /top -l 1 -n 0/)
+  assert.match(DARWIN_METRICS_SCRIPT, /vm_stat/)
+  assert.match(DARWIN_METRICS_SCRIPT, /sysctl -n hw\.memsize/)
+  assert.match(DARWIN_METRICS_SCRIPT, /LC_ALL=C/)
+  assert.equal(DARWIN_METRICS_SCRIPT.split("netstat -ibn").length - 1, 2)
+  assert.equal(DARWIN_METRICS_SCRIPT.includes("/proc/"), false)
+  assert.equal(/(?:^|\n)\s*(?:sudo|rm|mv|cp|touch|mkdir|tee)\b/u.test(DARWIN_METRICS_SCRIPT), false)
+  assert.equal(MACHINE_METRICS_SSH_TIMEOUT_MS, 5000)
+  assert.equal(MACHINE_METRICS_DARWIN_SSH_TIMEOUT_MS, 9000)
+})
+
 function remoteMachine(id: string, state: Machine["state"] = "online", disabled = false): Machine {
   return {
     id,
@@ -165,6 +334,13 @@ function remoteMachine(id: string, state: Machine["state"] = "online", disabled 
     state,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
+  }
+}
+
+function darwinMachine(id: string): Machine {
+  return {
+    ...remoteMachine(id),
+    health: { checkedAt: "2026-01-01T00:00:00.000Z", os: "Darwin", arch: "arm64", home: "/Users/zheng", shell: "/bin/zsh" },
   }
 }
 
@@ -214,7 +390,7 @@ test("collector caches samples per machine for the ttl and deduplicates concurre
   await collector.sample(local)
   assert.equal(localCalls, 2)
 
-  const remote = remoteMachine("mach-cache")
+  const remote = darwinMachine("mach-cache")
   const pendingA = collector.sample(remote)
   const pendingB = collector.sample(remote)
   await new Promise((resolve) => setTimeout(resolve, 0))
@@ -277,6 +453,32 @@ test("collector bounds ssh concurrency, times out slow samples and normalizes fa
   assert.equal(JSON.stringify(failed).includes("secret stderr"), false, "ssh stderr never reaches the metrics payload")
 })
 
+test("collector applies the longer darwin timeout while keeping linux shorter and deduping concurrent calls", async () => {
+  let calls = 0
+  const collector = createMachineMetricsCollector({
+    ctrlRoot: "/tmp/none",
+    cacheTtlMs: 0,
+    sshTimeoutMs: 30,
+    darwinSshTimeoutMs: 220,
+    sampleRemote: () => {
+      calls += 1
+      return new Promise<MachineMetricsSample>(() => {})
+    },
+  })
+  const started = Date.now()
+  const [first, second] = await Promise.all([collector.sample(darwinMachine("mach-darwin-slow")), collector.sample(darwinMachine("mach-darwin-slow"))])
+  const darwinElapsed = Date.now() - started
+  assert.equal(calls, 1, "concurrent darwin requests share one in-flight sample")
+  assert.equal(first.error, "TIMEOUT")
+  assert.equal(second.error, "TIMEOUT")
+  assert.ok(darwinElapsed >= 170, `darwin timeout waited ${darwinElapsed}ms`)
+  const linuxStarted = Date.now()
+  const linux = await collector.sample(remoteMachine("mach-linux-slow"))
+  const linuxElapsed = Date.now() - linuxStarted
+  assert.equal(linux.error, "TIMEOUT")
+  assert.ok(linuxElapsed < 170, `linux timeout returned in ${linuxElapsed}ms`)
+})
+
 test("offline and disabled machines skip ssh sampling", async () => {
   let calls = 0
   const collector = createMachineMetricsCollector({
@@ -310,7 +512,7 @@ test("collector negatively caches failures with exponential backoff and resets a
       return sampleOf(calls)
     },
   })
-  const machine = remoteMachine("mach-backoff")
+  const machine = darwinMachine("mach-backoff")
   const first = await collector.sample(machine)
   assert.equal(first.available, false)
   assert.equal(first.error, "OFFLINE")

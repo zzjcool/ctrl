@@ -6,6 +6,7 @@ export const MACHINE_METRICS_CACHE_TTL_MS = 800
 export const MACHINE_METRICS_FAILURE_TTL_MS = 1_500
 export const MACHINE_METRICS_FAILURE_MAX_MS = 8_000
 export const MACHINE_METRICS_SSH_TIMEOUT_MS = 5_000
+export const MACHINE_METRICS_DARWIN_SSH_TIMEOUT_MS = 9_000
 export const MACHINE_METRICS_MAX_CONCURRENT = 4
 export const MACHINE_METRICS_LOCAL_MAX_AGE_MS = 15_000
 export const MACHINE_METRICS_SCRIPT_DELAY_MS = 1_000
@@ -14,6 +15,8 @@ const MEBIBYTE = 1024
 const PERCENT = 100
 const NET_SKIPPED = ["veth", "docker", "br-", "virbr", "cni-", "flannel"]
 const REMOTE_SECTION_MARKERS = new Set(["__T1__", "__STAT1__", "__NET1__", "__MEM__", "__T2__", "__STAT2__", "__NET2__"])
+const DARWIN_SECTION_MARKERS = new Set(["__NET1__", "__T1__", "__TOP__", "__VM__", "__MEM__", "__T2__", "__NET2__"])
+const DARWIN_NET_SKIPPED = [...NET_SKIPPED, "lo", "awdl", "llw", "anpi", "bridge", "ap", "gif", "stf", "utun", "p2p", "feth", "vmnet"]
 
 export interface CpuTotals {
   busy: number
@@ -61,6 +64,7 @@ export interface MachineMetricsCollectorOptions {
   now?: () => number
   cacheTtlMs?: number
   sshTimeoutMs?: number
+  darwinSshTimeoutMs?: number
   maxConcurrent?: number
   sampleLocal?: () => MachineMetricsSample | Promise<MachineMetricsSample>
   sampleRemote?: (machine: Machine) => Promise<MachineMetricsSample>
@@ -82,6 +86,24 @@ export const REMOTE_METRICS_SCRIPT = [
   "cat /proc/stat 2>/dev/null",
   "printf '\\n__NET2__\\n'",
   "cat /proc/net/dev 2>/dev/null",
+  "printf '\\n__END__\\n'",
+].join("\n")
+
+export const DARWIN_METRICS_SCRIPT = [
+  "printf '__CTRL_METRICS__\\n__NET1__\\n'",
+  "LC_ALL=C netstat -ibn 2>/dev/null",
+  "printf '\\n__T1__\\n'",
+  "date +%s%N 2>/dev/null || printf '0\\n'",
+  "printf '\\n__TOP__\\n'",
+  "LC_ALL=C top -l 1 -n 0 2>/dev/null",
+  "printf '\\n__VM__\\n'",
+  "LC_ALL=C vm_stat 2>/dev/null",
+  "printf '\\n__MEM__\\n'",
+  "sysctl -n hw.memsize 2>/dev/null",
+  "printf '\\n__T2__\\n'",
+  "date +%s%N 2>/dev/null || printf '0\\n'",
+  "printf '__NET2__\\n'",
+  "LC_ALL=C netstat -ibn 2>/dev/null",
   "printf '\\n__END__\\n'",
 ].join("\n")
 
@@ -247,7 +269,7 @@ export function parseRemoteMetricsReadings(stdout: string): RemoteMetricsReading
   }
 }
 
-function remoteElapsedMs(readings: RemoteMetricsReadings): number {
+function remoteElapsedMs(readings: { t1: number | null; t2: number | null }): number {
   if (readings.t1 !== null && readings.t2 !== null && readings.t2 > readings.t1) {
     const elapsed = (readings.t2 - readings.t1) / 1_000_000
     if (Number.isFinite(elapsed) && elapsed >= 200 && elapsed <= 10_000) return elapsed
@@ -278,6 +300,160 @@ export function parseRemoteMetrics(stdout: string, sampledAtMs: number = Date.no
   const readings = parseRemoteMetricsReadings(stdout)
   if (readings === null) return null
   return metricsFromRemoteReadings(readings, sampledAtMs)
+}
+
+function darwinPercentPart(line: string, label: string): number | null {
+  const match = new RegExp(`([0-9]+(?:\\.[0-9]+)?)%\\s*${label}\\b`, "iu").exec(line)
+  if (match === null) return null
+  const value = Number(match[1])
+  return finiteNonNegative(value) && value <= PERCENT ? value : null
+}
+
+export function parseDarwinCpuUsage(text: string): number | null {
+  const line = text.split(/\r?\n/u).map((entry) => entry.trim()).find((entry) => /^CPU usage:/iu.test(entry))
+  if (line === undefined) return null
+  const user = darwinPercentPart(line, "user")
+  const system = darwinPercentPart(line, "sys")
+  const idle = darwinPercentPart(line, "idle")
+  if (idle !== null) return roundOne(clampPercent(PERCENT - idle))
+  if (user !== null && system !== null) return roundOne(clampPercent(user + system))
+  return null
+}
+
+function darwinPageCount(pages: Map<string, number>, name: string): number | null {
+  const value = pages.get(name)
+  return value !== undefined && finiteNonNegative(value) ? value : null
+}
+
+export function parseDarwinMemory(vmStat: string, totalText: string): MemoryReading | null {
+  const total = Number.parseInt(totalText.trim().split(/\s+/u)[0] ?? "", 10)
+  if (!Number.isFinite(total) || total <= 0) return null
+  const pageMatch = /page size of (\d+) bytes/iu.exec(vmStat)
+  const pageSize = pageMatch === null ? 0 : Number(pageMatch[1])
+  if (!Number.isFinite(pageSize) || pageSize <= 0) return null
+  const pages = new Map<string, number>()
+  for (const rawLine of vmStat.split(/\r?\n/u)) {
+    const line = rawLine.trim().replace(/^"/u, "")
+    const colon = line.indexOf(":")
+    if (colon <= 0) continue
+    const key = line.slice(0, colon).replace(/"$/u, "").trim().toLowerCase()
+    const value = Number.parseInt(line.slice(colon + 1).trim(), 10)
+    if (!Number.isFinite(value) || value < 0) continue
+    pages.set(key, value)
+  }
+  const active = darwinPageCount(pages, "pages active")
+  const wired = darwinPageCount(pages, "pages wired down")
+  const compressor = darwinPageCount(pages, "pages occupied by compressor") ?? 0
+  let usedBytes: number
+  if (active !== null && wired !== null) {
+    usedBytes = (active + wired + compressor) * pageSize
+  } else {
+    const free = darwinPageCount(pages, "pages free")
+    if (free === null) return null
+    const inactive = darwinPageCount(pages, "pages inactive") ?? 0
+    const speculative = darwinPageCount(pages, "pages speculative") ?? 0
+    usedBytes = total - (free + inactive + speculative) * pageSize
+  }
+  const used = Math.min(total, Math.max(0, usedBytes))
+  return { totalBytes: total, availableBytes: total - used }
+}
+
+export function parseDarwinNetStat(text: string): NetTotals | null {
+  const interfaces = new Map<string, NetTotals>()
+  for (const rawLine of text.split(/\r?\n/u)) {
+    const line = rawLine.trim()
+    if (line === "" || !line.includes("<Link#")) continue
+    const fields = line.split(/\s+/u)
+    const name = fields[0]
+    if (name === undefined || name === "" || DARWIN_NET_SKIPPED.some((prefix) => name.startsWith(prefix))) continue
+    if (fields.length < 10) continue
+    const numeric = fields.slice(-7)
+    if (!numeric.every((value) => /^\d+$/u.test(value))) continue
+    const rx = Number(numeric[2])
+    const tx = Number(numeric[5])
+    if (!finiteNonNegative(rx) || !finiteNonNegative(tx)) continue
+    interfaces.set(name, { rx, tx })
+  }
+  if (interfaces.size === 0) return null
+  let rx = 0
+  let tx = 0
+  for (const totals of interfaces.values()) {
+    rx += totals.rx
+    tx += totals.tx
+  }
+  return { rx, tx }
+}
+
+export interface DarwinMetricsReadings {
+  t1: number | null
+  net1: NetTotals | null
+  cpuPercent: number | null
+  memory: MemoryReading | null
+  t2: number | null
+  net2: NetTotals | null
+}
+
+export function parseDarwinMetricsReadings(stdout: string): DarwinMetricsReadings | null {
+  const sections = new Map<string, string[]>()
+  let active = ""
+  let started = false
+  for (const line of stdout.split(/\r?\n/u)) {
+    if (line === "__CTRL_METRICS__") {
+      started = true
+      continue
+    }
+    if (line === "__END__") break
+    if (!started) continue
+    if (DARWIN_SECTION_MARKERS.has(line)) {
+      active = line
+      if (!sections.has(active)) sections.set(active, [])
+      continue
+    }
+    if (active === "") continue
+    sections.get(active)?.push(line)
+  }
+  if (!started || sections.size === 0) return null
+  const sectionText = (name: string): string => (sections.get(name) ?? []).join("\n")
+  return {
+    t1: parseStampNs(sectionText("__T1__")),
+    net1: parseDarwinNetStat(sectionText("__NET1__")),
+    cpuPercent: parseDarwinCpuUsage(sectionText("__TOP__")),
+    memory: parseDarwinMemory(sectionText("__VM__"), sectionText("__MEM__")),
+    t2: parseStampNs(sectionText("__T2__")),
+    net2: parseDarwinNetStat(sectionText("__NET2__")),
+  }
+}
+
+function metricsFromDarwinReadings(readings: DarwinMetricsReadings, sampledAtMs: number): MachineMetricsSample {
+  const memory = memoryMetrics(readings.memory)
+  const rates = computeNetRates(readings.net1, readings.net2, remoteElapsedMs(readings))
+  const hasReading = readings.cpuPercent !== null || memory !== null || rates !== null
+  if (!hasReading) return unavailableMetricsSample("UNAVAILABLE", sampledAtMs)
+  return {
+    available: true,
+    sampledAt: new Date(sampledAtMs).toISOString(),
+    cpuPercent: readings.cpuPercent,
+    memUsedBytes: memory?.usedBytes ?? null,
+    memTotalBytes: memory?.totalBytes ?? null,
+    memPercent: memory?.percent ?? null,
+    netRxBps: rates?.rxBps ?? null,
+    netTxBps: rates?.txBps ?? null,
+    error: null,
+  }
+}
+
+export function parseDarwinMetrics(stdout: string, sampledAtMs: number = Date.now()): MachineMetricsSample | null {
+  const readings = parseDarwinMetricsReadings(stdout)
+  if (readings === null) return null
+  return metricsFromDarwinReadings(readings, sampledAtMs)
+}
+
+export function isDarwinMachine(machine: Machine): boolean {
+  return (machine.health?.os ?? "").trim().toLowerCase() === "darwin"
+}
+
+export function remoteMetricsScriptFor(machine: Machine): string {
+  return isDarwinMachine(machine) ? DARWIN_METRICS_SCRIPT : REMOTE_METRICS_SCRIPT
 }
 
 function normalizeMetricCode(code: string): string {
@@ -313,14 +489,17 @@ interface RemoteExecConfig {
   homeDir?: string
   env?: NodeJS.ProcessEnv
   timeoutMs: number
+  darwinTimeoutMs: number
   now: () => number
 }
 
 async function defaultRemoteSample(machine: Machine, config: RemoteExecConfig): Promise<MachineMetricsSample> {
+  const darwin = isDarwinMachine(machine)
+  const timeoutMs = darwin ? config.darwinTimeoutMs : config.timeoutMs
   let result
   try {
-    result = await execSsh(machine, config.ctrlRoot, REMOTE_METRICS_SCRIPT, {
-      timeoutMs: config.timeoutMs,
+    result = await execSsh(machine, config.ctrlRoot, remoteMetricsScriptFor(machine), {
+      timeoutMs,
       maxOutputBytes: 256 * 1024,
       ...(config.homeDir === undefined ? {} : { homeDir: config.homeDir }),
       ...(config.env === undefined ? {} : { env: config.env }),
@@ -339,7 +518,8 @@ async function defaultRemoteSample(machine: Machine, config: RemoteExecConfig): 
     }
     return unavailableMetricsSample("UNAVAILABLE", config.now())
   }
-  const parsed = parseRemoteMetrics(result.stdout.toString("utf8"), config.now())
+  const stdout = result.stdout.toString("utf8")
+  const parsed = darwin ? parseDarwinMetrics(stdout, config.now()) : parseRemoteMetrics(stdout, config.now())
   return parsed ?? unavailableMetricsSample("UNAVAILABLE", config.now())
 }
 
@@ -399,6 +579,7 @@ export function createMachineMetricsCollector(options: MachineMetricsCollectorOp
   const now = options.now ?? Date.now
   const ttlMs = Math.max(0, Math.floor(options.cacheTtlMs ?? MACHINE_METRICS_CACHE_TTL_MS))
   const timeoutMs = Math.max(1, Math.floor(options.sshTimeoutMs ?? MACHINE_METRICS_SSH_TIMEOUT_MS))
+  const darwinTimeoutMs = Math.max(1, Math.floor(options.darwinSshTimeoutMs ?? MACHINE_METRICS_DARWIN_SSH_TIMEOUT_MS))
   const maxConcurrent = Math.max(1, Math.floor(options.maxConcurrent ?? MACHINE_METRICS_MAX_CONCURRENT))
   const queue: Array<() => void> = []
   let active = 0
@@ -407,6 +588,7 @@ export function createMachineMetricsCollector(options: MachineMetricsCollectorOp
     ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }),
     ...(options.env === undefined ? {} : { env: options.env }),
     timeoutMs,
+    darwinTimeoutMs,
     now,
   }
   const sampleLocal = options.sampleLocal ?? (() => defaultLocalSample(now()))
@@ -439,10 +621,11 @@ export function createMachineMetricsCollector(options: MachineMetricsCollectorOp
     if (machine.policy.disabled || machine.state === "disabled") return unavailableMetricsSample("DISABLED", now())
     if (machine.state !== "online") return unavailableMetricsSample(stateErrorCode(machine.state), now())
     await acquire()
+    const remoteTimeoutMs = isDarwinMachine(machine) ? darwinTimeoutMs : timeoutMs
     try {
       return await withTimeout(
         Promise.resolve().then(() => sampleRemote(machine)),
-        timeoutMs,
+        remoteTimeoutMs,
         unavailableMetricsSample("TIMEOUT", now()),
       )
     } catch (error) {
