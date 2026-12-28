@@ -297,6 +297,7 @@ test("mounting copy buttons is idempotent and labels each control", () => {
   const button = buttons[0] as FakeNode
   assert.equal(button.getAttribute("type"), "button")
   assert.equal(button.getAttribute("aria-label"), "复制代码")
+  assert.equal(button.getAttribute("aria-live"), "polite")
   assert.equal(button.textContent, "复制")
   assert.equal(prose.mountCodeCopy(container), 0)
   assert.equal(container.querySelectorAll(".prose-copy").length, 1)
@@ -440,6 +441,171 @@ test("a missing or rejected clipboard degrades to 复制失败 without throwing"
   missingButton.dispatchClick()
   await settle()
   assert.equal(missingButton.textContent, "复制失败")
+})
+
+function fallbackDocument(result: boolean): { doc: Record<string, any>; copied: string[]; created: Array<Record<string, any>> } {
+  const copied: string[] = []
+  const created: Array<Record<string, any>> = []
+  const body: Record<string, any> = {
+    children: [] as Array<Record<string, any>>,
+    appendChild(node: Record<string, any>) {
+      node.parentNode = doc
+      body.children.push(node)
+      return node
+    },
+    removeChild(node: Record<string, any>) {
+      body.children = body.children.filter((item: Record<string, any>) => item !== node)
+      node.parentNode = null
+      return node
+    },
+  }
+  const doc: Record<string, any> = {
+    body,
+    activeElement: null,
+    createElement(tag: string) {
+      const node: Record<string, any> = {
+        tagName: String(tag).toUpperCase(),
+        className: "",
+        value: "",
+        attributes: new Map<string, string>(),
+        parentNode: null,
+        focused: null,
+        selected: 0,
+        range: null,
+        setAttribute(name: string, value: string) {
+          node.attributes.set(name, value)
+        },
+        getAttribute(name: string) {
+          return node.attributes.get(name) ?? null
+        },
+        focus(options: unknown) {
+          node.focused = options
+          doc.activeElement = node
+        },
+        select() {
+          node.selected += 1
+        },
+        setSelectionRange(start: number, end: number) {
+          node.range = [start, end]
+        },
+        remove() {
+          body.removeChild(node)
+        },
+      }
+      created.push(node)
+      return node
+    },
+    execCommand(command: string) {
+      if (command !== "copy") return false
+      const area = created[created.length - 1]
+      if (area) copied.push(String(area.value))
+      return result
+    },
+  }
+  return { doc, copied, created }
+}
+
+test("a missing or rejected clipboard falls back to execCommand with the exact source", async () => {
+  resetTimers()
+  const scope = globalThis as unknown as Record<string, any>
+  const originalDocument = scope.document
+  const originalNavigator = scope.navigator
+  const source = "```text\n  leading  \n" + "T".repeat(64) + "\n\n尾随空格  \n```"
+  const fallback = fallbackDocument(true)
+  scope.document = fallback.doc
+  scope.navigator = { clipboard: undefined }
+  try {
+    const container = containerWith(source)
+    const clipboard = {
+      writeText: async () => {
+        throw new Error("denied")
+      },
+    }
+    assert.equal(prose.mountCodeCopy(container, { clipboard }), 1)
+    const button = container.querySelectorAll(".prose-copy")[0] as FakeNode
+    button.dispatchClick()
+    await settle()
+    const expected = container.querySelectorAll(".fence-code")[0]?.textContent ?? ""
+    assert.deepEqual(fallback.copied, [expected])
+    assert.equal(button.textContent, "已复制")
+    const created = fallback.created[0] as Record<string, any>
+    assert.equal(created.className, "copy-input")
+    assert.equal(created.getAttribute("readonly"), "")
+    assert.equal(created.getAttribute("aria-hidden"), "true")
+    assert.deepEqual(created.focused, { preventScroll: true })
+    assert.equal(created.selected, 1)
+    assert.deepEqual(created.range, [0, expected.length])
+    assert.deepEqual(fallback.doc.body.children, [])
+    const missing = containerWith("```js\nmissing clipboard\n```")
+    assert.equal(prose.mountCodeCopy(missing, { clipboard: null }), 1)
+    const missingButton = missing.querySelectorAll(".prose-copy")[0] as FakeNode
+    missingButton.dispatchClick()
+    await settle()
+    assert.equal(missingButton.textContent, "已复制")
+    assert.equal(fallback.copied.length, 2)
+  } finally {
+    scope.document = originalDocument
+    scope.navigator = originalNavigator
+  }
+})
+
+test("a failing fallback still reports 复制失败 when both clipboard paths fail", async () => {
+  resetTimers()
+  const scope = globalThis as unknown as Record<string, any>
+  const originalDocument = scope.document
+  const fallback = fallbackDocument(false)
+  scope.document = fallback.doc
+  try {
+    const container = containerWith("```js\nnever copied\n```")
+    const clipboard = {
+      writeText: async () => {
+        throw new Error("denied")
+      },
+    }
+    assert.equal(prose.mountCodeCopy(container, { clipboard }), 1)
+    const button = container.querySelectorAll(".prose-copy")[0] as FakeNode
+    button.dispatchClick()
+    await settle()
+    assert.equal(button.textContent, "复制失败")
+    assert.equal(fallback.copied.length, 1)
+    assert.equal(fallback.created.length, 1)
+    assert.deepEqual(fallback.doc.body.children, [])
+    advanceTimers(1600)
+    assert.equal(button.textContent, "复制")
+  } finally {
+    scope.document = originalDocument
+  }
+})
+
+test("overlapping clicks keep the latest outcome and reset the restore timer", async () => {
+  resetTimers()
+  const container = containerWith("```js\nrace copy\n```")
+  const pending: Array<{ resolve: () => void; reject: (error: Error) => void }> = []
+  const clipboard = {
+    writeText: () => new Promise<void>((resolve, reject) => {
+      pending.push({ resolve, reject })
+    }),
+  }
+  assert.equal(prose.mountCodeCopy(container, { clipboard }), 1)
+  const button = container.querySelectorAll(".prose-copy")[0] as FakeNode
+  button.dispatchClick()
+  button.dispatchClick()
+  assert.equal(pending.length, 2)
+  pending[1]?.resolve()
+  await settle()
+  assert.equal(button.textContent, "已复制")
+  pending[0]?.reject(new Error("late failure"))
+  await settle()
+  assert.equal(button.textContent, "已复制", "an older click never overwrites a newer success")
+  advanceTimers(1000)
+  assert.equal(button.textContent, "已复制")
+  button.dispatchClick()
+  pending[2]?.resolve()
+  await settle()
+  advanceTimers(1000)
+  assert.equal(button.textContent, "已复制", "a repeated click restarts the restore timer")
+  advanceTimers(600)
+  assert.equal(button.textContent, "复制")
 })
 
 test("incremental prosePatch renders mount copy buttons without duplicating or breaking blocks", () => {

@@ -16,6 +16,7 @@ import { nodeOf, setAttr, setClass, setHidden, setText } from "./iui-dom.js"
 import { iuiInvoke } from "./iui-eval.js"
 import { parseIui } from "./iui-parse.js"
 import { iuiVmRender } from "./iui-vm.js"
+import { copyText } from "./clipboard.js"
 
 const instances = new WeakMap()
 let instanceSeq = 0
@@ -222,19 +223,23 @@ async function sendNewTurn(inst, rawText) {
   }
 }
 
+const copyRuns = new WeakMap()
+
 async function copyAction(inst, rawText) {
   const text = rawText === null || rawText === undefined ? "" : String(rawText)
   if (text === "") return
+  const run = (copyRuns.get(inst) || 0) + 1
+  copyRuns.set(inst, run)
   const view = viewOf(inst.doc)
-  const nav = view?.navigator ?? (typeof navigator !== "undefined" ? navigator : null)
-  const clipboard = nav?.clipboard
-  try {
-    if (!clipboard || typeof clipboard.writeText !== "function") throw new Error(t("iui.clipboard-is-unavailable"))
-    await clipboard.writeText(text)
+  const result = await copyText(text, { document: inst.doc, window: view })
+  if (copyRuns.get(inst) !== run) return
+  if (result.ok) {
     setStatus(inst, t("tools.copied"), false)
-  } catch (error) {
-    setStatus(inst, t("iui.copy-failed-0", [error instanceof Error ? error.message : String(error)]), true)
+    return
   }
+  const error = result.error
+  const message = error instanceof Error ? error.message : t("iui.clipboard-is-unavailable")
+  setStatus(inst, t("iui.copy-failed-0", [message]), true)
 }
 
 function openUrlAction(inst, rawUrl) {

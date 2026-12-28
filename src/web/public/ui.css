@@ -601,3 +601,18 @@ button.is-busy:disabled {
     transition: none;
   }
 }
+
+.copy-input {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 4px;
+  height: 4px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  font-size: var(--text-body);
+  -webkit-user-select: text;
+  user-select: text;
+}

@@ -350,6 +350,29 @@ test("GenUI actions send turns, copy text and open only safe URLs", async () => 
   }
 })
 
+test("GenUI copy falls back to execCommand when the clipboard is unavailable or rejects", async () => {
+  const { host, doc, view } = iuiHost('<button onClick={() => GenUI.copy("iui-http-token")}>复制</button>')
+  Object.assign(view, { navigator: { clipboard: { writeText: async () => { throw new Error("denied") } } } })
+  const copied: string[] = []
+  const fallback = (doc as unknown as Record<string, unknown>).execCommand
+  ;(doc as unknown as Record<string, unknown>).execCommand = (command: string) => {
+    assert.equal(command, "copy")
+    const area = doc.body.children[doc.body.children.length - 1] as unknown as { value?: string } | undefined
+    copied.push(String(area?.value ?? ""))
+    return true
+  }
+  try {
+    iuiPaint(host)
+    ;(host.querySelector(".iui-button") as FakeElement).click()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(host.querySelector(".iui-status")?.textContent, "已复制")
+    assert.deepEqual(copied, ["iui-http-token"])
+    assert.equal(doc.body.children.filter((node) => node.nodeType === 1 && String(node.getAttribute("class") ?? "").includes("copy-input")).length, 0)
+  } finally {
+    ;(doc as unknown as Record<string, unknown>).execCommand = fallback
+  }
+})
+
 test("GenUI focus routing, copy failure and rate limit report status", async () => {
   const calls: Array<{ text: string; focusId: string }> = []
   setIuiFocusSender(async (payload) => {

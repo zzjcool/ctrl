@@ -199,6 +199,7 @@ test("copy writes the tool name, full pretty arguments and raw output to the cli
   nav.clipboard = { writeText: (text: string) => { copied.push(text); return Promise.resolve() } }
   try {
     click(card.copyBtn)
+    await new Promise((resolve) => setImmediate(resolve))
     assert.deepEqual(copied, ['[bash]\n{\n  "cmd": "echo hi"\n}\n\nhi'])
     assert.equal(card.copyBtn.textContent, "已复制")
   } finally {

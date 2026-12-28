@@ -520,7 +520,6 @@ async function finalizeStreaming(page: PageContext): Promise<Record<string, any>
       heads: fence ? fence.querySelectorAll('.fence-head').length : 0,
       gutters: fence ? fence.querySelectorAll('.fence-gutter').length : 0,
     }
-    host.remove()
     return result
   })()`)
 }
@@ -539,6 +538,12 @@ async function checkStreaming(devtools: Devtools, baseUrl: string): Promise<void
     assert.equal(finalized.copies, 1, "finalized block has one copy")
     assert.equal(finalized.heads, 1, "finalized block has one header")
     assert.equal(finalized.gutters, 1, "finalized block has one gutter")
+    await page.evaluate(`(() => { document.querySelector('#codeblock-stream-probe .prose-copy').click(); return true })()`)
+    await page.waitFor(`document.querySelector('#codeblock-stream-probe .prose-copy')?.textContent === '已复制'`, 5_000)
+    const streamCopied = await page.evaluate<string>(`navigator.clipboard.readText()`)
+    assert.equal(streamCopied, finalized.code, "streaming copy keeps the exact finalized source")
+    assert.equal(streamCopied.includes("1\n--- a/demo.ts"), false, "streaming copy never includes line numbers")
+    await page.evaluate(`document.getElementById('codeblock-stream-probe')?.remove()`)
     assert.deepEqual(consoleErrors(devtools.events, from), [], "streaming console errors")
   } finally {
     await page.close()

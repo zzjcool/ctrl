@@ -2,6 +2,7 @@ import { t } from "./i18n.js"
 import { el } from "./web-utils.js"
 import { iconMarkup } from "./icons.js"
 import { createModelPicker } from "./provider-model-picker.js"
+import { copyText as copyPlainText } from "./clipboard.js"
 import {
   PROTOCOLS,
   textOf,
@@ -160,34 +161,17 @@ function editorDirty(ctx, provider) {
 }
 
 function copyText(text) {
-  const fallback = () => {
-    try {
-      const area = document.createElement("textarea")
-      area.className = "provider-copy-proxy provider-textarea"
-      area.value = text
-      area.setAttribute("readonly", "")
-      document.body.appendChild(area)
-      if (typeof area.select === "function") area.select()
-      const ok = typeof document.execCommand === "function" ? document.execCommand("copy") : false
-      area.remove()
-      return Boolean(ok)
-    } catch {
-      return false
-    }
-  }
-  try {
-    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      return navigator.clipboard.writeText(text).then(() => true, () => fallback())
-    }
-  } catch {}
-  return Promise.resolve(fallback())
+  return copyPlainText(text).then((result) => result.ok)
 }
 
 function copyEndpoint(ctx, provider) {
   const refs = ctx.refs
   const text = refs ? refs.baseUrl.value.trim() || provider.baseUrl : provider.baseUrl
   const label = refs ? refs.copyLabel : null
+  const run = (ctx.copyRun || 0) + 1
+  ctx.copyRun = run
   void copyText(text).then((ok) => {
+    if (ctx.copyRun !== run) return
     if (label) {
       label.textContent = ok ? t("tools.copied") : t("focus.copy-failed")
       if (ctx.copyTimer) clearTimeout(ctx.copyTimer)

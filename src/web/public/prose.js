@@ -6,6 +6,7 @@ import { mermaidPaint } from "./mermaid.js"
 import { previewPaint } from "./preview.js"
 import { iuiPaint } from "./iui.js"
 import { proseArrive } from "./arrival.js"
+import { copyText } from "./clipboard.js"
 
 function renderProse(container, rawText) {
   const html = renderMarkdown(String(rawText ?? ""))
@@ -87,22 +88,10 @@ function timerHost() {
   return globalThis
 }
 
-function clipboardFor(options) {
-  if (options && options.clipboard !== undefined) return options.clipboard
-  if (typeof navigator !== "undefined" && navigator && navigator.clipboard) return navigator.clipboard
-  if (typeof window !== "undefined" && window && window.navigator && window.navigator.clipboard) return window.navigator.clipboard
-  return null
-}
-
 async function copyCodeText(text, clipboard) {
-  try {
-    const target = clipboard === undefined ? clipboardFor(null) : clipboard
-    if (!target || typeof target.writeText !== "function") return false
-    await target.writeText(String(text ?? ""))
-    return true
-  } catch {
-    return false
-  }
+  const options = clipboard === undefined ? {} : { clipboard }
+  const result = await copyText(text, options)
+  return result.ok
 }
 
 function proseCodeText(code) {
@@ -283,15 +272,22 @@ function mountCopyButton(fence, pre, code, options) {
   button.setAttribute("class", "prose-copy")
   button.setAttribute("aria-label", t("prose.copy-code"))
   button.setAttribute("title", t("prose.copy-code"))
+  button.setAttribute("aria-live", "polite")
   button.className = "prose-copy"
   button.textContent = COPY_LABEL
   let resetTimer = 0
+  let copyRun = 0
   button.addEventListener("click", () => {
+    const run = copyRun + 1
+    copyRun = run
     const host = timerHost()
     if (resetTimer !== 0) host.clearTimeout(resetTimer)
-    void copyCodeText(proseCodeText(code), options && options.clipboard).then((ok) => {
-      button.textContent = ok ? COPIED_LABEL : COPY_FAILED_LABEL
+    const clipboard = options && Object.prototype.hasOwnProperty.call(options, "clipboard") ? options.clipboard : undefined
+    void copyText(proseCodeText(code), clipboard === undefined ? {} : { clipboard }).then((result) => {
+      if (run !== copyRun) return
+      button.textContent = result.ok ? COPIED_LABEL : COPY_FAILED_LABEL
       resetTimer = host.setTimeout(() => {
+        if (run !== copyRun) return
         resetTimer = 0
         button.textContent = COPY_LABEL
       }, COPY_RESET_MS)

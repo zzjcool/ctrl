@@ -1,5 +1,6 @@
 import { t } from "./i18n.js"
 import { iconMarkup } from "./icons.js"
+import { copyText } from "./clipboard.js"
 
 const RESTORE_MS = 1200
 const DETAIL_LARGE_CHARS = 24 * 1024
@@ -246,14 +247,6 @@ function buildContent(doc, card) {
   }
 }
 
-function clipboardOf() {
-  if (typeof navigator !== "undefined" && navigator && navigator.clipboard) return navigator.clipboard
-  if (typeof window !== "undefined" && window && window.navigator && window.navigator.clipboard) {
-    return window.navigator.clipboard
-  }
-  return null
-}
-
 function clearTimerEntry(entry) {
   if (!entry || entry.id === null || entry.id === undefined) return
   if (entry.win && typeof entry.win.clearTimeout === "function") entry.win.clearTimeout(entry.id)
@@ -282,18 +275,20 @@ function markCopied(session, button, label) {
   scheduleRestore(session, button, label)
 }
 
+const copyRuns = new WeakMap()
+
 function copyValue(session, button, label, value) {
-  const clipboard = clipboardOf()
-  if (!clipboard || typeof clipboard.writeText !== "function") return
-  let result
-  try {
-    result = clipboard.writeText(String(value))
-  } catch {
-    return
-  }
-  const done = () => markCopied(session, button, label)
-  if (result && typeof result.then === "function") result.then(done, () => {})
-  else done()
+  const run = (copyRuns.get(button) || 0) + 1
+  copyRuns.set(button, run)
+  void copyText(String(value)).then((result) => {
+    if (!session.open || copyRuns.get(button) !== run) return
+    if (result.ok) {
+      markCopied(session, button, label)
+      return
+    }
+    button.textContent = t("focus.copy-failed")
+    scheduleRestore(session, button, label)
+  })
 }
 
 function attrOf(node, name) {

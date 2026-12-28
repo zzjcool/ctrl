@@ -374,7 +374,7 @@ test("the two action buttons copy their full text and restore their labels", asy
   assert.equal(win.pending(), 0, "closing clears the label restore timer")
 })
 
-test("copy failures and a missing clipboard stay silent", async () => {
+test("copy failures label failed and restore, and a missing clipboard does not throw", async () => {
   const { doc, win } = installDom({
     clipboard: {
       writeText: async () => {
@@ -387,8 +387,10 @@ test("copy failures and a missing clipboard stay silent", async () => {
   const copyArgs = byClass(dialog, "tool-detail-action")[0] as FakeNode
   assert.doesNotThrow(() => click(copyArgs))
   await flush()
+  assert.equal(copyArgs.textContent, "复制失败")
+  assert.deepEqual(win.delays(), [1200])
+  win.runAll()
   assert.equal(copyArgs.textContent, "复制参数")
-  assert.equal(win.pending(), 0)
   detail.closeToolDetail()
   stubGlobal("navigator", { clipboard: {} })
   const second = detail.openToolDetail(makeCard())
@@ -396,8 +398,9 @@ test("copy failures and a missing clipboard stay silent", async () => {
   const copyOutput = byClass(second, "tool-detail-action")[1] as FakeNode
   assert.doesNotThrow(() => click(copyOutput))
   await flush()
-  assert.equal(copyOutput.textContent, "复制输出")
+  assert.equal(copyOutput.textContent, "复制失败")
   assert.equal(doc.activeElement, one(second, "tool-detail-close"))
+  detail.closeToolDetail()
 })
 
 test("Escape prevents default, closes the overlay, detaches keydown and restores focus", () => {

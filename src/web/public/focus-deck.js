@@ -9,6 +9,7 @@ import { iconMarkup } from "./icons.js"
 import { renderProse } from "./prose.js"
 import { buildFieldsPanel, CANONICAL_FIELD_KEYS, fieldRows } from "./focus-deck-fields.js"
 import { focusMachineMetaRows } from "./focus-machine.js"
+import { copyText } from "./clipboard.js"
 
 const DECK_TABS = ["deliver", "evidence", "talk", "run"]
 let TAB_LABELS = { deliver: t("focus.delivery"), evidence: t("focus.evidence"), talk: t("focus.chat"), run: t("focus.run") }
@@ -30,37 +31,11 @@ function shortFocusId(id) {
   return value.length > 12 ? value.slice(0, 12) : value
 }
 
-function copyFallback(text) {
-  if (typeof document === "undefined" || !document.body) return false
-  const area = document.createElement("textarea")
-  area.value = text
-  area.setAttribute("readonly", "")
-  area.className = "fd-copy-input"
-  document.body.appendChild(area)
-  area.select()
-  let ok = false
-  try {
-    ok = typeof document.execCommand === "function" && document.execCommand("copy")
-  } catch {
-    ok = false
-  }
-  area.remove()
-  return ok
-}
-
 export async function copyValue(text, label) {
   const value = String(text ?? "")
   if (value === "") return false
-  let ok = false
-  try {
-    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      await navigator.clipboard.writeText(value)
-      ok = true
-    }
-  } catch {
-    ok = false
-  }
-  if (!ok) ok = copyFallback(value)
+  const result = await copyText(value)
+  const ok = result.ok
   toast(ok ? t("focus.copied-0", [label ? ` ${label}` : ""]) : t("focus.copy-failed"))
   return ok
 }

@@ -1,4 +1,5 @@
 import { t, onLocaleChange } from "./i18n.js"
+import { copyText } from "./clipboard.js"
 export const PASTE_PREVIEW_MODE = "paste"
 
 const PASTE_PREVIEW_KIND = "data-preview-kind"
@@ -63,42 +64,25 @@ export function pastePreviewChrome(doc, trigger) {
 
 async function copyPasteText(text, doc) {
   const view = doc.defaultView || (typeof window !== "undefined" ? window : null)
-  const clipboard = view && view.navigator ? view.navigator.clipboard : null
-  if (clipboard && typeof clipboard.writeText === "function") {
-    try {
-      await clipboard.writeText(text)
-      return true
-    } catch {
-      return false
-    }
-  }
-  if (typeof doc.execCommand !== "function" || !doc.body) return false
-  const area = doc.createElement("textarea")
-  area.className = "preview-copy-input"
-  area.value = text
-  area.setAttribute("readonly", "")
-  doc.body.appendChild(area)
-  if (typeof area.select === "function") area.select()
-  let ok = false
-  try {
-    ok = Boolean(doc.execCommand("copy"))
-  } catch {
-    ok = false
-  }
-  area.remove()
-  return ok
+  const result = await copyText(text, { document: doc, window: view })
+  return result.ok
 }
 
 function bindCopy(button, trigger, doc) {
   let timer = 0
+  let run = 0
   button.addEventListener("click", async () => {
+    const current = run + 1
+    run = current
     const text = triggerText(trigger)
     const copied = await copyPasteText(text, doc)
+    if (run !== current) return
     button.textContent = copied ? COPIED_LABEL : COPY_FAILED_LABEL
     const view = doc.defaultView || (typeof window !== "undefined" ? window : null)
     if (view && typeof view.clearTimeout === "function" && timer) view.clearTimeout(timer)
     if (view && typeof view.setTimeout === "function") {
       timer = view.setTimeout(() => {
+        if (run !== current) return
         button.textContent = COPY_LABEL
       }, COPY_RESET_MS)
     }

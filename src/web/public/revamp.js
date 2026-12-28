@@ -1,5 +1,6 @@
 import { t, onLocaleChange } from "./i18n.js"
 import { oneLine } from "./web-utils.js"
+import { copyText } from "./clipboard.js"
 
 const MEMORIES_API = "/api/v1/memories?limit=50"
 
@@ -391,21 +392,26 @@ function mountProgress() {
   sync()
 }
 
+const codeCopyState = new WeakMap()
+
 function copyCode(pre, button) {
   const text = pre.innerText || pre.textContent || ""
-  const done = () => {
-    button.textContent = t("tools.copied")
-    button.classList.add("is-done")
-    window.setTimeout(() => {
+  const state = codeCopyState.get(button) ?? { run: 0, timer: 0 }
+  codeCopyState.set(button, state)
+  state.run += 1
+  const run = state.run
+  if (state.timer) window.clearTimeout(state.timer)
+  void copyText(text).then((result) => {
+    if (state.run !== run) return
+    button.textContent = result.ok ? t("tools.copied") : t("focus.copy-failed")
+    button.classList.toggle("is-done", result.ok)
+    state.timer = window.setTimeout(() => {
+      if (state.run !== run) return
+      state.timer = 0
       button.textContent = t("tools.copy")
       button.classList.remove("is-done")
     }, 1500)
-  }
-  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-    navigator.clipboard.writeText(text).then(done).catch(() => {})
-    return
-  }
-  done()
+  })
 }
 
 function enhanceCodeBlocks() {
@@ -418,6 +424,8 @@ function enhanceCodeBlocks() {
     pre.classList.add("rv-code-host")
     const button = element("button", "rv-code-copy", t("tools.copy"))
     button.type = "button"
+    button.setAttribute("aria-label", t("tools.copy"))
+    button.setAttribute("aria-live", "polite")
     button.addEventListener("click", (event) => {
       event.preventDefault()
       event.stopPropagation()

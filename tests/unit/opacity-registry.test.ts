@@ -324,6 +324,13 @@ const REGISTRY: Row[] = [
     kind: "decoration",
     why: "the bright half of that same sparkle breath lands at full weight and shares one element with the text line, so the text itself never fades",
   },
+  {
+    sheet: "ui.css",
+    selector: ".copy-input",
+    value: "0",
+    kind: "hidden",
+    why: "the offscreen copy proxy must stay invisible while its text remains selectable for execCommand copy",
+  },
 ]
 
 const TEXT_DEBT: Debt[] = []

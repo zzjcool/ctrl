@@ -12,6 +12,7 @@ import { syncedNow, timeTicker } from "./time-sync.js"
 import { openToolDetail } from "./tool-card-detail.js"
 import { applyToolMachine } from "./tool-machine.js"
 import { ARG_PRIORITY, argsLine, fullArgText, valueText, byteLength, formatBytes } from "./tool-card-text.js"
+import { copyText as copyPlainText } from "./clipboard.js"
 import {
   elapsedSince,
   startCardTimer,
@@ -147,29 +148,28 @@ function applyToolExecutionFrame(data) {
   const card = state.tools instanceof Map ? state.tools.get(callId) : null
   if (card) startToolExecution(card, info)
 }
-function copyText(text) {
-  const nav = typeof navigator === "undefined" ? null : navigator
-  if (!nav || !nav.clipboard || typeof nav.clipboard.writeText !== "function") return
-  try {
-    const promise = nav.clipboard.writeText(String(text ?? ""))
-    if (promise && typeof promise.catch === "function") promise.catch(() => {})
-  } catch {}
-}
+const cardFlash = new WeakMap()
 function flashLabel(button, label) {
   if (!button) return
-  const previous = button.textContent
-  button.textContent = label
   const win = typeof window === "undefined" ? null : window
+  const previousEntry = cardFlash.get(button)
+  if (previousEntry?.timer) previousEntry.win.clearTimeout(previousEntry.timer)
+  const base = previousEntry ? previousEntry.base : button.textContent
+  button.textContent = label
   if (!win || typeof win.setTimeout !== "function") return
-  win.setTimeout(() => {
-    button.textContent = previous
+  const entry = { base, win, timer: 0 }
+  entry.timer = win.setTimeout(() => {
+    if (cardFlash.get(button) !== entry) return
+    cardFlash.delete(button)
+    button.textContent = base
   }, 1200)
+  cardFlash.set(button, entry)
 }
 function copyCard(card, button) {
-  const name = String(card.nameEl.textContent ?? "tool")
-  const text = `[${name}]\n${card.argsFullText}\n\n${card.outputFullText}`
-  copyText(text)
-  flashLabel(button, t("tools.copied"))
+  const text = `[${String(card.nameEl.textContent ?? "tool")}]\n${card.argsFullText}\n\n${card.outputFullText}`
+  void copyPlainText(text).then((result) => {
+    flashLabel(button, result.ok ? t("tools.copied") : t("focus.copy-failed"))
+  })
 }
 function previewCard(card, button) {
   if (card.previewSource) {
