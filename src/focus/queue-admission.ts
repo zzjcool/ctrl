@@ -16,6 +16,7 @@ import { recordDispatchEvent } from "../memory/store-dispatch.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import type { FocusActorHandle, FocusActorMessage, FocusActorRuntime } from "../ports/focus-actor.ts"
 import { getIntSetting } from "../settings/settings.ts"
+import { checkDaemonBuild, logFocusReattached } from "./daemon-recovery.ts"
 import { dependencyDeliverableSection, dependencyVerdictOf, hasReadyQueuedFocus } from "./dependencies.ts"
 import {
   buildFocusInitialMessage,
@@ -218,6 +219,7 @@ interface FocusReattachDeps {
 }
 
 export async function reattachFocusActors(deps: FocusReattachDeps): Promise<string[]> {
+  await checkDaemonBuild(deps.runtime, "server-startup")
   const reattached: string[] = []
   const active = listActiveFocusActors(deps.db)
   const limit = getIntSetting("focusMaxConcurrent")
@@ -249,10 +251,12 @@ export async function reattachFocusActors(deps: FocusReattachDeps): Promise<stri
       await resumeInterruptedFocus(deps.db, record, opened, deps.nowIso())
       deps.syncBindingStatus(record.id, opened)
       reattached.push(record.id)
-    } catch {
+    } catch (error) {
+      process.stderr.write(`ctrl: focus ${record.id} could not reattach after restart: ${errorText(error)}\n`)
       updateActorFocusStatus(deps.db, record.id, "dead")
     }
   }
   await deps.pumpLocked()
+  logFocusReattached(reattached)
   return reattached
 }

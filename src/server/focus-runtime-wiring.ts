@@ -10,6 +10,7 @@ import { readJobLog } from "../jobs/store.ts"
 import { renderStream } from "../jobs/stream.ts"
 import { getIntSetting } from "../settings/settings.ts"
 import { createFocusActorService } from "../focus/service.ts"
+import { checkDaemonBuild } from "../focus/daemon-recovery.ts"
 import type { FocusActorService, FocusActorServiceDeps, FocusNotice, FocusNoticeKind } from "../focus/service.ts"
 import { allocateFocusWorktreeSlot } from "../focus/worktree.ts"
 import type { JobRunner } from "../jobs/runner.ts"
@@ -386,6 +387,81 @@ function defaultAutoSettle(runtime: FocusActorRuntime): boolean {
   return runtime instanceof DaemonFocusActorRuntime && runtime.daemonBackend !== "echo"
 }
 
+function wireStartupReattach(service: FocusActorService, workers: InProcessWorkers | undefined, runtime: FocusActorRuntime): void {
+  if (workers === undefined) return
+  const reattach = service.reattachActive.bind(service)
+  service.reattachActive = async () => {
+    await checkDaemonBuild(runtime, "server-startup")
+    try {
+      await workers.reattach()
+    } catch (error) {
+      process.stderr.write(`ctrl: could not reattach the in-process workers: ${errorMessage(error)}\n`)
+    }
+    return await reattach()
+  }
+}
+
+function wireDaemonRecovery(parts: WiringParts, service: FocusActorService, workers: InProcessWorkers | undefined): void {
+  if (!(parts.runtime instanceof DaemonFocusActorRuntime)) return
+  const runtime = parts.runtime
+  let crashTimer: NodeJS.Timeout | undefined
+  let crashFailures = 0
+  let crashLastAt = 0
+  const scheduleCrashRecovery = (error?: Error): void => {
+    const now = Date.now()
+    if (now - crashLastAt > 30_000) crashFailures = 0
+    crashLastAt = now
+    if (crashTimer !== undefined) return
+    const delayMs = Math.min(30_000, 250 * 2 ** Math.min(crashFailures, 6))
+    process.stderr.write(`ctrl: focus-daemon connection lost (${error?.message ?? "socket closed"}); recovery in ${delayMs}ms\n`)
+    crashTimer = setTimeout(() => {
+      crashTimer = undefined
+      void service.reconcileDaemon?.("daemon-crash").then(() => {
+        crashFailures = 0
+      }).catch((failure: unknown) => {
+        crashFailures += 1
+        process.stderr.write(`ctrl: focus-daemon crash recovery failed: ${errorMessage(failure)}\n`)
+        scheduleCrashRecovery(failure instanceof Error ? failure : undefined)
+      })
+    }, delayMs)
+    crashTimer.unref?.()
+  }
+  runtime.setDaemonCrashHandler((error) => scheduleCrashRecovery(error))
+  const closeService = service.close.bind(service)
+  service.close = async () => {
+    if (crashTimer !== undefined) {
+      clearTimeout(crashTimer)
+      crashTimer = undefined
+    }
+    await closeService()
+  }
+  runtime.setDaemonReplacedHandler(() => {
+    void (async () => {
+      try {
+        await workers?.reattach()
+      } catch (error) {
+        process.stderr.write(`ctrl: could not reattach the in-process workers after daemon change: ${errorMessage(error)}\n`)
+      }
+      await service.recoverIdleActive({ immediate: true })
+    })().catch((error: unknown) => {
+      process.stderr.write(`ctrl: focus recovery after daemon change failed: ${errorMessage(error)}\n`)
+    })
+  })
+  runtime.setToolExecutor(async (focusId, name, args) => {
+    const record = getActorFocus(parts.db, focusId)
+    const tools = service.createToolsForFocus(focusId)
+    const tool = tools.find((entry) => entry.name === name)
+    if (tool === undefined) return { ok: false, output: `unknown focus tool: ${name}` }
+    return await tool.execute(args, {
+      cwd: record?.cwd ?? parts.workspace,
+      allowBash: false,
+      timeoutMs: 600_000,
+      maxOutputChars: 32_000,
+      signal: new AbortController().signal,
+    })
+  })
+}
+
 export function createServerFocusActors(input: ServerFocusActorsInput): FocusActorService {
   const parts = resolveParts(input)
   if (parts.runtime instanceof DaemonFocusActorRuntime) {
@@ -431,36 +507,7 @@ export function createServerFocusActors(input: ServerFocusActorsInput): FocusAct
     },
     ...(input.now === undefined ? {} : { now: input.now }),
   })
-  if (workers !== undefined) {
-    const reattach = service.reattachActive.bind(service)
-    service.reattachActive = async () => {
-      try {
-        await workers.reattach()
-      } catch (error) {
-        process.stderr.write(`ctrl: could not reattach the in-process workers: ${errorMessage(error)}\n`)
-      }
-      return await reattach()
-    }
-  }
-  if (parts.runtime instanceof DaemonFocusActorRuntime) {
-    parts.runtime.setDaemonReplacedHandler(() => {
-      void service.recoverIdleActive({ immediate: true }).catch((error) => {
-        process.stderr.write(`ctrl: focus idle recovery failed: ${errorMessage(error)}\n`)
-      })
-    })
-    parts.runtime.setToolExecutor(async (focusId, name, args) => {
-      const record = getActorFocus(parts.db, focusId)
-      const tools = service.createToolsForFocus(focusId)
-      const tool = tools.find((entry) => entry.name === name)
-      if (tool === undefined) return { ok: false, output: `unknown focus tool: ${name}` }
-      return await tool.execute(args, {
-        cwd: record?.cwd ?? parts.workspace,
-        allowBash: false,
-        timeoutMs: 600_000,
-        maxOutputChars: 32_000,
-        signal: new AbortController().signal,
-      })
-    })
-  }
+  wireStartupReattach(service, workers, parts.runtime)
+  wireDaemonRecovery(parts, service, workers)
   return service
 }

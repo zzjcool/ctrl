@@ -1,9 +1,19 @@
-import { spawn } from "node:child_process"
-import { closeSync, existsSync, mkdirSync, openSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { connect } from "node:net"
 import type { Socket } from "node:net"
 import path from "node:path"
-import { fileURLToPath } from "node:url"
+import {
+  FocusDaemonRequestError,
+  asRecord,
+  delay,
+  errorText,
+  focusDaemonEntryArgv,
+  focusDaemonEntryPath,
+  logFocusDaemon,
+  positive,
+  spawnFocusDaemonProcess,
+  terminateStaleDaemon,
+} from "./focus-daemon-lifecycle.ts"
 import type {
   FocusActorEvent,
   FocusActorHandle,
@@ -68,21 +78,13 @@ interface FocusClientOptions {
   cwd?: string
   buildId?: string
   upgradePollMs?: number
+  retireGraceMs?: number
+  terminateWaitMs?: number
   requestTimeoutMs?: number
   pingTimeoutMs?: number
   spawnTimeoutMs?: number
   onDaemonCrash?: (error?: Error) => void
   toolExecutor?: RemoteToolExecutor
-}
-
-export class FocusDaemonRequestError extends Error {
-  readonly code: string
-
-  constructor(code: string) {
-    super(code)
-    this.name = "FocusDaemonRequestError"
-    this.code = code
-  }
 }
 
 interface PendingRequest {
@@ -91,16 +93,7 @@ interface PendingRequest {
   timer: NodeJS.Timeout
 }
 
-export function focusDaemonEntryPath(moduleUrl: string = import.meta.url): string {
-  const self = fileURLToPath(moduleUrl)
-  const extension = path.extname(self) === ".js" ? ".js" : ".ts"
-  return path.join(path.dirname(self), `focus-daemon${extension}`)
-}
-
-function focusDaemonEntryArgv(entry: string, configJson: string): string[] {
-  return entry.endsWith(".ts") ? ["--experimental-strip-types", entry, configJson] : [entry, configJson]
-}
-
+export { FocusDaemonRequestError, focusDaemonEntryPath } from "./focus-daemon-lifecycle.ts"
 export class DaemonFocusActorRuntime implements FocusActorRuntime {
   readonly agentHome: string
   readonly socketPath: string
@@ -113,9 +106,13 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   private buffer = ""
   private readonly buildIdValue: string
   private readonly upgradePollMs: number
+  private readonly retireGraceMs: number
+  private readonly terminateWaitMs: number
   private upgradeTimer: NodeJS.Timeout | undefined
   private upgradePromise: Promise<void> | undefined
   private stalePing: FocusDaemonPing | undefined
+  private staleFailures = 0
+  private staleRetryAt = 0
   private readonly pending = new Map<string, PendingRequest>()
   private readonly handles = new Map<string, RemoteFocusHandle>()
   private readonly specs = new Map<string, FocusActorSpec>()
@@ -128,6 +125,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   private toolExecutor: RemoteToolExecutor | undefined
   private workerSettledHandler: ((frame: SettledFrame) => void) | undefined
   private daemonReplacedHandler: (() => void | Promise<void>) | undefined
+  private daemonCrashHandler: ((error?: Error) => void) | undefined
   private speedHandler: ((tps: number) => void) | undefined
   private eventSpeedHandler: ((event: FocusActorEvent) => void) | undefined
   private workerSpeedHandler: ((focusId: string, tps: number) => void) | undefined
@@ -145,6 +143,8 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     this.spawnTimeoutMs = positive(options.spawnTimeoutMs) ?? FOCUS_CLIENT_SPAWN_TIMEOUT_MS
     this.buildIdValue = options.buildId?.trim() || resolveFocusDaemonBuildId()
     this.upgradePollMs = positive(options.upgradePollMs) ?? 1_000
+    this.retireGraceMs = positive(options.retireGraceMs) ?? 5_000
+    this.terminateWaitMs = positive(options.terminateWaitMs) ?? 2_000
   }
 
   get   daemonPid(): number | undefined {
@@ -165,6 +165,10 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
 
   setDaemonReplacedHandler(handler: (() => void | Promise<void>) | undefined): void {
     this.daemonReplacedHandler = handler
+  }
+
+  setDaemonCrashHandler(handler: ((error?: Error) => void) | undefined): void {
+    this.daemonCrashHandler = handler
   }
 
   setSpeedHandler(handler: ((tps: number) => void) | undefined): void {
@@ -188,8 +192,18 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     return await this.requestNow<T>(op, fields)
   }
 
-  async ensureCurrentBuild(): Promise<void> {
-    await this.ensureReady()
+  async ensureCurrentBuild(options?: { reason?: string }): Promise<void> {
+    const reason = options?.reason ?? "ensure-current-build"
+    if (!this.connected || this.socket === undefined || this.socket.destroyed) {
+      if (!existsSync(this.socketPath)) return
+      const probe = await this.probeDaemon()
+      const ping = probe.status === "stale" && probe.socket !== undefined ? probe.ping : undefined
+      if (probe.socket !== undefined) probe.socket.destroy()
+      if (ping === undefined) return
+      this.stalePing = ping
+    } else {
+      await this.ensureReady()
+    }
     if (this.stalePing === undefined) return
     if (this.upgradePromise !== undefined) {
       await this.upgradePromise
@@ -197,19 +211,13 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     }
     const ping = this.stalePing
     if (ping === undefined) return
-    this.upgradePromise = (async () => {
-      try {
-        await this.retireStaleDaemon(ping)
-        this.spawnDaemon()
-        await this.waitForDaemon()
-        await this.reopenRememberedFocuses()
-        this.notifyDaemonReplaced()
-      } finally {
-        this.upgradePromise = undefined
-        this.stopStaleUpgradeWatcher()
-      }
-    })()
-    await this.upgradePromise
+    const run = this.replaceStaleDaemon(ping, reason)
+    this.upgradePromise = run
+    try {
+      await run
+    } finally {
+      if (this.upgradePromise === run) this.upgradePromise = undefined
+    }
   }
 
   async open(spec: FocusActorSpec, options?: FocusActorOpenOptions): Promise<FocusActorHandle> {
@@ -368,7 +376,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
 
   private async connectAndRecover(): Promise<void> {
     this.workerCapability = undefined
-    let probe = await this.probeDaemon()
+    const probe = await this.probeDaemon()
     if (probe.status === "stale" && probe.socket !== undefined) {
       const ping = probe.ping
       const busy = ping !== undefined && await this.daemonHasRunningFocus(ping)
@@ -377,18 +385,32 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
         this.markStaleDaemon(ping)
       } else {
         probe.socket.destroy()
-        if (ping !== undefined) await this.retireStaleDaemon(ping)
+        if (ping !== undefined) {
+          this.stalePing = ping
+          await this.replaceStaleDaemon(ping, "connect")
+          return
+        }
+        this.assertDaemonEntry()
         this.spawnDaemon()
         await this.waitForDaemon()
+        this.stalePing = undefined
+        this.stopStaleUpgradeWatcher()
       }
     } else if (probe.status === "compatible" && probe.socket !== undefined) {
       this.adoptProbe(probe)
+      this.stalePing = undefined
+      this.stopStaleUpgradeWatcher()
     } else {
       if (probe.socket !== undefined) probe.socket.destroy()
+      this.assertDaemonEntry()
       this.spawnDaemon()
       await this.waitForDaemon()
+      logFocusDaemon(`started pid=${this.daemonPidValue ?? 0} build=${this.buildIdValue}`)
+      this.stalePing = undefined
+      this.stopStaleUpgradeWatcher()
     }
-    await this.reopenRememberedFocuses()
+    const reopened = await this.reopenRememberedFocuses()
+    logFocusDaemon(`connected pid=${this.daemonPidValue ?? 0} build=${this.buildIdValue} reopened=${reopened}`)
     this.notifyDaemonReplaced()
   }
 
@@ -399,14 +421,21 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     } catch {}
   }
 
-  private async reopenRememberedFocuses(): Promise<void> {
+  private async reopenRememberedFocuses(): Promise<number> {
+    let reopened = 0
     for (const spec of [...this.specs.values()]) {
-      const data = await this.requestNow<unknown>("open", { spec })
-      const snapshot = parseFocusActorSnapshot(data)
-      if (snapshot === undefined) continue
-      const handle = this.handles.get(spec.focusId)
-      if (handle !== undefined) handle.resetForNewDaemon(snapshot, snapshot.events ?? [])
+      try {
+        const data = await this.requestNow<unknown>("open", { spec })
+        const snapshot = parseFocusActorSnapshot(data)
+        if (snapshot === undefined) continue
+        const handle = this.handles.get(spec.focusId)
+        if (handle !== undefined) handle.resetForNewDaemon(snapshot, snapshot.events ?? [])
+        reopened += 1
+      } catch (error) {
+        logFocusDaemon(`could not reopen focus ${spec.focusId} on the new daemon: ${errorText(error)}`)
+      }
     }
+    return reopened
   }
 
   private async waitForDaemon(): Promise<void> {
@@ -456,6 +485,7 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
 
   private async upgradeStaleIfIdle(): Promise<void> {
     if (this.upgradePromise !== undefined || this.closed || this.stalePing === undefined) return
+    if (Date.now() < this.staleRetryAt) return
     let ping: FocusDaemonPing
     try {
       ping = await this.pingDaemon()
@@ -464,6 +494,8 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     }
     if (this.isCompatiblePing(ping)) {
       this.stalePing = undefined
+      this.staleFailures = 0
+      this.staleRetryAt = 0
       this.stopStaleUpgradeWatcher()
       return
     }
@@ -471,48 +503,62 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
       this.stalePing = ping
       return
     }
-    this.upgradePromise = (async () => {
-      try {
-        await this.retireStaleDaemon(ping)
-        this.spawnDaemon()
-        await this.waitForDaemon()
-        await this.reopenRememberedFocuses()
-        this.notifyDaemonReplaced()
-      } catch {
+    const run = this.replaceStaleDaemon(ping, "idle-drain")
+    this.upgradePromise = run
+    try {
+      await run
+    } catch {
 
-      } finally {
-        this.upgradePromise = undefined
-        this.stopStaleUpgradeWatcher()
-      }
-    })()
-    await this.upgradePromise
+    } finally {
+      if (this.upgradePromise === run) this.upgradePromise = undefined
+    }
+  }
+
+  private async replaceStaleDaemon(ping: FocusDaemonPing, reason: string): Promise<void> {
+    const oldBuild = ping.buildId ?? "unknown"
+    try {
+      this.assertDaemonEntry()
+      logFocusDaemon(`stale (${reason}): old pid=${ping.pid} build=${oldBuild}; replacing with build=${this.buildIdValue}`)
+      await this.retireStaleDaemon(ping)
+      this.spawnDaemon()
+      await this.waitForDaemon()
+      const newPid = this.daemonPidValue ?? 0
+      this.stalePing = undefined
+      this.staleFailures = 0
+      this.staleRetryAt = 0
+      this.stopStaleUpgradeWatcher()
+      const reopened = await this.reopenRememberedFocuses()
+      logFocusDaemon(`upgraded (${reason}): old pid=${ping.pid} build=${oldBuild} -> new pid=${newPid} build=${this.buildIdValue} reopened=${reopened}`)
+      this.notifyDaemonReplaced()
+    } catch (error) {
+      this.stalePing = ping
+      this.staleFailures += 1
+      this.staleRetryAt = Date.now() + this.staleRetryDelayMs()
+      logFocusDaemon(`upgrade failed (${reason}): old pid=${ping.pid} build=${oldBuild} -> build=${this.buildIdValue}: ${errorText(error)}; retry in ${this.staleRetryAt - Date.now()}ms`)
+      this.scheduleStaleUpgrade()
+      throw error
+    }
+  }
+
+  private staleRetryDelayMs(): number {
+    const base = Math.max(this.upgradePollMs, 250)
+    return Math.min(60_000, base * 2 ** Math.min(Math.max(0, this.staleFailures - 1), 6))
+  }
+
+  private assertDaemonEntry(): void {
+    const entry = this.options.daemonEntry ?? focusDaemonEntryPath()
+    if (!existsSync(entry)) throw new Error(`focus daemon entry not found: ${entry}`)
   }
 
   private async retireStaleDaemon(ping: FocusDaemonPing): Promise<void> {
     this.suppressCrash = true
     try {
-      await this.rawDaemonRequest("shutdown", {}, 2_000).catch(() => undefined)
-      const deadline = Date.now() + 5_000
-      while (Date.now() < deadline) {
-        const probe = await this.probeDaemon()
-        if (probe.ping !== undefined && probe.ping.pid !== ping.pid) {
-          if (probe.socket !== undefined) probe.socket.destroy()
-          break
-        }
-        if (probe.socket !== undefined) probe.socket.destroy()
-        if (probe.status === "none") {
-          if (ping.pid !== process.pid) {
-            try {
-              process.kill(ping.pid, 0)
-            } catch {
-              break
-            }
-          } else {
-            break
-          }
-        }
-        await delay(50)
-      }
+      await terminateStaleDaemon({
+        pid: ping.pid,
+        retireGraceMs: this.retireGraceMs,
+        terminateWaitMs: this.terminateWaitMs,
+        shutdown: () => this.rawDaemonRequest("shutdown", {}, Math.min(2_000, this.retireGraceMs)).catch(() => undefined),
+      })
       const socket = this.socket
       this.socket = undefined
       this.connected = false
@@ -528,7 +574,6 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
       try {
         this.workerSpeedResetHandler?.()
       } catch {}
-      this.stalePing = undefined
     } finally {
       this.suppressCrash = false
     }
@@ -547,28 +592,14 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
       ...(base.backend === undefined ? {} : { backend: base.backend }),
     }
     const argv = focusDaemonEntryArgv(entry, JSON.stringify(config))
-    let stderrFd: number | undefined
-    try {
-      mkdirSync(this.agentHome, { recursive: true })
-      const logFile = focusDaemonLogPath(this.agentHome, this.options.env ?? process.env)
-      mkdirSync(path.dirname(logFile), { recursive: true, mode: 0o700 })
-      stderrFd = openSync(logFile, "a")
-    } catch {
-      stderrFd = undefined
-    }
-    const child = spawn(process.execPath, argv, {
-      detached: true,
-      stdio: stderrFd === undefined ? "ignore" : ["ignore", "ignore", stderrFd],
-      env: this.options.env ?? process.env,
+    const env = this.options.env ?? process.env
+    spawnFocusDaemonProcess({
+      argv,
+      agentHome: this.agentHome,
+      env,
       cwd: this.options.cwd ?? process.cwd(),
+      logFile: focusDaemonLogPath(this.agentHome, env),
     })
-    if (stderrFd !== undefined) {
-      try {
-        closeSync(stderrFd)
-      } catch {}
-    }
-    child.on("error", () => undefined)
-    child.unref()
   }
 
   private probeDaemon(): Promise<DaemonProbe> {
@@ -629,6 +660,9 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     if (this.closed || this.suppressCrash) return
     try {
       this.options.onDaemonCrash?.(error)
+    } catch {}
+    try {
+      this.daemonCrashHandler?.(error)
     } catch {}
   }
 
@@ -764,19 +798,3 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   }
 }
 
-function positive(value: number | undefined): number | undefined {
-  if (value === undefined || !Number.isFinite(value) || value <= 0) return undefined
-  return Math.floor(value)
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise<void>((resolve) => {
-    setTimeout(resolve, ms)
-  })
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined
-}

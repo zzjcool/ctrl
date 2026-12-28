@@ -40,7 +40,10 @@ export class RemoteFocusHandle implements FocusActorHandle {
   }
 
   async send(message: FocusActorMessage): Promise<FocusSendAck> {
-    return await this.runtime.sendFocus(this.focusId, message)
+    const beforeSeq = this.lastSeqValue
+    const ack = await this.runtime.sendFocus(this.focusId, message)
+    if (ack.ok && this.lastSeqValue === beforeSeq) this.statusValue = "running"
+    return ack
   }
 
   async abort(reason?: string): Promise<void> {

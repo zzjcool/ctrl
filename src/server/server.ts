@@ -793,6 +793,7 @@ function sweepJobs(ctx: AppContext): void {
     }
     try {
       await ctx.jobs.sweepStalls()
+      await ctx.focusActors?.reconcileDaemon?.("periodic").catch((error: unknown) => warnSweep("focus daemon reconcile", error))
       ctx.focusActors?.sweepStalled(getIntSetting("focusStallMinutes") * 60_000); await ctx.focusActors?.recoverIdleActive().catch((error: unknown) => warnSweep("focus idle recovery", error))
     } catch (error: unknown) {
       warnSweep("job stall sweep", error)

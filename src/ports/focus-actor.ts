@@ -164,7 +164,7 @@ export interface FocusActorRuntime {
   attach(focusId: string): Promise<FocusActorHandle | undefined>
   listActive(): Promise<FocusActorSummary[]>
   close(): Promise<void>
-  ensureCurrentBuild?(): Promise<void>
+  ensureCurrentBuild?(options?: { reason?: string }): Promise<void>
 }
 
 export function isFocusActorStatus(value: unknown): value is FocusActorStatus {

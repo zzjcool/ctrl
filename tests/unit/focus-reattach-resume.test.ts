@@ -121,6 +121,40 @@ test("reattachActive cold reopens an active focus after daemon restart and resum
   }
 })
 
+test("reattachActive requests the current build before reattaching and resumes once without duplicates", async () => {
+  const h = harness()
+  let release = (): void => undefined
+  try {
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const focus = await h.service.openFocus({ title: "forced", goal: "finish", stages: ["计划", "实现", "验收"] })
+    h.runtime.setScript(focus.id, async () => {
+      await gate
+    })
+    const reasons: string[] = []
+    Object.assign(h.runtime, {
+      ensureCurrentBuild: async (options?: { reason?: string }) => {
+        reasons.push(options?.reason ?? "")
+        h.runtime.simulateRestart()
+      },
+    })
+    const reattached = await h.service.reattachActive()
+    assert.deepEqual(reasons, ["server-startup"])
+    assert.deepEqual(reattached, [focus.id])
+    await h.service.recoverIdleActive({ immediate: true })
+    const resumes = h.runtime.messagesOf(focus.id).filter((message) => message.text === FOCUS_RESUME_PROMPT)
+    assert.equal(resumes.length, 1)
+    const storedResumes = listFocusMessages(h.db, focus.id, 20).filter((message) => message.text === FOCUS_RESUME_PROMPT)
+    assert.equal(storedResumes.length, 1)
+    assert.equal(getActorFocus(h.db, focus.id)?.actorState, "active")
+  } finally {
+    release()
+    await sleep(20)
+    h.close()
+  }
+})
+
 test("abortFocus stops a running focus and syncs its status", async () => {
   const h = harness()
   try {

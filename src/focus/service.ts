@@ -66,7 +66,6 @@ import { reopenSettledFocus, updateFocusWith } from "./update.ts"
 import { FocusStallTracker, stalledNoticeText, stallWatchFocusOf } from "./watchdog.ts"
 import type { FocusWorktreeAllocation } from "./worktree.ts"
 import type { ChecksGateVerdict, FocusToolDeps, SubagentDispatchReply, SubagentDispatchRequest, SubagentStatusView } from "./tools.ts"
-
 export interface FocusActorServiceDeps {
   db: MemoryDb
   agentHome: string
@@ -99,7 +98,6 @@ export type {
   FocusUpdateInput,
 } from "./service-helpers.ts"
 export { FOCUS_ACTOR_SESSION_DIR, MAIN_FOCUS_NOTICE_KINDS } from "./service-helpers.ts"
-
 export interface FocusActorService {
   openFocus(input: FocusOpenInput): Promise<ActorFocusRecord>
   sendMessage(input: FocusSendInput): Promise<FocusActionResult>
@@ -113,6 +111,7 @@ export interface FocusActorService {
   abortFocus(focusId: string, reason?: string): Promise<FocusActionResult>
   reattachActive(): Promise<string[]>
   recoverIdleActive(options?: { immediate?: boolean }): Promise<string[]>
+  reconcileDaemon?(reason?: string): Promise<void>
   sweepStalled(stallMs: number): void
   close(): Promise<void>
   createToolsForFocus(focusId: string): ReturnType<typeof createFocusAgentTools>
@@ -724,6 +723,7 @@ class FocusActorServiceImpl implements FocusActorService {
     )
   }
   async recoverIdleActive(options?: { immediate?: boolean }): Promise<string[]> { return await this.idleRecovery.recover(options) }
+  async reconcileDaemon(reason = "periodic"): Promise<void> { await this.deps.runtime.ensureCurrentBuild?.({ reason }) }
   private recordCompletionFailure(
     focusId: string,
     input: { summary: string; failure: string; lines: string[] },

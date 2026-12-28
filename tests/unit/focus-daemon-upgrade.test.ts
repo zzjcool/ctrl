@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
+import { existsSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -285,6 +285,210 @@ test(
       next?.close().catch(() => undefined)
       if (oldPid > 0) killPid(oldPid)
       if (newPid > 0) killPid(newPid)
+      rmTreeSync(root)
+    }
+  },
+)
+
+test(
+  "client forces stale daemon replacement while a focus is running via ensureCurrentBuild",
+  { timeout: TEST_TIMEOUT_MS },
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "ctrl-focus-upgrade-force-"))
+    const agentHome = path.join(root, "agent")
+    const oldClient = new DaemonFocusActorRuntime({
+      agentHome,
+      buildId: "build-a",
+      daemonConfig: { backend: "echo" },
+    })
+    let next: DaemonFocusActorRuntime | undefined
+    let oldPid = 0
+    let newPid = 0
+    try {
+      const oldHandle = await oldClient.open(spec(root, "busy-stale"))
+      const oldEvents: FocusActorEvent[] = []
+      oldHandle.onEvent((event) => oldEvents.push(event))
+      assert.deepEqual(
+        await oldHandle.send({ id: "f1", sender: "main", text: "wait:5000 keep busy", mode: "normal", at: "t1" }),
+        { ok: true, disposition: "started" },
+      )
+      await waitFor(() => oldEvents.some((event) => event.kind === "turn_start"), 2_000, "old turn_start")
+      const oldPing = await oldClient.pingDaemon()
+      oldPid = oldPing.pid
+      next = new DaemonFocusActorRuntime({
+        agentHome,
+        buildId: "build-b",
+        upgradePollMs: 20,
+        daemonConfig: { backend: "echo" },
+      })
+      const attached = await next.attach("busy-stale")
+      assert.ok(attached !== undefined)
+      assert.equal((await next.pingDaemon()).pid, oldPid)
+      let replaced = 0
+      next.setDaemonReplacedHandler(() => {
+        replaced += 1
+      })
+      await next.ensureCurrentBuild({ reason: "server-startup" })
+      const upgraded = await next.pingDaemon()
+      newPid = upgraded.pid
+      assert.notEqual(newPid, oldPid)
+      assert.equal(upgraded.buildId, "build-b")
+      await waitFor(() => !isAlive(oldPid), 5_000, "old busy daemon exit")
+      assert.equal(replaced, 1)
+      const reopened = await next.attach("busy-stale")
+      assert.ok(reopened !== undefined)
+      const events: FocusActorEvent[] = []
+      reopened?.onEvent((event) => events.push(event))
+      assert.deepEqual(
+        await reopened?.send({ id: "f2", sender: "main", text: "wait:10 after force", mode: "normal", at: "t2" }),
+        { ok: true, disposition: "started" },
+      )
+      await waitFor(() => events.some((event) => event.kind === "text" && event.data.text === "wait:10 after force"), 3_000, "forced focus run")
+    } finally {
+      await next?.shutdownDaemon().catch(() => undefined)
+      await oldClient.shutdownDaemon().catch(() => undefined)
+      oldClient.close().catch(() => undefined)
+      next?.close().catch(() => undefined)
+      if (oldPid > 0) killPid(oldPid)
+      if (newPid > 0) killPid(newPid)
+      rmTreeSync(root)
+    }
+  },
+)
+
+test(
+  "ensureCurrentBuild is idempotent and leaves a compatible daemon running",
+  { timeout: TEST_TIMEOUT_MS },
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "ctrl-focus-upgrade-same-"))
+    const agentHome = path.join(root, "agent")
+    const client = new DaemonFocusActorRuntime({
+      agentHome,
+      buildId: "build-same",
+      daemonConfig: { backend: "echo" },
+    })
+    let pid = 0
+    try {
+      await client.open(spec(root, "same-build"))
+      const ping = await client.pingDaemon()
+      pid = ping.pid
+      await client.ensureCurrentBuild({ reason: "one" })
+      await client.ensureCurrentBuild({ reason: "two" })
+      const after = await client.pingDaemon()
+      assert.equal(after.pid, pid)
+      assert.equal(after.buildId, "build-same")
+      assert.equal(isAlive(pid), true)
+    } finally {
+      await client.shutdownDaemon().catch(() => undefined)
+      client.close().catch(() => undefined)
+      if (pid > 0) killPid(pid)
+      rmTreeSync(root)
+    }
+  },
+)
+
+test(
+  "stale replacement prechecks the daemon entry and leaves the old daemon alive on failure",
+  { timeout: TEST_TIMEOUT_MS },
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "ctrl-focus-upgrade-fail-"))
+    const agentHome = path.join(root, "agent")
+    const oldClient = new DaemonFocusActorRuntime({
+      agentHome,
+      buildId: "build-a",
+      daemonConfig: { backend: "echo" },
+    })
+    let next: DaemonFocusActorRuntime | undefined
+    let oldPid = 0
+    try {
+      await oldClient.open(spec(root, "idle-stale"))
+      oldPid = (await oldClient.pingDaemon()).pid
+      next = new DaemonFocusActorRuntime({
+        agentHome,
+        buildId: "build-b",
+        daemonEntry: path.join(root, "missing-daemon.js"),
+        upgradePollMs: 20,
+        daemonConfig: { backend: "echo" },
+      })
+      await assert.rejects(() => next!.ensureCurrentBuild({ reason: "test" }), /focus daemon entry not found/u)
+      assert.equal(isAlive(oldPid), true)
+      assert.equal((await oldClient.pingDaemon()).pid, oldPid)
+      await next.close()
+      next = undefined
+    } finally {
+      await next?.shutdownDaemon().catch(() => undefined)
+      await oldClient.shutdownDaemon().catch(() => undefined)
+      oldClient.close().catch(() => undefined)
+      if (oldPid > 0) killPid(oldPid)
+      rmTreeSync(root)
+    }
+  },
+)
+
+test(
+  "stale replacement escalates to SIGKILL when the old daemon ignores shutdown and SIGTERM",
+  { timeout: TEST_TIMEOUT_MS },
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "ctrl-focus-upgrade-kill-"))
+    const agentHome = path.join(root, "agent")
+    const socketPath = path.join(agentHome, "focus-runtime.sock")
+    const script = [
+      "import net from 'node:net'",
+      "import fs from 'node:fs'",
+      "import path from 'node:path'",
+      "const socketPath = process.env.TEST_SOCKET",
+      "fs.mkdirSync(path.dirname(socketPath), { recursive: true })",
+      "try { fs.unlinkSync(socketPath) } catch {}",
+      "const server = net.createServer((sock) => {",
+      "  let buf = ''",
+      "  sock.on('data', (chunk) => {",
+      "    buf += chunk.toString('utf8')",
+      "    let idx = buf.indexOf('\\n')",
+      "    while (idx >= 0) {",
+      "      const line = buf.slice(0, idx)",
+      "      buf = buf.slice(idx + 1)",
+      "      let frame",
+      "      try { frame = JSON.parse(line) } catch { idx = buf.indexOf('\\n'); continue }",
+      "      if (frame.op === 'ping') sock.write(JSON.stringify({ id: frame.id, ok: true, data: { pid: process.pid, version: 2, active: 0, running: 0, buildId: 'build-old', workers: true, speed: true } }) + '\\n')",
+      "      idx = buf.indexOf('\\n')",
+      "    }",
+      "  })",
+      "})",
+      "process.on('SIGTERM', () => {})",
+      "process.on('SIGINT', () => {})",
+      "process.on('SIGHUP', () => {})",
+      "server.listen(socketPath)",
+    ].join("\n")
+    const { spawn } = await import("node:child_process")
+    const dummy = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      env: { ...process.env, TEST_SOCKET: socketPath },
+      stdio: "ignore",
+    })
+    const dummyPid = dummy.pid ?? 0
+    let next: DaemonFocusActorRuntime | undefined
+    let newPid = 0
+    try {
+      await waitFor(() => isAlive(dummyPid), 2_000, "dummy daemon pid")
+      await waitFor(() => existsSync(socketPath), 2_000, "dummy daemon socket")
+      next = new DaemonFocusActorRuntime({
+        agentHome,
+        buildId: "build-new",
+        upgradePollMs: 20,
+        retireGraceMs: 150,
+        terminateWaitMs: 150,
+        daemonConfig: { backend: "echo" },
+      })
+      await next.ensureCurrentBuild({ reason: "timeout-test" })
+      assert.equal(isAlive(dummyPid), false)
+      const ping = await next.pingDaemon()
+      newPid = ping.pid
+      assert.equal(ping.buildId, "build-new")
+      assert.notEqual(newPid, dummyPid)
+    } finally {
+      await next?.shutdownDaemon().catch(() => undefined)
+      next?.close().catch(() => undefined)
+      if (newPid > 0) killPid(newPid)
+      if (isAlive(dummyPid)) killPid(dummyPid)
       rmTreeSync(root)
     }
   },

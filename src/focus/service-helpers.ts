@@ -226,9 +226,10 @@ export async function resumeInterruptedFocus(
     now: nowIso,
   })
   try {
-    await handle.send({ id: stored.id, sender: "system", mode: "normal", text: stored.text, at: stored.createdAt })
-  } catch {
-
+    const ack = await handle.send({ id: stored.id, sender: "system", mode: "normal", text: stored.text, at: stored.createdAt })
+    if (!ack.ok) process.stderr.write(`ctrl: focus ${record.id} resume message rejected: ${ack.reason}${ack.error === undefined ? "" : `: ${ack.error}`}\n`)
+  } catch (error) {
+    process.stderr.write(`ctrl: focus ${record.id} resume message failed: ${errorText(error)}\n`)
   }
 }
 

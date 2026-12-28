@@ -66,6 +66,7 @@ export class InProcessWorkers implements JobWorkerLauncher {
   private readonly timeoutMs: number | undefined
   private readonly idleTimeoutMs: number | undefined
   private readonly starts = new Map<string, Promise<{ ok: boolean; error?: string }>>()
+  private reattachRun: Promise<{ attached: string[]; settled: string[] }> | undefined
 
   constructor(options: InProcessWorkerOptions) {
     this.runtime = options.runtime
@@ -204,7 +205,16 @@ export class InProcessWorkers implements JobWorkerLauncher {
       })
   }
 
-  async reattach(): Promise<{ attached: string[]; settled: string[] }> {
+  reattach(): Promise<{ attached: string[]; settled: string[] }> {
+    if (this.reattachRun !== undefined) return this.reattachRun
+    const run = this.reattachOnce().finally(() => {
+      if (this.reattachRun === run) this.reattachRun = undefined
+    })
+    this.reattachRun = run
+    return run
+  }
+
+  private async reattachOnce(): Promise<{ attached: string[]; settled: string[] }> {
     const attached: string[] = []
     const settled: string[] = []
     for (const id of listJobIds(this.agentHome)) {
