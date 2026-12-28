@@ -155,11 +155,16 @@ export interface FocusActorHandle {
   usage(): FocusActorUsage
 }
 
+export interface FocusActorOpenOptions {
+  allowStaleDaemon?: boolean
+}
+
 export interface FocusActorRuntime {
-  open(spec: FocusActorSpec): Promise<FocusActorHandle>
+  open(spec: FocusActorSpec, options?: FocusActorOpenOptions): Promise<FocusActorHandle>
   attach(focusId: string): Promise<FocusActorHandle | undefined>
   listActive(): Promise<FocusActorSummary[]>
   close(): Promise<void>
+  ensureCurrentBuild?(): Promise<void>
 }
 
 export function isFocusActorStatus(value: unknown): value is FocusActorStatus {

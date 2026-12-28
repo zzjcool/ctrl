@@ -8,6 +8,7 @@ import type {
   FocusActorEvent,
   FocusActorHandle,
   FocusActorMessage,
+  FocusActorOpenOptions,
   FocusActorRuntime,
   FocusActorSpec,
   FocusActorStatus,
@@ -187,8 +188,33 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
     return await this.requestNow<T>(op, fields)
   }
 
-  async open(spec: FocusActorSpec): Promise<FocusActorHandle> {
+  async ensureCurrentBuild(): Promise<void> {
     await this.ensureReady()
+    if (this.stalePing === undefined) return
+    if (this.upgradePromise !== undefined) {
+      await this.upgradePromise
+      if (this.stalePing === undefined) return
+    }
+    const ping = this.stalePing
+    if (ping === undefined) return
+    this.upgradePromise = (async () => {
+      try {
+        await this.retireStaleDaemon(ping)
+        this.spawnDaemon()
+        await this.waitForDaemon()
+        await this.reopenRememberedFocuses()
+        this.notifyDaemonReplaced()
+      } finally {
+        this.upgradePromise = undefined
+        this.stopStaleUpgradeWatcher()
+      }
+    })()
+    await this.upgradePromise
+  }
+
+  async open(spec: FocusActorSpec, options?: FocusActorOpenOptions): Promise<FocusActorHandle> {
+    await this.ensureReady()
+    if (options?.allowStaleDaemon !== true) await this.ensureCurrentBuild()
     const data = await this.requestNow<unknown>("open", { spec })
     const snapshot = parseFocusActorSnapshot(data)
     if (snapshot === undefined) throw new Error("focus daemon returned an invalid snapshot")
@@ -288,6 +314,10 @@ export class DaemonFocusActorRuntime implements FocusActorRuntime {
   async sendFocus(focusId: string, message: FocusActorMessage): Promise<FocusSendAck> {
     this.deferredHibernates.clear(focusId)
     await this.ensureReady()
+    if (this.stalePing !== undefined) {
+      const active = await this.listActive().catch(() => [])
+      if (active.find((item) => item.focusId === focusId)?.status !== "running") await this.ensureCurrentBuild()
+    }
     const data = await this.requestNow<unknown>("send", { focusId, message })
     return parseFocusSendAck(data) ?? { ok: false, reason: "rejected", error: "invalid send ack" }
   }

@@ -84,7 +84,7 @@ test("a real focus session registers codemode, activates it, and runs scripts ag
       extensions.extensions.some((extension) => extension.path === "<inline:codemode>"),
       "the codemode extension is registered on the shared focus resources",
     )
-    assert.deepEqual([...FOCUS_SESSION_TOOLS], ["+codemode"])
+    assert.deepEqual([...FOCUS_SESSION_TOOLS], ["+read", "+write", "+edit", "+bash", "+grep", "+find", "+ls", "+codemode"])
     const backend = await createPiFocusSessionFactory().create({
       spec: {
         focusId: "foc-codemode",
@@ -101,7 +101,9 @@ test("a real focus session registers codemode, activates it, and runs scripts ag
     try {
       const session = (backend as unknown as { session: AgentSession }).session
       const active = session.getActiveToolNames()
-      assert.ok(active.includes("codemode"), active.join(","))
+      for (const name of ["read", "write", "edit", "bash", "grep", "find", "ls", "codemode"]) {
+        assert.ok(active.includes(name), `${name} in ${active.join(",")}`)
+      }
       assert.ok(active.includes("echo_focus"), active.join(","))
       const output = await runCodemode(session, 'const r = await tools.echo_focus({ value: "hi" }); text(r); return "ok"')
       assert.match(output, /Script completed/u)

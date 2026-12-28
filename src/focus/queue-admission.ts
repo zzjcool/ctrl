@@ -244,7 +244,7 @@ export async function reattachFocusActors(deps: FocusReattachDeps): Promise<stri
         reattached.push(record.id)
         continue
       }
-      const opened = await deps.runtime.open(buildSpec(record))
+      const opened = await deps.runtime.open(buildSpec(record), { allowStaleDaemon: true })
       deps.bindHandle(record.id, opened)
       await resumeInterruptedFocus(deps.db, record, opened, deps.nowIso())
       deps.syncBindingStatus(record.id, opened)

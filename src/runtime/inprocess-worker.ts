@@ -16,15 +16,22 @@ import { openWorkerLog } from "../workers/log.ts"
 import type { WorkerLog } from "../workers/log.ts"
 import { FOCUS_SESSION_EXCLUDED_TOOLS, resolvePiModel, withAppendSystemPrompt } from "./focus-session.ts"
 import { createRemoteCodingToolDefinitions, remoteCodingExcludedTools, remoteToolProfile } from "../machines/remote-tools.ts"
+import type { RemoteToolProfile } from "../machines/remote-tools.ts"
 import type { FocusPiResources } from "./pi-config.ts"
+import {
+  FOCUS_AGENT_CODING_TOOLS,
+  FOCUS_AGENT_CODEMODE_TOOL,
+  FOCUS_AGENT_MEMORY_TOOLS,
+  FOCUS_AGENT_READ_ONLY_TOOLS,
+} from "../shared/focus-agent-tools.ts"
 
-const WORKER_READ_ONLY_TOOLS = ["read", "grep", "find", "ls"] as const
+const WORKER_READ_ONLY_TOOLS = FOCUS_AGENT_READ_ONLY_TOOLS
 
-const WORKER_FULL_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"] as const
+const WORKER_FULL_TOOLS = FOCUS_AGENT_CODING_TOOLS
 
-const WORKER_MEMORY_TOOLS = ["search_context", "recall", "remember"] as const
+const WORKER_MEMORY_TOOLS = FOCUS_AGENT_MEMORY_TOOLS
 
-const WORKER_CODEMODE_TOOL = "codemode"
+const WORKER_CODEMODE_TOOL = FOCUS_AGENT_CODEMODE_TOOL
 
 export const WORKER_SYSTEM_PROMPT = [
   "你是 focus 派出的 worker：任务由 focus 通过 dispatch_subagent / dispatch_workers 派发，你与所属 focus 共用同一个工作目录（cwd），不要切换 git 分支或切到主仓库/别的目录；并发执行时只修改 task 明确分配给你的文件，避免触碰其它文件。",
@@ -82,6 +89,30 @@ export function workerToolNames(spec: WorkerRunSpec): string[] {
   return [...base, ...WORKER_MEMORY_TOOLS, WORKER_CODEMODE_TOOL]
 }
 
+export interface WorkerToolPlan {
+  tools: string[]
+  excludeTools: string[]
+}
+
+export function workerSessionToolPlan(spec: WorkerRunSpec, remoteProfile: RemoteToolProfile | undefined): WorkerToolPlan {
+  const base = spec.readOnly ? WORKER_READ_ONLY_TOOLS : WORKER_FULL_TOOLS
+  const baseTools = remoteProfile === undefined
+    ? [...base]
+    : base.filter((tool) => remoteProfile.allowedCoding.includes(tool))
+  const codemodeAllowed = remoteProfile === undefined || remoteProfile.codemode
+  return {
+    tools: [
+      ...baseTools,
+      ...WORKER_MEMORY_TOOLS,
+      ...(codemodeAllowed ? [WORKER_CODEMODE_TOOL] : []),
+    ],
+    excludeTools: [
+      ...FOCUS_SESSION_EXCLUDED_TOOLS,
+      ...(remoteProfile === undefined ? [] : remoteCodingExcludedTools(remoteProfile)),
+    ],
+  }
+}
+
 export function workerSystemAppend(spec: WorkerRunSpec): string {
   const parts: string[] = [WORKER_SYSTEM_PROMPT]
   if (spec.machineId !== undefined && spec.machineId !== "") {
@@ -131,17 +162,8 @@ export async function createPiWorkerSession(input: WorkerSessionCreateInput): Pr
       }
   const remoteProfile = remoteRuntime === undefined ? undefined : remoteToolProfile(remoteRuntime)
   const remoteTools = remoteRuntime === undefined ? [] : createRemoteCodingToolDefinitions(pi, remoteRuntime)
-  const base = spec.readOnly ? WORKER_READ_ONLY_TOOLS : WORKER_FULL_TOOLS
-  const baseTools = remoteProfile === undefined
-    ? [...base]
-    : base.filter((tool) => remoteProfile.allowedCoding.includes(tool))
-  const codemodeAllowed = remoteProfile === undefined || remoteProfile.codemode
-  const tools = [...baseTools, ...WORKER_MEMORY_TOOLS, ...(codemodeAllowed ? [WORKER_CODEMODE_TOOL] : [])]
+  const { tools, excludeTools } = workerSessionToolPlan(spec, remoteProfile)
   const memoryTools = workerMemoryToolDefinitions(dbPath, workerMemoryOrigin(spec.jobId))
-  const excludeTools = [
-    ...FOCUS_SESSION_EXCLUDED_TOOLS,
-    ...(remoteProfile === undefined ? [] : remoteCodingExcludedTools(remoteProfile)),
-  ]
   const created = await pi.createAgentSessionFromServices({
     services: { ...services, resourceLoader },
     sessionManager: workerSessionManager(pi, spec),

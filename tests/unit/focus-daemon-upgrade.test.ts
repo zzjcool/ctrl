@@ -172,6 +172,125 @@ test(
 )
 
 test(
+  "client forces stale daemon replacement before waking an existing focus while the old daemon is busy",
+  { timeout: TEST_TIMEOUT_MS },
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "ctrl-focus-upgrade-new-open-"))
+    const agentHome = path.join(root, "agent")
+    const oldClient = new DaemonFocusActorRuntime({
+      agentHome,
+      buildId: "build-a",
+      daemonConfig: { backend: "echo" },
+    })
+    let next: DaemonFocusActorRuntime | undefined
+    let oldPid = 0
+    let newPid = 0
+    try {
+      const oldHandle = await oldClient.open(spec(root, "busy-stale"))
+      const oldEvents: FocusActorEvent[] = []
+      oldHandle.onEvent((event) => oldEvents.push(event))
+      assert.deepEqual(
+        await oldHandle.send({ id: "b1", sender: "main", text: "wait:5000 keep busy", mode: "normal", at: "t1" }),
+        { ok: true, disposition: "started" },
+      )
+      await waitFor(() => oldEvents.some((event) => event.kind === "turn_start"), 2_000, "old turn_start")
+      await oldClient.open(spec(root, "idle-stale"))
+      const oldPing = await oldClient.pingDaemon()
+      oldPid = oldPing.pid
+      next = new DaemonFocusActorRuntime({
+        agentHome,
+        buildId: "build-b",
+        upgradePollMs: 20,
+        daemonConfig: { backend: "echo" },
+      })
+      const attached = await next.attach("busy-stale")
+      assert.ok(attached !== undefined)
+      const adopted = await next.pingDaemon()
+      assert.equal(adopted.pid, oldPid)
+      assert.equal(adopted.buildId, "build-a")
+      const idle = await next.attach("idle-stale")
+      assert.ok(idle !== undefined)
+      const idleEvents: FocusActorEvent[] = []
+      idle.onEvent((event) => idleEvents.push(event))
+      assert.deepEqual(
+        await idle.send({ id: "b0", sender: "main", text: "wait:10 wake after upgrade", mode: "normal", at: "t0" }),
+        { ok: true, disposition: "started" },
+      )
+      await waitFor(() => idleEvents.some((event) => event.kind === "text" && event.data.text === "wait:10 wake after upgrade"), 3_000, "woke focus on new daemon")
+      const upgraded = await next.pingDaemon()
+      newPid = upgraded.pid
+      assert.notEqual(newPid, oldPid)
+      assert.equal(upgraded.buildId, "build-b")
+      await waitFor(() => !isAlive(oldPid), 5_000, "old busy daemon exit")
+    } finally {
+      await next?.shutdownDaemon().catch(() => undefined)
+      await oldClient.shutdownDaemon().catch(() => undefined)
+      oldClient.close().catch(() => undefined)
+      next?.close().catch(() => undefined)
+      if (oldPid > 0) killPid(oldPid)
+      if (newPid > 0) killPid(newPid)
+      rmTreeSync(root)
+    }
+  },
+)
+
+test(
+  "client forces stale daemon replacement before opening a new focus while the old daemon is busy",
+  { timeout: TEST_TIMEOUT_MS },
+  async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "ctrl-focus-upgrade-new-open-"))
+    const agentHome = path.join(root, "agent")
+    const oldClient = new DaemonFocusActorRuntime({
+      agentHome,
+      buildId: "build-a",
+      daemonConfig: { backend: "echo" },
+    })
+    let next: DaemonFocusActorRuntime | undefined
+    let oldPid = 0
+    let newPid = 0
+    try {
+      const oldHandle = await oldClient.open(spec(root, "busy-stale"))
+      const oldEvents: FocusActorEvent[] = []
+      oldHandle.onEvent((event) => oldEvents.push(event))
+      assert.deepEqual(
+        await oldHandle.send({ id: "b1", sender: "main", text: "wait:5000 keep busy", mode: "normal", at: "t1" }),
+        { ok: true, disposition: "started" },
+      )
+      await waitFor(() => oldEvents.some((event) => event.kind === "turn_start"), 2_000, "old turn_start")
+      const oldPing = await oldClient.pingDaemon()
+      oldPid = oldPing.pid
+      next = new DaemonFocusActorRuntime({
+        agentHome,
+        buildId: "build-b",
+        upgradePollMs: 20,
+        daemonConfig: { backend: "echo" },
+      })
+      const freshEvents: FocusActorEvent[] = []
+      const fresh = await next.open(spec(root, "fresh-after-upgrade"))
+      fresh.onEvent((event) => freshEvents.push(event))
+      const upgraded = await next.pingDaemon()
+      newPid = upgraded.pid
+      assert.notEqual(newPid, oldPid)
+      assert.equal(upgraded.buildId, "build-b")
+      await waitFor(() => !isAlive(oldPid), 5_000, "old busy daemon exit")
+      assert.deepEqual(
+        await fresh.send({ id: "b2", sender: "main", text: "wait:10 fresh", mode: "normal", at: "t2" }),
+        { ok: true, disposition: "started" },
+      )
+      await waitFor(() => freshEvents.some((event) => event.kind === "text" && event.data.text === "wait:10 fresh"), 2_000, "fresh focus on new daemon")
+    } finally {
+      await next?.shutdownDaemon().catch(() => undefined)
+      await oldClient.shutdownDaemon().catch(() => undefined)
+      oldClient.close().catch(() => undefined)
+      next?.close().catch(() => undefined)
+      if (oldPid > 0) killPid(oldPid)
+      if (newPid > 0) killPid(newPid)
+      rmTreeSync(root)
+    }
+  },
+)
+
+test(
   "client invokes the daemon replaced handler after connect and reconnect and swallows handler failures",
   { timeout: TEST_TIMEOUT_MS },
   async () => {

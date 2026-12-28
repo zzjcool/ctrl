@@ -16,6 +16,8 @@ import type {
 } from "../ports/focus-actor.ts"
 import type { FocusPiConfig, FocusPiResources } from "./pi-config.ts"
 import { createRemoteCodingToolDefinitions, remoteCodingExcludedTools, remoteToolProfile } from "../machines/remote-tools.ts"
+import type { RemoteToolProfile } from "../machines/remote-tools.ts"
+import { FOCUS_SESSION_TOOL_MODIFIERS } from "../shared/focus-agent-tools.ts"
 
 export interface FocusSessionEvent {
   kind: FocusActorEventKind
@@ -59,9 +61,24 @@ export function createEchoFocusSessionFactory(): FocusSessionFactory {
   }
 }
 
-export const FOCUS_SESSION_TOOLS: readonly string[] = ["+codemode"]
+export const FOCUS_SESSION_TOOLS: readonly string[] = FOCUS_SESSION_TOOL_MODIFIERS
 
 export const FOCUS_SESSION_EXCLUDED_TOOLS: readonly string[] = ["subagent", "vexillatio", "legion_output"]
+
+export interface FocusSessionToolPlan {
+  tools: string[]
+  excludeTools: string[]
+}
+
+export function focusSessionToolPlan(remoteProfile: RemoteToolProfile | undefined): FocusSessionToolPlan {
+  const excludeTools = [
+    ...FOCUS_SESSION_EXCLUDED_TOOLS,
+    ...(remoteProfile === undefined ? [] : remoteCodingExcludedTools(remoteProfile)),
+  ]
+  if (remoteProfile !== undefined && !remoteProfile.machineAllowed) return { tools: [], excludeTools }
+  const tools = remoteProfile === undefined || remoteProfile.codemode ? [...FOCUS_SESSION_TOOLS] : []
+  return { tools, excludeTools }
+}
 
 export function createPiFocusSessionFactory(): FocusSessionFactory {
   return {
@@ -349,11 +366,7 @@ async function createPiBackend(options: FocusSessionCreateOptions): Promise<Focu
   const remoteProfile = remoteRuntime === undefined ? undefined : remoteToolProfile(remoteRuntime)
   const remoteTools = remoteRuntime === undefined ? [] : createRemoteCodingToolDefinitions(pi, remoteRuntime)
   const customTools = [...(options.customTools ?? []), ...remoteTools]
-  const excludeTools = [
-    ...FOCUS_SESSION_EXCLUDED_TOOLS,
-    ...(remoteProfile === undefined ? [] : remoteCodingExcludedTools(remoteProfile)),
-  ]
-  const tools = remoteProfile === undefined || remoteProfile.codemode ? [...FOCUS_SESSION_TOOLS] : []
+  const { tools, excludeTools } = focusSessionToolPlan(remoteProfile)
   const created = await pi.createAgentSessionFromServices({
     services: sessionServices,
     sessionManager,

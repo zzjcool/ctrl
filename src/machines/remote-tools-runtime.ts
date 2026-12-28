@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
 import { cleanRemotePath, validateRemoteAbsolutePath } from "../shared/machine-types.ts"
+import { FOCUS_AGENT_CODING_TOOLS } from "../shared/focus-agent-tools.ts"
 import {
   authorizeRemote,
   resolveRemotePath,
@@ -14,7 +15,7 @@ import { isMachineFailure, machineFailure } from "./ssh.ts"
 import { openDatabaseSync, type MemoryDb } from "../memory/store-sqlite.ts"
 import { acquireSemaphore } from "./remote-tools-semaphore.ts"
 
-export const REMOTE_CODING_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"] as const
+export const REMOTE_CODING_TOOLS = FOCUS_AGENT_CODING_TOOLS
 
 export const REMOTE_AGENT_BASH_TIMEOUT_SEC = 600
 
