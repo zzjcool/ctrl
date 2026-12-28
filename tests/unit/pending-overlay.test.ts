@@ -103,7 +103,6 @@ interface PanelHarness {
     statusDetail: PanelEl
     statusContext: PanelEl
     statusClock: PanelEl
-    statusRate: PanelEl
     timer: PanelEl
     turnClock: PanelEl
     turnTimer: PanelEl
@@ -177,7 +176,6 @@ function panelHarness(): PanelHarness {
     runPanel: { ...panelEl(), hidden: true },
     statusTitle: panelEl(), statusDetail: { ...panelEl(), hidden: true }, statusContext: { ...panelEl(), hidden: true },
     statusClock: { ...panelEl(), hidden: true },
-    statusRate: { ...panelEl(), hidden: true },
     timer: panelEl(),
     turnClock: { ...panelEl(), hidden: true },
     turnTimer: panelEl(),
@@ -388,22 +386,34 @@ test("a turn that never reported a start draws no clock and no dangling separato
   assert.equal(ui.els.timer.textContent, "")
 })
 
-test("the rate only appears once a generating window exists", () => {
+test("the composer run panel carries no tok/s reading while the status bar keeps its own", () => {
+  const box = composerBox()
+  assert.equal(box.includes('id="status-rate"'), false, "the composer run panel draws no per-turn speed cell")
+  assert.equal(box.includes("tok/s"), false, "the run panel markup carries no tok/s text")
+  assert.equal(box.includes("≈"), false, "the run panel markup carries no approximation mark")
+  assert.match(html, /id="status-speed"[^>]*>0 tok\/s</, "the status bar keeps its unified site speed reading")
+  assert.match(appJs, /wireStatusDigits\(\[[^\]]*els\.speed/, "the status bar speed stays wired")
+  assert.equal(pendingModule.includes("tok/s"), false, "the run panel script no longer formats tok/s")
+  assert.equal(pendingModule.includes("≈"), false, "the run panel script no longer formats the approximation mark")
+  assert.equal(pendingModule.includes("statusRate"), false, "the run panel script no longer paints a rate cell")
+  assert.equal(storeJs.includes("status-rate"), false, "the page store holds no run-panel rate element")
+  assert.equal(appJs.includes("els.statusRate"), false, "app.js no longer attaches a roll controller to a run-panel rate")
+
   const ui = panelHarness()
   ui.state.turn = {
     running: true,
     startedAt: new Date().toISOString(),
-    phase: "writing",
-    usage: { outputTokens: 380, generatingMs: 10_000, steps: 2 },
+    phase: "thinking",
+    step: 1,
+    usage: { outputTokens: 297, generatingMs: 1000, steps: 1, live: true },
   }
   ui.sync()
-  assert.equal(ui.els.statusRate.textContent, "38 tok/s")
-  assert.equal(ui.els.statusRate.hidden, false)
-
-  ui.state.turn = { running: true, startedAt: new Date().toISOString(), phase: "waiting" }
-  ui.sync()
-  assert.equal(ui.els.statusRate.textContent, "")
-  assert.equal(ui.els.statusRate.hidden, true, "an empty reading takes no gap in the row")
+  assert.equal(ui.els.runPanel.hidden, false)
+  assert.equal(ui.els.statusTitle.textContent, "思考中")
+  assert.equal(ui.els.statusDetail.textContent, "第1步")
+  assert.equal(ui.els.timer.textContent, "0s")
+  assert.equal(ui.els.statusClock.hidden, false)
+  assert.equal("statusRate" in ui.els, false)
 })
 
 const INBOX = {

@@ -2304,15 +2304,6 @@ body[data-conn="down"] .face-mouth-glow { fill: var(--conn-down); }
   font-variant-numeric: tabular-nums;
 }
 
-.status-rate {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  white-space: nowrap;
-  color: var(--fg-dim);
-  font-variant-numeric: tabular-nums;
-}
-
 .stop-button {
   display: grid;
   place-items: center;

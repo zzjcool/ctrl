@@ -348,7 +348,7 @@ function harness(): Harness {
     runPanel: { hidden: true, dataset: {} },
     statusTitle: { textContent: "" },
     statusClock: { hidden: true },
-    statusRate: { hidden: true, textContent: "" }, statusDetail: { hidden: true, textContent: "" },
+    statusDetail: { hidden: true, textContent: "" },
     timer: { textContent: "" }, turnClock: { hidden: true }, turnTimer: { textContent: "" }, timeline: { scrollHeight: 1000, clientHeight: 100, scrollTop: 990 },
   }
   const factory = new Function(

@@ -199,7 +199,6 @@ const els = {
   statusDetail: document.getElementById("status-detail"),
   statusContext: document.getElementById("status-context"),
   statusClock: document.getElementById("status-clock"),
-  statusRate: document.getElementById("status-rate"),
   timer: document.getElementById("timer"),
   stopButton: document.getElementById("stop-button"),
   queueBar: document.getElementById("queue-bar"),

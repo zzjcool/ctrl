@@ -269,11 +269,6 @@
   width: calc(1ch * 4);
 }
 
-.run-panel .status-num[data-slot="speed"] {
-  align-self: center;
-  width: calc(8ch + 4px);
-}
-
 .run-panel .status-num .num-part {
   display: inline-block;
   width: 100%;
@@ -281,10 +276,6 @@
   text-align: right;
   white-space: nowrap;
   vertical-align: top;
-}
-
-.run-panel .status-num[data-slot="speed"] .num-part {
-  width: calc(3ch);
 }
 
 .status-detail .status-num[data-slot="2"] .num-part {
@@ -325,21 +316,6 @@
 
 .run-panel .status-num[data-slot="2"] .num-part[data-len="4"] .num-cell {
   font-size: var(--text-num-6);
-}
-
-.run-panel .status-num[data-slot="speed"] .num-part[data-len="4"] .num-cell {
-  font-size: var(--text-num-4);
-}
-
-.run-panel .status-num[data-slot="speed"] .num-part[data-len="5"] .num-cell,
-.run-panel .status-num[data-slot="speed"] .num-part[data-len="6"] .num-cell,
-.run-panel .status-num[data-slot="speed"] .num-part[data-len="7"] .num-cell,
-.run-panel .status-num[data-slot="speed"] .num-part[data-len="8"] .num-cell {
-  font-size: var(--text-num-5);
-}
-
-.run-panel .status-num[data-slot="speed"] .num-part[data-compact="true"] .num-cell {
-  font-size: var(--text-num-5);
 }
 
 .run-panel .status-num .num-glyph {

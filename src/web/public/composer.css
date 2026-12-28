@@ -153,10 +153,6 @@
 }
 
 @media (max-width: 620px) {
-  .status-rate {
-    display: none;
-  }
-
   .status-context {
     position: absolute;
     width: var(--space-1);

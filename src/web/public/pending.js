@@ -23,14 +23,6 @@ let pendingTickUnsubscribe = null
 
 const PENDING_TICK_MS = 1000
 
-const PENDING_RATE_UNIT = "tok/s"
-
-const PENDING_RATE_CEILING = 2000
-
-const PENDING_RATE_UNKNOWN = "—"
-
-const PENDING_RATE_PHASES = ["thinking", "writing"]
-
 let pendingTicker = 0
 
 let pendingTickTimer = 0
@@ -56,8 +48,6 @@ const PENDING_DETAIL_JOINER = " · "
 const PENDING_FIRST_TOKEN_WAIT_S = 10
 
 const PENDING_STALE_MS = 15_000
-
-const PENDING_RATE_STALE_MS = 2_500
 
 const PENDING_LOST_ERRORS = 2
 
@@ -184,28 +174,6 @@ function pendingStaleSeconds(turn, idle) {
   return Math.floor(idle / 1000)
 }
 
-function pendingRateOf(turn) {
-  if (!PENDING_RATE_PHASES.includes(turnPhaseOf(turn))) return ""
-  const usage = turn && typeof turn.usage === "object" ? turn.usage : null
-  if (!usage || !isTurnUsage(usage)) return ""
-  const perSecond = Math.round(usage.outputTokens / (usage.generatingMs / 1000))
-  if (!Number.isFinite(perSecond) || perSecond > PENDING_RATE_CEILING) return PENDING_RATE_UNKNOWN
-  const rate = `${perSecond} ${PENDING_RATE_UNIT}`
-  return usage.live === true ? `≈ ${rate}` : rate
-}
-
-function isTurnUsage(usage) {
-  if (!usage || typeof usage !== "object") return false
-  const tokens = usage.outputTokens
-  const generatingMs = usage.generatingMs
-  const steps = usage.steps
-  const live = usage.live === true
-  if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens < 0) return false
-  if (typeof generatingMs !== "number" || !Number.isFinite(generatingMs) || generatingMs <= 0) return false
-  if (typeof steps !== "number" || !Number.isFinite(steps) || steps < (live ? 0 : 1)) return false
-  return true
-}
-
 function stopPendingTicker() {
   if (pendingTickUnsubscribe) {
     pendingTickUnsubscribe()
@@ -290,9 +258,6 @@ function paintRunPanel(turn, now) {
   renderPendingClock(turn, now, lost)
   renderPendingDetail(turn, now, stale, lost)
   renderPendingContext(turn, lost)
-  const reading = lost || idle > PENDING_RATE_STALE_MS ? "" : pendingRateOf(turn)
-  if (els.statusRate.textContent !== reading) els.statusRate.textContent = reading
-  els.statusRate.hidden = reading === ""
   syncPartial()
   syncThinking()
 }
@@ -311,8 +276,6 @@ function syncRunPanel() {
     if (els.statusTitle.textContent !== "") els.statusTitle.textContent = ""
     if (els.statusTitle.title !== "") els.statusTitle.title = ""
     if (els.timer.textContent !== "") els.timer.textContent = ""
-    if (els.statusRate.textContent !== "") els.statusRate.textContent = ""
-    els.statusRate.hidden = true
     if (els.statusDetail.textContent !== "") els.statusDetail.textContent = ""
     if (els.statusDetail.title !== "") els.statusDetail.title = ""
     els.statusDetail.hidden = true
@@ -327,7 +290,7 @@ function syncRunPanel() {
   syncPendingTicker(true)
 }
 
-export { TURN_PHASES, isTurnUsage, syncRunPanel }
+export { TURN_PHASES, syncRunPanel }
 
 export function wirePending(deps) {
   ({ syncPartial } = deps)

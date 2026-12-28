@@ -203,7 +203,8 @@ function readPanelExpression(): string {
   return `(() => {
     const title = document.getElementById('status-title')
     const detail = document.getElementById('status-detail')
-    const rate = document.getElementById('status-rate')
+    const panel = document.getElementById('run-panel')
+    const speed = document.getElementById('status-speed')
     const timer = document.getElementById('timer')
     const turnTimer = document.getElementById('turn-timer')
     const clock = document.getElementById('status-clock')
@@ -213,8 +214,8 @@ function readPanelExpression(): string {
       title: title ? title.textContent : '',
       detail: detail ? detail.textContent : '',
       detailHidden: detail ? detail.hidden : true,
-      rate: rate ? rate.textContent : '',
-      rateHidden: rate ? rate.hidden : true,
+      panelText: panel ? panel.textContent : '',
+      statusSpeed: speed ? speed.textContent : '',
       timer: timer ? timer.textContent : '',
       turnTimer: turnTimer ? turnTimer.textContent : '',
       clockHidden: clock ? clock.hidden : true,
@@ -231,8 +232,8 @@ interface PanelFacts {
   title: string
   detail: string
   detailHidden: boolean
-  rate: string
-  rateHidden: boolean
+  panelText: string
+  statusSpeed: string
   timer: string
   turnTimer: string
   clockHidden: boolean
@@ -267,7 +268,8 @@ test("a stalled thinking stream is aborted and retried into a complete answer", 
       assert.equal(facts.clockHidden, true)
       assert.equal(facts.turnClockHidden, true)
       assert.equal(facts.timer, "")
-      assert.equal(facts.rateHidden, true)
+      assert.equal(facts.panelText.trim(), "")
+      assert.match(facts.statusSpeed, /tok\/s$/)
       assert.equal(facts.errors.length, 0, "a recovered retry does not leave an error row")
       assert.equal(facts.phases.includes("thinking"), false, "no live thinking block survives the settled turn")
       assert.match(facts.body, /重试后继续思考/)
@@ -301,7 +303,8 @@ test("a stream that never recovers fails the turn within the bounded attempts an
       assert.equal(facts.hidden, true)
       assert.equal(facts.clockHidden, true)
       assert.equal(facts.timer, "")
-      assert.equal(facts.rateHidden, true)
+      assert.equal(facts.panelText.trim(), "")
+      assert.match(facts.statusSpeed, /tok\/s$/)
       assert.equal(facts.phases.includes("thinking"), false)
       assert.ok(facts.errors.some((text) => /LLM request failed|stalled|failed/i.test(text)), `error row should explain the failed turn: ${facts.errors.join(" | ")}`)
       const response = await fetch(`${running.url}/api/v1/agent/events?since=0&view=conversation`)
@@ -339,7 +342,8 @@ test("the stop button aborts a hanging model stream and clears the live panel", 
       assert.equal(facts.hidden, true)
       assert.equal(facts.clockHidden, true)
       assert.equal(facts.timer, "")
-      assert.equal(facts.rateHidden, true)
+      assert.equal(facts.panelText.trim(), "")
+      assert.match(facts.statusSpeed, /tok\/s$/)
       assert.equal(facts.detailHidden, true)
       assert.equal(facts.phases.includes("thinking"), false)
       assert.match(facts.errors.join(" "), /turn aborted by the user/)
@@ -386,7 +390,8 @@ test("a silent stream shows stale output on 390/1280 light and dark and connecti
       assert.equal(lost.turnClockHidden, true)
       assert.equal(lost.timer, "")
       assert.equal(lost.turnTimer, "")
-      assert.equal(lost.rateHidden, true)
+      assert.equal(/tok\/s|≈/.test(lost.panelText), false, "the lost run panel carries no tok/s reading")
+      assert.match(lost.statusSpeed, /tok\/s$/)
       assert.equal(lost.phases.includes("thinking"), false)
       await gate.unblock()
       await first.waitFor(`document.getElementById('status-title').textContent !== '连接中断'`, 5_000)
@@ -413,8 +418,9 @@ test("a silent stream shows stale output on 390/1280 light and dark and connecti
           const facts = await readPanel(entry.page)
           assert.equal(facts.title, "响应慢")
           assert.match(facts.detail, /^第1步 · \d+秒无输出$/)
-          assert.equal(facts.rateHidden, true, "the frozen tok/s reading is gone")
-          assert.equal(facts.rate, "", "no stale rate text remains")
+          assert.equal(/tok\/s|≈/.test(facts.panelText), false, "the stale run panel carries no tok/s reading")
+          assert.match(facts.panelText, /响应慢/)
+          assert.match(facts.statusSpeed, /tok\/s$/, "the status bar keeps the unified tok/s reading")
           assert.equal(facts.clockHidden, false, "the elapsed clock is still true wall time")
           assert.equal(facts.phases.includes("thinking"), false, "the live thinking animation stops while output is stale")
           assert.equal(await noOverflow(entry.page), true)

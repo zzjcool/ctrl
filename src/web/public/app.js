@@ -55,7 +55,6 @@ wireStatusDigits([els.events, els.workers, els.focusStatus, els.speed, els.propo
 attachRollingText(els.timer, { mode: "time" })
 attachRollingText(els.statusDetail)
 attachRollingText(els.statusContext)
-attachRollingText(els.statusRate, { absorbSpeedUnit: true })
 wireComposerQueue({
   state,
   els,

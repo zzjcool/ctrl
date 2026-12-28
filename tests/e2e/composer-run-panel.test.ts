@@ -79,7 +79,6 @@ interface PanelSnap {
   timerScroll: number
   turnClock: Box | null
   turnTimer: Box | null
-  rate: Box | null
   stop: Box | null
   stopIcon: Box | null
   stopGlyph: Box | null
@@ -92,7 +91,8 @@ interface PanelSnap {
   contextText: string
   timerText: string
   turnTimerText: string
-  rateText: string
+  hasRate: boolean
+  panelText: string
   titleAttr: string
   detailAttr: string
   contextAttr: string
@@ -100,7 +100,6 @@ interface PanelSnap {
   detailOverflow: boolean
   contextDisplay: string
   turnClockHidden: boolean
-  rateDisplay: string
   rolling: number
   wheels: number
   layers: LayerSample[]
@@ -108,7 +107,6 @@ interface PanelSnap {
   nonRollingMasks: string[]
   timerTokens: TokenSample[]
   detailTokens: TokenSample[]
-  rateTokens: TokenSample[]
   panelScroll: number
   panelClient: number
   docOverflow: boolean
@@ -194,7 +192,6 @@ const HARNESS_SCRIPT = `(async () => {
       const detail = window.__id('status-detail')
       const context = window.__id('status-context')
       const timer = window.__id('timer')
-      const rate = window.__id('status-rate')
       const stop = window.__id('stop-button')
       const stopIcon = stop ? stop.querySelector('.icon') : null
       const rollingCells = panel ? Array.from(panel.querySelectorAll('.num-cell.is-rolling')) : []
@@ -228,7 +225,6 @@ const HARNESS_SCRIPT = `(async () => {
         timerScroll: timer ? timer.scrollWidth : 0,
         turnClock: window.__box(window.__id('turn-clock')),
         turnTimer: window.__box(window.__id('turn-timer')),
-        rate: window.__box(rate),
         stop: window.__box(stop),
         stopIcon: window.__box(stopIcon),
         stopGlyph: window.__box(stop ? stop.querySelector('.icon svg rect') : null),
@@ -241,7 +237,8 @@ const HARNESS_SCRIPT = `(async () => {
         contextText: context ? context.textContent : '',
         timerText: timer ? timer.textContent : '',
         turnTimerText: window.__id('turn-timer') ? window.__id('turn-timer').textContent : '',
-        rateText: rate ? rate.textContent : '',
+        hasRate: Boolean(window.__id('status-rate')),
+        panelText: panel ? panel.textContent : '',
         titleAttr: title ? title.title : '',
         detailAttr: detail ? detail.title : '',
         contextAttr: context ? context.title : '',
@@ -249,7 +246,6 @@ const HARNESS_SCRIPT = `(async () => {
         detailOverflow: Boolean(detail && detail.scrollWidth > detail.clientWidth),
         contextDisplay: context ? getComputedStyle(context).display : 'none',
         turnClockHidden: window.__id('turn-clock') ? window.__id('turn-clock').hidden : true,
-        rateDisplay: rate ? getComputedStyle(rate).display : 'none',
         rolling: rollingCells.length,
         wheels: panel ? panel.querySelectorAll('.num-wheel').length : 0,
         layers: panel ? Array.from(panel.querySelectorAll('.num-roll-layer')).map((node) => ({ className: node.className, text: node.textContent })) : [],
@@ -257,7 +253,6 @@ const HARNESS_SCRIPT = `(async () => {
         nonRollingMasks: allCells.filter((cell) => !cell.classList.contains('is-rolling')).map(window.__maskOf),
         timerTokens: window.__tokens(timer),
         detailTokens: window.__tokens(detail),
-        rateTokens: window.__tokens(rate),
         panelScroll: panel ? panel.scrollWidth : 0,
         panelClient: panel ? panel.clientWidth : 0,
         docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
@@ -464,6 +459,8 @@ function assertPanelRow(frame: PanelSnap, label: string, mobile: boolean): void 
   assert.equal(style.paddingLeft, mobile ? "8px" : "12px", `${label}: run row keeps its horizontal inset`)
   assert.equal(style.paddingRight, mobile ? "8px" : "12px", `${label}: run row keeps its horizontal inset`)
   assert.equal(style.gap, "4px", `${label}: every cell sits on the 4px gap`)
+  assert.equal(frame.hasRate, false, `${label}: run panel renders no status-rate cell`)
+  assert.equal(/tok\/s|≈/.test(frame.panelText), false, `${label}: run panel text carries no tok/s reading`)
   assert.equal(frame.docOverflow, false, `${label}: document never overflows horizontally`)
   assert.ok(frame.panelScroll <= frame.panelClient + 0.5, `${label}: run panel never overflows its row`)
   assert.equal(frame.panel.h, mobile ? 32 : 28, `${label}: panel renders one compact row`)
@@ -480,7 +477,6 @@ function assertPanelRow(frame: PanelSnap, label: string, mobile: boolean): void 
     ["clock", frame.clock],
     ["timer", frame.timer],
     ["numCell", frame.numCell],
-    ["rate", frame.rateDisplay === "none" ? null : frame.rate],
     ["stop", frame.stop],
   ]
   let visibleCount = 0
@@ -502,7 +498,6 @@ function assertPanelRow(frame: PanelSnap, label: string, mobile: boolean): void 
     ["detail", frame.detail],
     ["context", frame.contextDisplay === "none" || !frame.context || frame.context.w < 6 ? null : frame.context],
     ["clock", frame.clock],
-    ["rate", frame.rateDisplay === "none" ? null : frame.rate],
   ]
   const visible = ordered.filter((item): item is [string, Box] => Boolean(item[1] && item[1].w > 0 && item[1].h > 0))
   for (let i = 1; i < visible.length; i += 1) {
@@ -676,62 +671,41 @@ async function checkWritingState(page: PageContext, entry: (typeof CASES)[number
   const mobile = entry.viewport.mobile
   const label = entry.label
   const iso = (ms: number): string => new Date(ms).toISOString()
+  await setTurn(page, BASE + 33000, {
+    running: true,
+    startedAt: iso(BASE),
+    requestStartedAt: iso(BASE + 30000),
+    phase: "writing",
+    step: 2,
+    contextTokens: 205_000,
+    usage: { outputTokens: 999, generatingMs: 1000, steps: 1, live: true },
+  })
+  await settle(page)
+  const writing = await snap(page)
+  assertPanelRow(writing, `${label} writing`, mobile)
+  assert.equal(writing.titleText, "生成中")
+  assert.equal(writing.detailText, "第2步")
+  assert.equal(writing.contextText, "上下文 205k")
+  assert.equal(writing.timerText, "33s", `${label}: one clock counts the whole turn, not the last request`)
+  assert.equal(writing.turnTimerText, "")
+  assert.equal(writing.turnClockHidden, true)
   if (mobile) {
-    await setTurn(page, BASE + 33000, {
-      running: true,
-      startedAt: iso(BASE),
-      requestStartedAt: iso(BASE + 30000),
-      phase: "writing",
-      step: 2,
-      contextTokens: 205_000,
-      usage: { outputTokens: 141, generatingMs: 1000, steps: 1, live: true },
-    })
-    await settle(page)
-    const writing = await snap(page)
-    assertPanelRow(writing, `${label} writing`, mobile)
-    assert.equal(writing.rateDisplay, "none", `${label}: phone row keeps status rate in the bottom bar, not this line`)
-    assert.equal(writing.titleText, "生成中")
-    assert.equal(writing.detailText, "第2步")
-    assert.equal(writing.contextText, "上下文 205k")
-    assert.equal(writing.timerText, "33s", `${label}: one clock counts the whole turn, not the last request`)
-    assert.equal(writing.turnTimerText, "")
-    assert.equal(writing.turnClockHidden, true)
     assert.ok(writing.context && writing.context.w <= 4.1 && writing.context.h <= 4.1, `${label}: phone clips context visually while keeping its text`)
-    assert.ok(writing.detail && writing.detail.w >= 30, `${label}: writing keeps step readable beside the single clock`)
-    assert.ok(writing.title && writing.title.w > 30, `${label}: writing keeps the phase readable beside the single clock`)
-    assertFinalSettled(writing, `${label} writing`)
   } else {
-    await setTurn(page, BASE + 31000, {
-      running: true,
-      startedAt: iso(BASE),
-      requestStartedAt: iso(BASE + 30000),
-      phase: "writing",
-      step: 2,
-      contextTokens: 205_000,
-      usage: { outputTokens: 999, generatingMs: 1000, steps: 1, live: true },
-    })
-    await settle(page)
-    const beforeRate = await snap(page)
-    assertPanelRow(beforeRate, `${label} rate start`, mobile)
-    assert.equal(beforeRate.titleText, "生成中")
-    assert.equal(beforeRate.detailText, "第2步")
-    assert.equal(beforeRate.timerText, "31s", `${label}: the single turn clock never resets for a new request`)
-    assert.equal(beforeRate.contextText, "上下文 205k")
-    assert.ok(beforeRate.context && beforeRate.context.w > 24, `${label}: desktop keeps the context cell in flow`)
-    assert.equal(beforeRate.rateText, "≈ 999 tok/s")
-    assert.equal(beforeRate.rateTokens[0]?.aria, "999 tok/s")
-    assert.equal(beforeRate.rateTokens[0]?.slot, "speed")
-    const capture = await capturePanel(page, "const turn = window.__panel.store.state.turn; turn.usage = { outputTokens: 1000, generatingMs: 1000, steps: 1, live: true }; window.__panel.store.state.turn = turn; window.__panel.pending.syncRunPanel()")
-    assertMotion(capture.frames, capture.sawMotion, `${label} rate 999 to 1000`)
-    assertBoxStable(capture.frames, ["panel", "title", "detail", "context", "clock", "timer", "rate", "stop", "composer", "input"], `${label} rate 999 to 1000`)
-    const final = capture.frames[capture.frames.length - 1]
-    assert.ok(final)
-    assert.equal(final.rateText, "≈ 1000 tok/s")
-    assert.equal(final.rateTokens[0]?.aria, "1000 tok/s")
-    assert.equal(final.rateTokens[0]?.slot, "speed")
-    assertFinalSettled(final, `${label} rate 999 to 1000`)
-    assertPanelRow(final, `${label} rate 1000`, mobile)
+    assert.ok(writing.context && writing.context.w > 24, `${label}: desktop keeps the context cell in flow`)
   }
+  assert.ok(writing.detail && writing.detail.w >= 30, `${label}: writing keeps step readable beside the single clock`)
+  assert.ok(writing.title && writing.title.w > 30, `${label}: writing keeps the phase readable beside the single clock`)
+  assertFinalSettled(writing, `${label} writing`)
+
+  const capture = await capturePanel(page, "const turn = window.__panel.store.state.turn; turn.usage = { outputTokens: 1000, generatingMs: 1000, steps: 1, live: true }; window.__panel.store.state.turn = turn; window.__panel.pending.syncRunPanel()")
+  assert.equal(capture.sawMotion, false, `${label}: usage updates do not animate a rate cell`)
+  assertBoxStable(capture.frames, ["panel", "title", "detail", "context", "clock", "timer", "stop", "composer", "input"], `${label} usage update`)
+  const final = capture.frames[capture.frames.length - 1]
+  assert.ok(final)
+  assertPanelRow(final, `${label} usage update`, mobile)
+  assert.equal(final.panelText, writing.panelText, `${label}: usage updates leave the visible run panel text unchanged`)
+  assertFinalSettled(final, `${label} usage update`)
 }
 
 
@@ -909,6 +883,63 @@ async function reducedMotionChecks(devtools: Devtools, page: PageContext): Promi
   assertPanelRow(formatted, "390 reduced format", true)
 }
 
+const SHOT_DIR = "/tmp/ctrl-run-tok-speed-remove-shots"
+
+async function checkRunPanelLocales(page: PageContext, entry: (typeof CASES)[number]): Promise<void> {
+  if (entry.viewport.width === 360) return
+  for (const locale of ["zh-CN", "en-US"] as const) {
+    const label = `${entry.label} ${locale}`
+    await page.evaluate(`import("/i18n.js").then((i18n) => { i18n.setLocale(${JSON.stringify(locale)}); return true })`)
+    await setTurn(page, BASE + 12000, {
+      running: true,
+      startedAt: new Date(BASE).toISOString(),
+      requestStartedAt: new Date(BASE).toISOString(),
+      phase: "thinking",
+      step: 1,
+      thinking: "先想一步",
+      usage: { outputTokens: 297, generatingMs: 1000, steps: 1, live: true },
+    })
+    await settle(page)
+    const facts = await page.evaluate<{
+      lang: string
+      hasRate: boolean
+      panelText: string
+      title: string
+      detail: string
+      timer: string
+      clockHidden: boolean
+      speed: string
+      overflow: boolean
+    }>(`(() => {
+      const panel = document.getElementById('run-panel')
+      const speed = document.getElementById('status-speed')
+      return {
+        lang: document.documentElement.lang,
+        hasRate: Boolean(document.getElementById('status-rate')),
+        panelText: panel ? panel.textContent : '',
+        title: document.getElementById('status-title').textContent,
+        detail: document.getElementById('status-detail').textContent,
+        timer: document.getElementById('timer').textContent,
+        clockHidden: document.getElementById('status-clock').hidden,
+        speed: speed ? speed.textContent : '',
+        overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      }
+    })()`)
+    assert.equal(facts.lang, locale, `${label}: locale active`)
+    assert.equal(facts.hasRate, false, `${label}: run panel renders no per-turn rate cell`)
+    assert.equal(/tok\/s|≈/.test(facts.panelText), false, `${label}: run panel text carries no tok/s or approximation mark`)
+    assert.equal(facts.title, locale === "zh-CN" ? "思考中" : "Thinking", `${label}: thinking title`)
+    assert.equal(facts.detail, locale === "zh-CN" ? "第1步" : "Step 1", `${label}: step stays beside the title`)
+    assert.equal(facts.timer, "12s", `${label}: elapsed time stays on the row`)
+    assert.equal(facts.clockHidden, false, `${label}: elapsed clock stays visible`)
+    assert.match(facts.speed, /tok\/s$/, `${label}: status bar keeps the unified tok/s reading`)
+    assert.equal(facts.overflow, false, `${label}: no horizontal overflow`)
+    const shot = await page.screenshot(path.join(SHOT_DIR, `${entry.viewport.width}x${entry.viewport.height}-dpr${entry.dpr}-${entry.theme}-${locale}.png`))
+    assert.ok(shot.length > 1000, `${label}: screenshot renders`)
+  }
+  await page.evaluate('import("/i18n.js").then((i18n) => { i18n.setLocale("zh-CN"); return true })')
+}
+
 async function verifyCase(devtools: Devtools, url: string, entry: (typeof CASES)[number]): Promise<void> {
   const from = devtools.events.length
   const page = await openPage(devtools, url, entry.viewport, entry.theme)
@@ -922,6 +953,7 @@ async function verifyCase(devtools: Devtools, url: string, entry: (typeof CASES)
     assert.equal(await installHarness(page), true)
     await runPanelChecks(devtools, page, entry)
     await statusBarChecks(page, entry)
+    await checkRunPanelLocales(page, entry)
     if (entry.label === "390 light") await reducedMotionChecks(devtools, page)
     assert.equal(await noOverflow(page), true, `${entry.label}: no horizontal overflow`)
     assert.deepEqual(consoleErrors(devtools.events, from), [], `${entry.label}: no console errors`)

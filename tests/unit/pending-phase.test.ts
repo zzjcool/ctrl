@@ -53,7 +53,6 @@ interface Harness {
     statusDetail: PanelEl & { title: string }
     statusContext: PanelEl & { title: string }
     statusClock: PanelEl
-    statusRate: PanelEl
     timer: PanelEl
     turnClock: PanelEl
     turnTimer: PanelEl
@@ -77,8 +76,6 @@ interface Harness {
   turnTimerText: () => string
   turnClockHidden: () => boolean
   clockHidden: () => boolean
-  rate: () => string
-  ratePresent: () => boolean
   phase: () => string
   advance: (ms: number) => void
   intervalCount: () => number
@@ -95,7 +92,6 @@ function harness(): Harness {
     runPanel: { ...panelEl(), hidden: true },
     statusTitle: panelEl(), statusDetail: { ...panelEl(), hidden: true, title: "" }, statusContext: { ...panelEl(), hidden: true, title: "" },
     statusClock: { ...panelEl(), hidden: true },
-    statusRate: { ...panelEl(), hidden: true },
     timer: panelEl(),
     turnClock: { ...panelEl(), hidden: true }, turnTimer: panelEl(),
     queueBar: { ...panelEl(), hidden: true },
@@ -199,8 +195,6 @@ function harness(): Harness {
     turnTimerText: () => els.turnTimer.textContent,
     turnClockHidden: () => els.turnClock.hidden,
     clockHidden: () => els.statusClock.hidden,
-    rate: () => els.statusRate.textContent,
-    ratePresent: () => !els.statusRate.hidden,
     phase: () => els.runPanel.dataset.phase ?? "",
     advance: (ms: number) => {
       const target = clock + ms
@@ -424,15 +418,17 @@ test("a running turn that changes phase repaints the line and asks for no poll; 
 
   ui.frame(
     busFrame("turn.state", {
-      turn: { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "writing", usage: { outputTokens: 60, generatingMs: 1000, steps: 0, live: true } },
+      turn: { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "writing", step: 1, usage: { outputTokens: 60, generatingMs: 1000, steps: 0, live: true } },
     }),
   )
-  assert.equal(ui.rate(), "≈ 60 tok/s", "the live reading reaches the line while the model is still writing")
-  assert.equal(ui.ratePresent(), true)
+  assert.equal(ui.title(), "生成中")
+  assert.equal(ui.detail(), "第1步")
+  assert.equal(ui.timerText(), "0s")
+  assert.equal(ui.panelHidden(), false)
 
   ui.frame(busFrame("turn.state", { turn: { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "tool", tool: "codemode" } }))
   assert.equal(ui.title(), "调用 codemode")
-  assert.equal(ui.ratePresent(), false, "the rate leaves the line while a tool runs")
+  assert.equal(ui.detail(), "")
   assert.deepEqual(ui.polls, [], "a running turn needs no catch-up poll, whatever its phase")
 
   ui.frame(busFrame("turn.state", { turn: { running: false, phase: "done" } }))
@@ -599,128 +595,30 @@ test("switching phase keeps the same row and a fast transition instead of a flas
   assert.match(block[0], /transition: color var\(--motion-fast\) ease;/, "§8.5: a label changing its own state is the fast register")
 })
 
-test("a completed step's tokens over its own generating window reads as a real rate", () => {
-  const ui = harness()
-  ui.state.turn = {
-    running: true,
-    startedAt: "2026-11-30T12:00:00.000Z",
-    phase: "writing",
-    usage: { outputTokens: 380, generatingMs: 10_000, steps: 2 },
-  }
-  ui.syncPanel()
-  assert.equal(ui.timerText(), "0s", "the duration keeps its own node")
-  assert.equal(ui.rate(), "38 tok/s", "380 tokens over 10s is 38 tok/s")
-  assert.equal(ui.ratePresent(), true)
-
-  ui.state.turn = {
-    running: true,
-    startedAt: "2026-11-30T12:00:00.000Z",
-    phase: "writing",
-    usage: { outputTokens: 421, generatingMs: 10_000, steps: 3 },
-  }
-  ui.syncPanel()
-  assert.equal(ui.rate(), "42 tok/s", "the next step replaces the reading instead of adding to it")
-  assert.equal(ui.panelHidden(), false, "one row carries the duration and the rate together")
-})
-
-test("a reading no model could produce is shown as a dash instead of a number", () => {
+test("a running turn keeps its state, step and elapsed time without any tok/s reading", () => {
   const ui = harness()
   ui.state.turn = {
     running: true,
     startedAt: "2026-11-30T12:00:00.000Z",
     phase: "thinking",
-    usage: { outputTokens: 149_380, generatingMs: 1000, steps: 1, live: true },
+    step: 1,
+    usage: { outputTokens: 297, generatingMs: 1000, steps: 1, live: true },
   }
   ui.syncPanel()
-  assert.equal(ui.rate(), "—", "149380 tok/s is past the ceiling, so the line says it cannot read this one")
-  assert.equal(ui.ratePresent(), true, "a reading it refuses to print still holds its place in the row")
-})
-
-test("a believable rate still prints the reading", () => {
-  const ui = harness()
-  ui.state.turn = {
-    running: true,
-    startedAt: "2026-11-30T12:00:00.000Z",
-    phase: "thinking",
-    usage: { outputTokens: 45, generatingMs: 1000, steps: 1 },
-  }
-  ui.syncPanel()
-  assert.equal(ui.rate(), "45 tok/s")
-
-  ui.state.turn = {
-    running: true,
-    startedAt: "2026-11-30T12:00:00.000Z",
-    phase: "thinking",
-    usage: { outputTokens: 2000, generatingMs: 1000, steps: 1 },
-  }
-  ui.syncPanel()
-  assert.equal(ui.rate(), "2000 tok/s", "the ceiling itself is still a rate")
-})
-
-test("no generating window means no rate segment in the row at all", () => {
-  const ui = harness()
-  ui.state.turn = {
-    running: true,
-    startedAt: "2026-11-30T12:00:00.000Z",
-    phase: "writing",
-    usage: { outputTokens: 380, generatingMs: 0, steps: 0 },
-  }
-  ui.syncPanel()
-  assert.equal(ui.timerText(), "0s", "the duration still stands on its own")
-  assert.equal(ui.ratePresent(), false, "a zero window draws nothing, not 0 and not a dash")
-
-  ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "waiting" }
-  ui.syncPanel()
-  assert.equal(ui.ratePresent(), false, "a turn that never streamed carries no rate")
-  assert.equal(ui.title(), "等模型", "the seven labels are untouched")
-  assert.equal(ui.rate(), "", "an absent reading leaves an empty span, not a dash")
-})
-
-test("the rate is tabular so a rising number does not shake the line", () => {
-  const block = /\.status-rate \{[^}]*\}/.exec(styles)
-  assert.ok(block !== null, "the rate has a rule of its own")
-  assert.match(block[0], /font-variant-numeric: tabular-nums;/, "§3: numerals do not jitter")
-  assert.match(block[0], /color: var\(--fg-dim\);/, "it reads as the duration beside it")
-  const clientside = sliceFrom("function pendingRateOf(", "function isTurnUsage(")
-  assert.match(clientside, /Math\.round\(usage\.outputTokens \/ \(usage\.generatingMs \/ 1000\)\)/, "the reading is tokens over seconds")
-})
-
-test("a settled turn leaves no rate behind", () => {
-  const ui = harness()
-  ui.state.turn = {
-    running: true,
-    startedAt: "2026-11-30T12:00:00.000Z",
-    phase: "writing",
-    usage: { outputTokens: 380, generatingMs: 10_000, steps: 2 },
-  }
-  ui.syncPanel()
-  assert.equal(ui.ratePresent(), true)
-
+  assert.equal(ui.title(), "思考中")
+  assert.equal(ui.detail(), "第1步")
+  assert.equal(ui.timerText(), "0s")
+  ui.advance(12_000)
+  assert.equal(ui.title(), "思考中")
+  assert.equal(ui.detail(), "第1步")
+  assert.equal(ui.timerText(), "12s")
+  assert.equal(pendingModule.includes("tok/s"), false, "the run panel no longer formats a per-turn tok/s reading")
+  assert.equal(pendingModule.includes("≈"), false, "the run panel no longer formats an approximation mark")
+  assert.equal(pendingModule.includes("statusRate"), false, "the run panel no longer paints a status-rate cell")
   ui.state.turn = { running: false, phase: "done" }
   ui.syncPanel()
-  assert.equal(ui.panelHidden(), true, "the row leaves with the turn")
-  assert.equal(ui.ratePresent(), false, "and so does its rate")
-  assert.equal(ui.rate(), "", "nothing on the page keeps counting")
-})
-
-test("a reading leaves the line while the model is not writing, and returns with the next step", () => {
-  const ui = harness()
-  const usage = { outputTokens: 380, generatingMs: 10_000, steps: 2 }
-  ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "writing", usage }
-  ui.syncPanel()
-  assert.equal(ui.rate(), "38 tok/s", "the step that is writing carries its rate")
-  for (const phase of ["waiting", "tool", "compacting", "retrying"]) {
-    ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase, tool: "recall", usage }
-    ui.syncPanel()
-    assert.equal(ui.ratePresent(), false, `phase ${phase} draws no reading: nothing is being written`)
-    assert.equal(ui.timerText(), "0s", "the one unlabelled duration stays on the line through every phase")
-    assert.equal(ui.turnClockHidden(), true, `phase ${phase} draws no second duration`)
-    assert.equal(ui.turnTimerText(), "", `phase ${phase} writes nothing into the hidden second clock`)
-  }
-  ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "thinking", usage }
-  ui.syncPanel()
-  assert.equal(ui.rate(), "38 tok/s", "the next step's writing brings the reading back")
-  assert.equal(ui.panelHidden(), false, "it comes back on the row it left")
+  assert.equal(ui.panelHidden(), true)
+  assert.equal(ui.timerText(), "")
 })
 
 test("the server whitelists usage and only a running turn keeps it", () => {
@@ -739,40 +637,6 @@ test("the server whitelists usage and only a running turn keeps it", () => {
     running: true,
     phase: "writing",
   }, "a string is not a token count")
-})
-
-test("an estimated rate while the model writes carries the approximation mark", () => {
-  const ui = harness()
-  ui.state.turn = {
-    running: true,
-    startedAt: "2026-11-30T12:00:00.000Z",
-    phase: "writing",
-    usage: { outputTokens: 120, generatingMs: 3000, steps: 0, live: true },
-  }
-  ui.syncPanel()
-  assert.equal(ui.rate(), "≈ 40 tok/s", "an estimate says so, and exists before the first step ends")
-  assert.equal(ui.ratePresent(), true, "the line carries it while the model writes")
-
-  ui.state.turn = {
-    running: true,
-    startedAt: "2026-11-30T12:00:00.000Z",
-    phase: "writing",
-    usage: { outputTokens: 380, generatingMs: 10_000, steps: 2 },
-  }
-  ui.syncPanel()
-  assert.equal(ui.rate(), "38 tok/s", "the finished step replaces the estimate and drops the mark")
-  assert.equal(ui.panelHidden(), false, "the estimate and the measurement share the same row")
-})
-
-test("a live flag that is absent or false leaves the measured reading unmarked", () => {
-  const ui = harness()
-  for (const live of [undefined, false]) {
-    const usage = { outputTokens: 380, generatingMs: 10_000, steps: 2, ...(live === undefined ? {} : { live }) }
-    ui.state.turn = { running: true, startedAt: "2026-11-30T12:00:00.000Z", phase: "writing", usage }
-    ui.syncPanel()
-    assert.equal(ui.rate(), "38 tok/s", `live=${String(live)} is a measured reading`)
-    assert.equal(ui.rate().includes("≈"), false, `live=${String(live)} draws no approximation mark`)
-  }
 })
 
 test("a live reading is whitelisted in before a step has finished, and a bare zero step count is not", () => {
@@ -794,7 +658,7 @@ test("a live reading is whitelisted in before a step has finished, and a bare ze
   )
 })
 
-test("a silent thinking turn stops claiming to think, hides its stale rate and resumes on a fresh delta", () => {
+test("a silent thinking turn stops claiming to think and resumes on a fresh delta", () => {
   const ui = harness()
   const startedAt = "2026-11-30T12:00:00.000Z"
   ui.state.turn = {
@@ -808,12 +672,10 @@ test("a silent thinking turn stops claiming to think, hides its stale rate and r
   }
   ui.syncPanel()
   assert.equal(ui.title(), "思考中")
-  assert.equal(ui.rate(), "≈ 141 tok/s")
-  assert.equal(ui.ratePresent(), true)
   assert.equal(ui.state.turnStalled, false)
 
   ui.advance(3_000)
-  assert.equal(ui.ratePresent(), false, "a frozen live rate leaves the row after the idle window")
+  assert.equal(ui.timerText(), "3s")
 
   ui.advance(12_000)
   assert.equal(ui.title(), "响应慢", "fifteen quiet seconds stop reading as active thinking")
@@ -830,13 +692,11 @@ test("a silent thinking turn stops claiming to think, hides its stale rate and r
   }
   ui.syncPanel()
   assert.equal(ui.title(), "思考中", "a new delta restores the live label")
-  assert.equal(ui.rate(), "≈ 104 tok/s", "and a rate computed from this turn's own live usage")
-  assert.equal(ui.ratePresent(), true)
   assert.equal(ui.detail(), "第1步")
   assert.equal(ui.state.turnStalled, false)
 })
 
-test("a lost connection clears the clocks and rate and shows reconnect instead of fake thinking", () => {
+test("a lost connection clears the clock and shows reconnect instead of fake thinking", () => {
   const ui = harness()
   const startedAt = "2026-11-30T12:00:00.000Z"
   ui.state.turn = {
@@ -861,8 +721,6 @@ test("a lost connection clears the clocks and rate and shows reconnect instead o
   assert.equal(ui.turnClockHidden(), true)
   assert.equal(ui.timerText(), "")
   assert.equal(ui.turnTimerText(), "")
-  assert.equal(ui.ratePresent(), false)
-  assert.equal(ui.rate(), "")
   assert.equal(ui.state.turnStalled, true)
   ui.advance(7_000)
   assert.equal(ui.timerText(), "", "the hidden clock stays quiet while disconnected")
@@ -884,7 +742,6 @@ test("a long tool phase keeps its own label and never becomes a stale thinking r
   ui.advance(45_000)
   assert.equal(ui.title(), "调用 bash")
   assert.equal(ui.detail(), "第2步")
-  assert.equal(ui.ratePresent(), false)
   assert.equal(ui.state.turnStalled, false)
   assert.equal(ui.timerText(), "45s")
 })
@@ -907,5 +764,4 @@ test("a settled turn clears stall state and the next turn starts fresh", () => {
   assert.equal(ui.title(), "思考中")
   assert.equal(ui.detail(), "")
   assert.equal(ui.state.turnStalled, false)
-  assert.equal(ui.ratePresent(), false)
 })
