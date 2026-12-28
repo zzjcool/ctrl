@@ -4,8 +4,8 @@ import { messageOf, request, toast } from "./api.js"
 import { state, els } from "./store.js"
 import { absoluteTime, timeAgo } from "./time-format.js"
 import { el, oneLine, retryButton, setBusy } from "./web-utils.js"
-import { clearLoading, markLoading } from "./skeleton.js"
-import { memorySkeletonRows, memoryWriteSkeletonNodes } from "./memory-skeleton.js"
+import { clearLoading, fitSkeletonList, markLoading } from "./skeleton.js"
+import { memorySkeletonRowAt, memorySkeletonRows, memoryWriteSkeletonNodes } from "./memory-skeleton.js"
 
 const MEMORY_ACTIVE_STATES = new Set(["raw", "live"])
 
@@ -272,6 +272,7 @@ export function renderMemories() {
   const searching = state.memoriesLoading === true && state.memoriesLoaded && state.memoriesError === ""
   if (loading) {
     els.memoryList.append(...memorySkeletonRows())
+    fitSkeletonList(els.memoryList, () => memorySkeletonRowAt(els.memoryList.childElementCount), { min: 4, max: 24 })
     markLoading(panel, t("memory.loading-memory"))
   } else {
     for (const memory of list) els.memoryList.appendChild(memoryItemEl(memory))

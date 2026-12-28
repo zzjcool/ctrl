@@ -1,5 +1,5 @@
 import { t, onLocaleChange } from "./i18n.js"
-import { markLoading, skeletonLine } from "./skeleton.js"
+import { fitSkeletonList, markLoading, skeletonLine } from "./skeleton.js"
 import { el, fill } from "./web-utils.js"
 
 const MEMORY_SKELETON_ROWS = [
@@ -47,8 +47,20 @@ function memorySkeletonRow(spec) {
   return row
 }
 
+function memorySkeletonRowAt(index) {
+  const i = Number.isFinite(Number(index)) ? Math.max(0, Math.trunc(Number(index))) : 0
+  return memorySkeletonRow(MEMORY_SKELETON_ROWS[i % MEMORY_SKELETON_ROWS.length])
+}
+
 function memorySkeletonRows() {
   return MEMORY_SKELETON_ROWS.map(memorySkeletonRow)
+}
+
+function fillMemoryListSkeleton(list) {
+  if (!list) return false
+  fill(list, memorySkeletonRows())
+  fitSkeletonList(list, () => memorySkeletonRowAt(list.childElementCount), { min: MEMORY_SKELETON_ROWS.length, max: 24 })
+  return true
 }
 
 function memoryWriteSkeletonRow() {
@@ -81,7 +93,7 @@ function fillMemorySkeleton() {
   const empty = byId("memory-empty")
   const error = byId("memory-error")
   const panel = byId("memory-panel")
-  if (list) fill(list, memorySkeletonRows())
+  if (list) fillMemoryListSkeleton(list)
   if (writes) {
     fill(writes, memoryWriteSkeletonNodes())
     writes.hidden = false
@@ -92,4 +104,4 @@ function fillMemorySkeleton() {
   return Boolean(list || writes)
 }
 
-export { fillMemorySkeleton, memorySkeletonRows, memoryWriteSkeletonNodes }
+export { fillMemorySkeleton, fillMemoryListSkeleton, memorySkeletonRows, memorySkeletonRowAt, memoryWriteSkeletonNodes }

@@ -1,5 +1,11 @@
 import { el } from "./web-utils.js"
-import { skeletonLine } from "./skeleton.js"
+import { registerSkeletonCleanup, skeletonLine, skeletonScrollParent, skeletonVisibleBottom, watchSkeletonResize } from "./skeleton.js"
+
+const FOCUS_SKELETON_RUN_MIN = 1
+
+const FOCUS_SKELETON_RUN_MAX = 12
+
+const FOCUS_SKELETON_REVIEW_MIN = 1
 
 function focusSkeletonWorkers() {
   const workers = el("div", "focus-workers focus-skeleton-workers")
@@ -38,17 +44,21 @@ function focusSkeletonWorkers() {
   return workers
 }
 
-function focusSkeletonCardEl(index) {
+function focusSkeletonCardEl(index, options) {
+  const i = Number.isFinite(Number(index)) ? Math.max(0, Math.trunc(Number(index))) : 0
+  const config = options && typeof options === "object" ? options : {}
+  const workers = config.workers === undefined ? i === 0 : config.workers === true
   const row = el("li", "focus-item is-skeleton focus-card-skeleton")
   row.dataset.card = "large"
+  row.setAttribute("aria-hidden", "true")
   const head = el("div", "focus-head")
   const title = el("span", "focus-title")
-  title.appendChild(skeletonLine("sk-72"))
+  title.appendChild(skeletonLine(["sk-72", "sk-64", "sk-56"][i % 3]))
   head.append(title)
   row.appendChild(head)
   const summary = el("span", "focus-text")
   summary.appendChild(skeletonLine("sk-100"))
-  summary.appendChild(skeletonLine("sk-72"))
+  summary.appendChild(skeletonLine(i % 2 === 0 ? "sk-72" : "sk-56"))
   row.appendChild(summary)
   const stage = el("div", "focus-stage focus-skeleton-stage")
   const stages = el("div", "focus-stages")
@@ -61,7 +71,7 @@ function focusSkeletonCardEl(index) {
   }
   stage.appendChild(stages)
   row.appendChild(stage)
-  if (index < 2) row.appendChild(focusSkeletonWorkers())
+  if (workers) row.appendChild(focusSkeletonWorkers())
   const tags = el("span", "focus-head-tags")
   const role = el("span", "focus-role focus-skeleton-role")
   role.appendChild(skeletonLine())
@@ -85,4 +95,97 @@ function focusSkeletonCardEl(index) {
   return row
 }
 
-export { focusSkeletonCardEl }
+let focusFit = null
+
+function listHasSkeleton(list) {
+  for (const child of Array.from(list.children || [])) {
+    if (child && typeof child.className === "string" && child.className.split(/\s+/).includes("focus-card-skeleton")) return true
+  }
+  return false
+}
+
+function stopFocusSkeletonFit() {
+  if (focusFit === null) return
+  const state = focusFit
+  focusFit = null
+  if (typeof state.stop === "function") state.stop()
+  if (typeof state.unregister === "function") state.unregister()
+}
+
+function fitFocusNow(state) {
+  const run = state.run
+  const review = state.review
+  if (!run || !review) return
+  if (!listHasSkeleton(run) && !listHasSkeleton(review)) {
+    stopFocusSkeletonFit()
+    return
+  }
+  while (review.childElementCount < FOCUS_SKELETON_REVIEW_MIN) review.appendChild(focusSkeletonCardEl(review.childElementCount, { workers: false }))
+  while (run.childElementCount < FOCUS_SKELETON_RUN_MIN) run.appendChild(focusSkeletonCardEl(run.childElementCount, { workers: run.childElementCount === 0 }))
+  const panelRect = state.panel.getBoundingClientRect ? state.panel.getBoundingClientRect() : null
+  if (!panelRect || !(panelRect.width > 0) || !(panelRect.height > 0)) return
+  const targetBottom = skeletonVisibleBottom(state.panel)
+  const runRect = run.getBoundingClientRect()
+  if (!(runRect.width > 0) || !(targetBottom > runRect.top)) return
+  let guard = 0
+  while (run.childElementCount > FOCUS_SKELETON_RUN_MIN && guard < 32) {
+    if (review.getBoundingClientRect().bottom <= targetBottom) break
+    const last = run.lastElementChild
+    if (!last || typeof last.remove !== "function") break
+    last.remove()
+    guard += 1
+  }
+  guard = 0
+  while (run.childElementCount < FOCUS_SKELETON_RUN_MAX && guard < 32) {
+    const before = review.getBoundingClientRect().bottom
+    if (before >= targetBottom) break
+    const card = focusSkeletonCardEl(run.childElementCount, { workers: false })
+    run.appendChild(card)
+    const after = review.getBoundingClientRect().bottom
+    if (!(after > before) || after > targetBottom) {
+      if (typeof card.remove === "function") card.remove()
+      break
+    }
+    guard += 1
+  }
+}
+
+function ensureFocusFit(run, review, panel, scroll) {
+  if (focusFit !== null && focusFit.run === run && focusFit.review === review && focusFit.panel === panel && focusFit.scroll === scroll) return focusFit
+  stopFocusSkeletonFit()
+  const state = { run, review, panel, scroll, stop: null, unregister: null, queued: 0 }
+  const schedule = () => {
+    if (focusFit !== state || state.queued !== 0) return
+    const win = typeof window !== "undefined" ? window : null
+    if (win && typeof win.requestAnimationFrame === "function") {
+      let id = 0
+      id = win.requestAnimationFrame(() => {
+        if (state.queued === id) state.queued = 0
+        if (focusFit === state) fitFocusNow(state)
+      })
+      state.queued = id
+      return
+    }
+    fitFocusNow(state)
+  }
+  const targets = scroll && scroll !== panel ? [panel, scroll] : [panel]
+  state.stop = watchSkeletonResize(targets, schedule)
+  state.unregister = registerSkeletonCleanup(panel, () => {
+    if (focusFit === state) stopFocusSkeletonFit()
+  })
+  focusFit = state
+  return state
+}
+
+function fitFocusSkeleton(run, review, panel, loading) {
+  if (loading !== true) {
+    stopFocusSkeletonFit()
+    return
+  }
+  if (!run || !review || !panel) return
+  const scroll = skeletonScrollParent(panel)
+  const state = ensureFocusFit(run, review, panel, scroll)
+  fitFocusNow(state)
+}
+
+export { focusSkeletonCardEl, fitFocusSkeleton, stopFocusSkeletonFit, FOCUS_SKELETON_RUN_MIN, FOCUS_SKELETON_RUN_MAX }

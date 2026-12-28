@@ -106,17 +106,7 @@
   min-height: 44px;
 }
 
-.focus-item[data-card="large"].focus-card-skeleton .focus-text {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: calc(var(--text-micro) * 1.5);
-  height: calc(var(--text-micro) * 1.5);
-}
-
-.focus-item[data-card="large"].focus-card-skeleton .focus-skeleton-stage,
-.focus-item[data-card="large"].focus-card-skeleton .focus-skeleton-workers {
-  display: none;
+.focus-card-skeleton .focus-skeleton-workers {
+  min-width: 0;
 }
 

@@ -1,5 +1,5 @@
 import { t, onLocaleChange } from "./i18n.js"
-import { markLoading, skeletonLine } from "./skeleton.js"
+import { fitSkeletonList, markLoading, skeletonLine } from "./skeleton.js"
 import { el, fill } from "./web-utils.js"
 
 const ROLE_SKELETON_ROWS = 3
@@ -40,14 +40,23 @@ function roleSkeletonCard() {
   return card
 }
 
+function roleSkeletonRow() {
+  const row = el("li", "role-row")
+  row.appendChild(roleSkeletonCard())
+  return row
+}
+
 function roleSkeletonRows() {
   const rows = []
-  for (let index = 0; index < ROLE_SKELETON_ROWS; index += 1) {
-    const row = el("li", "role-row")
-    row.appendChild(roleSkeletonCard())
-    rows.push(row)
-  }
+  for (let index = 0; index < ROLE_SKELETON_ROWS; index += 1) rows.push(roleSkeletonRow())
   return rows
+}
+
+function fillRoleSkeletonList(list) {
+  if (!list) return false
+  fill(list, roleSkeletonRows())
+  fitSkeletonList(list, roleSkeletonRow, { min: ROLE_SKELETON_ROWS, max: 24 })
+  return true
 }
 
 function roleDetailField(controlClass) {
@@ -167,11 +176,11 @@ function fillRolesSkeleton() {
   const empty = byId("roles-empty")
   const error = byId("roles-error")
   if (!list) return false
-  fill(list, roleSkeletonRows())
+  fillRoleSkeletonList(list)
   if (empty) empty.hidden = true
   if (error) error.hidden = true
   if (panel) markLoading(panel, ROLE_LOADING_LABEL)
   return true
 }
 
-export { fillRolesSkeleton, roleSkeletonRows, roleDetailSkeletonView, paintRoleDetailSkeleton }
+export { fillRolesSkeleton, fillRoleSkeletonList, roleSkeletonRow, roleSkeletonRows, roleDetailSkeletonView, paintRoleDetailSkeleton }

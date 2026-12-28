@@ -16,7 +16,7 @@ import { renderProse } from "./prose.js"
 import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked } from "./focus-read.js"
 import { ackAllUnread, installFocusUnread, reconcileFocusAcks } from "./focus-unread.js"
 import { answeredRowEl, deliveredCardEl, doneCardEl, focusAnsweredBlockEl, focusBucketRows, focusCardBandEl, focusCardChipEl, focusCardEl, focusCardStageInfo, focusOrphanAnswered, FOCUS_STATE_LABEL } from "./focus-card.js"
-import { focusSkeletonCardEl } from "./focus-skeleton.js"
+import { fitFocusSkeleton, focusSkeletonCardEl } from "./focus-skeleton.js"
 import { installFocusDone, refreshFocusDoneHead, renderFocusDoneControls } from "./focus-done.js"
 import { focusSearchView, hideFocusDoneControls, paintFocusSearch, wireFocusSearch } from "./focus-search.js"
 import { paintPendingDot } from "./rail-marks.js"
@@ -458,9 +458,9 @@ function drawFocusGroup(list, head, label, entries, nodeOf) {
   syncFocusList(list, entries.map((entry, index) => nodeOf(entry, index)), { hidden: entries.length === 0 })
 }
 
-const FOCUS_SKELETON_RUN = [0, 1, 2, 3, 4, 5]
+const FOCUS_SKELETON_RUN = [0]
 
-const FOCUS_SKELETON_REVIEW = [1]
+const FOCUS_SKELETON_REVIEW = [0]
 
 let focusRetryControl = null
 
@@ -551,12 +551,14 @@ function renderFocus() {
   const restNode = (entry) => entry.more === true ? focusChainMoreEl(entry.depth) : cachedNode(`card:${entry.item.id}`, entry.item, `card:${entry.depth}`, () => focusItemEl(entry.item, entry.depth))
   const running = runRows.filter((entry) => entry.more !== true && entry.item.state === "doing").length, queuedCount = queuedRows.filter((entry) => entry.more !== true && entry.item.state === "queued").length, reviewCount = reviewRows.filter((entry) => entry.more !== true && entry.item.state === "review").length
   const loading = !state.focusLoaded && !state.focusError; if (typeof markLoading === "function" && typeof clearLoading === "function") { if (loading) markLoading(els.focusPanel, t("detail-skeleton.loading-focus")); else clearLoading(els.focusPanel) }
-  const skeletonNode = (index) => focusSkeletonCardEl(index)
+  const runSkeletonNode = (entry, index) => focusSkeletonCardEl(index, { workers: index === 0 })
+  const reviewSkeletonNode = (entry, index) => focusSkeletonCardEl(index + 1, { workers: false })
   drawFocusGroup(els.focusWait, els.focusWaitHead, t("focus.waiting-for-you-0", [waiting.length]), waitRows, waitNode)
   if (els.focusWait) focusDraftInput(els.focusWait, keepFocus)
-  drawFocusGroup(els.focusRun, els.focusRunHead, loading ? t("focus.running-2") : t("focus.running-0", [running]), loading ? FOCUS_SKELETON_RUN : runRows, loading ? skeletonNode : cardNode)
+  drawFocusGroup(els.focusRun, els.focusRunHead, loading ? t("focus.running-2") : t("focus.running-0", [running]), loading ? FOCUS_SKELETON_RUN : runRows, loading ? runSkeletonNode : cardNode)
   drawFocusGroup(els.focusQueued, els.focusQueuedHead, loading ? t("focus.queued-2") : t("focus.queued-0", [queuedCount]), loading ? [] : queuedRows, cardNode)
-  drawFocusGroup(els.focusReview, els.focusReviewHead, loading ? t("focus.needs-review-2") : t("focus.needs-review-0", [reviewCount]), loading ? FOCUS_SKELETON_REVIEW : reviewRows, loading ? skeletonNode : cardNode)
+  drawFocusGroup(els.focusReview, els.focusReviewHead, loading ? t("focus.needs-review-2") : t("focus.needs-review-0", [reviewCount]), loading ? FOCUS_SKELETON_REVIEW : reviewRows, loading ? reviewSkeletonNode : cardNode)
+  if (loading) fitFocusSkeleton(els.focusRun, els.focusReview, els.focusPanel, true)
   syncFocusList(els.focusList, shown.map((entry) => restNode(entry)))
   els.focusMore?.syncMore?.(restRows, shown.length); els.focusMore.hidden = restRows.length <= shown.length
   els.focusMore.textContent = restRows.length > shown.length ? t("focus.0-more-hidden-below-panel-shows-up-to-1", [restRows.length - shown.length, limit]) : ""

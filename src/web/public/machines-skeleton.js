@@ -1,3 +1,4 @@
+import { fitSkeletonList } from "./skeleton.js"
 import { el } from "./web-utils.js"
 
 const SKELETON_ROWS = 3
@@ -26,14 +27,23 @@ function machineSkeletonCard() {
   return card
 }
 
+function machineSkeletonRow() {
+  const row = el("li", "machine-row")
+  row.appendChild(machineSkeletonCard())
+  return row
+}
+
 function machineSkeletonRows() {
   const rows = []
-  for (let index = 0; index < SKELETON_ROWS; index += 1) {
-    const row = el("li", "machine-row")
-    row.appendChild(machineSkeletonCard())
-    rows.push(row)
-  }
+  for (let index = 0; index < SKELETON_ROWS; index += 1) rows.push(machineSkeletonRow())
   return rows
+}
+
+function fillMachineSkeletonList(list) {
+  if (!list) return false
+  list.replaceChildren(...machineSkeletonRows())
+  fitSkeletonList(list, machineSkeletonRow, { min: SKELETON_ROWS, max: 24 })
+  return true
 }
 
 function machineDetailSkeleton() {
@@ -58,7 +68,7 @@ function fillMachinesSkeleton() {
   const list = typeof document === "undefined" ? null : document.getElementById("machines-list")
   const panel = typeof document === "undefined" ? null : document.getElementById("machines-panel")
   if (!list) return false
-  list.replaceChildren(...machineSkeletonRows())
+  fillMachineSkeletonList(list)
   const empty = document.getElementById("machines-empty")
   if (empty) empty.hidden = true
   if (panel) panel.setAttribute("aria-busy", "true")
@@ -72,4 +82,4 @@ function paintMachineDetailSkeleton() {
   return true
 }
 
-export { machineSkeletonRows, machineSkeletonCard, machineDetailSkeleton, fillMachinesSkeleton, paintMachineDetailSkeleton }
+export { machineSkeletonRows, machineSkeletonRow, machineSkeletonCard, machineDetailSkeleton, fillMachinesSkeleton, fillMachineSkeletonList, paintMachineDetailSkeleton }

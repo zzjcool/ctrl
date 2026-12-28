@@ -9,6 +9,10 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 
 const css = readFileSync(path.join(repoRoot, "src/web/public/styles.css"), "utf8")
 
+const skeletonCss = readFileSync(path.join(repoRoot, "src/web/public/skeleton.css"), "utf8")
+
+const bootCss = `${css}\n${skeletonCss}`
+
 const RULE = /([^{}]*)\{([^{}]*)\}/g
 
 const RAW_PIXEL = /(?<![\w-])\d+(?:\.\d+)?px/i
@@ -118,13 +122,14 @@ test("a boot row reuses the timeline row rhythm through the spacing tokens", () 
   assert.equal(declared(bootRow, "padding"), "var(--space-2) 0")
   assert.equal(declared(bootRow, "row-gap"), "var(--space-1)")
   assert.equal(declared(bootRow, "grid-template-columns"), "minmax(0, 1fr)")
-  assert.equal(declared(ruleBody(css, ".boot-row > .skeleton-line"), "width"), "var(--space-6)")
+  assert.equal(declared(ruleBody(skeletonCss, ".boot-row .boot-time"), "width"), "var(--space-6)")
+  assert.equal(declared(ruleBody(skeletonCss, ".boot-row .boot-time"), "margin-left"), "auto")
   assert.equal(declared(ruleBody(css, ".skeleton-line"), "height"), "var(--space-2)")
 })
 
 test("no boot skeleton length is a raw pixel", () => {
   const offenders: string[] = []
-  for (const rule of bootRules(css)) {
+  for (const rule of bootRules(bootCss)) {
     for (const declaration of declarations(rule.body)) {
       if (RAW_PIXEL.test(declaration.value)) offenders.push(`${rule.selector} { ${declaration.property}: ${declaration.value} }`)
     }
@@ -133,7 +138,7 @@ test("no boot skeleton length is a raw pixel", () => {
 })
 
 test("the boot skeleton adds no motion of its own, so the reduce block reaches it", () => {
-  for (const rule of bootRules(css)) {
+  for (const rule of bootRules(bootCss)) {
     for (const declaration of declarations(rule.body)) {
       assert.doesNotMatch(
         declaration.property,
@@ -153,20 +158,38 @@ test("the boot skeleton adds no motion of its own, so the reduce block reaches i
 
 test("every bar in the boot skeleton is a skeleton line with a spoken label", async () => {
   const app = await loadApp()
-  const row = app.bootRow(1)
-  assert.equal(row.className, "boot-row")
-  assert.equal(row.children.length, 2)
-  assert.equal(row.children[0].className, "skeleton-lines")
-  assert.equal(row.children[0].children.length, 4, "a row draws 3 + index % 3 bars")
-  for (const bar of row.children[0].children) assert.equal(bar.className, "skeleton-line")
-  assert.equal(row.children[1].className, "skeleton-line")
+  const user = app.bootRow(1)
+  assert.equal(user.className, "boot-row")
+  assert.equal(user.dataset.kind, "user")
+  assert.equal(user.children.length, 1)
+  assert.equal(user.children[0].className, "boot-bubble")
+  assert.equal(user.children[0].dataset.size, "short")
+  const agent = app.bootRow(2)
+  assert.equal(agent.dataset.kind, "agent")
+  assert.equal(agent.children[0].className, "boot-msg")
+  assert.equal(agent.children[0].children[0].className, "boot-msg-head")
+  assert.equal(agent.children[0].children[1].className, "boot-copy")
+  assert.equal(agent.children[0].children[1].children.length, 3)
+  assert.equal(agent.children[0].children[0].children[3].className, "skeleton-line boot-time")
+  assert.equal(app.bootRow(3).children[0].className, "boot-code")
+  const tool = app.bootRow(4)
+  assert.equal(tool.children[0].className, "boot-tool")
+  assert.equal(tool.querySelectorAll(".boot-field").length, 2)
+  assert.equal(app.bootRow(7).children[0].className, "boot-attach")
+  assert.equal(app.bootRow(8).children[0].className, "boot-notice")
+  for (const index of [1, 2, 3, 4, 7, 8]) {
+    const lines = app.bootRow(index).querySelectorAll(".skeleton-line")
+    assert.ok(lines.length > 0)
+    for (const line of lines) assert.match(String((line as FakeElement).className), /\bskeleton-line\b/)
+  }
   const { timeline, host } = stage()
   timeline.clientHeight = 0
   app.mountBootSkeleton()
   const box = host.children[1] as FakeElement
   const rows = box.children[0] as FakeElement
   assert.equal(rows.className, "boot-skeleton-rows")
-  assert.ok(rows.children.length >= 1)
+  assert.equal(rows.getAttribute("aria-hidden"), "true")
+  assert.ok(rows.children.length >= 3)
   for (const placeholder of rows.children) assert.equal((placeholder as FakeElement).className, "boot-row")
   const label = box.children[1] as FakeElement
   assert.equal(label.className, "skeleton-label")
@@ -186,7 +209,11 @@ test("the boot skeleton fills the first screen and stops at a bounded row count"
   app.fillBootRows(rows, 39)
   assert.equal(rows.childElementCount, 3, "one measured row already covers the screen, and the floor is three")
   app.fillBootRows(rows, 100_000)
-  assert.equal(rows.childElementCount, 16, "the placeholder is sized to the screen, not to a hundred rows")
+  assert.equal(rows.childElementCount, 28, "the placeholder is sized to the screen, not to a hundred rows")
+  app.fillBootRows(rows, 114)
+  assert.equal(rows.childElementCount, 3, "a shorter screen trims the extra rows back to the floor")
+  app.fillBootRows(rows, 380)
+  assert.equal(rows.childElementCount, 10, "the row count follows the measured height")
   const { timeline, host } = stage()
   timeline.clientHeight = 114
   app.mountBootSkeleton()

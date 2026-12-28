@@ -243,11 +243,35 @@ test("observe preloading paints every real module block without duplicate labels
 test("focus list preloading keeps the real running and review groups", () => {
   const panel = node("focus-panel")
   assert.equal(pageSkeleton.renderPageSkeleton("focus"), true)
-  assert.equal(all(node("focus-run"), ".focus-card-skeleton").length, 6)
+  assert.equal(all(node("focus-run"), ".focus-card-skeleton").length, 1)
   assert.equal(all(node("focus-review"), ".focus-card-skeleton").length, 1)
   assert.deepEqual(texts(panel, ".skeleton-label"), ["正在读取 Focus"])
   assert.equal(panel.getAttribute("aria-busy"), "true")
   pageSkeleton.clearSkeletonLoading("focus")
+})
+
+test("a card list skeleton fills the viewport and clears its fit watcher", () => {
+  const list = fakeElement("fit-list")
+  list.className = "role-list"
+  list.getBoundingClientRect = () => {
+    const height = 100 * list.childElementCount
+    return { top: 100, bottom: 100 + height, height, width: 400, left: 0, right: 400 }
+  }
+  const build = () => {
+    const row = fakeElement("fit-row", "li")
+    row.className = "role-row"
+    const card = fakeElement("fit-card")
+    card.className = "role-card is-skeleton"
+    const line = fakeElement("fit-line", "span")
+    line.className = "skeleton-line"
+    card.appendChild(line)
+    row.appendChild(card)
+    return row
+  }
+  skeleton.fitSkeletonList(list, build, { min: 3, max: 12 })
+  assert.equal(list.childElementCount, 8, "the list adds cards until the viewport height is covered")
+  skeleton.clearLoading(list)
+  assert.equal(list.getAttribute("aria-busy"), null)
 })
 
 test("detail skeletons paint inside the real detail containers", () => {

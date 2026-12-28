@@ -1,5 +1,5 @@
 import { t, onLocaleChange } from "./i18n.js"
-import { markLoading, skeletonLine } from "./skeleton.js"
+import { fitSkeletonList, markLoading, skeletonLine } from "./skeleton.js"
 import { el, fill } from "./web-utils.js"
 
 const TRIGGER_SKELETON_ROWS = 3
@@ -35,14 +35,23 @@ function triggerSkeletonCard() {
   return card
 }
 
+function triggerSkeletonRow() {
+  const row = el("li", "trig-row")
+  row.appendChild(triggerSkeletonCard())
+  return row
+}
+
 function triggerSkeletonRows() {
   const rows = []
-  for (let index = 0; index < TRIGGER_SKELETON_ROWS; index += 1) {
-    const row = el("li", "trig-row")
-    row.appendChild(triggerSkeletonCard())
-    rows.push(row)
-  }
+  for (let index = 0; index < TRIGGER_SKELETON_ROWS; index += 1) rows.push(triggerSkeletonRow())
   return rows
+}
+
+function fillTriggerSkeletonList(list) {
+  if (!list) return false
+  fill(list, triggerSkeletonRows())
+  fitSkeletonList(list, triggerSkeletonRow, { min: TRIGGER_SKELETON_ROWS, max: 24 })
+  return true
 }
 
 function triggerDetailField(controlClass) {
@@ -77,11 +86,11 @@ function fillTriggersSkeleton() {
   const empty = byId("triggers-empty")
   const error = byId("triggers-error")
   if (!list) return false
-  fill(list, triggerSkeletonRows())
+  fillTriggerSkeletonList(list)
   if (empty) empty.hidden = true
   if (error) error.hidden = true
   if (panel) markLoading(panel, TRIGGER_LOADING_LABEL)
   return true
 }
 
-export { fillTriggersSkeleton, triggerSkeletonRows, triggerDetailSkeletonView, paintTriggerDetailSkeleton, TRIGGER_SKELETON_ROWS, TRIGGER_LOADING_LABEL }
+export { fillTriggersSkeleton, fillTriggerSkeletonList, triggerSkeletonRow, triggerSkeletonRows, triggerDetailSkeletonView, paintTriggerDetailSkeleton, TRIGGER_SKELETON_ROWS, TRIGGER_LOADING_LABEL }

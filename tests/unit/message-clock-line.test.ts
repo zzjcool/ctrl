@@ -220,11 +220,16 @@ test("the quote control is a small token icon with swipe actions on touch and re
   assert.match(quoteCss, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.row-quote-action-inner \{\s*transition: none;/u)
 })
 
-test("the boot skeleton draws its bars first and the clock's bar under them", async () => {
+test("the boot skeleton draws a message card and its clock bar on the same track", async () => {
   const app = await loadApp()
-  const row = app.bootRow(0)
-  assert.equal(row.children.length, 2, "the placeholder row is a bar stack and a clock bar")
-  assert.equal(row.children[0].className, "skeleton-lines")
-  assert.equal(row.children[1].className, "skeleton-line")
-  assert.equal(row.children[1].children.length, 0, "the clock bar is a leaf appended to the row, not a stack of its own")
+  const row = app.bootRow(2)
+  assert.equal(row.dataset.kind, "agent")
+  assert.equal(row.children.length, 1)
+  assert.equal(row.children[0].className, "boot-msg")
+  const head = row.children[0].children[0]
+  const copy = row.children[0].children[1]
+  assert.equal(head.className, "boot-msg-head")
+  assert.equal(head.children[3].className, "skeleton-line boot-time")
+  assert.equal(copy.className, "boot-copy")
+  assert.ok(copy.children.length >= 3)
 })

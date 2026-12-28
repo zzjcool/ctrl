@@ -2,7 +2,7 @@ import { t } from "./i18n.js"
 import { messageOf, request, toast } from "./api.js"
 import { MACHINES_API } from "./constants.js"
 import { clearLoading, markLoading } from "./skeleton.js"
-import { machineSkeletonRows } from "./machines-skeleton.js"
+import { fillMachineSkeletonList } from "./machines-skeleton.js"
 import { el, fill, retryButton } from "./web-utils.js"
 import { isRemoteMachine, machineNameOf, machineStateLabel, machineStateTone, normalizeMachine } from "./machine-common.js"
 import { configureMachineDetail, openMachineDetail } from "./machines-detail.js"
@@ -278,7 +278,7 @@ export function renderMachines() {
   if (machinesState.loading && !machinesState.loaded) {
     if (empty) empty.hidden = true
     disconnectMetricCards()
-    fill(list, machineSkeletonRows())
+    fillMachineSkeletonList(list)
     markLoading(panel, t("machines.loading-machines"))
     return
   }

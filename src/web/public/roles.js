@@ -2,7 +2,7 @@ import { t } from "./i18n.js"
 import { messageOf, request, toast } from "./api.js"
 import { ROLES_API, ROLE_TEMPLATES_API } from "./constants.js"
 import { clearLoading, markLoading } from "./skeleton.js"
-import { roleSkeletonRows } from "./roles-skeleton.js"
+import { fillRoleSkeletonList } from "./roles-skeleton.js"
 import { el, fill, retryButton } from "./web-utils.js"
 
 const rolesState = {
@@ -231,7 +231,7 @@ export function renderRoles() {
   if (list === null || empty === null) return
   if (rolesState.loading && !rolesState.loaded) {
     empty.hidden = true
-    fill(list, roleSkeletonRows())
+    fillRoleSkeletonList(list)
     markLoading(panel, t("roles.loading-roles"))
     return
   }

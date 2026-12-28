@@ -1,6 +1,6 @@
-import { t } from "./i18n.js"
+import { onLocaleChange, t } from "./i18n.js"
 import { state, els } from "./store.js"
-import { BOOT_ROW_MIN, bootRow, fillBootRows } from "./skeleton.js"
+import { BOOT_ROW_MIN, bootRow, fillBootRows, watchSkeletonResize } from "./skeleton.js"
 import { renderAuth, setConnected, setRecoveryMode } from "./api.js"
 import { createRecoveryController } from "./load-state.js"
 
@@ -22,9 +22,24 @@ let retryBound = false
 
 let lastDetailKey = ""
 
+let bootResizeStop = null
+
 function hasContent() {
   return state.loaded === true || (Array.isArray(state.rows) && state.rows.length > 0)
 }
+
+function refreshBootLabel() {
+  const host = els.timeline ? els.timeline.parentElement : null
+  const box = host ? host.querySelector(".boot-skeleton") : null
+  const label = box ? box.querySelector(".skeleton-label") : null
+  if (!label) return
+  const text = t("boot.connecting-to-session")
+  if (label.textContent !== text) label.textContent = text
+}
+
+onLocaleChange(() => {
+  refreshBootLabel()
+})
 
 function bootSkeletonRows(host) {
   const box = host.querySelector(".boot-skeleton")
@@ -35,6 +50,10 @@ function bootSkeletonRows(host) {
       rows.className = "boot-skeleton-rows"
       box.insertBefore(rows, box.firstElementChild)
     }
+    rows.setAttribute("aria-hidden", "true")
+    const label = box.querySelector(".skeleton-label")
+    const text = t("boot.connecting-to-session")
+    if (label && label.textContent !== text) label.textContent = text
     while (rows.childElementCount < BOOT_ROW_MIN) rows.appendChild(bootRow(rows.childElementCount))
     return rows
   }
@@ -42,6 +61,7 @@ function bootSkeletonRows(host) {
   created.className = "boot-skeleton"
   const rows = document.createElement("div")
   rows.className = "boot-skeleton-rows"
+  rows.setAttribute("aria-hidden", "true")
   for (let index = 0; index < BOOT_ROW_MIN; index += 1) rows.appendChild(bootRow(index))
   created.appendChild(rows)
   const label = document.createElement("span")
@@ -52,14 +72,31 @@ function bootSkeletonRows(host) {
   return rows
 }
 
+function stopBootSkeletonResize() {
+  if (typeof bootResizeStop === "function") bootResizeStop()
+  bootResizeStop = null
+}
+
 function mountBootSkeleton() {
   const host = els.timeline ? els.timeline.parentElement : null
   if (!host) return
   const rows = bootSkeletonRows(host)
-  fillBootRows(rows, els.timeline.clientHeight)
+  const box = host.querySelector(".boot-skeleton")
+  const fit = () => {
+    if (rows.isConnected === false) {
+      stopBootSkeletonResize()
+      return
+    }
+    const height = box && Number(box.clientHeight) > 0 ? Number(box.clientHeight) : Number(els.timeline.clientHeight) || 0
+    fillBootRows(rows, height)
+  }
+  stopBootSkeletonResize()
+  fit()
+  bootResizeStop = watchSkeletonResize([box, els.timeline].filter(Boolean), fit)
 }
 
 function clearBootSkeleton() {
+  stopBootSkeletonResize()
   const host = els.timeline ? els.timeline.parentElement : null
   const box = host ? host.querySelector(".boot-skeleton") : null
   if (box) box.remove()

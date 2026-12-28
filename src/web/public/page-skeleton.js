@@ -1,6 +1,6 @@
 import { t } from "./i18n.js"
 import { clearLoading, markLoading } from "./skeleton.js"
-import { focusSkeletonCardEl } from "./focus-skeleton.js"
+import { fitFocusSkeleton, focusSkeletonCardEl } from "./focus-skeleton.js"
 import { fillObserveSkeleton } from "./observe-skeleton.js"
 import { fillSettingsSkeleton } from "./settings-skeleton.js"
 import { fillRolesSkeleton, paintRoleDetailSkeleton } from "./roles-skeleton.js"
@@ -40,8 +40,8 @@ function fillFocusListSkeleton() {
   const run = byId("focus-run")
   const review = byId("focus-review")
   if (!panel || !run || !review) return false
-  run.replaceChildren(...[0, 1, 2, 3, 4, 5].map((index) => focusSkeletonCardEl(index)))
-  review.replaceChildren(focusSkeletonCardEl(1))
+  run.replaceChildren(focusSkeletonCardEl(0, { workers: true }))
+  review.replaceChildren(focusSkeletonCardEl(1, { workers: false }))
   run.hidden = false
   review.hidden = false
   for (const [id, text] of [["focus-run-head", t("focus.running-2")], ["focus-review-head", t("focus.needs-review-2")]]) {
@@ -53,6 +53,7 @@ function fillFocusListSkeleton() {
   const empty = byId("focus-empty")
   if (empty) empty.hidden = true
   markLoading(panel, t("detail-skeleton.loading-focus"))
+  fitFocusSkeleton(run, review, panel, true)
   return true
 }
 

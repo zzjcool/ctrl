@@ -1059,3 +1059,216 @@
 .host-chart-skeleton .skeleton-line {
   height: var(--space-1);
 }
+
+.boot-row[data-kind="sep"] {
+  padding: var(--space-5) 0 var(--space-2);
+}
+
+.boot-sep {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.boot-sep > .skeleton-line {
+  flex: 0 0 auto;
+  width: var(--space-7);
+}
+
+.boot-sep .sep-rule {
+  flex: 1 1 auto;
+  height: var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--line);
+}
+
+.boot-row[data-kind="user"] {
+  padding: var(--space-3) 0;
+}
+
+.boot-bubble {
+  display: grid;
+  gap: var(--space-2);
+  justify-self: end;
+  width: 62%;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--card-bg);
+}
+
+.boot-bubble[data-size="short"] {
+  width: 42%;
+}
+
+.boot-bubble[data-size="long"] {
+  width: 76%;
+}
+
+.boot-msg {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--surface-soft);
+}
+
+.boot-msg-head,
+.boot-tool-head,
+.boot-band {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.boot-row .boot-time {
+  flex: 0 0 auto;
+  width: var(--space-6);
+  margin-left: auto;
+}
+
+.boot-row .boot-avatar {
+  flex: 0 0 auto;
+  width: var(--space-5);
+  height: var(--space-5);
+  border-radius: var(--radius-xs);
+}
+
+.boot-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  width: var(--space-7);
+  height: var(--space-5);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-lg);
+  background: var(--line);
+}
+
+.boot-chip .skeleton-line {
+  display: block;
+  width: 100%;
+  height: var(--space-2);
+}
+
+.boot-copy {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.boot-code {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+}
+
+.boot-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.boot-row .boot-code-action {
+  flex: 0 0 auto;
+  width: var(--space-5);
+}
+
+.boot-code-body {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.boot-code-body > .skeleton-line:nth-child(2),
+.boot-code-body > .skeleton-line:nth-child(4) {
+  margin-left: var(--space-3);
+}
+
+.boot-tool {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+}
+
+.boot-row .boot-mark {
+  flex: 0 0 auto;
+  width: var(--space-5);
+  height: var(--space-5);
+  border-radius: var(--radius-sm);
+}
+
+.boot-tool-body {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.boot-field {
+  display: grid;
+  grid-template-columns: var(--space-6) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.boot-attach {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 72%;
+  min-width: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+}
+
+.boot-row .boot-thumb {
+  flex: 0 0 auto;
+  width: var(--space-8);
+  height: var(--space-8);
+  border-radius: var(--radius-xs);
+}
+
+.boot-attach-copy {
+  display: grid;
+  flex: 1 1 auto;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.boot-notice {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--card-bg);
+}
+
+.boot-band .boot-time {
+  margin-left: 0;
+}
+
+.boot-row .boot-band-chip {
+  flex: 0 0 auto;
+  width: var(--space-8);
+}
+
+.boot-band-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.boot-band-actions .skeleton-line {
+  width: var(--space-5);
+}

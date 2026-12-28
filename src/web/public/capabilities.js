@@ -2,7 +2,7 @@ import { t, onLocaleChange } from "./i18n.js"
 import { messageOf, request } from "./api.js"
 import { CAPABILITIES_API } from "./constants.js"
 import { clearLoading, markLoading } from "./skeleton.js"
-import { capabilitySkeletonRows } from "./capabilities-skeleton.js"
+import { fillCapabilitySkeletonList } from "./capabilities-skeleton.js"
 import { el, fill, retryButton } from "./web-utils.js"
 
 const capabilitiesState = {
@@ -312,7 +312,7 @@ export function renderCapabilities() {
   if (list === null || empty === null) return
   if (capabilitiesState.loading && !capabilitiesState.loaded) {
     empty.hidden = true
-    fill(list, capabilitySkeletonRows())
+    fillCapabilitySkeletonList(list)
     markLoading(panel, t("capabilities.loading-capabilities"))
     return
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { element, loadApp, requests, resetRequests, respondWith, type FakeElement } from "./app-module.ts"
+import { element, fakeElement, loadApp, requests, resetRequests, respondWith, type FakeElement } from "./app-module.ts"
 
 await loadApp()
 
@@ -49,20 +49,22 @@ test("the focus panel waits with card skeletons inside the running and review gr
   const drawn = bars()
   assert.ok(drawn.length >= 5, `a waiting panel draws bars, got ${drawn.length}`)
   const cards = skeletonCards()
-  assert.ok(cards.length >= 6, `the panel holds card shaped placeholders, got ${cards.length}`)
+  assert.ok(cards.length >= 2, `the panel holds card shaped placeholders, got ${cards.length}`)
   for (const row of cards) assert.equal(String(row.tagName).toLowerCase(), "li", "the cards are list items, never bare divs in a ul")
   for (const row of cards) assert.equal(row.dataset.card, "large", "each placeholder keeps the large card shape")
-  assert.equal(node("focus-run").querySelectorAll(".is-skeleton").length, 6, "the running group shows the cards that land there")
+  for (const row of cards) assert.equal(row.getAttribute("aria-hidden"), "true", "the decorative card is hidden from assistive tech")
+  assert.equal(node("focus-run").querySelectorAll(".is-skeleton").length, 1, "the running group starts with its visible card")
   assert.equal(node("focus-review").querySelectorAll(".is-skeleton").length, 1, "the review group keeps its own height too")
   assert.equal(node("focus-run-head").textContent, "在跑 —", "the running head stands before its cards")
   assert.equal(node("focus-review-head").textContent, "待复核 —", "the review head stands before its card")
   for (const head of ["focus-run-head", "focus-review-head"]) assert.equal(node(head).hidden, false)
   assert.equal(node("focus-list").querySelectorAll(".is-skeleton").length, 0, "the thin list skeleton is gone")
-  assert.equal(node("focus-run").querySelectorAll(".focus-skeleton-stage").length, 6, "each running card keeps the stage bar")
-  assert.equal(node("focus-run").querySelectorAll(".focus-skeleton-seg").length, 24, "the stage bar is split into four segments")
-  assert.equal(node("focus-run").querySelectorAll(".focus-skeleton-worker").length, 4, "the first cards carry worker rows")
-  assert.equal(node("focus-review").querySelectorAll(".focus-skeleton-worker").length, 2, "the review card carries worker rows")
-  assert.equal(node("focus-run").querySelectorAll(".focus-skeleton-action").length, 12, "the card band keeps its action buttons")
+  assert.equal(node("focus-run").querySelectorAll(".focus-skeleton-stage").length, 1, "the running card keeps the stage bar")
+  assert.equal(node("focus-run").querySelectorAll(".focus-skeleton-seg").length, 4, "the stage bar is split into four segments")
+  assert.equal(node("focus-run").querySelectorAll(".focus-skeleton-worker").length, 2, "the first running card carries worker rows")
+  assert.equal(node("focus-review").querySelectorAll(".focus-skeleton-worker").length, 0, "the review card stays compact")
+  assert.equal(node("focus-run").querySelectorAll(".focus-skeleton-action").length, 2, "the card band keeps its action buttons")
+  assert.equal(node("focus-review").querySelectorAll(".focus-skeleton-action").length, 2, "the review band keeps its action buttons")
   assert.equal(node("focus-empty").hidden, true, "a list still loading is not a list with nothing in it")
   assert.equal(node("focus-error").hidden, true, "nothing has failed yet")
 })
@@ -116,5 +118,35 @@ test("the retry button asks again and puts the list back into waiting", () => {
   assert.equal(node("focus-error").hidden, true)
   assert.ok(requests.length >= 1, "the retry asks the focus API again")
   assert.ok(bars().length >= 5, "and the panel goes back to waiting rather than to blank")
-  assert.equal(skeletonCards().length, 7, "the card placeholders return with the waiting state")
+  assert.equal(skeletonCards().length, 2, "the card placeholders return with the waiting state")
+})
+
+test("the focus skeleton grows to the viewport and trims when it shrinks", async () => {
+  const focusSkeleton = await moduleOf("focus-skeleton.js")
+  const panel = fakeElement("fit-panel")
+  panel.getBoundingClientRect = () => ({ top: 0, bottom: 900, height: 900, width: 440, left: 0, right: 440 })
+  const run = fakeElement("fit-run", "ul")
+  const review = fakeElement("fit-review", "ul")
+  const rectOf = () => {
+    const bottom = 50 + run.childElementCount * 100 + review.childElementCount * 100
+    return { top: 0, bottom, height: bottom, width: 400, left: 0, right: 400 }
+  }
+  run.getBoundingClientRect = rectOf
+  review.getBoundingClientRect = rectOf
+  run.replaceChildren(focusSkeleton.focusSkeletonCardEl(0, { workers: false }))
+  review.replaceChildren(focusSkeleton.focusSkeletonCardEl(1, { workers: false }))
+  const scope = globalThis as unknown as { window: { innerHeight: number } }
+  const nativeInner = scope.window.innerHeight
+  scope.window.innerHeight = 900
+  try {
+    focusSkeleton.fitFocusSkeleton(run, review, panel, true)
+    assert.equal(run.childElementCount, 7, "the run group adds cards until the viewport is covered")
+    assert.equal(review.childElementCount, 1, "the review group keeps its single card")
+    scope.window.innerHeight = 450
+    focusSkeleton.fitFocusSkeleton(run, review, panel, true)
+    assert.equal(run.childElementCount, 3, "a shorter viewport trims the extra cards back to the cards that fit")
+  } finally {
+    scope.window.innerHeight = nativeInner
+    focusSkeleton.fitFocusSkeleton(run, review, panel, false)
+  }
 })

@@ -24,6 +24,7 @@ function markLoading(host, text) {
 
 function clearLoading(host) {
   if (!host) return
+  clearSkeletonFits(host)
   host.removeAttribute("aria-busy")
   if (host.dataset) delete host.dataset.loading
   for (const child of Array.from(host.children || [])) {
@@ -216,26 +217,334 @@ function skelFold(label, className) {
   return root
 }
 
+const listFits = new Map()
+
+const cleanupFns = new Map()
+
+function nodeHasClassDeep(node, names) {
+  if (!node || typeof node !== "object") return false
+  const own = String(node.className || "").split(/\s+/)
+  for (const name of names) if (own.includes(name)) return true
+  for (const child of Array.from(node.children || [])) if (nodeHasClassDeep(child, names)) return true
+  return false
+}
+
+function containsNode(host, node) {
+  let cursor = node
+  while (cursor && typeof cursor === "object") {
+    if (cursor === host) return true
+    cursor = cursor.parentElement || null
+  }
+  return false
+}
+
+function skeletonScrollParent(node) {
+  let cursor = node && node.parentElement ? node.parentElement : null
+  while (cursor && typeof cursor === "object") {
+    const style = typeof getComputedStyle === "function" ? getComputedStyle(cursor) : null
+    const overflow = style ? String(style.overflowY || (typeof style.getPropertyValue === "function" ? style.getPropertyValue("overflow-y") : "")) : ""
+    if (/(auto|scroll)/.test(overflow) && Number(cursor.clientHeight) > 0) return cursor
+    cursor = cursor.parentElement || null
+  }
+  return null
+}
+
+function skeletonVisibleBottom(node) {
+  const scroll = skeletonScrollParent(node)
+  if (scroll) {
+    const rect = scroll.getBoundingClientRect()
+    const style = typeof getComputedStyle === "function" ? getComputedStyle(scroll) : null
+    const raw = style ? String(style.paddingBottom || (typeof style.getPropertyValue === "function" ? style.getPropertyValue("padding-bottom") : "")) : ""
+    const pad = Number.parseFloat(raw)
+    const bottom = rect.bottom - (Number.isFinite(pad) ? pad : 0)
+    if (bottom > 0) return bottom
+  }
+  const win = typeof window !== "undefined" ? window : null
+  if (win && Number(win.innerHeight) > 0) return Number(win.innerHeight)
+  if (typeof document !== "undefined" && document.documentElement && Number(document.documentElement.clientHeight) > 0) return Number(document.documentElement.clientHeight)
+  return 0
+}
+
+function watchSkeletonResize(targets, onChange) {
+  const list = (Array.isArray(targets) ? targets : [targets]).filter((target) => Boolean(target))
+  const win = typeof window !== "undefined" ? window : null
+  let raf = 0
+  const schedule = () => {
+    if (raf !== 0) return
+    if (win && typeof win.requestAnimationFrame === "function") {
+      raf = win.requestAnimationFrame(() => {
+        raf = 0
+        onChange()
+      })
+      return
+    }
+    onChange()
+  }
+  const Observer = typeof ResizeObserver === "function" ? ResizeObserver : win && typeof win.ResizeObserver === "function" ? win.ResizeObserver : null
+  let observer = null
+  if (Observer && list.length > 0) {
+    observer = new Observer(schedule)
+    for (const target of list) {
+      try {
+        observer.observe(target)
+      } catch {}
+    }
+  }
+  const onWindow = !observer
+  if (onWindow && win && typeof win.addEventListener === "function") win.addEventListener("resize", schedule, { passive: true })
+  return () => {
+    if (observer) {
+      try {
+        observer.disconnect()
+      } catch {}
+    }
+    if (onWindow && win && typeof win.removeEventListener === "function") win.removeEventListener("resize", schedule)
+    if (raf !== 0 && win && typeof win.cancelAnimationFrame === "function") win.cancelAnimationFrame(raf)
+    raf = 0
+  }
+}
+
+function stopSkeletonListFit(list) {
+  const state = listFits.get(list)
+  if (state === undefined) return
+  listFits.delete(list)
+  if (typeof state.stop === "function") state.stop()
+}
+
+function registerSkeletonCleanup(host, cleanup) {
+  if (!host || typeof cleanup !== "function") return () => {}
+  const previous = cleanupFns.get(host)
+  if (previous !== undefined && previous !== cleanup) previous()
+  cleanupFns.set(host, cleanup)
+  return () => {
+    if (cleanupFns.get(host) === cleanup) cleanupFns.delete(host)
+  }
+}
+
+function clearSkeletonFits(host) {
+  for (const [list] of Array.from(listFits.entries())) {
+    const inside = !host || containsNode(host, list)
+    const gone = list.isConnected === false
+    if (!inside && !gone) continue
+    stopSkeletonListFit(list)
+  }
+  for (const [node, cleanup] of Array.from(cleanupFns.entries())) {
+    const inside = !host || containsNode(host, node)
+    const gone = node.isConnected === false
+    if (!inside && !gone) continue
+    cleanupFns.delete(node)
+    cleanup()
+  }
+}
+
+function fitListNow(state) {
+  const list = state.list
+  if (list.isConnected === false || !nodeHasClassDeep(list, ["skeleton-line", "is-skeleton", "memory-skeleton"])) {
+    stopSkeletonListFit(list)
+    return
+  }
+  const rect = list.getBoundingClientRect ? list.getBoundingClientRect() : null
+  if (!rect || !(rect.width > 0) || !(rect.height > 0)) return
+  const targetBottom = skeletonVisibleBottom(list)
+  if (!(targetBottom > rect.top)) return
+  let guard = 0
+  while (list.childElementCount > state.min && guard < 64) {
+    const before = list.getBoundingClientRect()
+    if (before.bottom <= targetBottom) break
+    const last = list.lastElementChild
+    if (!last || typeof last.remove !== "function") break
+    last.remove()
+    guard += 1
+  }
+  guard = 0
+  while (list.childElementCount < state.max && guard < 64) {
+    const before = list.getBoundingClientRect()
+    if (before.bottom >= targetBottom) break
+    const row = state.build(list.childElementCount)
+    if (!row) break
+    list.appendChild(row)
+    const after = list.getBoundingClientRect()
+    if (!(after.bottom > before.bottom)) {
+      if (typeof row.remove === "function") row.remove()
+      break
+    }
+    if (after.bottom > targetBottom) {
+      if (typeof row.remove === "function") row.remove()
+      break
+    }
+    guard += 1
+  }
+}
+
+function fitSkeletonList(list, build, options) {
+  if (!list || typeof build !== "function") return
+  const spec = options && typeof options === "object" ? options : {}
+  const min = Number.isFinite(Number(spec.min)) && Number(spec.min) >= 1 ? Math.trunc(Number(spec.min)) : 1
+  const max = Number.isFinite(Number(spec.max)) && Number(spec.max) >= min ? Math.trunc(Number(spec.max)) : Math.max(min, 12)
+  let state = listFits.get(list)
+  if (state === undefined) {
+    state = { list, build, min, max, stop: null, queued: 0 }
+    listFits.set(list, state)
+  }
+  state.build = build
+  state.min = min
+  state.max = max
+  if (!state.stop) {
+    const schedule = () => {
+      if (state.queued !== 0) return
+      const win = typeof window !== "undefined" ? window : null
+      if (win && typeof win.requestAnimationFrame === "function") {
+        let id = 0
+        id = win.requestAnimationFrame(() => {
+          if (state.queued === id) state.queued = 0
+          if (listFits.get(list) !== state) return
+          fitListNow(state)
+        })
+        state.queued = id
+        return
+      }
+      fitListNow(state)
+    }
+    const target = skeletonScrollParent(list) || list
+    state.stop = watchSkeletonResize([target, list], schedule)
+  }
+  while (list.childElementCount < min) list.appendChild(build(list.childElementCount))
+  fitListNow(state)
+}
+
 const BOOT_ROW_MIN = 3
 
-const BOOT_ROW_MAX = 16
+const BOOT_ROW_MAX = 28
+
+const BOOT_CYCLE = ["user", "agent", "code", "tool", "user", "agent", "attach", "notice", "user", "agent"]
+
+const BOOT_AGENT_LINES = [
+  ["sk-96", "sk-88", "sk-92", "sk-56"],
+  ["sk-88", "sk-100", "sk-64"],
+  ["sk-100", "sk-72", "sk-88"],
+  ["sk-92", "sk-80", "sk-96", "sk-48"],
+]
+
+function bootKindAt(index) {
+  if (index === 0 || index % 12 === 0) return "sep"
+  return BOOT_CYCLE[(index - 1) % BOOT_CYCLE.length]
+}
+
+function bootChip() {
+  const chip = el("span", "boot-chip")
+  chip.appendChild(skeletonLine())
+  return chip
+}
+
+function bootSepRow(row) {
+  const sep = el("div", "boot-sep")
+  sep.append(skeletonLine(), el("span", "sep-rule"))
+  row.appendChild(sep)
+}
+
+function bootUserRow(row, index) {
+  const bubble = el("div", "boot-bubble")
+  bubble.dataset.size = ["medium", "short", "long"][index % 3]
+  const lines = index % 3 === 1 ? ["sk-100"] : ["sk-100", "sk-64"]
+  for (const width of lines) bubble.appendChild(skeletonLine(width))
+  row.appendChild(bubble)
+}
+
+function bootAgentRow(row, index) {
+  const card = el("div", "boot-msg")
+  const head = el("div", "boot-msg-head")
+  const chip = bootChip()
+  head.append(skeletonLine("boot-avatar"), skeletonLine("sk-24"), chip, skeletonLine("boot-time"))
+  const copy = el("div", "boot-copy")
+  for (const width of BOOT_AGENT_LINES[index % BOOT_AGENT_LINES.length]) copy.appendChild(skeletonLine(width))
+  card.append(head, copy)
+  row.appendChild(card)
+}
+
+function bootCodeRow(row, index) {
+  const card = el("div", "boot-code")
+  const head = el("div", "boot-code-head")
+  head.append(skeletonLine("sk-24"), skeletonLine("boot-code-action"))
+  const body = el("div", "boot-code-body")
+  const widths = index % 2 === 0 ? ["sk-88", "sk-64", "sk-72"] : ["sk-72", "sk-88", "sk-56", "sk-80"]
+  for (const width of widths) body.appendChild(skeletonLine(width))
+  card.append(head, body)
+  row.appendChild(card)
+}
+
+function bootToolRow(row, index) {
+  const card = el("div", "boot-tool")
+  const head = el("div", "boot-tool-head")
+  const chip = bootChip()
+  head.append(skeletonLine("boot-mark"), skeletonLine("sk-32"), chip, skeletonLine("boot-time"))
+  const body = el("div", "boot-tool-body")
+  for (const width of index % 2 === 0 ? ["sk-88", "sk-64"] : ["sk-72", "sk-88"]) {
+    const field = el("div", "boot-field")
+    field.append(skeletonLine("boot-key"), skeletonLine(width))
+    body.appendChild(field)
+  }
+  card.append(head, body)
+  row.appendChild(card)
+}
+
+function bootAttachRow(row) {
+  const card = el("div", "boot-attach")
+  const copy = el("div", "boot-attach-copy")
+  copy.append(skeletonLine("sk-72"), skeletonLine("sk-40"))
+  card.append(skeletonLine("boot-thumb"), copy)
+  row.appendChild(card)
+}
+
+function bootNoticeRow(row) {
+  const card = el("div", "boot-notice")
+  card.appendChild(skeletonLine("sk-64"))
+  const copy = el("div", "boot-copy")
+  copy.append(skeletonLine("sk-96"), skeletonLine("sk-72"))
+  const band = el("div", "boot-band")
+  const actions = el("div", "boot-band-actions")
+  actions.append(skeletonLine(), skeletonLine())
+  band.append(skeletonLine("boot-band-chip"), skeletonLine("boot-time"), actions)
+  card.append(copy, band)
+  row.appendChild(card)
+}
 
 function bootRow(index) {
+  const i = Number.isFinite(Number(index)) ? Math.max(0, Math.trunc(Number(index))) : 0
+  const kind = bootKindAt(i)
   const row = el("div", "boot-row")
-  const body = el("div", "skeleton-lines")
-  const bars = 3 + (index % 3)
-  for (let count = 0; count < bars; count += 1) body.appendChild(skeletonLine())
-  row.append(body, skeletonLine())
+  row.dataset.kind = kind
+  if (kind === "sep") bootSepRow(row)
+  else if (kind === "user") bootUserRow(row, i)
+  else if (kind === "agent") bootAgentRow(row, i)
+  else if (kind === "code") bootCodeRow(row, i)
+  else if (kind === "tool") bootToolRow(row, i)
+  else if (kind === "attach") bootAttachRow(row)
+  else bootNoticeRow(row)
   return row
 }
 
 function fillBootRows(rows, height) {
-  const total = rows.getBoundingClientRect().height
-  const count = rows.childElementCount
-  const height0 = total / count
-  if (!(height0 > 0) || !(height > 0)) return
-  const wanted = Math.min(BOOT_ROW_MAX, Math.max(BOOT_ROW_MIN, Math.ceil(height / height0)))
-  while (rows.childElementCount < wanted) rows.appendChild(bootRow(rows.childElementCount))
+  if (!rows || !(Number(height) > 0)) return
+  while (rows.childElementCount < BOOT_ROW_MIN) rows.appendChild(bootRow(rows.childElementCount))
+  let guard = 0
+  while (rows.childElementCount < BOOT_ROW_MAX && guard < BOOT_ROW_MAX * 2) {
+    const total = rows.getBoundingClientRect().height
+    if (!(total > 0) || total >= height) break
+    rows.appendChild(bootRow(rows.childElementCount))
+    guard += 1
+  }
+  guard = 0
+  while (rows.childElementCount > BOOT_ROW_MIN && guard < BOOT_ROW_MAX * 2) {
+    const total = rows.getBoundingClientRect().height
+    const last = rows.lastElementChild
+    if (!last) break
+    const lastRect = typeof last.getBoundingClientRect === "function" ? last.getBoundingClientRect() : { height: 0 }
+    const lastHeight = lastRect.height > 0 ? lastRect.height : total / Math.max(1, rows.childElementCount)
+    if (!(lastHeight > 0) || total - lastHeight < height - 1) break
+    if (typeof last.remove !== "function") break
+    last.remove()
+    guard += 1
+  }
 }
 
 export {
@@ -256,6 +565,12 @@ export {
   logSkeleton,
   noteSkeleton,
   BOOT_ROW_MIN,
+  BOOT_ROW_MAX,
   bootRow,
   fillBootRows,
+  fitSkeletonList,
+  registerSkeletonCleanup,
+  skeletonScrollParent,
+  skeletonVisibleBottom,
+  watchSkeletonResize,
 }

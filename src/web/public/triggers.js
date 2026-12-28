@@ -2,7 +2,7 @@ import { t } from "./i18n.js"
 import { messageOf, request, toast } from "./api.js"
 import { TRIGGERS_API } from "./constants.js"
 import { clearLoading, markLoading } from "./skeleton.js"
-import { triggerSkeletonRows } from "./triggers-skeleton.js"
+import { fillTriggerSkeletonList } from "./triggers-skeleton.js"
 import { el, fill, retryButton, setBusy } from "./web-utils.js"
 import {
   describeTriggerSchedule,
@@ -135,7 +135,7 @@ export function renderTriggers() {
   if (list === null || empty === null) return
   if (triggersState.loading && !triggersState.loaded) {
     empty.hidden = true
-    fill(list, triggerSkeletonRows())
+    fillTriggerSkeletonList(list)
     markLoading(panel, t("triggers.loading-triggers"))
     return
   }

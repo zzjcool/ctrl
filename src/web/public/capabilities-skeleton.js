@@ -1,5 +1,5 @@
 import { t, onLocaleChange } from "./i18n.js"
-import { markLoading, skeletonLine } from "./skeleton.js"
+import { fitSkeletonList, markLoading, skeletonLine } from "./skeleton.js"
 import { el, fill } from "./web-utils.js"
 
 const CAPABILITY_SKELETON_ROWS = 3
@@ -37,14 +37,23 @@ function capabilitySkeletonCard() {
   return card
 }
 
+function capabilitySkeletonRow() {
+  const row = el("li", "cap-row")
+  row.appendChild(capabilitySkeletonCard())
+  return row
+}
+
 function capabilitySkeletonRows() {
   const rows = []
-  for (let index = 0; index < CAPABILITY_SKELETON_ROWS; index += 1) {
-    const row = el("li", "cap-row")
-    row.appendChild(capabilitySkeletonCard())
-    rows.push(row)
-  }
+  for (let index = 0; index < CAPABILITY_SKELETON_ROWS; index += 1) rows.push(capabilitySkeletonRow())
   return rows
+}
+
+function fillCapabilitySkeletonList(list) {
+  if (!list) return false
+  fill(list, capabilitySkeletonRows())
+  fitSkeletonList(list, capabilitySkeletonRow, { min: CAPABILITY_SKELETON_ROWS, max: 24 })
+  return true
 }
 
 function capDetailField(controlClass) {
@@ -80,11 +89,11 @@ function fillCapabilitiesSkeleton() {
   const empty = byId("capabilities-empty")
   const error = byId("capabilities-error")
   if (!list) return false
-  fill(list, capabilitySkeletonRows())
+  fillCapabilitySkeletonList(list)
   if (empty) empty.hidden = true
   if (error) error.hidden = true
   if (panel) markLoading(panel, CAPABILITY_LOADING_LABEL)
   return true
 }
 
-export { fillCapabilitiesSkeleton, capabilitySkeletonRows, capabilityDetailSkeletonView, paintCapabilityDetailSkeleton }
+export { fillCapabilitiesSkeleton, fillCapabilitySkeletonList, capabilitySkeletonRow, capabilitySkeletonRows, capabilityDetailSkeletonView, paintCapabilityDetailSkeleton }
