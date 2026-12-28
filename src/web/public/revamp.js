@@ -410,6 +410,7 @@ function copyCode(pre, button) {
 
 function enhanceCodeBlocks() {
   for (const pre of document.querySelectorAll("#rows .row-body pre")) {
+    if (typeof pre.closest === "function" && pre.closest(".fence") !== null) continue
     const host = typeof pre.classList === "object" && pre.classList !== null ? pre.classList.contains("rv-code-host") : false
     if (pre.dataset.rvCopy === "1" && !host) continue
     if (typeof pre.querySelector === "function" && pre.querySelector(".rv-code-copy") !== null) continue

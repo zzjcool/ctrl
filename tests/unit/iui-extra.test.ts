@@ -245,6 +245,29 @@ test("accordion items render every section and empty accordions show a visible f
   assert.match(host.querySelectorAll(".iui-accordion")[3]?.querySelector(".iui-accordion-body")?.textContent ?? "", /折叠内容 2/)
 })
 
+test("codeblock components number every line outside the copied code", () => {
+  const source = [
+    '<codeblock lang="diff" code={"--- a/file\\n+++ b/file\\n@@ -1 +1 @@\\n-old\\n+new"}/>',
+    "```js",
+    "const a = 1",
+    "",
+    "const b = 2",
+    "```",
+  ].join("\n")
+  const { host } = iuiHost(source)
+  iuiPaint(host)
+  const block = host.querySelector(".iui-codeblock-block") as FakeElement
+  assert.equal(block.querySelector(".iui-codeblock-code")?.textContent, "--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new")
+  assert.equal(block.querySelector(".iui-codeblock-gutter")?.textContent, "1\n2\n3\n4\n5")
+  assert.equal(block.querySelector(".iui-codeblock-gutter")?.getAttribute("aria-hidden"), "true")
+  assert.equal(block.getAttribute("data-language"), "diff")
+  const blocks = host.querySelectorAll(".iui-codeblock")
+  const md = blocks.find((node) => !node.className.includes("iui-codeblock-block")) as FakeElement
+  assert.equal(md.querySelector(".iui-codeblock-code")?.textContent, "const a = 1\n\nconst b = 2")
+  assert.equal(md.querySelector(".iui-codeblock-gutter")?.textContent, "1\n2\n3")
+  assert.equal(md.querySelector(".iui-codeblock-gutter")?.getAttribute("aria-hidden"), "true")
+})
+
 test("tone aliases and progress notes render instead of being dropped", () => {
   const source = [
     '<badge tone="info">信息</badge>',

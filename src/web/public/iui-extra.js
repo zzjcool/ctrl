@@ -12,6 +12,7 @@ import {
 } from "./iui-base.js"
 import {
   arrayOf,
+  codeLineNumbers,
   entryFor,
   nodeOf,
   numberArg,
@@ -522,12 +523,17 @@ function renderExtraCodeBlock(inst, vnode) {
   const doc = inst.doc
   const entry = entryFor(inst, vnode.key, "codeblock", doc, "pre", `iui-codeblock iui-codeblock-block${vnode.props.wrap === true ? " is-wrap" : ""}`)
   if (!entry.code) {
+    entry.gutter = nodeOf(doc, "span", "iui-codeblock-gutter")
+    entry.gutter.setAttribute("aria-hidden", "true")
     entry.code = nodeOf(doc, "code", "iui-codeblock-code")
+    entry.el.appendChild(entry.gutter)
     entry.el.appendChild(entry.code)
   }
   const language = typeof vnode.props.language === "string" ? iuiClip(vnode.props.language, 32) : typeof vnode.props.lang === "string" ? iuiClip(vnode.props.lang, 32) : ""
   setAttr(entry.el, "data-language", language === "" ? null : language)
-  setText(entry.code, iuiClip(vnode.props.text ?? vnode.props.code ?? "", 20000))
+  const text = iuiClip(vnode.props.text ?? vnode.props.code ?? "", 20000)
+  setText(entry.code, text)
+  setText(entry.gutter, codeLineNumbers(text))
   return entry
 }
 

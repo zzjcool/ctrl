@@ -314,7 +314,14 @@ test("embedded card, html, mermaid and preview fences get no copy button", () =>
   const container = containerWith(text)
   assert.equal(prose.mountCodeCopy(container), 1)
   assert.equal(container.querySelectorAll(".prose-copy").length, 1)
-  assert.equal((container.querySelectorAll(".prose-copy")[0] as FakeNode).parentNode?.tagName, "PRE")
+  const mountedFence = container.querySelectorAll(".fence")[0] as FakeNode
+  const mountedHead = mountedFence.querySelectorAll(".fence-head")[0] as FakeNode
+  const mountedPre = mountedFence.querySelectorAll("pre")[0] as FakeNode
+  assert.equal((container.querySelectorAll(".prose-copy")[0] as FakeNode).parentNode, mountedHead)
+  assert.equal(mountedPre.querySelectorAll(".prose-copy").length, 0)
+  assert.match(mountedHead.innerHTML, /fence-lang/u)
+  assert.equal(mountedFence.querySelectorAll(".fence-gutter").length, 1)
+  assert.equal((mountedFence.querySelectorAll(".fence-gutter")[0] as FakeNode).getAttribute("aria-hidden"), "true")
 
   const custom = doc.createElement("div")
   custom.innerHTML =
@@ -326,9 +333,59 @@ test("embedded card, html, mermaid and preview fences get no copy button", () =>
   assert.equal(prose.mountCodeCopy(custom), 1)
   const buttons = custom.querySelectorAll(".prose-copy")
   assert.equal(buttons.length, 1)
-  const parentText = (buttons[0] as FakeNode).parentNode?.textContent ?? ""
+  const mounted = buttons[0] as FakeNode
+  const owner = mounted.parentNode?.parentNode ?? null
+  const parentText = owner?.textContent ?? ""
   assert.match(parentText, /plain/u)
   assert.doesNotMatch(parentText, /card|html|mermaid|preview/u)
+})
+
+test("fence headers keep line numbers outside the code and copy the pure source", async () => {
+  resetTimers()
+  const diff = "--- a/old\n+++ b/new\n@@ -1 +1 @@\n-old line\n+new line"
+  const container = containerWith("```diff\n" + diff + "\n```")
+  const copied: string[] = []
+  const clipboard = {
+    writeText: async (text: string) => {
+      copied.push(text)
+    },
+  }
+  assert.equal(prose.mountCodeCopy(container, { clipboard }), 1)
+  const fence = container.querySelectorAll(".fence")[0] as FakeNode
+  const head = fence.querySelectorAll(".fence-head")[0] as FakeNode
+  const pre = fence.querySelectorAll("pre")[0] as FakeNode
+  const code = fence.querySelectorAll(".fence-code")[0] as FakeNode
+  const gutter = fence.querySelectorAll(".fence-gutter")[0] as FakeNode
+  const button = fence.querySelectorAll(".prose-copy")[0] as FakeNode
+  assert.equal(button.parentNode, head)
+  assert.equal(head.querySelectorAll(".fence-lang")[0]?.textContent, "diff")
+  assert.equal(pre.querySelectorAll(".prose-copy").length, 0)
+  assert.equal(gutter.getAttribute("aria-hidden"), "true")
+  assert.equal(gutter.textContent, "1\n2\n3\n4\n5")
+  assert.equal(code.textContent, diff)
+  button.dispatchClick()
+  await settle()
+  assert.deepEqual(copied, [diff])
+  assert.equal(button.textContent, "已复制")
+})
+
+test("single-line, blank-line, empty and unlabeled fences use the same numbered frame", () => {
+  const multi = containerWith("```\nline one\n\nline three\n```")
+  assert.equal(prose.mountCodeCopy(multi), 1)
+  assert.equal(multi.querySelectorAll(".fence-gutter")[0]?.textContent, "1\n2\n3")
+  assert.equal(multi.querySelectorAll(".fence-lang").length, 0)
+  assert.equal(multi.querySelectorAll(".prose-copy").length, 1)
+  assert.equal(multi.querySelectorAll(".fence-head").length, 1)
+
+  const single = containerWith("```js\nconst x = 1\n```")
+  assert.equal(prose.mountCodeCopy(single), 1)
+  assert.equal(single.querySelectorAll(".fence-gutter")[0]?.textContent, "1")
+  assert.equal(single.querySelectorAll(".fence-code")[0]?.textContent, "const x = 1")
+
+  const empty = containerWith("```js\n```")
+  assert.equal(prose.mountCodeCopy(empty), 1)
+  assert.equal(empty.querySelectorAll(".fence-gutter")[0]?.textContent, "")
+  assert.equal(empty.querySelectorAll(".prose-copy").length, 1)
 })
 
 test("a successful copy flips the label to 已复制 and restores it after 1600ms", async () => {
@@ -396,11 +453,14 @@ test("incremental prosePatch renders mount copy buttons without duplicating or b
   prose.renderProse(container, second)
   assert.equal(container.querySelectorAll(".fence-code").length, 2)
   assert.equal(container.querySelectorAll(".prose-copy").length, 2)
+  assert.equal(container.querySelectorAll(".fence-gutter").length, 2)
+  assert.equal(container.querySelectorAll(".fence-gutter")[1]?.textContent, "1")
   const buttons = container.querySelectorAll(".prose-copy")
   assert.equal(buttons[0], firstButton)
   assert.notEqual(buttons[1], firstButton)
   prose.renderProse(container, second)
   assert.equal(container.querySelectorAll(".prose-copy").length, 2)
+  assert.equal(container.querySelectorAll(".fence-gutter").length, 2)
   assert.equal(container.querySelectorAll(".prose-copy")[0], firstButton)
   const reference = doc.createElement("div")
   prose.renderProse(reference, second)

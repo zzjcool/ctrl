@@ -893,7 +893,9 @@
 
 .iui-codeblock {
   margin: 0;
-  padding: var(--space-3);
+  padding: 0;
+  display: flex;
+  align-items: stretch;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--code-bg);
@@ -901,10 +903,36 @@
   font-family: var(--font-mono);
   font-size: var(--text-small);
   line-height: 1.5;
-  overflow-x: auto;
+  overflow: hidden;
+}
+
+.iui-codeblock-gutter {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  min-width: 32px;
+  padding: var(--space-3) var(--space-2) var(--space-3) var(--space-3);
+  border-right: 1px solid var(--line);
+  color: var(--fg-faint);
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  text-align: right;
+  white-space: pre;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+
+.iui-codeblock-gutter:empty {
+  display: none;
 }
 
 .iui-codeblock-code {
+  flex: 1 1 auto;
+  display: block;
+  min-width: 0;
+  padding: var(--space-3);
+  overflow-x: auto;
   font-family: inherit;
   font-size: inherit;
   white-space: pre;

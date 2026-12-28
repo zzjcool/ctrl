@@ -1,4 +1,4 @@
-import { renderProse } from "./prose.js"
+import { attachFenceLabel, mountCodeCopy, renderProse, syncBlockCodeLines, trackCodeLines } from "./prose.js"
 import { createInkTable, inkTableApplyAlignments, inkTableCommitHeader, inkTableFinishRow, inkTableLineIsSeparator, inkTablePipe, inkTableStartRow } from "./ink-table.js"
 import { feedInlineText, flushInlineText, inkUsesRichFence, quoteContentStart } from "./ink-inline.js"
 import { classifyLead } from "./ink-block.js"
@@ -222,9 +222,8 @@ function flushSegment(state) {
       styled.appendChild(doc.createTextNode(seg.text))
       host.appendChild(styled)
       markPendingCode(styled)
-      return
-    }
-    appendTextNode(host, seg.text)
+    } else appendTextNode(host, seg.text)
+    syncBlockCodeLines(block, host)
     return
   }
   let batch = block.batch
@@ -244,9 +243,11 @@ function flushSegment(state) {
   const span = batch.el
   if (typeof doc.createTextNode === "function") span.appendChild(doc.createTextNode(seg.text))
   else span.textContent = String(span.textContent ?? "") + seg.text
+  syncBlockCodeLines(block, host)
 }
 function queueRawText(state, block, text) {
   if (!text || !block) return
+  trackCodeLines(block, text)
   const seg = state.segment
   const cls = pendingClasses(block)
   if (seg && seg.block === block && seg.host === block.host && seg.animate === state.animate && seg.flushId === state.flushId && seg.cls === cls) {
@@ -342,6 +343,7 @@ function createCodeBlock(state, cls, rawLine) {
   el.appendChild(pre)
   state.container.appendChild(el)
   const block = newBlock(state, "code", el, codeEl, rawLine)
+  mountCodeCopy(el)
   state.code = {
     char: cls.fenceChar,
     len: cls.fenceLen,
@@ -500,7 +502,7 @@ function feedCodeOpen(state, block, ch) {
       const label = state.doc.createElement("div")
       label.className = "fence-lang"
       label.textContent = lang
-      if (code.preEl && code.preEl.parentNode === block.el) block.el.insertBefore(label, code.preEl)
+      attachFenceLabel(block.el, label, code.preEl)
       code.langEl = label
     } else if (block.el) {
       block.el.className = "fence fence-plain"

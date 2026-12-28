@@ -511,6 +511,8 @@ test("markdown, inline formatting, lists, code and safe links render without HTM
   assert.equal(host.querySelector(".iui-quote")?.textContent, "引用")
   assert.equal(host.querySelectorAll(".iui-hr").length, 1)
   assert.equal(host.querySelector(".iui-codeblock-code")?.textContent, "const x = 1")
+  assert.equal(host.querySelector(".iui-codeblock-gutter")?.textContent, "1")
+  assert.equal(host.querySelector(".iui-codeblock-gutter")?.getAttribute("aria-hidden"), "true")
   assert.equal(host.querySelectorAll("img").length, 0)
   assert.equal(host.querySelectorAll("script").length, 0)
   assert.ok(host.textContent.includes("<img src=x onerror=alert(1)>"))

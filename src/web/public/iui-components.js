@@ -14,6 +14,7 @@ import { renderExtra } from "./iui-extra.js"
 import { renderPlotEntry } from "./iui-plot.js"
 import {
   arrayOf,
+  codeLineNumbers,
   entryFor,
   nodeOf,
   reconcileMounted,
@@ -73,10 +74,15 @@ function renderCodeBlock(inst, vnode) {
   const doc = inst.doc
   const entry = entryFor(inst, vnode.key, "mdCode", doc, "pre", "iui-codeblock")
   if (!entry.code) {
+    entry.gutter = nodeOf(doc, "span", "iui-codeblock-gutter")
+    entry.gutter.setAttribute("aria-hidden", "true")
     entry.code = nodeOf(doc, "code", "iui-codeblock-code")
+    entry.el.appendChild(entry.gutter)
     entry.el.appendChild(entry.code)
   }
-  setText(entry.code, vnode.text)
+  const text = String(vnode.text ?? "")
+  setText(entry.code, text)
+  setText(entry.gutter, codeLineNumbers(text))
   return entry
 }
 

@@ -32,6 +32,19 @@ export function nodeOf(doc, tag, className, text) {
   return node
 }
 
+export function codeLineNumbers(text) {
+  const value = String(text ?? "")
+  if (value === "") return ""
+  let newlines = 0
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) === 10) newlines += 1
+  }
+  const count = newlines + (value.endsWith("\n") ? 0 : 1)
+  const parts = []
+  for (let line = 1; line <= count; line += 1) parts.push(String(line))
+  return parts.join("\n")
+}
+
 export function svgOf(doc, tag) {
   return doc.createElementNS(SVG_NS, tag)
 }
