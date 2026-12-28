@@ -2,6 +2,7 @@ import type { JsonSchema, ToolResult, ToolSpec } from "../engine/durable.ts"
 import { VIEW_IMAGE_TOOL } from "../shared/media-markers.ts"
 import type { ImageAttachments } from "./attachments.ts"
 import { viewableImage } from "./images.ts"
+import { mediaDisplayNameForFile, mediaMetaForFile } from "./names.ts"
 import { formatBatchSummary, parseStringBatch } from "../shared/tool-batch.ts"
 import { countLimit, limitExceededMessage } from "../shared/limits.ts"
 
@@ -22,6 +23,12 @@ export const VIEW_IMAGE_BATCH_MAX = 8
 export const VIEW_IMAGE_BATCH_LIMIT = countLimit(VIEW_IMAGE_BATCH_MAX)
 
 export const VIEW_IMAGE_BATCH_MAX_HARD = VIEW_IMAGE_BATCH_LIMIT.hard
+
+
+function attachmentSuffix(file: string): string {
+  if (mediaMetaForFile(file) === undefined) return ""
+  return ` (${mediaDisplayNameForFile(file)})`
+}
 
 export function createViewImageTool(opts: ViewImageOptions): ToolSpec {
   return {
@@ -73,7 +80,7 @@ export function createViewImageTool(opts: ViewImageOptions): ToolSpec {
         const checked = viewableImage(parsed.values[0] as string, opts.agentHome)
         if ("error" in checked) return { ok: false, output: checked.error }
         opts.attachments.queue(opts.sessionId, checked.path)
-        return { ok: true, output: `attached ${checked.path} — you will see it on the next step` }
+        return { ok: true, output: `attached ${checked.path} — you will see it on the next step${attachmentSuffix(checked.path)}` }
       }
       const lines: string[] = []
       let succeeded = 0
@@ -85,7 +92,7 @@ export function createViewImageTool(opts: ViewImageOptions): ToolSpec {
         }
         opts.attachments.queue(opts.sessionId, checked.path)
         succeeded += 1
-        lines.push(`attached ${checked.path} — you will see it on the next step`)
+        lines.push(`attached ${checked.path} — you will see it on the next step${attachmentSuffix(checked.path)}`)
       }
       return {
         ok: succeeded > 0,

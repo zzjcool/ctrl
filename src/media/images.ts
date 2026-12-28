@@ -12,6 +12,7 @@ import {
   withoutAttachmentMarkers,
 } from "../shared/image-retention.ts"
 import { utcStamp } from "../shared/strings.ts"
+import { attachmentReferenceName, mediaMetaForFile, writeMediaMeta } from "./names.ts"
 
 export { imageMarker, imageMarkerPaths }
 
@@ -42,6 +43,8 @@ interface SavedImage {
   id: string
   path: string
   bytes: number
+  originalName?: string
+  displayName?: string
 }
 
 function mediaDir(agentHome: string): string {
@@ -81,13 +84,24 @@ export function saveImage(input: {
   contentType: string | undefined
   bytes: Buffer
   now?: Date
+  name?: string
 }): SavedImage {
   const type = imageType(input.contentType)
   if (type === undefined) throw new Error(`unsupported image type: ${input.contentType ?? "(none)"}`)
   if (input.bytes.byteLength === 0) throw new Error("image body is empty")
   if (input.bytes.byteLength > MAX_IMAGE_BYTES) throw new Error(`image is over the ${MAX_IMAGE_BYTES}-byte limit`)
   const extension = safeMediaExtension(EXTENSION_BY_TYPE[type] as string)
-  return writeMedia(input.agentHome, extension, input.bytes, input.now)
+  const saved = writeMedia(input.agentHome, extension, input.bytes, input.now)
+  const meta = writeMediaMeta({
+    agentHome: input.agentHome,
+    storedName: path.basename(saved.path),
+    rawName: input.name,
+    extension,
+    kind: "image",
+    bytes: input.bytes.byteLength,
+    ...(input.now === undefined ? {} : { now: input.now }),
+  })
+  return { ...saved, originalName: meta.originalName, displayName: meta.displayName }
 }
 
 export function mediaPath(agentHome: string, name: string): string | undefined {
@@ -165,13 +179,19 @@ export function expandImageTextWithPolicy(
     if (file === "") return whole
     ordinal += 1
     if (!keepImage(file, ordinal)) return ` ${imageOmittedPlaceholder(file, "view_image")} `
+    const meta = path.isAbsolute(file) ? mediaMetaForFile(file) : undefined
     if (!path.isAbsolute(file)) {
       missing.push(imageFailureMarker("missing", file))
       return " "
     }
     const read = readImagePart(file)
-    if (read.ok) images.push(read.part)
-    else missing.push(imageFailureMarker(read.reason, file))
+    if (read.ok) {
+      images.push(read.part)
+      if (meta !== undefined) missing.push(`[image attachment: ${attachmentReferenceName(meta)} (${file})]`)
+    } else {
+      const failure = imageFailureMarker(read.reason, file)
+      missing.push(meta === undefined ? failure : `${failure} (${attachmentReferenceName(meta)})`)
+    }
     return " "
   })
   const remainder = replaced

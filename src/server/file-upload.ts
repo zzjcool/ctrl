@@ -7,6 +7,7 @@ import type { AttachmentKind } from "../media/extensions.ts"
 import { AttachmentError, fileMaxBytes, resolveFileUpload } from "../media/files.ts"
 import type { ResolvedUpload } from "../media/files.ts"
 import { MEDIA_DIR, mediaStamp } from "../media/images.ts"
+import { writeMediaMeta } from "../media/names.ts"
 import { refineUploadTarget } from "../media/sniff.ts"
 import { looksLikeVideo } from "../media/video.ts"
 import { HttpError } from "./http.ts"
@@ -16,6 +17,8 @@ export interface SavedUpload {
   path: string
   bytes: number
   kind: AttachmentKind
+  originalName: string
+  displayName: string
 }
 
 export interface UploadOptions {
@@ -139,7 +142,16 @@ export async function saveUploadedFile(request: IncomingMessage, options: Upload
     const id = `${mediaStamp(new Date())}-${randomBytes(3).toString("hex")}`
     const finalPath = path.join(directory, `${id}.${target.extension}`)
     await rename(tempPath, finalPath)
-    return { id, path: finalPath, bytes, kind: target.kind }
+    const meta = writeMediaMeta({
+      agentHome: options.agentHome,
+      storedName: path.basename(finalPath),
+      rawName: options.name,
+      extension: target.extension,
+      kind: target.kind,
+      bytes,
+      ...(options.contentType === undefined ? {} : { contentType: options.contentType }),
+    })
+    return { id, path: finalPath, bytes, kind: target.kind, originalName: meta.originalName, displayName: meta.displayName }
   } catch (error) {
     await unlink(tempPath).catch(() => undefined)
     throw error

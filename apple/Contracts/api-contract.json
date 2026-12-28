@@ -126,6 +126,7 @@
         "turn",
         "read",
         "media",
+        "mediaNames",
         "cards?"
       ],
       "eventFields": [
@@ -159,7 +160,7 @@
         401,
         405
       ],
-      "notes": "JSON event page, not SSE. Returns {events, total, since, turn, read, media} with optional cards when view=cards. read is one of hit, full, incr, window. Each event has envelope fields id, seq, ts, type, v, data. Query: since, tail, before, around, view=conversation|cards. Events are capped at MAX_EVENTS_PER_CALL=200. media maps media file path to {width, height}."
+      "notes": "JSON event page, not SSE. Returns {events, total, since, turn, read, media} with optional cards when view=cards. read is one of hit, full, incr, window. Each event has envelope fields id, seq, ts, type, v, data. Query: since, tail, before, around, view=conversation|cards. Events are capped at MAX_EVENTS_PER_CALL=200. media maps media file path to {width, height}; mediaNames maps referenced stored media paths to {originalName, displayName}, falling back to the stored basename for legacy media."
     },
     {
       "id": "agentMessages",
@@ -456,6 +457,8 @@
         "path",
         "bytes",
         "kind",
+        "originalName",
+        "displayName",
         "width?",
         "height?"
       ],
@@ -467,7 +470,7 @@
         413,
         415
       ],
-      "notes": "Raw request body (not multipart). X-File-Name is percent-encoded; malformed encoding returns 400. kind is one of image, video, text, binary. Response is {id, path, bytes, kind} plus width/height when kind=image and dimensions can be probed. Limits: image 5MiB, video 100MiB, text/binary 25MiB (FILE_MAX_BYTES). Video extensions: mp4, m4v, mov, webm, 3gp, ogv; image extensions: png, jpg, jpeg, webp. Empty body returns 400; oversized returns 413; unsupported video/content returns 415."
+      "notes": "Raw request body (not multipart). X-File-Name is percent-encoded; malformed encoding returns 400. kind is one of image, video, text, binary. Response is {id, path, bytes, kind} plus width/height when kind=image and dimensions can be probed. Limits: image 5MiB, video 100MiB, text/binary 25MiB (FILE_MAX_BYTES). Video extensions: mp4, m4v, mov, webm, 3gp, ogv; image extensions: png, jpg, jpeg, webp. Empty body returns 400; oversized returns 413; unsupported video/content returns 415. originalName keeps the sanitized upload name and displayName is its de-duplicated display form (name (2).ext); files stay addressed by the stamped id path."
     },
     {
       "id": "uploadImage",
@@ -486,6 +489,8 @@
         "id",
         "path",
         "bytes",
+        "originalName",
+        "displayName",
         "width?",
         "height?"
       ],
@@ -497,7 +502,7 @@
         413,
         415
       ],
-      "notes": "Raw image body with Content-Type image/png, image/jpeg, or image/webp. Returns {id, path, bytes} plus width/height when probeImageDimensions succeeds; unlike uploadFile this endpoint does not include a kind field. Limit is MAX_IMAGE_BYTES (5MiB). Empty body returns 400; bad content-type or over-limit returns 415/413 as implemented."
+      "notes": "Raw image body with Content-Type image/png, image/jpeg, or image/webp. Returns {id, path, bytes} plus width/height when probeImageDimensions succeeds; unlike uploadFile this endpoint does not include a kind field. Limit is MAX_IMAGE_BYTES (5MiB). Empty body returns 400; bad content-type or over-limit returns 415/413 as implemented. X-File-Name is optional and percent-encoded; response includes originalName and displayName."
     },
     {
       "id": "mediaServe",

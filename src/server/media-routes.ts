@@ -7,6 +7,7 @@ import path from "node:path"
 import { mediaContentType, mediaDisposition } from "../media/files.ts"
 import { inspectImage } from "../media/image-probe.ts"
 import { IMAGE_CACHE_CONTROL, imageMimeType, mediaPath } from "../media/images.ts"
+import { mediaMetaForFile, namedContentDisposition } from "../media/names.ts"
 import { mediaThumbsDirForAgent } from "../shared/data-dirs.ts"
 import { etagMatches, sendText, weakEtag } from "./http.ts"
 import { sendErrno } from "./preview-routes.ts"
@@ -61,6 +62,8 @@ function headerFileName(file: string): string {
 }
 
 export function contentDisposition(file: string): string {
+  const meta = mediaMetaForFile(file)
+  if (meta !== undefined) return namedContentDisposition(mediaDisposition(file), meta.displayName)
   return `${mediaDisposition(file)}; filename="${headerFileName(file)}"`
 }
 

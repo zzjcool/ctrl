@@ -1,6 +1,6 @@
 import { t } from "./i18n.js"
 import { iconMarkup } from "./icons.js"
-import { mediaUrl } from "./images.js"
+import { attachmentDisplayName, mediaUrl } from "./images.js"
 import { previewEnterContent, previewSleep } from "./preview-motion.js"
 
 const SAFE_MEDIA_URL = /^\/media\/[A-Za-z0-9%._~-]+$/
@@ -60,7 +60,7 @@ export function videoThumb(file) {
   const button = document.createElement("button")
   button.type = "button"
   button.className = "user-video-preview"
-  const label = t("tools.preview-0", [videoBaseName(source)])
+  const label = t("tools.preview-0", [attachmentDisplayName(source) || videoBaseName(source)])
   button.setAttribute("aria-label", label)
   button.title = label
   button.setAttribute("data-preview-trigger", "video")

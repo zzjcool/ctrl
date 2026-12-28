@@ -6,7 +6,7 @@ import { TAIL } from "./constants.js"
 import { state, els } from "./store.js"
 import { invalidatePillAnchor, scheduleStickToBottom, scrollToBottom, stopStickToBottom, updateJumpPill } from "./scroll.js"
 import { el } from "./web-utils.js"
-import { attachmentBytes, rememberAttachmentMeta, splitImageMarkers } from "./images.js"
+import { attachmentBytes, rememberAttachmentMeta, rememberAttachmentNames, splitImageMarkers } from "./images.js"
 import { appendTextWithJobLinks, callInto, createCardFor, imageThumb, measureJobTasks, resultInto, scheduleTaskMeasure } from "./cards.js"
 import { renderProse } from "./prose.js"
 import { THINKING_LABEL_SETTLED, claimLiveThinking, rememberSettledThinking, thinkingBlock } from "./thinking.js"
@@ -44,7 +44,7 @@ async function loadTail({ scroll = true } = {}) {
     const around = typeof initialAround === "number" ? initialAround : null
     if (around !== null) initialAround = null
     const data = await api(around === null ? `/events?tail=${TAIL}&view=conversation` : `/events?around=${around}&tail=${TAIL}&view=conversation`)
-    if (data && data.media && typeof data.media === "object" && typeof rememberAttachmentMeta === "function") for (const [path, meta] of Object.entries(data.media)) rememberAttachmentMeta(path, meta)
+    if (data && data.media && typeof data.media === "object" && typeof rememberAttachmentMeta === "function") for (const [path, meta] of Object.entries(data.media)) rememberAttachmentMeta(path, meta); if (data && data.mediaNames && typeof rememberAttachmentNames === "function") rememberAttachmentNames(data.mediaNames)
     const total = numberOf(data && data.total)
     if (total !== null) state.eventCount = Math.max(state.eventCount, total)
     const events = Array.isArray(data && data.events) ? data.events : []
@@ -681,7 +681,7 @@ function markLocated(node) {
 async function fetchWindowBefore(seq) {
   try {
     const data = await api(`/events?before=${seq + 1}&tail=${TAIL}&view=conversation`)
-    if (data && data.media && typeof data.media === "object" && typeof rememberAttachmentMeta === "function") for (const [path, meta] of Object.entries(data.media)) rememberAttachmentMeta(path, meta)
+    if (data && data.media && typeof data.media === "object" && typeof rememberAttachmentMeta === "function") for (const [path, meta] of Object.entries(data.media)) rememberAttachmentMeta(path, meta); if (data && data.mediaNames && typeof rememberAttachmentNames === "function") rememberAttachmentNames(data.mediaNames)
     const events = Array.isArray(data && data.events) ? data.events : []
     if (!events.length) return false
     const total = numberOf(data && data.total)

@@ -1,6 +1,6 @@
 import { t, onLocaleChange } from "./i18n.js"
 import { iconMarkup } from "./icons.js"
-import { attachmentKind, bareExtension, previewTarget } from "./images.js"
+import { attachmentDisplayName, attachmentKind, attachmentNameInfo, bareExtension, previewTarget, rememberAttachmentName } from "./images.js"
 import { closePreviewFor, openPreview } from "./preview.js"
 import { videoChipNode } from "./video-media.js"
 import { byteText } from "./upload.js"
@@ -112,7 +112,7 @@ export function markerOf(attachment) {
 }
 
 export function chipText(file, bytes) {
-  const label = basenameOf(file)
+  const label = attachmentDisplayName(file) || basenameOf(file)
   const size = Number(bytes)
   return Number.isFinite(size) && size > 0 ? `${label} · ${byteText(size)}` : label
 }
@@ -140,7 +140,36 @@ function pasteChipMeta(text) {
 function cloneItem(item) {
   if (!item) return item
   if (item.kind === "paste") return { kind: "paste", id: item.id, text: item.text, at: item.at, order: item.order }
-  return { path: item.path, kind: item.kind, bytes: item.bytes }
+  return {
+    path: item.path,
+    kind: item.kind,
+    bytes: item.bytes,
+    ...(item.name ? { name: item.name } : {}),
+    ...(item.displayName ? { displayName: item.displayName } : {}),
+  }
+}
+
+function nameFields(attachment, path) {
+  const explicitName = typeof attachment.name === "string" && attachment.name !== "" ? attachment.name : ""
+  const explicitDisplay = typeof attachment.displayName === "string" && attachment.displayName !== "" ? attachment.displayName : ""
+  const known = attachmentNameInfo(path)
+  const name = explicitName || explicitDisplay || known?.originalName || ""
+  const displayName = explicitDisplay || known?.displayName || name
+  if (name === "" && displayName === "") return {}
+  rememberAttachmentName(path, name || displayName, displayName || name)
+  return {
+    ...(name === "" ? {} : { name }),
+    ...(displayName === "" ? {} : { displayName }),
+  }
+}
+
+function displayNameOf(attachment, path) {
+  return (
+    (typeof attachment.displayName === "string" && attachment.displayName) ||
+    (typeof attachment.name === "string" && attachment.name) ||
+    attachmentDisplayName(path) ||
+    basenameOf(path)
+  )
 }
 
 function validPasteItem(item) {
@@ -261,7 +290,7 @@ function chipMeta(attachment, name) {
 
 function fileChipOf(attachment) {
   const path = String(attachment.path)
-  const name = basenameOf(path)
+  const name = displayNameOf(attachment, path)
   const target = previewTarget(path)
   const previewable = target !== null
   const card = document.createElement("div")
@@ -456,7 +485,8 @@ export function addAttachment(attachment) {
   const kind = attachmentKindOf(attachment)
   if (held.some((item) => item.path === attachment.path && item.kind === kind)) return false
   const bytes = Number(attachment.bytes)
-  held = [...held, { path: attachment.path, kind, bytes: Number.isFinite(bytes) && bytes > 0 ? bytes : 0 }]
+  const names = nameFields(attachment, attachment.path)
+  held = [...held, { path: attachment.path, kind, bytes: Number.isFinite(bytes) && bytes > 0 ? bytes : 0, ...names }]
   render()
   return true
 }
@@ -537,7 +567,8 @@ export function putAttachments(list) {
     if (!attachment || typeof attachment.path !== "string" || attachment.path === "") continue
     if (held.some((item) => item.kind !== "paste" && item.path === attachment.path && item.kind === kind)) continue
     const bytes = Number(attachment.bytes)
-    held = [...held, { path: attachment.path, kind, bytes: Number.isFinite(bytes) && bytes > 0 ? bytes : 0 }]
+    const names = nameFields(attachment, attachment.path)
+    held = [...held, { path: attachment.path, kind, bytes: Number.isFinite(bytes) && bytes > 0 ? bytes : 0, ...names }]
   }
   render()
 }

@@ -4,5 +4,7 @@
   "bytes": 68,
   "kind": "image",
   "width": 1,
-  "height": 1
+  "height": 1,
+  "originalName": "screenshot.png",
+  "displayName": "screenshot.png"
 }

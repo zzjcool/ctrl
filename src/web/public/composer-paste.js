@@ -137,10 +137,14 @@ function encodeItem(item) {
   }
   if (typeof item.path !== "string" || item.path === "") return null
   const rawBytes = Number(item.bytes)
+  const name = typeof item.name === "string" ? item.name.slice(0, 512) : ""
+  const displayName = typeof item.displayName === "string" ? item.displayName.slice(0, 512) : ""
   return {
     kind: item.kind === "image" ? "image" : "file",
     path: item.path,
     bytes: Number.isFinite(rawBytes) && rawBytes > 0 ? rawBytes : 0,
+    ...(name === "" ? {} : { name }),
+    ...(displayName === "" ? {} : { displayName }),
   }
 }
 
@@ -171,10 +175,14 @@ function parseDraftItem(item, limit, state) {
   if (item.kind === "paste" || (item.text !== undefined && item.path === undefined)) return parsePasteItem(item, limit, state)
   if (typeof item.path !== "string" || item.path === "") return null
   const rawBytes = Number(item.bytes)
+  const name = typeof item.name === "string" ? item.name.slice(0, 512) : ""
+  const displayName = typeof item.displayName === "string" ? item.displayName.slice(0, 512) : ""
   return {
     kind: item.kind === "image" ? "image" : "file",
     path: item.path,
     bytes: Number.isFinite(rawBytes) && rawBytes > 0 ? rawBytes : 0,
+    ...(name === "" ? {} : { name }),
+    ...(displayName === "" ? {} : { displayName }),
   }
 }
 

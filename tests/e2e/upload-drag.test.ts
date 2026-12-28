@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp } from "node:fs/promises"
+import { mkdir, mkdtemp } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -483,6 +483,102 @@ async function runScenario(fixture: Fixture, device: "desktop" | "mobile", schem
   }
 }
 
+
+const NAMED_FILES = [
+  { name: "hivemq_probe_jjs.js", type: "", b64: Buffer.from("console.log('hivemq')\n").toString("base64") },
+  { name: "probe_repro5_803.py", type: "", b64: Buffer.from("print('repro')\n").toString("base64") },
+  { name: '企业 报告 "终版" (1).pdf', type: "application/pdf", b64: PDF_B64 },
+  { name: '企业 报告 "终版" (1).pdf', type: "application/pdf", b64: PDF_B64 },
+  { name: "企业微信临时文件", type: "", b64: PNG_B64 },
+]
+
+const NAMED_EXPECTED = [
+  "hivemq_probe_jjs.js",
+  "probe_repro5_803.py",
+  '企业 报告 "终版" (1).pdf',
+  '企业 报告 "终版" (1) (2).pdf',
+  "企业微信临时文件",
+]
+
+function namedStateExpression(marker: string): string {
+  return `(() => {
+    const rows = [...document.querySelectorAll(".row-user")]
+    const row = [...rows].reverse().find((item) => (item.textContent || "").includes(${JSON.stringify(marker)}))
+    const files = row ? [...row.querySelectorAll(".user-file")].map((node) => node.textContent || "") : []
+    const images = row ? [...row.querySelectorAll(".user-image")].map((node) => node.getAttribute("aria-label") || "") : []
+    return {
+      found: Boolean(row),
+      files,
+      images,
+      chips: [...document.querySelectorAll("#composer-attach .composer-chip")].map((card) => ({
+        path: card.dataset.path || "",
+        text: card.querySelector(".composer-chip-text")?.textContent || "",
+        title: card.title || "",
+      })),
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }
+  })()`
+}
+
+function decodeDownloadName(header: string | null): string {
+  const text = String(header ?? "")
+  const encoded = text.split("filename*=UTF-8''")[1] ?? ""
+  return decodeURIComponent(encoded)
+}
+
+async function runNamesScenario(fixture: Fixture, device: "desktop" | "mobile", scheme: "light" | "dark", locale: "zh-CN" | "en-US"): Promise<void> {
+  const label = `names-${device}-${scheme}-${locale}`
+  const viewport = device === "mobile" ? { width: 390, height: 844, mobile: true, dpr: 3 } : { width: 1280, height: 900, mobile: false, dpr: 1 }
+  const page = await openScenarioPage(fixture, viewport, scheme, locale)
+  const from = fixture.devtools.events.length
+  try {
+    const prevented = await dropFiles(page, NAMED_FILES)
+    assert.equal(prevented, true)
+    await page.waitFor(`document.querySelectorAll("#composer-attach .composer-chip").length === 5 && !document.getElementById("composer").classList.contains("is-attaching")`, 20_000)
+    const chips = await page.evaluate<Record<string, any>>(namedStateExpression("nothing"))
+    assert.equal(chips.chips.map((chip: { text: string }) => chip.text).join("|"), NAMED_EXPECTED.join("|"))
+    assert.equal(chips.overflow, 0)
+    const storedPaths = chips.chips.map((chip: { path: string }) => chip.path)
+    assert.deepEqual(storedPaths.map((file: string) => path.extname(file)), [".bin", ".py", ".pdf", ".pdf", ".png"])
+    await page.screenshot(`${SHOTS}/${label}-composer.png`)
+    const marker = `请处理这些附件 ${label}`
+    await page.evaluate(`(() => { const input = document.getElementById("input"); input.value = ${JSON.stringify(marker)}; input.dispatchEvent(new Event("input", { bubbles: true })); input.focus(); document.getElementById("send").click(); return true })()`)
+    await page.waitFor(`document.querySelectorAll("#composer-attach .composer-chip").length === 0 && document.getElementById("input").value === ""`, 20_000)
+    await page.waitFor(`(() => { const rows = [...document.querySelectorAll(".row-user")]; return rows.some((row) => (row.textContent || "").includes(${JSON.stringify(marker)})) })()`, 20_000)
+    await page.waitFor(`(() => { const rows = [...document.querySelectorAll(".row-user")]; const row = [...rows].reverse().find((item) => (item.textContent || "").includes(${JSON.stringify(marker)})); return Boolean(row && row.querySelectorAll(".user-file").length === 4 && row.querySelectorAll(".user-image").length === 1) })()`, 20_000)
+    const sent = await page.evaluate<Record<string, any>>(namedStateExpression(marker))
+    assert.equal(sent.found, true)
+    assert.equal(sent.files.length, 4)
+    for (let index = 0; index < 4; index += 1) assert.equal(sent.files[index].startsWith(NAMED_EXPECTED[index]), true, `${label}: message chip ${index} keeps original name: ${sent.files[index]}`)
+    assert.equal(sent.images[0], "企业微信临时文件")
+    assert.equal(await noOverflow(page), true)
+    await page.screenshot(`${SHOTS}/${label}-timeline.png`)
+    const deadline = Date.now() + 12_000
+    while (Date.now() < deadline && !(JSON.stringify(fixture.llm.bodies).includes("hivemq_probe_jjs.js") && JSON.stringify(fixture.llm.bodies).includes("probe_repro5_803.py"))) await sleep(100)
+    const body = JSON.stringify(fixture.llm.bodies)
+    assert.equal(body.includes("hivemq_probe_jjs.js"), true, `${label}: model sees js original name`)
+    assert.equal(body.includes("probe_repro5_803.py"), true, `${label}: model sees py original name`)
+    assert.equal(body.includes("企业 报告") && body.includes("终版") && body.includes("(1).pdf"), true, `${label}: model sees unicode original name`)
+    for (const index of [0, 1, 2, 3]) {
+      const media = await fetch(new URL(`/media/${encodeURIComponent(path.basename(storedPaths[index]))}`, fixture.url))
+      assert.equal(media.status, 200)
+      assert.equal(decodeDownloadName(media.headers.get("content-disposition")), NAMED_EXPECTED[index], `${label}: media header ${index}`)
+    }
+    await page.evaluate("location.reload()")
+    await page.waitFor(`Boolean(document.getElementById("timeline") && !document.getElementById("timeline").classList.contains("is-booting")) && document.documentElement.getAttribute("data-theme") === ${JSON.stringify(scheme)} && document.documentElement.lang === ${JSON.stringify(locale)}`, 20_000)
+    await page.waitFor(`(() => { const rows = [...document.querySelectorAll(".row-user")]; return rows.some((row) => (row.textContent || "").includes(${JSON.stringify(marker)})) })()`, 20_000)
+    await page.waitFor(`(() => { const rows = [...document.querySelectorAll(".row-user")]; const row = [...rows].reverse().find((item) => (item.textContent || "").includes(${JSON.stringify(marker)})); return Boolean(row && row.querySelectorAll(".user-file").length === 4 && row.querySelectorAll(".user-image").length === 1) })()`, 20_000)
+    const reloaded = await page.evaluate<Record<string, any>>(namedStateExpression(marker))
+    for (let index = 0; index < 4; index += 1) assert.equal(reloaded.files[index].startsWith(NAMED_EXPECTED[index]), true, `${label}: reload chip ${index} keeps original name: ${reloaded.files[index]}`)
+    assert.equal(reloaded.images[0], "企业微信临时文件")
+    assert.equal(reloaded.overflow, 0)
+    const errors = consoleErrors(fixture.devtools.events, from)
+    assert.deepEqual(errors, [], `${label}: no console errors`)
+  } finally {
+    await page.close()
+  }
+}
+
 test("external app drops upload by bytes, keep successes and report accurate retryable failures", { timeout: 300_000 }, async () => {
   const { fixture, chrome } = await startFixture()
   try {
@@ -495,5 +591,21 @@ test("external app drops upload by bytes, keep successes and report accurate ret
     }
   } finally {
     await closeFixture(fixture, chrome)
+  }
+})
+
+test("uploaded attachments keep their original names in chips, messages, model prompts, downloads and after reload", { timeout: 420_000 }, async () => {
+  await mkdir(SHOTS, { recursive: true })
+  for (const device of ["desktop", "mobile"] as const) {
+    for (const scheme of ["light", "dark"] as const) {
+      for (const locale of ["zh-CN", "en-US"] as const) {
+        const { fixture, chrome } = await startFixture()
+        try {
+          await runNamesScenario(fixture, device, scheme, locale)
+        } finally {
+          await closeFixture(fixture, chrome)
+        }
+      }
+    }
   }
 })

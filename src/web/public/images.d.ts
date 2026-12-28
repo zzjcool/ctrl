@@ -23,6 +23,11 @@ export function uploadPrecheckBytes(file: { name?: string; type?: string } | nul
 export function rememberAttachment(path: unknown, bytes: unknown): void
 export function attachmentBytes(path: unknown): number | undefined
 export function rememberAttachmentMeta(path: unknown, meta?: unknown, height?: unknown): void
+export function rememberAttachmentName(path: unknown, originalName?: unknown, displayName?: unknown): void
+export function rememberAttachmentNames(source: unknown): void
+export function attachmentNameInfo(path: unknown): { originalName: string; displayName: string } | undefined
+export function attachmentDisplayName(file: unknown): string
+export function attachmentOriginalName(file: unknown): string
 export function attachmentMeta(path: unknown): { width: number; height: number } | undefined
 export function mediaName(file: unknown): string
 export function mediaUrl(file: unknown): string

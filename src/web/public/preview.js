@@ -1,7 +1,7 @@
 import { t, onLocaleChange } from "./i18n.js"
 import { HTML_REFLOW_MESSAGE, htmlFit, htmlMount } from "./html.js"
 import { iconMarkup } from "./icons.js"
-import { mediaUrl } from "./images.js"
+import { attachmentDisplayName, mediaUrl } from "./images.js"
 import { previewVideoLoad, videoAttachment, videoPause } from "./video-media.js"
 import { previewParse } from "./markdown.js"
 import { PASTE_PREVIEW_MODE, pastePreviewAttachment, pastePreviewChrome, pastePreviewMount, pastePreviewTitle } from "./preview-paste.js"
@@ -125,6 +125,10 @@ export function previewName(file) {
   return parts.length === 0 ? "" : parts[parts.length - 1]
 }
 
+function previewDisplayName(file) {
+  return attachmentDisplayName(file) || previewName(file)
+}
+
 export function previewRequest(file) {
   return PREVIEW_REQUEST + encodeURIComponent(previewName(file))
 }
@@ -228,7 +232,7 @@ function previewCard(doc, file, image, meta) {
   const info = meta !== null && typeof meta === "object" ? meta : null
   const note = info !== null && typeof info.note === "string" ? info.note.trim() : ""
   const label = info !== null && typeof info.label === "string" && info.label !== "" ? info.label : t("tools.preview")
-  const name = previewText(previewName(file))
+  const name = previewText(previewDisplayName(file))
   if (note === "") {
     card.innerHTML =
       iconMarkup(image ? PREVIEW_IMAGE_ICON : "file", "preview-icon") +
@@ -447,7 +451,7 @@ function previewPdfMount(doc, body, url, seq) {
   body.replaceChildren()
   const frame = doc.createElement("iframe")
   frame.className = PREVIEW_PDF_CLASS
-  frame.setAttribute("title", previewName(previewFile))
+  frame.setAttribute("title", previewDisplayName(previewFile))
   frame.setAttribute("src", url)
   if (typeof frame.addEventListener === "function") {
     frame.addEventListener("error", () => {
@@ -478,7 +482,7 @@ async function previewLoad(doc, file, seq) {
     if (seq !== previewSeq) return null
     return previewPdfMount(doc, body, previewUrl, seq)
   }
-  if (previewMode === "video") return previewVideoLoad(doc, body, previewUrl, previewName(file), leave, seq, () => previewSeq)
+  if (previewMode === "video") return previewVideoLoad(doc, body, previewUrl, previewDisplayName(file), leave, seq, () => previewSeq)
   const requestUrl = previewMode === PREVIEW_HTML_MODE ? previewRequest(file) : previewUrl
   const view = doc.defaultView || previewWindow()
   const controller = typeof AbortController === "function" ? new AbortController() : null
@@ -599,7 +603,7 @@ export function openPreview(file, trigger) {
   previewOverlayFor(doc).open()
   panel.setAttribute("aria-hidden", "false")
   const label = previewElement(doc, PREVIEW_NAME)
-  if (label) label.textContent = pastePreviewTitle(trigger, direct !== "" ? previewImageName(direct) : previewName(path))
+  if (label) label.textContent = pastePreviewTitle(trigger, direct !== "" ? previewImageName(direct) : previewDisplayName(path))
   const tab = previewElement(doc, PREVIEW_TAB)
   if (tab) {
     const imageHref = previewImages.length > 0 && path !== "" ? mediaUrl(path) : ""

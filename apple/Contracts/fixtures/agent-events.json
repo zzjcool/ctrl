@@ -43,5 +43,6 @@
     "durationMs": 2000
   },
   "read": "hit",
-  "media": {}
+  "media": {},
+  "mediaNames": {}
 }

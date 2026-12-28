@@ -92,6 +92,8 @@ const attachmentSizes = new Map()
 
 const attachmentMetas = new Map()
 
+const attachmentNames = new Map()
+
 export function rememberAttachment(path, bytes) {
   const size = Number(bytes)
   if (typeof path !== "string" || !(size > 0)) return
@@ -102,10 +104,56 @@ export function attachmentBytes(path) {
   return attachmentSizes.get(String(path))
 }
 
+export function rememberAttachmentName(path, originalName, displayName) {
+  if (typeof path !== "string" || path === "") return
+  const original = typeof originalName === "string" ? originalName.trim() : ""
+  const shownRaw = typeof displayName === "string" ? displayName.trim() : ""
+  const shown = shownRaw || original
+  const origin = original || shown
+  if (origin === "") return
+  const entry = { originalName: origin, displayName: shown || origin }
+  attachmentNames.set(path, entry)
+  const name = mediaName(path)
+  if (name !== "" && name !== path) attachmentNames.set(name, entry)
+}
+
+export function rememberAttachmentNames(source) {
+  if (!source || typeof source !== "object") return
+  for (const [path, value] of Object.entries(source)) {
+    if (typeof value === "string") rememberAttachmentName(path, value, value)
+    else if (value && typeof value === "object") rememberAttachmentName(path, value.originalName, value.displayName)
+  }
+}
+
+export function attachmentNameInfo(path) {
+  if (typeof path !== "string" || path === "") return undefined
+  const exact = attachmentNames.get(path)
+  if (exact !== undefined) return exact
+  const name = mediaName(path)
+  return name === "" ? undefined : attachmentNames.get(name)
+}
+
+export function attachmentDisplayName(file) {
+  if (typeof file !== "string" || file === "") return ""
+  const entry = attachmentNameInfo(file)
+  if (entry !== undefined) return entry.displayName || entry.originalName
+  return String(file).split(/[\\/]/).pop() || String(file)
+}
+
+export function attachmentOriginalName(file) {
+  if (typeof file !== "string" || file === "") return ""
+  const entry = attachmentNameInfo(file)
+  if (entry !== undefined) return entry.originalName || entry.displayName
+  return String(file).split(/[\\/]/).pop() || String(file)
+}
+
 export function rememberAttachmentMeta(path, meta, height) {
   if (path && typeof path === "object" && !Array.isArray(path)) {
     for (const [key, value] of Object.entries(path)) rememberAttachmentMeta(key, value)
     return
+  }
+  if (typeof path === "string" && meta && typeof meta === "object") {
+    if (typeof meta.originalName === "string" || typeof meta.displayName === "string") rememberAttachmentName(path, meta.originalName, meta.displayName)
   }
   const widthValue = meta && typeof meta === "object" ? Number(meta.width) : Number(meta)
   const heightValue = meta && typeof meta === "object" ? Number(meta.height) : Number(height)

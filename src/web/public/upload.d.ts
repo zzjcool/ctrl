@@ -9,6 +9,8 @@ interface SavedAttachment {
   path: string
   bytes: number
   kind: "image" | "video" | "text" | "binary"
+  originalName?: string
+  displayName?: string
 }
 
 interface PreparedUpload {

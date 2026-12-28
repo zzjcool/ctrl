@@ -23,6 +23,8 @@ import {
   writeMedia,
 } from "./images.ts"
 import type { ImageRetentionOptions } from "./images.ts"
+import { attachmentReferenceName, mediaMetaForFile, writeMediaMeta } from "./names.ts"
+import type { MediaMetaRecord } from "./names.ts"
 
 export { VIDEO_MAX_BYTES } from "./video.ts"
 
@@ -43,6 +45,8 @@ interface SavedFile {
   path: string
   bytes: number
   kind: AttachmentKind
+  originalName: string
+  displayName: string
 }
 
 interface MediaRepresentation {
@@ -124,7 +128,17 @@ export function saveFile(input: {
     throw new AttachmentError(415, "invalid video content", "upload.invalidVideo")
   }
   const saved = writeMedia(input.agentHome, extension, input.bytes, input.now)
-  return { ...saved, kind }
+  const meta = writeMediaMeta({
+    agentHome: input.agentHome,
+    storedName: path.basename(saved.path),
+    rawName: input.name,
+    extension,
+    kind,
+    bytes: input.bytes.byteLength,
+    ...(input.contentType === undefined ? {} : { contentType: input.contentType }),
+    ...(input.now === undefined ? {} : { now: input.now }),
+  })
+  return { ...saved, kind, originalName: meta.originalName, displayName: meta.displayName }
 }
 
 export function mediaRepresentation(file: string): MediaRepresentation {
@@ -153,11 +167,10 @@ export function mediaDisposition(file: string): "inline" | "attachment" {
 }
 
 export function readTextPart(file: string): LlmContentPart | string {
-  const extension = bareExtension(path.basename(file))
+  const meta = mediaMetaForFile(file)
+  const originalName = meta?.originalName ?? path.basename(file)
+  const extension = bareExtension(originalName) ?? bareExtension(path.basename(file))
   const isVideo = extension !== undefined && VIDEO_EXTENSIONS.includes(extension)
-  if (!isVideo && (extension === undefined || attachmentKind(extension) !== "text")) {
-    return `[file missing: ${file}]`
-  }
   let info: ReturnType<typeof statSync>
   try {
     info = statSync(file)
@@ -165,18 +178,27 @@ export function readTextPart(file: string): LlmContentPart | string {
     return `[file missing: ${file}]`
   }
   if (!info.isFile()) return `[file missing: ${file}]`
-  if (isVideo) return `[video attachment: ${file} (${info.size} bytes)]`
+  if (isVideo) {
+    if (meta !== undefined) return `[video attachment: ${attachmentReferenceName(meta)} (${file}, ${info.size} bytes)]`
+    return `[video attachment: ${file} (${info.size} bytes)]`
+  }
   if (info.size <= 0) return `[file missing: ${file}]`
-  if (info.size > FILE_TEXT_MAX_BYTES) return `[file too large: ${file}]`
+  const kind = extension === undefined ? "binary" : attachmentKind(extension)
+  if (kind !== "text") {
+    const label = meta === undefined ? file : `${attachmentReferenceName(meta)} (${file})`
+    const suffix = extension === undefined ? "binary" : `${kind}, .${extension}`
+    return `[file attachment: ${label} (${info.size} bytes, ${suffix})]`
+  }
+  if (info.size > FILE_TEXT_MAX_BYTES) return meta === undefined ? `[file too large: ${file}]` : `[file too large: ${attachmentReferenceName(meta)} (${file})]`
   let text: string
   try {
     text = readFileSync(file, "utf8")
   } catch {
     return `[file missing: ${file}]`
   }
-  return { type: "text", text: `--- ${path.basename(file)} ---\n${text}` }
+  if (meta === undefined) return { type: "text", text: `--- ${originalName} ---\n${text}` }
+  return { type: "text", text: `--- ${originalName} ---\npath: ${file}\n${text}` }
 }
-
 function fileMarkerPaths(text: string): string[] {
   const paths: string[] = []
   for (const match of text.matchAll(FILE_MARKER)) {

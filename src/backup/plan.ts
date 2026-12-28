@@ -14,6 +14,8 @@ export const SESSIONS_DIR = "sessions"
 
 export const MEDIA_DIR = "media"
 
+export const MEDIA_META_DIR = "media-meta"
+
 const FOCUS_SESSIONS_DIR = "focus"
 
 const FOCUS_RUNTIME_FILES: readonly string[] = ["focus-runtime.sock", "focus-runtime.pid"]
@@ -36,6 +38,7 @@ const BACKUP_ENTRIES: readonly string[] = [
   ...AGENTS_MD_ENTRIES,
   SESSIONS_DIR,
   MEDIA_DIR,
+  MEDIA_META_DIR,
   FOCUS_SESSIONS_DIR,
   ...SETTINGS_FILES,
   ...SQLITE_FILES,

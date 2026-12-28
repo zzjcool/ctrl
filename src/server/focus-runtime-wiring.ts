@@ -32,6 +32,7 @@ import type { AppContext } from "./route-shared.ts"
 import { noticeWriter } from "./wake.ts"
 import { notifyQuestion, questionNotification } from "./notify.ts"
 import { errorMessage } from "../shared/strings.ts"
+import { annotateAttachmentMentions } from "../media/names.ts"
 
 interface ServerFocusActorsInput {
   ctx?: AppContext
@@ -255,9 +256,10 @@ function focusSubagentLimits(): SubagentLimits {
 function dispatchInProcess(
   workers: InProcessWorkers,
   input: Parameters<FocusActorServiceDeps["dispatchSubagent"]>[0],
+  agentHome: string,
 ): Promise<FocusActorServiceDeps["dispatchSubagent"] extends (value: never) => Promise<infer T> ? T : never> {
   return workers.dispatch({
-    task: input.task,
+    task: annotateAttachmentMentions(input.task, agentHome),
     cwd: input.cwd,
     focusId: input.focusId,
     ...(input.readOnly === undefined ? {} : { readOnly: input.readOnly }),
@@ -282,7 +284,7 @@ function dispatchSubagentWith(
       return { ok: false, error: "in-process worker runtime is unavailable" }
     }
     try {
-      return await dispatchInProcess(workers, input)
+      return await dispatchInProcess(workers, input, parts.agentHome)
     } catch (error) {
       return { ok: false, error: errorMessage(error) }
     }

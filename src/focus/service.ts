@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { annotateAttachmentMentions } from "../media/names.ts"
 import { join } from "node:path"
 import { isSettledActorFocusState, validateActorTransition } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState, ActorTransitionActor } from "../kernel/focus/actor-state.ts"
@@ -446,7 +447,7 @@ class FocusActorServiceImpl implements FocusActorService {
       return fail(`focus actor unavailable: ${errorText(error)}`)
     }
     const runtimeMessage: FocusActorMessage = {
-      id: stored.id, sender: input.sender, text, mode,
+      id: stored.id, sender: input.sender, text: annotateAttachmentMentions(text, this.deps.agentHome), mode,
       ...(input.images === undefined ? {} : { images: input.images }),
       at: stored.createdAt,
     }
@@ -528,7 +529,7 @@ class FocusActorServiceImpl implements FocusActorService {
       }
       const depSummary = queued ? "" : dependencyDeliverableSection(this.deps.db, plan.ids)
       const initial: FocusActorMessage = {
-        id: randomUUID(), sender: "main", text: buildFocusInitialMessage(record, worktree, depSummary, remote?.locationBlock), mode: "normal", at: now,
+        id: randomUUID(), sender: "main", text: annotateAttachmentMentions(buildFocusInitialMessage(record, worktree, depSummary, remote?.locationBlock), this.deps.agentHome), mode: "normal", at: now,
       }
       appendFocusMessage(this.deps.db, {
         id: initial.id, focusId: id, sender: "main", mode: "normal", text: goal,
@@ -760,7 +761,8 @@ class FocusActorServiceImpl implements FocusActorService {
       usage: () => this.toolUsage(record.id),
       limits: focusLimitsOf(record),
       dispatchSubagent: async (input) => {
-        const reply = await this.deps.dispatchSubagent({ ...input, focusId: record.id, ...dispatchWorkerLocation(record) })
+        const task = annotateAttachmentMentions(input.task, this.deps.agentHome)
+        const reply = await this.deps.dispatchSubagent({ ...input, task, focusId: record.id, ...dispatchWorkerLocation(record) })
         if (reply.ok) this.admission.recordWorkerDispatch(record.id, reply.jobId ?? reply.id ?? "", reply.state)
         return reply
       },

@@ -3,7 +3,7 @@ import { el, oneLine } from "./web-utils.js"
 import { state } from "./store.js"
 import { iconMarkup } from "./icons.js"
 import { toDate, numberOf } from "./time-format.js"
-import { attachmentMeta, fitImageBox, imageName, mediaUrl, videoName } from "./images.js"
+import { attachmentDisplayName, attachmentMeta, fitImageBox, imageName, mediaUrl, videoName } from "./images.js"
 import { previewParse } from "./markdown.js"
 import { openPreview } from "./preview.js"
 import { videoThumb } from "./video-media.js"
@@ -697,7 +697,7 @@ function finishCard(card, data, ts) {
 }
 
 function fileLabel(file) {
-  return String(file).split("/").pop() || String(file)
+  return (typeof attachmentDisplayName === "function" ? attachmentDisplayName(file) : "") || String(file).split("/").pop() || String(file)
 }
 
 function fileChip(file, bytes) {
@@ -712,7 +712,7 @@ function fileChip(file, bytes) {
           : `${Math.round(size)} B`
       : ""
   const chip = el("span", "user-file", share === "" ? label : `${label} · ${share}`)
-  chip.title = String(file)
+  chip.title = label !== (String(file).split("/").pop() || String(file)) ? label : String(file)
   return chip
 }
 
@@ -731,7 +731,7 @@ function imageThumb(file, bytes, options) {
   link.href = mediaUrl(file)
   link.target = "_blank"
   link.rel = "noopener"
-  link.title = String(file)
+  link.title = fileLabel(file) !== (String(file).split("/").pop() || String(file)) ? fileLabel(file) : String(file)
   link.setAttribute("aria-label", fileLabel(file))
   const img = document.createElement("img")
   img.alt = t("tools.image")

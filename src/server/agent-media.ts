@@ -5,6 +5,7 @@ import { probeImageFile } from "../media/image-probe.ts"
 import type { ImageDimensions } from "../media/image-probe.ts"
 import { MEDIA_DIR, imageMimeType, mediaPath } from "../media/images.ts"
 import { IMAGE_MARKER } from "../shared/media-markers.ts"
+import { readMediaMeta } from "../media/names.ts"
 
 interface MediaMetaCacheEntry {
   mtimeMs: number
@@ -14,27 +15,47 @@ interface MediaMetaCacheEntry {
 
 const mediaMetaCache = new Map<string, MediaMetaCacheEntry>()
 
-function mediaNamesInEvents(agentHome: string, events: readonly SessionEvent[]): string[] {
-  const mediaDir = path.resolve(agentHome, MEDIA_DIR)
-  const names = new Map<string, string>()
-  const add = (raw: string): void => {
-    const file = raw.trim()
-    if (file === "") return
-    const name = path.basename(file)
-    const target = mediaPath(agentHome, name)
-    if (target === undefined || imageMimeType(target) === undefined) return
-    if (file.startsWith("/media/")) {
-      names.set(target, name)
+function addReferencedName(agentHome: string, raw: string, names: Map<string, string>, includeFiles: boolean): void {
+  const file = raw.trim()
+  if (file === "") return
+  let name = ""
+  if (file.startsWith("/media/")) {
+    try {
+      name = decodeURIComponent(file.slice("/media/".length))
+    } catch {
       return
     }
-    if (path.isAbsolute(file) && path.dirname(path.resolve(file)) === mediaDir) names.set(target, name)
-  }
-  const scan = (text: string): void => {
-    for (const match of text.matchAll(new RegExp(IMAGE_MARKER.source, "g"))) {
-      add(String(match[1] ?? ""))
+  } else if (file.includes("attachment=")) {
+    const match = /[?&]attachment=([^&\s"']+)/.exec(file)
+    if (match === null) return
+    try {
+      name = decodeURIComponent(String(match[1] ?? ""))
+    } catch {
+      return
     }
-    for (const match of text.matchAll(/\/media\/([A-Za-z0-9._-]+)/g)) {
-      add(`/media/${String(match[1] ?? "")}`)
+  } else {
+    if (!includeFiles && !file.includes("/media/")) return
+    name = path.basename(file)
+  }
+  const target = mediaPath(agentHome, name)
+  if (target === undefined) return
+  if (!file.startsWith("/media/") && !file.includes("attachment=")) {
+    if (!path.isAbsolute(file) || path.dirname(path.resolve(file)) !== path.resolve(agentHome, MEDIA_DIR)) return
+  }
+  if (!includeFiles && imageMimeType(target) === undefined) return
+  names.set(target, name)
+}
+
+function mediaNamesInEvents(agentHome: string, events: readonly SessionEvent[], includeFiles = false): string[] {
+  const names = new Map<string, string>()
+  const scan = (text: string): void => {
+    for (const match of text.matchAll(new RegExp(IMAGE_MARKER.source, "g"))) addReferencedName(agentHome, String(match[1] ?? ""), names, includeFiles)
+    if (includeFiles) {
+      for (const match of text.matchAll(/\[(?:image|file):([^\[\]\r\n]+)\]/g)) addReferencedName(agentHome, String(match[1] ?? ""), names, true)
+    }
+    for (const match of text.matchAll(/\/media\/([A-Za-z0-9%._~-]+)/g)) addReferencedName(agentHome, `/media/${String(match[1] ?? "")}`, names, includeFiles)
+    if (includeFiles) {
+      for (const match of text.matchAll(/[?&]attachment=([^&\s"']+)/g)) addReferencedName(agentHome, `?attachment=${String(match[1] ?? "")}`, names, true)
     }
   }
   const seen = new WeakSet<object>()
@@ -56,7 +77,6 @@ function mediaNamesInEvents(agentHome: string, events: readonly SessionEvent[]):
   for (const event of events) walk(event, 0)
   return [...names.values()]
 }
-
 function mediaDimensions(agentHome: string, name: string): ImageDimensions | undefined {
   const target = mediaPath(agentHome, name)
   if (target === undefined) return undefined
@@ -94,4 +114,27 @@ function mediaMetadataForEvents(agentHome: string, events: readonly SessionEvent
   return media
 }
 
-export { mediaMetadataForEvents }
+export interface MediaNameEntry {
+  originalName: string
+  displayName: string
+}
+
+function mediaAttachmentNamesForEvents(agentHome: string, events: readonly SessionEvent[]): Record<string, MediaNameEntry> {
+  const result: Record<string, MediaNameEntry> = {}
+  for (const name of mediaNamesInEvents(agentHome, events, true)) {
+    const target = mediaPath(agentHome, name)
+    if (target === undefined) continue
+    try {
+      if (!statSync(target).isFile()) continue
+    } catch {
+      continue
+    }
+    const meta = readMediaMeta(agentHome, name)
+    result[target] = meta === undefined
+      ? { originalName: name, displayName: name }
+      : { originalName: meta.originalName, displayName: meta.displayName }
+  }
+  return result
+}
+
+export { mediaAttachmentNamesForEvents, mediaMetadataForEvents }

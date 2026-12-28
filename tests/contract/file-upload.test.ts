@@ -119,6 +119,13 @@ function uploadFile(
   })
 }
 
+
+function decodedFilename(header: string | string[] | undefined): string {
+  const text = Array.isArray(header) ? header.join("") : String(header ?? "")
+  const encoded = text.split("filename*=UTF-8''")[1] ?? ""
+  return decodeURIComponent(encoded)
+}
+
 async function mediaFiles(): Promise<string[]> {
   try {
     return (await readdir(path.join(fixture.agentHome, "media"))).sort()
@@ -237,4 +244,69 @@ test("en-US and zh-CN language headers keep error codes stable", async () => {
     assert.equal(invalidName.status, 400, invalidName.text)
     assert.equal(invalidName.json?.code, "upload.invalidName", language)
   }
+})
+
+test("original filenames survive upload metadata, duplicate display names and media downloads", async () => {
+  const js = await uploadFile(Buffer.from("console.log(1)\n"), "hivemq_probe_jjs.js", "")
+  assert.equal(js.status, 200, js.text)
+  assert.equal(js.json?.kind, "binary")
+  assert.equal(path.extname(js.json?.path), ".bin")
+  assert.equal(js.json?.originalName, "hivemq_probe_jjs.js")
+  assert.equal(js.json?.displayName, "hivemq_probe_jjs.js")
+  const py = await uploadFile(Buffer.from("print(1)\n"), "probe_repro5_803.py", "")
+  assert.equal(py.status, 200, py.text)
+  assert.equal(py.json?.kind, "text")
+  assert.equal(path.extname(py.json?.path), ".py")
+  assert.equal(py.json?.originalName, "probe_repro5_803.py")
+  const jsMedia = await send("GET", `/media/${encodeURIComponent(path.basename(js.json.path))}`)
+  assert.equal(jsMedia.status, 200, jsMedia.text)
+  assert.equal(decodedFilename(jsMedia.headers["content-disposition"]), "hivemq_probe_jjs.js")
+  const pyMedia = await send("GET", `/media/${encodeURIComponent(path.basename(py.json.path))}`)
+  assert.equal(pyMedia.status, 200, pyMedia.text)
+  assert.equal(decodedFilename(pyMedia.headers["content-disposition"]), "probe_repro5_803.py")
+  const name = '报告 "终版" (1).pdf'
+  const first = await uploadFile(Buffer.concat([PDF, Buffer.from("one")]), name, "application/pdf")
+  const second = await uploadFile(Buffer.concat([PDF, Buffer.from("two")]), name, "application/pdf")
+  assert.equal(first.status, 200, first.text)
+  assert.equal(second.status, 200, second.text)
+  assert.notEqual(first.json?.path, second.json?.path)
+  assert.equal(first.json?.originalName, name)
+  assert.equal(second.json?.originalName, name)
+  assert.equal(first.json?.displayName, name)
+  assert.equal(second.json?.displayName, `报告 "终版" (1) (2).pdf`)
+  const media = await send("GET", `/media/${encodeURIComponent(path.basename(second.json.path))}`)
+  assert.equal(media.status, 200, media.text)
+  assert.equal(decodedFilename(media.headers["content-disposition"]), `报告 "终版" (1) (2).pdf`)
+  const preview = await send("GET", `/api/v1/preview?attachment=${encodeURIComponent(path.basename(first.json.path))}`)
+  assert.equal(preview.status, 200, preview.text)
+  assert.equal(decodedFilename(preview.headers["content-disposition"]), name)
+})
+
+test("nameless uploads get sniffed fallbacks and hostile names are sanitized without path escape", async () => {
+  const png = await uploadFile(PNG, "", "application/octet-stream")
+  assert.equal(png.status, 200, png.text)
+  assert.equal(png.json?.kind, "image")
+  assert.equal(path.extname(png.json?.path), ".png")
+  assert.equal(png.json?.originalName, "image.png")
+  const pdf = await uploadFile(PDF, "", "application/octet-stream")
+  assert.equal(pdf.status, 200, pdf.text)
+  assert.equal(path.extname(pdf.json?.path), ".pdf")
+  assert.equal(pdf.json?.originalName, "document.pdf")
+  const text = await uploadFile(Buffer.from("plain\n"), "", "text/plain")
+  assert.equal(text.status, 200, text.text)
+  assert.equal(text.json?.originalName, "file.txt")
+  const hostile = await uploadFile(Buffer.from("safe\n"), "../etc/a\u0000b.txt", "text/plain")
+  assert.equal(hostile.status, 200, hostile.text)
+  assert.equal(path.dirname(hostile.json?.path), path.join(fixture.agentHome, "media"))
+  assert.equal(hostile.json?.originalName.includes("/"), false)
+  assert.equal(/[\u0000-\u001f]/.test(String(hostile.json?.originalName)), false)
+  const imageReply = await send("POST", "/api/v1/agent/images", PNG, {
+    "content-type": "image/png",
+    "x-file-name": encodeURIComponent("企业 截图.png"),
+  })
+  assert.equal(imageReply.status, 200, imageReply.text)
+  assert.equal(imageReply.json?.originalName, "企业 截图.png")
+  assert.equal(imageReply.json?.displayName, "企业 截图.png")
+  const imageMedia = await send("GET", `/media/${encodeURIComponent(path.basename(imageReply.json.path))}`)
+  assert.equal(decodedFilename(imageMedia.headers["content-disposition"]), "企业 截图.png")
 })

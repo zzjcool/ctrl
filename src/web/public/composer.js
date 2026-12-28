@@ -2,7 +2,7 @@ import { t, onLocaleChange } from "./i18n.js"
 import { api, apiRoot, messageOf, toast } from "./api.js"
 import { MAX_INPUT_HEIGHT, POLL_RUNNING_MS } from "./constants.js"
 import { addAttachment, attachmentList, composeMessage, composeMessageExact, putAttachments, setAttachChange, setAttachNotify, setPasteFormatter, takeAttachments } from "./composer-attach.js"
-import { rememberAttachment, uploadPrecheckBytes } from "./images.js"
+import { rememberAttachment, rememberAttachmentName, uploadPrecheckBytes } from "./images.js"
 import { state, els } from "./store.js"
 import { syncedNow } from "./time-sync.js"
 import { collectTransferFiles, createProgress, isPreparedUpload, prepareUpload, uploadAttachment, uploadErrorMessage, uploadTooLargeError } from "./upload.js"
@@ -339,8 +339,9 @@ async function retryUploadFailure(id) {
     progress.begin(file.name || entry.name)
     const saved = await uploadAttachment(file, progress.feed)
     rememberAttachment(saved.path, saved.bytes)
+    rememberAttachmentName(saved.path, saved.originalName, saved.displayName)
     const kind = saved.kind === "image" ? "image" : saved.kind === "video" ? "video" : "file"
-    addAttachment({ path: saved.path, kind, bytes: saved.bytes })
+    addAttachment({ path: saved.path, kind, bytes: saved.bytes, name: saved.originalName, displayName: saved.displayName })
     const at = uploadFailures.indexOf(entry)
     if (at >= 0) uploadFailures.splice(at, 1)
   } catch (error) {
@@ -377,8 +378,9 @@ async function attachFiles(list) {
         progress.begin(file.name)
         const saved = await uploadAttachment(file, progress.feed)
         rememberAttachment(saved.path, saved.bytes)
+        rememberAttachmentName(saved.path, saved.originalName, saved.displayName)
         const kind = saved.kind === "image" ? "image" : saved.kind === "video" ? "video" : "file"
-        addAttachment({ path: saved.path, kind, bytes: saved.bytes })
+        addAttachment({ path: saved.path, kind, bytes: saved.bytes, name: saved.originalName, displayName: saved.displayName })
       } catch (error) {
         rememberUploadFailure(raw, error, isPreparedUpload(file) ? file : null)
         toast(t("composer.upload-failed-0", [uploadErrorMessage(error)]))

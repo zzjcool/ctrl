@@ -110,7 +110,7 @@ test("a video needs matching magic bytes, its mime type and an inline dispositio
     assert.equal(path.extname(saved.path), ".mp4")
     assert.equal(mediaRepresentation(saved.path).contentType, "video/mp4")
     assert.equal(mediaDisposition(saved.path), "inline")
-    assert.equal(contentDisposition(saved.path), `inline; filename="${path.basename(saved.path)}"`)
+    assert.match(contentDisposition(saved.path), /^inline; filename="[^"]+"; filename\*=UTF-8''clip\.mp4$/)
     for (const extension of VIDEO_EXTENSIONS) {
       const valid = saveFile({ agentHome: home, name: `clip.${extension}`, bytes: videoBytes(extension) })
       assert.equal(valid.kind, "video", extension)

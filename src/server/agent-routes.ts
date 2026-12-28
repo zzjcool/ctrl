@@ -51,7 +51,8 @@ import { createAbortableLlm } from "./turns.ts"
 import { turnView } from "./ui-projection.ts"
 import type { TurnAbortReason, TurnPhase } from "./turns.ts"
 import type { AgentSnapshot } from "./agent-snapshot.ts"
-import { mediaMetadataForEvents } from "./agent-media.ts"
+import { mediaAttachmentNamesForEvents, mediaMetadataForEvents } from "./agent-media.ts"
+import type { MediaNameEntry } from "./agent-media.ts"
 import { dropPendingTurn, enqueueInterruptedTurn, enqueuePendingTurn, noteAbortedTurn, SHUTDOWN_TURN_ERROR } from "./pending-turns.ts"
 import { readSidecar } from "./sidecar.ts"
 import { beginSlow } from "../shared/slow-op.ts"
@@ -179,8 +180,8 @@ function sendAgentEvents(response: ServerResponse, ctx: AppContext, url: URL, me
     methodNotAllowed(response, method)
     return
   }
-  const { page, events, cards, read, media } = agentEvents(ctx.agentHome, url)
-  sendJson(response, 200, { ...page, events, cards, turn: turnView(ctx.turns.state(LOG_ID)), read, media })
+  const { page, events, cards, read, media, mediaNames } = agentEvents(ctx.agentHome, url)
+  sendJson(response, 200, { ...page, events, cards, turn: turnView(ctx.turns.state(LOG_ID)), read, media, mediaNames })
 }
 
 interface AgentEventsResult {
@@ -189,8 +190,8 @@ interface AgentEventsResult {
   read: EventsReadKind
   cards?: Card[]
   media: Record<string, ImageDimensions>
+  mediaNames: Record<string, MediaNameEntry>
 }
-
 
 export function agentEvents(home: string, url: URL): AgentEventsResult {
   const log = openSessionCached(home, LOG_ID)
@@ -206,7 +207,14 @@ export function agentEvents(home: string, url: URL): AgentEventsResult {
   const narrowed = url.searchParams.get("view") === "conversation"
   const cards = url.searchParams.get("view") === "cards" ? projectCards(conversation) : undefined
   const visible = narrowed || cards !== undefined ? conversation : events
-  return { page, events: visible, cards, read, media: mediaMetadataForEvents(home, visible) }
+  return {
+    page,
+    events: visible,
+    cards,
+    read,
+    media: mediaMetadataForEvents(home, visible),
+    mediaNames: mediaAttachmentNamesForEvents(home, visible),
+  }
 }
 
 function agentEventPage(log: Session, query: EventQuery): { page: EventPage; read: EventsReadKind } {
@@ -284,7 +292,12 @@ async function acceptImage(
   }
   const bytes = await readBody(request, { maxBytes: MAX_IMAGE_BYTES })
   if (bytes.byteLength === 0) throw new HttpError(400, "image body is empty")
-  const saved = saveImage({ agentHome: ctx.agentHome, contentType, bytes })
+  const encoded = headerValue(request, "x-file-name") ?? ""
+  let name = ""
+  if (encoded !== "") {
+    try { name = decodeURIComponent(encoded) } catch { throw new HttpError(400, "x-file-name must be percent-encoded", { code: "upload.invalidName" }) }
+  }
+  const saved = saveImage({ agentHome: ctx.agentHome, contentType, bytes, name })
   const dimensions = probeImageDimensions(bytes)
   sendJson(response, 200, dimensions === undefined ? saved : { ...saved, ...dimensions })
 }

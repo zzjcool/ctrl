@@ -5,6 +5,7 @@ import { attachmentPreviewKind, bareExtension } from "../media/extensions.ts"
 import type { AttachmentPreviewKind } from "../media/extensions.ts"
 import { VIDEO_MAX_BYTES, mediaContentType } from "../media/files.ts"
 import { imageMimeType, mediaPath } from "../media/images.ts"
+import { namedContentDisposition, readMediaMeta } from "../media/names.ts"
 import { containedStrict } from "../util/path.ts"
 import { PREVIEW_TOOL_MAX_BYTES_HARD } from "../tools/preview.ts"
 import { errnoStatus, statusWord } from "./errno.ts"
@@ -247,6 +248,14 @@ function attachmentHeaderName(name: string): string {
   return cleaned === "" ? "attachment" : cleaned
 }
 
+
+function previewDisposition(agentHome: string, resolved: AttachmentPreviewResolved): string {
+  if (resolved.kind !== "ok") return "attachment"
+  const meta = readMediaMeta(agentHome, resolved.name)
+  if (meta !== undefined) return namedContentDisposition("inline", meta.displayName)
+  return `inline; filename="${attachmentHeaderName(resolved.name)}"`
+}
+
 export async function serveAttachmentPreview(
   response: ServerResponse,
   requested: string,
@@ -291,16 +300,15 @@ export async function serveAttachmentPreview(
     headers["content-security-policy"] = ATTACHMENT_TEXT_POLICY
   } else if (resolved.preview === "pdf") {
     headers["content-type"] = "application/pdf"
-    headers["content-disposition"] = `inline; filename="${attachmentHeaderName(resolved.name)}"`
     headers["content-security-policy"] = ATTACHMENT_PDF_POLICY
   } else if (resolved.preview === "video") {
     headers["content-type"] = mediaContentType(resolved.fileReal)
-    headers["content-disposition"] = `inline; filename="${attachmentHeaderName(resolved.name)}"`
     headers["content-security-policy"] = ATTACHMENT_TEXT_POLICY
   } else {
     headers["content-type"] = imageMimeType(resolved.fileReal) ?? "application/octet-stream"
     headers["content-security-policy"] = ATTACHMENT_TEXT_POLICY
   }
+  headers["content-disposition"] = previewDisposition(agentHome, resolved)
   response.writeHead(200, headers)
   response.end(body)
 }
