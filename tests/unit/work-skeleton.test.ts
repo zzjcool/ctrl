@@ -297,9 +297,13 @@ test("detail skeletons paint inside the real detail containers", () => {
   assert.equal(roleDetail.getAttribute("aria-busy"), "true")
   assert.deepEqual(texts(roleDetail, ".skeleton-label"), ["正在读取角色"])
   assert.equal(all(roleDetail, ".role-form-skeleton").length, 1)
+  assert.equal(all(roleDetail, ".role-config").length, 1)
+  assert.equal(all(roleDetail, ".role-config-title").length, 1)
   assert.equal(all(roleDetail, ".role-field").length, 4)
   assert.equal(all(roleDetail, ".roles-input").length, 4)
   assert.equal(all(roleDetail, ".role-group").length, 3)
+  const roleBody = roleDetail.querySelector(".role-form-body") as any
+  assert.deepEqual(roleBody.children.map((node: any) => node.className), ["role-config", "role-recent"])
   pageSkeleton.clearSkeletonLoading("roles-detail")
 
   assert.equal(pageSkeleton.renderDetailSkeleton("capabilities-detail"), true)

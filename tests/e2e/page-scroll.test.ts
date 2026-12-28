@@ -287,8 +287,21 @@ async function gesture(page: PageContext, selector: string, mobile: boolean, pas
     return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + Math.min(box.height / 2, 240)), bottom: Math.round(box.bottom) }
   })()`)
   if (mobile) {
+    const safeY = await page.evaluate<number>(`(() => {
+      const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()
+      const x = Math.round(box.left + box.width / 2)
+      const start = Math.min(700, Math.round(box.bottom - 36))
+      const floor = Math.max(Math.round(box.top) + 36, start - 360)
+      for (let y = start; y >= floor; y -= 24) {
+        const hit = document.elementFromPoint(x, y)
+        if (!hit) continue
+        if (hit.closest('input, textarea, select, button, a, summary, label, [contenteditable]')) continue
+        return y
+      }
+      return start
+    })()`)
     for (let pass = 0; pass < passes; pass += 1) {
-      const startY = Math.min(700, rect.bottom - 36)
+      const startY = safeY
       await page.devtools.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: rect.x, y: startY, id: 1, radiusX: 4, radiusY: 4, force: 1 }] }, page.sessionId)
       for (let y = startY - 45; y >= Math.max(240, startY - 360); y -= 45) {
         await page.devtools.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: rect.x, y, id: 1, radiusX: 4, radiusY: 4, force: 1 }] }, page.sessionId)

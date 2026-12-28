@@ -8,8 +8,10 @@ import { skeletonLine } from "./skeleton.js"
 import { el, fill, oneLine, retryButton } from "./web-utils.js"
 import { timeLabel, toDate } from "./time-format.js"
 
-const DEFAULT_LIMIT = 20
-const SKELETON_ROWS = 2
+const DEFAULT_VISIBLE = 3
+const FALLBACK_LIMIT = 20
+const ALL_PAGE_LIMIT = 100
+const SKELETON_ROWS = 3
 let TITLE_TEXT = t("roles.recent-focus-runs")
 onLocaleChange(() => { TITLE_TEXT = t("roles.recent-focus-runs") })
 let SKELETON_TEXT = t("roles.loading-recent-focus")
@@ -52,7 +54,7 @@ export function normalizeRoleFocusList(raw) {
   const rawItems = Array.isArray(source.items) ? source.items : []
   const items = rawItems.map(normalizeRoleFocusItem).filter((item) => item.id !== "")
   const total = Math.max(0, Math.floor(finiteNumber(source.total, items.length)))
-  const limit = Math.max(1, Math.floor(finiteNumber(source.limit, DEFAULT_LIMIT)))
+  const limit = Math.max(1, Math.floor(finiteNumber(source.limit, FALLBACK_LIMIT)))
   const offset = Math.max(0, Math.floor(finiteNumber(source.offset, 0)))
   const hasMore = typeof source.hasMore === "boolean" ? source.hasMore : items.length < total
   return { items, total, limit, offset, hasMore }
@@ -84,16 +86,13 @@ function focusLinkOf(item) {
   const href = formatHash("focus", item.id)
   link.href = href
   link.setAttribute("href", href)
-  const top = el("span", "role-focus-top")
-  const title = el("span", "role-focus-title", oneLine(item.title) || item.id)
-  top.append(title)
-  const chip = focusChipOf(item)
-  if (chip !== null) top.append(chip)
-  link.append(top)
+  link.append(el("span", "role-focus-title", oneLine(item.title) || item.id))
   const summary = oneLine(item.summary)
   if (summary !== "") link.append(el("span", "role-focus-summary", summary))
   const meta = el("span", "role-focus-meta")
-  meta.append(focusTimeNode(item), el("span", "role-focus-id is-mono", item.id))
+  const chip = focusChipOf(item)
+  if (chip !== null) meta.append(chip)
+  meta.append(focusTimeNode(item))
   link.append(meta)
   return link
 }
@@ -122,22 +121,37 @@ function errorNode(message, onRetry) {
   return line
 }
 
-function moreButtonOf(state, onClick) {
-  const button = el("button", "role-recent-more")
+function listIdOf(roleId) {
+  const safe = roleId.replace(/[^a-zA-Z0-9_-]/gu, "-")
+  return `role-focus-list-${safe || "role"}`
+}
+
+function toggleButtonOf(state, listId, handlers) {
+  const button = el("button", "role-recent-toggle")
   button.type = "button"
-  const remaining = Math.max(0, state.total - state.items.length)
-  button.disabled = state.loadingMore
+  button.setAttribute("aria-controls", listId)
+  button.setAttribute("aria-expanded", state.expanded ? "true" : "false")
   button.setAttribute("aria-busy", state.loadingMore ? "true" : "false")
-  button.textContent = state.loadingMore ? t("iui.loading") : t("roles.load-more-0-remaining", [remaining])
-  button.addEventListener("click", onClick)
+  button.textContent = state.loadingMore
+    ? t("iui.loading")
+    : state.expanded
+      ? t("roles.collapse")
+      : t("roles.show-all-0", [state.total])
+  button.addEventListener("click", handlers.toggle)
   return button
 }
 
-function bodyNodes(state, handlers) {
+function visibleItems(state) {
+  return state.expanded ? state.items : state.items.slice(0, DEFAULT_VISIBLE)
+}
+
+function bodyNodes(state, handlers, listId) {
   const nodes = []
-  if (state.items.length > 0) {
+  const items = visibleItems(state)
+  if (items.length > 0) {
     const list = el("ul", "role-focus-list")
-    for (const item of state.items) list.append(focusRowOf(item))
+    list.id = listId
+    for (const item of items) list.append(focusRowOf(item))
     nodes.push(list)
   }
   if (state.error !== "") nodes.push(errorNode(state.error, handlers.retry))
@@ -145,35 +159,41 @@ function bodyNodes(state, handlers) {
   if (state.loaded && state.items.length === 0 && state.error === "") {
     nodes.push(el("p", "panel-empty role-recent-empty", EMPTY_TEXT))
   }
-  const hasMore = state.hasMore || state.items.length < state.total
-  if (state.loaded && hasMore) nodes.push(moreButtonOf(state, handlers.more))
+  if (state.loaded && state.items.length > 0 && state.total > DEFAULT_VISIBLE) {
+    nodes.push(toggleButtonOf(state, listId, handlers))
+  }
   return nodes
 }
 
-function paintRoleFocuses(state, countNode, bodyNode, handlers) {
+function paintRoleFocuses(state, countNode, bodyNode, handlers, listId) {
   countNode.textContent = t("roles.0-total", [state.total])
   if (state.loading && !state.loaded) {
     fill(bodyNode, [skeletonRows()])
     return
   }
-  fill(bodyNode, bodyNodes(state, handlers))
+  fill(bodyNode, bodyNodes(state, handlers, listId))
 }
 
-export function createRoleFocusesSection(role, isActive) {
-  const active = typeof isActive === "function" ? isActive : () => true
-  const roleId = role !== null && typeof role === "object" ? idOf(role.id) : ""
-  const section = el("section", "role-recent")
-  section.setAttribute("aria-label", TITLE_TEXT)
-  const head = el("div", "role-recent-head")
-  const count = el("span", "role-recent-count", t("roles.0-total-2"))
-  head.append(el("h3", "role-recent-title", TITLE_TEXT), count)
-  const body = el("div", "role-recent-body")
-  section.append(head, body)
-  const state = {
+function toggleHadFocus() {
+  if (typeof document === "undefined") return false
+  const active = document.activeElement
+  return Boolean(active && active.classList && active.classList.contains("role-recent-toggle"))
+}
+
+function focusToggle(bodyNode) {
+  if (typeof bodyNode.querySelector !== "function") return
+  const next = bodyNode.querySelector(".role-recent-toggle")
+  if (next && typeof next.focus === "function") next.focus({ preventScroll: true })
+}
+
+function createState(roleId) {
+  return {
+    roleId,
     items: [],
     total: 0,
-    limit: DEFAULT_LIMIT,
+    limit: FALLBACK_LIMIT,
     hasMore: false,
+    expanded: false,
     loading: true,
     loaded: false,
     loadingMore: false,
@@ -181,57 +201,111 @@ export function createRoleFocusesSection(role, isActive) {
     moreError: "",
     seq: 0,
   }
-  const paint = () => {
-    if (!active()) return
-    paintRoleFocuses(state, count, body, handlers)
-  }
-  async function load(offset, append) {
-    const seq = state.seq + 1
-    state.seq = seq
-    if (append) {
-      state.loadingMore = true
-      state.moreError = ""
-    } else {
-      state.loading = true
-      state.error = ""
-      state.moreError = ""
+}
+
+async function loadFirstPage(state, active, paint) {
+  const seq = state.seq + 1
+  state.seq = seq
+  state.loading = true
+  state.error = ""
+  state.moreError = ""
+  paint()
+  try {
+    const data = await request(focusEndpoint(state.roleId, DEFAULT_VISIBLE, 0))
+    if (!active() || seq !== state.seq) return
+    const list = normalizeRoleFocusList(data)
+    state.items = list.items
+    state.total = list.total
+    state.limit = list.limit > 0 ? list.limit : FALLBACK_LIMIT
+    state.hasMore = list.hasMore
+    state.loaded = true
+    state.error = ""
+  } catch (error) {
+    if (!active() || seq !== state.seq) return
+    state.error = messageOf(error)
+  } finally {
+    if (active() && seq === state.seq) {
+      state.loading = false
+      paint()
     }
-    paint()
-    try {
-      const data = await request(focusEndpoint(roleId, state.limit, offset))
+  }
+}
+
+async function loadAllPages(state, active, paint) {
+  const seq = state.seq + 1
+  state.seq = seq
+  state.loadingMore = true
+  state.moreError = ""
+  paint()
+  try {
+    let offset = state.items.length
+    let guard = 0
+    while (offset < state.total || state.hasMore) {
+      const data = await request(focusEndpoint(state.roleId, ALL_PAGE_LIMIT, offset))
       if (!active() || seq !== state.seq) return
       const list = normalizeRoleFocusList(data)
-      state.items = append ? state.items.concat(list.items) : list.items
-      state.total = list.total
+      const before = state.items.length
+      state.items = state.items.concat(list.items)
+      state.total = Math.max(list.total, state.items.length)
       state.limit = list.limit > 0 ? list.limit : state.limit
       state.hasMore = list.hasMore
       state.loaded = true
-      state.error = ""
-      state.moreError = ""
-    } catch (error) {
-      if (!active() || seq !== state.seq) return
-      if (append) state.moreError = messageOf(error)
-      else state.error = messageOf(error)
-    } finally {
-      if (active() && seq === state.seq) {
-        state.loading = false
-        state.loadingMore = false
-        paint()
-      }
+      offset = state.items.length
+      guard += 1
+      if (!list.hasMore || list.items.length === 0 || state.items.length === before || guard > 1000) break
+      paint()
     }
+    state.hasMore = state.items.length < state.total
+  } catch (error) {
+    if (!active() || seq !== state.seq) return
+    state.moreError = messageOf(error)
+  } finally {
+    if (active() && seq === state.seq) {
+      state.loadingMore = false
+      paint()
+    }
+  }
+}
+
+export function createRoleFocusesSection(role, isActive) {
+  const active = typeof isActive === "function" ? isActive : () => true
+  const roleId = role !== null && typeof role === "object" ? idOf(role.id) : ""
+  const listId = listIdOf(roleId)
+  const section = el("section", "role-recent")
+  section.setAttribute("aria-label", TITLE_TEXT)
+  const head = el("div", "role-recent-head")
+  const count = el("span", "role-recent-count", t("roles.0-total-2"))
+  head.append(el("h3", "role-recent-title", TITLE_TEXT), count)
+  const body = el("div", "role-recent-body")
+  section.append(head, body)
+  const state = createState(roleId)
+  const paint = () => {
+    if (!active()) return
+    const restore = toggleHadFocus()
+    paintRoleFocuses(state, count, body, handlers, listId)
+    if (restore) focusToggle(body)
   }
   const handlers = {
     retry() {
-      if (state.loadingMore) return
-      if (state.items.length > 0) void load(state.items.length, true)
-      else void load(0, false)
+      if (state.loading || state.loadingMore) return
+      if (state.items.length > 0) void loadAllPages(state, active, paint)
+      else void loadFirstPage(state, active, paint)
     },
-    more() {
-      if (state.loadingMore) return
-      void load(state.items.length, true)
+    toggle() {
+      if (state.loading || state.loadingMore) return
+      if (state.expanded) {
+        state.expanded = false
+        state.moreError = ""
+        paint()
+        return
+      }
+      state.expanded = true
+      state.moreError = ""
+      if (state.items.length < state.total || state.hasMore) void loadAllPages(state, active, paint)
+      else paint()
     },
   }
   paint()
-  if (active()) void load(0, false)
+  if (active()) void loadFirstPage(state, active, paint)
   return section
 }

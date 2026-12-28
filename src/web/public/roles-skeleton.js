@@ -103,7 +103,7 @@ function roleRecentSkeleton() {
   head.append(title, count)
   const body = el("div", "role-recent-body")
   const loading = el("div", "role-recent-loading")
-  for (let index = 0; index < 2; index += 1) {
+  for (let index = 0; index < 3; index += 1) {
     const row = el("div", "role-recent-skeleton")
     row.append(skeletonLine(), skeletonLine())
     loading.appendChild(row)
@@ -130,16 +130,25 @@ function roleFooterSkeleton() {
   return foot
 }
 
+function roleConfigSkeleton() {
+  const section = el("section", "role-config")
+  const title = el("h3", "role-config-title")
+  title.appendChild(skeletonLine())
+  section.appendChild(title)
+  section.append(roleDetailField(), roleDetailField(), roleDetailField(), roleDetailField("role-prompt-input"))
+  const groups = el("div", "role-groups")
+  for (const group of ROLE_OPTION_GROUPS) groups.appendChild(roleDetailGroup(group))
+  section.appendChild(groups)
+  return section
+}
+
 function roleDetailSkeletonView(options) {
   const spec = options !== null && typeof options === "object" ? options : {}
   const form = el("form", "role-form role-form-skeleton")
   form.setAttribute("novalidate", "")
   const body = el("div", "role-form-body")
+  body.appendChild(roleConfigSkeleton())
   if (spec.recent !== false) body.appendChild(roleRecentSkeleton())
-  body.append(roleDetailField(), roleDetailField(), roleDetailField(), roleDetailField("role-prompt-input"))
-  const groups = el("div", "role-groups")
-  for (const group of ROLE_OPTION_GROUPS) groups.appendChild(roleDetailGroup(group))
-  body.appendChild(groups)
   form.append(body, roleFooterSkeleton())
   return form
 }

@@ -81,7 +81,7 @@ function focusPage(items: Array<Record<string, any>>, overrides: Record<string, 
     role: { id: "role-1", name: "代码审查员" },
     items,
     total: items.length,
-    limit: 20,
+    limit: 3,
     offset: 0,
     hasMore: false,
     ...overrides,
@@ -118,7 +118,7 @@ async function openRole(
   routes([
     ["GET", "/api/v1/roles/options", () => reply(optionsOf())],
     ["GET", `/api/v1/roles/${role.id}`, () => reply(role)],
-    ["GET", `/api/v1/roles/${role.id}/focuses?limit=20&offset=0`, focusHandler],
+    ["GET", `/api/v1/roles/${role.id}/focuses?limit=3&offset=0`, focusHandler],
   ])
   await detail.openRoleDetail(role.id)
   await settleTwice()
@@ -130,7 +130,7 @@ function recentSection(): FakeElement {
   return found
 }
 
-test("opening an edit role renders focus rows with labels, summaries, times and links", async () => {
+test("opening an edit role puts configuration first and renders compact focus rows", async () => {
   const first = focusItem({ id: "foc-1", title: "修复登录超时", summary: "排查会话过期", state: "doing" })
   const second = focusItem({
     id: "foc/2",
@@ -154,9 +154,19 @@ test("opening an edit role renders focus rows with labels, summaries, times and 
   assert.match(text(section), /最近执行的 Focus/)
   assert.equal(text(section.querySelector(".role-recent-count")), "共 3 个")
   const body = node("roles-detail").querySelector(".role-form-body") as FakeElement
-  assert.equal(body.children[0], section)
+  const config = body.children[0] as FakeElement
+  assert.equal(config.className, "role-config")
+  assert.equal(text(config.querySelector(".role-config-title")), "角色配置")
+  assert.equal(body.children[1], section)
+  assert.equal(config.querySelectorAll(".role-group").length, 3)
+  assert.equal(config.querySelectorAll(".role-policy-section").length, 2)
+  assert.equal(body.querySelectorAll(".role-config").length, 1)
   const links = section.querySelectorAll(".role-focus-link") as FakeElement[]
   assert.equal(links.length, 3)
+  assert.equal(section.querySelectorAll(".role-focus-row").length, 3)
+  assert.equal(section.querySelectorAll(".role-focus-top").length, 0)
+  assert.equal(section.querySelectorAll(".role-focus-id").length, 0)
+  assert.equal(section.querySelectorAll(".role-recent-toggle").length, 0)
   assert.equal(links[0]?.tagName, "A")
   assert.equal(links[0]?.href, "#/focus/foc-1")
   assert.equal(links[0]?.getAttribute("href"), "#/focus/foc-1")
@@ -166,7 +176,11 @@ test("opening an edit role renders focus rows with labels, summaries, times and 
   assert.match(text(links[0]), /修复登录超时/)
   assert.match(text(links[0]), /排查会话过期/)
   assert.match(text(links[0]), /在跑/)
-  assert.match(text(links[0]), /foc-1/)
+  assert.equal(links[0]?.querySelectorAll(".role-focus-state").length, 1)
+  const meta = links[0]?.querySelector(".role-focus-meta") as FakeElement
+  assert.equal(meta.querySelector(".role-focus-state")?.textContent, "在跑")
+  assert.equal(meta.querySelector(".role-focus-time")?.textContent, timeFormat.timeLabel(timeFormat.toDate(first.updatedAt)))
+  assert.equal(meta.children.length, 2)
   const chip = links[0]?.querySelector(".role-focus-state") as FakeElement
   assert.equal(chip.getAttribute("data-chip"), "busy")
   assert.equal(chip.textContent, "在跑")
@@ -185,7 +199,7 @@ test("opening an edit role renders focus rows with labels, summaries, times and 
   assert.equal((links[2]?.querySelector(".role-focus-state") as FakeElement).getAttribute("data-chip"), "fail")
 })
 
-test("the first focus load shows two skeleton rows and then settles", async () => {
+test("the first focus load shows three skeleton rows and then settles", async () => {
   resetRoles()
   rolesState.roles = [roleOf()]
   rolesState.loaded = true
@@ -196,13 +210,16 @@ test("the first focus load shows two skeleton rows and then settles", async () =
   routes([
     ["GET", "/api/v1/roles/options", () => reply(optionsOf())],
     ["GET", "/api/v1/roles/role-1", () => reply(roleOf())],
-    ["GET", "/api/v1/roles/role-1/focuses?limit=20&offset=0", () => pending],
+    ["GET", "/api/v1/roles/role-1/focuses?limit=3&offset=0", () => pending],
   ])
   await detail.openRoleDetail("role-1")
   await settle()
   const section = recentSection()
-  assert.equal(section.querySelectorAll(".role-recent-skeleton").length, 2)
-  assert.ok(section.querySelectorAll(".skeleton-line").length >= 2)
+  const body = node("roles-detail").querySelector(".role-form-body") as FakeElement
+  assert.equal((body.children[0] as FakeElement)?.className, "role-config")
+  assert.equal(body.children[1], section)
+  assert.equal(section.querySelectorAll(".role-recent-skeleton").length, 3)
+  assert.ok(section.querySelectorAll(".skeleton-line").length >= 6)
   assert.equal(text(section.querySelector(".skeleton-label")), "正在读取最近 Focus")
   assert.equal(text(section.querySelector(".role-recent-count")), "共 0 个")
   release(reply(focusPage([focusItem()])))
@@ -218,7 +235,7 @@ test("an empty focus list shows the empty state", async () => {
   assert.equal(section.querySelectorAll(".role-focus-link").length, 0)
   assert.equal(text(section.querySelector(".role-recent-count")), "共 0 个")
   assert.equal(section.querySelector(".role-recent-error"), null)
-  assert.equal(section.querySelector(".role-recent-more"), null)
+  assert.equal(section.querySelector(".role-recent-toggle"), null)
 })
 
 test("a failed focus load shows the reason and retries into the list", async () => {
@@ -243,65 +260,108 @@ test("a failed focus load shows the reason and retries into the list", async () 
   assert.equal(text(section.querySelector(".role-recent-count")), "共 1 个")
 })
 
-test("load more appends the next offset and hides once exhausted", async () => {
-  const first = focusItem({ id: "foc-1", title: "第一条" })
-  const second = focusItem({ id: "foc-2", title: "第二条", state: "done", deliveredAt: "2026-12-17T09:30:00.000Z" })
-  const third = focusItem({ id: "foc-3", title: "第三条", state: "failed" })
+test("default shows three recent focuses and show all loads every page before collapse restores three", async () => {
+  const items = [1, 2, 3].map((index) => focusItem({ id: `foc-${index}`, title: `第 ${index} 条` }))
   let release: (value: unknown) => void = () => {}
   const pending = new Promise((resolve) => {
     release = resolve
   })
-  await openRole(() => reply(focusPage([first, second], { total: 3, hasMore: true })))
+  await openRole(() => reply(focusPage(items, { total: 5, hasMore: true })))
   const section = recentSection()
-  assert.equal(section.querySelectorAll(".role-focus-link").length, 2)
-  const more = section.querySelector(".role-recent-more") as FakeElement
-  assert.equal(more.tagName, "BUTTON")
-  assert.equal(more.type, "button")
-  assert.equal(more.textContent, "加载更多（还有 1 个）")
+  assert.equal(section.querySelectorAll(".role-focus-link").length, 3)
+  assert.equal(text(section.querySelector(".role-recent-count")), "共 5 个")
+  const toggle = section.querySelector(".role-recent-toggle") as FakeElement
+  assert.equal(toggle.tagName, "BUTTON")
+  assert.equal(toggle.type, "button")
+  assert.equal(toggle.textContent, "查看全部（共 5 个）")
+  assert.equal(toggle.getAttribute("aria-expanded"), "false")
+  const listId = toggle.getAttribute("aria-controls")
+  assert.equal(listId, "role-focus-list-role-1")
+  assert.equal(section.querySelector(".role-focus-list")?.id, listId)
   resetRequests()
   respondWith((call: any) => {
-    if (call.init.method === "GET" && call.path === "/api/v1/roles/role-1/focuses?limit=20&offset=2") return pending
+    if (call.init.method === "GET" && call.path === "/api/v1/roles/role-1/focuses?limit=100&offset=3") return pending
     return reply({ error: "unexpected " + call.path }, 404)
   })
-  fire(more, "click")
-  const loading = section.querySelector(".role-recent-more") as FakeElement
-  assert.equal(loading.disabled, true)
+  fire(toggle, "click")
+  const loading = section.querySelector(".role-recent-toggle") as FakeElement
+  assert.equal(loading.getAttribute("aria-expanded"), "true")
+  assert.equal(loading.getAttribute("aria-busy"), "true")
   assert.equal(loading.textContent, "加载中…")
-  assert.ok(requests.some((call) => call.path === "/api/v1/roles/role-1/focuses?limit=20&offset=2"))
-  release(reply(focusPage([third], { total: 3, offset: 2, hasMore: false })))
+  assert.equal(loading.disabled, false)
+  assert.ok(requests.some((call) => call.path === "/api/v1/roles/role-1/focuses?limit=100&offset=3"))
+  release(reply(focusPage([focusItem({ id: "foc-4", title: "第 4 条" }), focusItem({ id: "foc-5", title: "第 5 条" })], { total: 5, limit: 100, offset: 3, hasMore: false })))
   await settleTwice()
+  assert.equal(section.querySelectorAll(".role-focus-link").length, 5)
+  assert.match(text(section), /第 5 条/)
+  const collapse = section.querySelector(".role-recent-toggle") as FakeElement
+  assert.equal(collapse.textContent, "收起")
+  assert.equal(collapse.getAttribute("aria-expanded"), "true")
+  assert.equal(collapse.getAttribute("aria-controls"), listId)
+  resetRequests()
+  fire(collapse, "click")
   assert.equal(section.querySelectorAll(".role-focus-link").length, 3)
-  assert.match(text(section), /第三条/)
-  assert.equal(section.querySelector(".role-recent-more"), null)
+  assert.equal(section.querySelector(".role-recent-toggle")?.getAttribute("aria-expanded"), "false")
+  assert.equal(section.querySelector(".role-recent-toggle")?.textContent, "查看全部（共 5 个）")
+  assert.equal(requests.length, 0)
+  resetRequests()
+  fire(section.querySelector(".role-recent-toggle") as FakeElement, "click")
+  await settleTwice()
+  assert.equal(section.querySelectorAll(".role-focus-link").length, 5)
+  assert.equal(requests.length, 0)
 })
 
-test("a failed next page keeps existing rows and retries the same offset", async () => {
-  const first = focusItem({ id: "foc-1", title: "第一条" })
-  const second = focusItem({ id: "foc-2", title: "第二条" })
+test("show all continues across backend pages without dropping items", async () => {
+  const first = [1, 2, 3].map((index) => focusItem({ id: `foc-${index}`, title: `第 ${index} 条` }))
+  const middle = Array.from({ length: 100 }, (_, index) => focusItem({ id: `foc-mid-${index}`, title: `中间 ${index}` }))
+  const last = [focusItem({ id: "foc-last-1", title: "最后一条" }), focusItem({ id: "foc-last-2", title: "最后二条" })]
+  respondWith((call: any) => {
+    if (call.path === "/api/v1/roles/role-1/focuses?limit=3&offset=0") return reply(focusPage(first, { total: 105, hasMore: true }))
+    if (call.path === "/api/v1/roles/role-1/focuses?limit=100&offset=3") return reply(focusPage(middle, { total: 105, limit: 100, offset: 3, hasMore: true }))
+    if (call.path === "/api/v1/roles/role-1/focuses?limit=100&offset=103") return reply(focusPage(last, { total: 105, limit: 100, offset: 103, hasMore: false }))
+    return reply({ error: "unexpected " + call.path }, 404)
+  })
+  resetRoles()
+  rolesState.roles = [roleOf()]
+  rolesState.loaded = true
+  await detail.openRoleDetail("role-1")
+  await settleTwice()
+  const section = recentSection()
+  fire(section.querySelector(".role-recent-toggle") as FakeElement, "click")
+  await settleTwice()
+  await settleTwice()
+  assert.equal(section.querySelectorAll(".role-focus-link").length, 105)
+  assert.match(text(section), /最后二条/)
+  assert.equal(section.querySelector(".role-recent-toggle")?.textContent, "收起")
+})
+
+test("a failed show all keeps existing rows and retries the same offset", async () => {
+  const first = [1, 2, 3].map((index) => focusItem({ id: `foc-${index}`, title: `第 ${index} 条` }))
   let failPage = true
   const routesForPages = (call: any) => {
-    if (call.path === "/api/v1/roles/role-1/focuses?limit=20&offset=0") {
-      return reply(focusPage([first, second], { total: 3, hasMore: true }))
+    if (call.path === "/api/v1/roles/role-1/focuses?limit=3&offset=0") {
+      return reply(focusPage(first, { total: 4, hasMore: true }))
     }
-    if (call.path === "/api/v1/roles/role-1/focuses?limit=20&offset=2") {
-      return failPage ? reply({ error: "page down" }, 500) : reply(focusPage([second], { total: 3, offset: 2 }))
+    if (call.path === "/api/v1/roles/role-1/focuses?limit=100&offset=3") {
+      return failPage ? reply({ error: "page down" }, 500) : reply(focusPage([focusItem({ id: "foc-4", title: "第 4 条" })], { total: 4, limit: 100, offset: 3, hasMore: false }))
     }
     return reply({ error: "unexpected " + call.path }, 404)
   }
-  await openRole(() => reply(focusPage([first, second], { total: 3, hasMore: true })))
+  await openRole(() => reply(focusPage(first, { total: 4, hasMore: true })))
   const section = recentSection()
   respondWith(routesForPages)
-  const more = section.querySelector(".role-recent-more") as FakeElement
-  fire(more, "click")
+  fire(section.querySelector(".role-recent-toggle") as FakeElement, "click")
   await settleTwice()
-  assert.equal(section.querySelectorAll(".role-focus-link").length, 2)
+  assert.equal(section.querySelectorAll(".role-focus-link").length, 3)
   const error = section.querySelector(".role-recent-error") as FakeElement
   assert.match(text(error), /最近 Focus 加载失败：page down/)
+  assert.equal(section.querySelector(".role-recent-toggle")?.getAttribute("aria-expanded"), "true")
   failPage = false
   fire(error.querySelector(".ui-retry") as FakeElement, "click")
   await settleTwice()
-  assert.equal(section.querySelectorAll(".role-focus-link").length, 3)
+  assert.equal(section.querySelectorAll(".role-focus-link").length, 4)
   assert.equal(section.querySelector(".role-recent-error"), null)
+  assert.equal(section.querySelector(".role-recent-toggle")?.textContent, "收起")
 })
 
 test("the new role form makes no focuses request", async () => {
@@ -326,12 +386,12 @@ test("an inactive section ignores late focus responses", async () => {
   let active = true
   const section = roleFocuses.createRoleFocusesSection({ id: "role-1", name: "代码审查员" }, () => active)
   const body = section.querySelector(".role-recent-body") as FakeElement
-  assert.equal(body.querySelectorAll(".role-recent-skeleton").length, 2)
+  assert.equal(body.querySelectorAll(".role-recent-skeleton").length, 3)
   active = false
   release(reply(focusPage([focusItem()])))
   await settleTwice()
   assert.equal(body.querySelectorAll(".role-focus-link").length, 0)
-  assert.equal(body.querySelectorAll(".role-recent-skeleton").length, 2)
+  assert.equal(body.querySelectorAll(".role-recent-skeleton").length, 3)
 })
 
 test("role focus normalization keeps safe defaults", async () => {

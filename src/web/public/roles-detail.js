@@ -633,22 +633,30 @@ function buildFoot(state) {
   return foot
 }
 
+function buildConfigSection(state, rerender) {
+  const section = el("section", "role-config")
+  section.setAttribute("aria-label", t("roles.role-config"))
+  section.append(el("h3", "role-config-title", t("roles.role-config")))
+  section.append(buildField(t("capabilities.name"), buildTextInput(state, "name", t("roles.e-g-code-reviewer"), 80)))
+  section.append(buildField(t("capabilities.description"), buildTextInput(state, "description", t("roles.describe-in-one-sentence-what-this-role-can"), 2000)))
+  section.append(buildField(t("roles.default-working-directory"), buildTextInput(state, "workdir", t("roles.e-g-root-code-mqtt-workspace"), 1000)))
+  section.append(buildField(t("roles.system-prompt"), buildPromptInput(state)))
+  section.append(buildOptionsBlock(state))
+  for (const policySection of buildPolicySections(state, rerender)) section.append(policySection)
+  return section
+}
+
 function buildForm(state) {
   const form = el("form", "role-form")
   form.setAttribute("novalidate", "")
   const body = el("div", "role-form-body")
-  if (state.mode === "edit") body.append(createRoleFocusesSection(state.role, () => detail === state))
-  body.append(buildField(t("capabilities.name"), buildTextInput(state, "name", t("roles.e-g-code-reviewer"), 80)))
-  body.append(buildField(t("capabilities.description"), buildTextInput(state, "description", t("roles.describe-in-one-sentence-what-this-role-can"), 2000)))
-  body.append(buildField(t("roles.default-working-directory"), buildTextInput(state, "workdir", t("roles.e-g-root-code-mqtt-workspace"), 1000)))
-  body.append(buildField(t("roles.system-prompt"), buildPromptInput(state)))
-  body.append(buildOptionsBlock(state))
   const rerenderPolicy = () => {
     syncFields(state)
     syncSelections(state)
     renderForm(state)
   }
-  for (const section of buildPolicySections(state, rerenderPolicy)) body.append(section)
+  body.append(buildConfigSection(state, rerenderPolicy))
+  if (state.mode === "edit") body.append(createRoleFocusesSection(state.role, () => detail === state))
   const foot = buildFoot(state)
   form.append(body, foot)
   form.addEventListener("submit", (event) => {
