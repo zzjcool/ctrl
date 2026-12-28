@@ -223,6 +223,7 @@ export interface SshExecOptions {
   maxOutputBytes?: number
   onData?: (chunk: Buffer) => void
   streamOnly?: boolean
+  credential?: string
 }
 
 interface PreparedKey {
@@ -404,8 +405,10 @@ export async function execSsh(
     throw machineFailure("MACHINE_UNKNOWN", "not an SSH machine")
   }
   if (options.signal?.aborted) return abortedSshResult()
-  const credential = readMachineCredential(ctrlRoot, machine.credentialRef ?? machineCredentialRef(machine.id))
-  const needsKey = machine.credentialRef !== undefined && machine.credentialRef !== ""
+  const credential = options.credential !== undefined
+    ? options.credential
+    : readMachineCredential(ctrlRoot, machine.credentialRef ?? machineCredentialRef(machine.id))
+  const needsKey = options.credential !== undefined || (machine.credentialRef !== undefined && machine.credentialRef !== "")
   if (needsKey && (credential === undefined || credential === "")) {
     throw machineFailure("AUTH_FAILED", `credential for machine ${machine.id} is missing or unreadable`)
   }
@@ -480,7 +483,7 @@ export interface SshProbeOutcome {
 export async function probeSshMachine(
   machine: Machine,
   ctrlRoot: string,
-  options: { signal?: AbortSignal; timeoutMs?: number; pinned?: boolean } = {},
+  options: { signal?: AbortSignal; timeoutMs?: number; pinned?: boolean; credential?: string } = {},
 ): Promise<SshProbeOutcome> {
   const started = Date.now()
   const pinned = options.pinned ?? readPinnedHostKey(ctrlRoot, machine) !== undefined
@@ -489,6 +492,7 @@ export async function probeSshMachine(
     result = await execSsh(machine, ctrlRoot, PROBE_SCRIPT, {
       timeoutMs: options.timeoutMs ?? 20_000,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(options.credential === undefined ? {} : { credential: options.credential }),
       maxOutputBytes: 64 * 1024,
     })
   } catch (error) {

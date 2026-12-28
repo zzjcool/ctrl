@@ -143,6 +143,25 @@ export async function handleMachinesRoutes(
       sendJson(response, 200, parsed)
       return true
     }
+    if (segments.length === 3 && segments[2] === "test") {
+      if (method !== "POST") {
+        methodNotAllowed(response, method)
+        return true
+      }
+      const body = await readJson(request)
+      const controller = new AbortController()
+      const abort = (): void => controller.abort()
+      request.once("aborted", abort)
+      response.once("close", () => {
+        if (!response.writableEnded) abort()
+      })
+      try {
+        sendJson(response, 200, await withMachineErrors(() => service.testDraft(body, { signal: controller.signal })))
+      } finally {
+        request.off("aborted", abort)
+      }
+      return true
+    }
     if (segments.length === 3 && segments[2] === "ssh-config") {
       if (method !== "GET") {
         methodNotAllowed(response, method)

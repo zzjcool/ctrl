@@ -5,10 +5,12 @@ import { clearLoading } from "./skeleton.js"
 import { machineDetailSkeleton } from "./machines-skeleton.js"
 import { el, fill } from "./web-utils.js"
 import { closeDetail, openDetail, setDetailTitle } from "./work.js"
-import { isRemoteMachine, machineNameOf, machineStateLabel, machineStateTone, normalizeMachine, parseTagInput, validRemotePath } from "./machine-common.js"
+import { isRemoteMachine, machineNameOf, machineStateLabel, machineStateTone, normalizeMachine, parseTagInput } from "./machine-common.js"
 import { formatHash } from "./route.js"
 import { absoluteTime } from "./time-format.js"
 import { actionLabel, auditDetailText, conflictReasons, credentialText, healthSummary, hostKeyText, rootsText, stepTone, stepWord } from "./machines-format.js"
+import { machineCredentialForm, machineEditForm, editDraftProblem } from "./machines-edit-ui.js"
+import { draftRootsPayload } from "./machines-draft-test.js"
 
 let detail = null
 const hooks = {
@@ -44,6 +46,11 @@ function detailState(id, machine) {
     credentialOpen: false,
     credentialType: "agent",
     credentialError: "",
+    credentialDraftKey: "",
+    editDraftTest: { result: null, error: "", seq: 0, confirmed: null },
+    credentialDraftTest: { result: null, error: "", seq: 0, confirmed: null },
+    editAbort: null,
+    credentialAbort: null,
     trust: null,
     refs: {},
   }
@@ -120,51 +127,6 @@ function testNode(state) {
   return wrap
 }
 
-function credentialForm(state) {
-  const box = el("div", "machine-credential-form")
-  const select = el("select", "machines-input machines-select", null)
-  select.id = "machine-credential-type"
-  select.setAttribute("aria-label", t("machines.credential-type"))
-  for (const [value, label] of [["agent", t("machines.use-local-ssh-agent")], ["key", t("machines.import-private-key")]]) {
-    const option = el("option", null, label)
-    option.value = value
-    select.append(option)
-  }
-  select.value = state.credentialType
-  const keyBox = el("textarea", "machines-input machines-key-input")
-  keyBox.id = "machine-credential-key"
-  keyBox.setAttribute("aria-label", t("machines.ssh-private-key"))
-  keyBox.rows = 4
-  keyBox.placeholder = t("machines.paste-ssh-private-key-not-shown-again-after")
-  keyBox.spellcheck = false
-  keyBox.autocomplete = "off"
-  keyBox.hidden = state.credentialType !== "key"
-  select.addEventListener("change", () => {
-    state.credentialType = select.value === "key" ? "key" : "agent"
-    keyBox.hidden = state.credentialType !== "key"
-    if (state.credentialType !== "key") keyBox.value = ""
-  })
-  const error = el("p", "panel-note is-fail machine-credential-error")
-  error.setAttribute("role", "alert")
-  error.hidden = state.credentialError === ""
-  error.textContent = state.credentialError
-  const save = el("button", "machine-btn machine-btn-primary", t("machines.save-credentials"))
-  save.type = "button"
-  save.addEventListener("click", () => void saveCredential(state, select, keyBox, error))
-  const cancel = el("button", "machine-btn", t("capabilities.cancel"))
-  cancel.type = "button"
-  cancel.addEventListener("click", () => {
-    state.credentialOpen = false
-    state.credentialError = ""
-    keyBox.value = ""
-    renderDetail(state)
-  })
-  const actions = el("div", "machine-detail-actions")
-  actions.append(cancel, save)
-  box.append(select, keyBox, error, actions)
-  return box
-}
-
 function connectionSection(state) {
   const machine = state.machine
   const children = []
@@ -184,11 +146,29 @@ function connectionSection(state) {
     editCred.addEventListener("click", () => {
       state.credentialOpen = !state.credentialOpen
       state.credentialError = ""
+      state.credentialDraftKey = ""
+      if (state.busy === "credential-test") state.busy = ""
+      if (state.credentialAbort) state.credentialAbort.abort()
+      state.credentialDraftTest = { ...state.credentialDraftTest, seq: state.credentialDraftTest.seq + 1, result: null, error: "", confirmed: null }
       if (state.credentialOpen) state.credentialType = machine.authType === "key" ? "key" : "agent"
       renderDetail(state)
     })
     children.push(editCred)
-    if (state.credentialOpen) children.push(credentialForm(state))
+    if (state.credentialOpen) {
+      children.push(machineCredentialForm(state, {
+        render: renderDetail,
+        saveCredential,
+        closeCredential: (target) => {
+          target.credentialOpen = false
+          target.credentialError = ""
+          target.credentialDraftKey = ""
+          if (target.busy === "credential-test") target.busy = ""
+          if (target.credentialAbort) target.credentialAbort.abort()
+          target.credentialDraftTest = { ...target.credentialDraftTest, seq: target.credentialDraftTest.seq + 1, result: null, error: "", confirmed: null }
+          renderDetail(target)
+        },
+      }))
+    }
   }
   return sectionNode(t("machines.connection"), children)
 }
@@ -306,148 +286,6 @@ function headerNode(state) {
   return head
 }
 
-function editRootRow(root, onRemove) {
-  const row = el("div", "machine-root-row")
-  const pathInput = el("input", "machines-input machine-root-path")
-  pathInput.type = "text"
-  pathInput.value = root.path
-  pathInput.placeholder = "/srv/app"
-  pathInput.setAttribute("aria-label", t("machines.remote-directory"))
-  const access = el("select", "machines-input machines-select machine-root-access")
-  access.setAttribute("aria-label", t("machines.access-permissions"))
-  for (const value of ["rw", "ro"]) {
-    const option = el("option", null, value)
-    option.value = value
-    access.append(option)
-  }
-  access.value = root.access === "ro" ? "ro" : "rw"
-  const label = el("input", "machines-input machine-root-label")
-  label.type = "text"
-  label.value = root.label || ""
-  label.placeholder = t("machines.tags-optional")
-  label.setAttribute("aria-label", t("machines.directory-labels"))
-  const remove = el("button", "machine-btn machine-root-remove", t("machines.remove"))
-  remove.type = "button"
-  remove.addEventListener("click", onRemove)
-  row.append(pathInput, access, label, remove)
-  return { row, pathInput, access, label }
-}
-
-function buildRootEditor(draft, rerender, rootRefs) {
-  const wrap = el("div", "machine-root-editor")
-  const rootRows = []
-  const syncRows = () => {
-    if (!Array.isArray(rootRefs)) return
-    rootRefs.forEach((built, at) => {
-      if (!draft.roots[at]) return
-      draft.roots[at].path = built.pathInput.value
-      draft.roots[at].access = built.access.value === "ro" ? "ro" : "rw"
-      draft.roots[at].label = built.label.value
-    })
-  }
-  draft.roots.forEach((root, index) => {
-    const built = editRootRow(root, () => {
-      syncRows()
-      draft.roots.splice(index, 1)
-      rerender()
-    })
-    if (Array.isArray(rootRefs)) rootRefs.push(built)
-    built.pathInput.addEventListener("input", () => {
-      draft.roots[index].path = built.pathInput.value
-    })
-    built.access.addEventListener("change", () => {
-      draft.roots[index].access = built.access.value === "ro" ? "ro" : "rw"
-    })
-    built.label.addEventListener("input", () => {
-      draft.roots[index].label = built.label.value
-    })
-    rootRows.push(built)
-    wrap.append(built.row)
-  })
-  const add = el("button", "machine-btn machine-root-add", t("machines.add-directory"))
-  add.type = "button"
-  add.addEventListener("click", () => {
-    syncRows()
-    draft.roots.push({ path: "", access: "rw", label: "" })
-    rerender()
-  })
-  wrap.append(add)
-  return wrap
-}
-
-function editForm(state) {
-  const draft = state.draft
-  if (!draft) return null
-  const form = el("form", "machine-edit-form")
-  form.setAttribute("novalidate", "")
-  const nameInput = el("input", "machines-input machine-edit-name")
-  nameInput.type = "text"
-  nameInput.value = draft.name
-  nameInput.maxLength = 80
-  nameInput.setAttribute("aria-label", t("machines.machine-name"))
-  const tagsInput = el("input", "machines-input machine-edit-tags")
-  tagsInput.type = "text"
-  tagsInput.value = draft.tags
-  tagsInput.placeholder = "dev, staging"
-  tagsInput.setAttribute("aria-label", t("machines.tags"))
-  const defaultInput = el("input", "machines-input machine-edit-default-root")
-  defaultInput.type = "text"
-  defaultInput.value = draft.defaultRoot
-  defaultInput.placeholder = "/srv/app"
-  defaultInput.setAttribute("aria-label", t("machines.default-directory"))
-  const rerender = () => {
-    draft.name = nameInput.value
-    draft.tags = tagsInput.value
-    draft.defaultRoot = defaultInput.value
-    state.draft = draft
-    renderDetail(state)
-  }
-  const rootRefs = []
-  const rootEditor = buildRootEditor(draft, rerender, rootRefs)
-  const error = el("p", "panel-note is-fail machine-edit-error")
-  error.setAttribute("role", "alert")
-  error.hidden = draft.error === ""
-  error.textContent = draft.error || ""
-  const save = el("button", "machine-btn machine-btn-primary", t("capabilities.save"))
-  save.type = "submit"
-  save.disabled = state.busy !== ""
-  const cancel = el("button", "machine-btn", t("capabilities.cancel"))
-  cancel.type = "button"
-  cancel.addEventListener("click", () => {
-    state.editing = false
-    state.draft = null
-    renderDetail(state)
-  })
-  const actions = el("div", "machine-detail-actions")
-  actions.append(cancel, save)
-  form.append(
-    el("label", "machine-edit-field", t("capabilities.name")),
-    nameInput,
-    el("label", "machine-edit-field", t("machines.tags-comma-separated")),
-    tagsInput,
-    el("span", "machine-edit-field", t("machines.directories-permissions")),
-    rootEditor,
-    el("label", "machine-edit-field", t("machines.default-directory")),
-    defaultInput,
-    error,
-    actions,
-  )
-  form.addEventListener("submit", (event) => {
-    event.preventDefault()
-    draft.name = nameInput.value
-    draft.tags = tagsInput.value
-    draft.defaultRoot = defaultInput.value
-    rootRefs.forEach((built, index) => {
-      if (!draft.roots[index]) return
-      draft.roots[index].path = built.pathInput.value
-      draft.roots[index].access = built.access.value === "ro" ? "ro" : "rw"
-      draft.roots[index].label = built.label.value
-    })
-    void saveEdit(state)
-  })
-  return form
-}
-
 function deleteConfirm(state) {
   if (!state.confirmingDelete) return null
   const box = el("div", "machine-delete-confirm")
@@ -473,7 +311,13 @@ function renderDetail(state) {
   const wrap = el("div", "machine-detail")
   wrap.append(headerNode(state))
   if (state.confirmingDelete) wrap.append(deleteConfirm(state))
-  if (state.editing) wrap.append(editForm(state))
+  if (state.editing) {
+    wrap.append(machineEditForm(state, {
+      render: renderDetail,
+      saveEdit,
+      closeEdit: closeEditForm,
+    }))
+  }
   wrap.append(connectionSection(state))
   wrap.append(rootsSection(state))
   wrap.append(rolesSection(state))
@@ -668,11 +512,18 @@ async function toggleDisabled(state, disabled) {
   }
 }
 
+function closeEditForm(state) {
+  if (state.editAbort) state.editAbort.abort()
+  if (state.busy === "edit-test") state.busy = ""
+  state.editDraftTest = { ...state.editDraftTest, seq: state.editDraftTest.seq + 1, result: null, error: "", confirmed: null }
+  state.editing = false
+  state.draft = null
+  renderDetail(state)
+}
+
 function openEdit(state) {
   if (state.editing) {
-    state.editing = false
-    state.draft = null
-    renderDetail(state)
+    closeEditForm(state)
     return
   }
   const machine = state.machine
@@ -680,8 +531,13 @@ function openEdit(state) {
   state.credentialOpen = false
   state.confirmingDelete = false
   state.error = ""
+  if (state.editAbort) state.editAbort.abort()
+  state.editDraftTest = { ...state.editDraftTest, seq: state.editDraftTest.seq + 1, result: null, error: "", confirmed: null }
   state.draft = {
     name: machine.name,
+    host: machine.host || "",
+    port: String(machine.port || 22),
+    username: machine.username || "",
     tags: machine.tags.join(", "),
     defaultRoot: machine.defaultRoot,
     roots: machine.roots.map((root) => ({ path: root.path, access: root.access, label: root.label || "" })),
@@ -693,33 +549,29 @@ function openEdit(state) {
 async function saveEdit(state) {
   if (state.busy !== "" || !state.draft || detail !== state) return
   const draft = state.draft
-  const roots = []
-  for (const root of draft.roots) {
-    const rawPath = String(root.path || "").trim()
-    const label = String(root.label || "").trim()
-    if (rawPath === "" && label === "") continue
-    const problem = validRemotePath(rawPath)
-    if (problem !== "") {
-      draft.error = t("machines.directory-0", [problem])
-      renderDetail(state)
-      return
-    }
-    roots.push({ path: rawPath.replace(/\/+$/u, "") || "/", access: root.access === "ro" ? "ro" : "rw", ...(label === "" ? {} : { label }) })
-  }
-  const defaultRoot = String(draft.defaultRoot || "").trim()
-  const defaultProblem = defaultRoot === "" ? "" : validRemotePath(defaultRoot)
-  if (defaultProblem !== "") {
-    draft.error = t("machines.default-directory-0", [defaultProblem])
+  const problem = editDraftProblem(draft)
+  if (problem !== "") {
+    draft.error = problem
     renderDetail(state)
     return
   }
+  const roots = draftRootsPayload(draft.roots)
+  const defaultRoot = String(draft.defaultRoot || "").trim()
   state.busy = "save"
   draft.error = ""
   renderDetail(state)
   try {
     const raw = await request(machinePath(state.id), {
       method: "PATCH",
-      body: { name: String(draft.name || "").trim(), tags: parseTagInput(draft.tags), roots, defaultRoot },
+      body: {
+        name: String(draft.name || "").trim(),
+        host: String(draft.host || "").trim(),
+        port: Number.parseInt(String(draft.port || "").trim(), 10),
+        username: String(draft.username || "").trim(),
+        tags: parseTagInput(draft.tags),
+        roots,
+        defaultRoot,
+      },
     })
     if (detail !== state) return
     state.busy = ""
@@ -778,6 +630,7 @@ async function saveCredential(state, select, keyBox, errorNode) {
     const body = type === "key" ? { type: "key", privateKey } : { type: "agent" }
     const raw = await request(`${machinePath(state.id)}/credential`, { method: "POST", body })
     keyBox.value = ""
+    state.credentialDraftKey = ""
     if (detail !== state) return
     state.busy = ""
     state.credentialOpen = false
@@ -787,6 +640,7 @@ async function saveCredential(state, select, keyBox, errorNode) {
     void refreshAudit(state)
   } catch (error) {
     keyBox.value = ""
+    state.credentialDraftKey = ""
     if (detail !== state) return
     state.busy = ""
     state.credentialError = t("machines.failed-to-update-credentials-0", [messageOf(error)])

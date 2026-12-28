@@ -5,6 +5,8 @@ import { findDuplicateMachine, normalizeMachine, parseTagInput, validRemotePath 
 import { blankSshImport, blankSshImportFields, clearSensitiveSshImport, privateKeyFilePicker, sshConfigIdentityPicker, sshConfigKeyLabel, sshImportSection, syncPrivateKeyFileVisibility } from "./machines-ssh-import.js"
 import { stepTone, stepWord } from "./machines-format.js"
 import { el, fill } from "./web-utils.js"
+import { rootEditor } from "./machines-roots.js"
+import { draftDefaultRootInside, draftPayload, draftTestPanel, matchesConfirmed, requestDraftTest } from "./machines-draft-test.js"
 
 let STEP_LABELS = [
   ["1", t("machines.connection")],
@@ -44,6 +46,9 @@ function blankState() {
     error: "",
     status: "",
     probeFor: "",
+    draftTest: { result: null, error: "", seq: 0, confirmed: null },
+    draftAbort: null,
+    closed: false,
     refs: {},
   }
 }
@@ -125,57 +130,6 @@ function authSection(state) {
   const picker = sshConfigIdentityPicker(state)
   if (picker) wrap.append(picker)
   wrap.append(key, privateKeyFilePicker(state), el("span", "machine-wizard-hint", t("machines.key-contents-are-write-only-and-only-the-las")))
-  return wrap
-}
-
-function rootRow(root, onChange, onRemove) {
-  const row = el("div", "machine-root-row")
-  const path = textInput("rootPath", root.path, "/srv/app", "machine-root-path", 4096)
-  path.setAttribute("aria-label", t("machines.remote-directory"))
-  path.addEventListener("input", () => onChange({ path: path.value }))
-  const access = el("select", "machines-input machines-select machine-root-access")
-  access.setAttribute("aria-label", t("machines.access-permissions"))
-  for (const value of ["rw", "ro"]) {
-    const option = el("option", null, value)
-    option.value = value
-    access.append(option)
-  }
-  access.value = root.access === "ro" ? "ro" : "rw"
-  access.addEventListener("change", () => onChange({ access: access.value === "ro" ? "ro" : "rw" }))
-  const label = textInput("rootLabel", root.label || "", t("machines.tags-optional"), "machine-root-label", 80)
-  label.setAttribute("aria-label", t("machines.directory-labels"))
-  label.addEventListener("input", () => onChange({ label: label.value }))
-  const remove = el("button", "machine-btn machine-root-remove", t("machines.remove"))
-  remove.type = "button"
-  remove.addEventListener("click", onRemove)
-  row.append(path, access, label, remove)
-  row._refs = { path, access, label }
-  return row
-}
-
-function rootEditor(state, onMutate) {
-  const wrap = el("div", "machine-root-editor")
-  const refs = []
-  const makeRow = (root, index) => {
-    const row = rootRow(root, (patch) => Object.assign(root, patch), () => {
-      syncRoots(state)
-      state.form.roots.splice(index, 1)
-      if (state.form.roots.length === 0) state.form.roots.push({ path: "", access: "rw", label: "" })
-      onMutate()
-    })
-    refs.push(row._refs)
-    return row
-  }
-  state.form.roots.forEach((root, index) => wrap.append(makeRow(root, index)))
-  state.refs.roots = refs
-  const add = el("button", "machine-btn machine-root-add", t("machines.add-directory"))
-  add.type = "button"
-  add.addEventListener("click", () => {
-    syncRoots(state)
-    state.form.roots.push({ path: "", access: "rw", label: "" })
-    onMutate()
-  })
-  wrap.append(add)
   return wrap
 }
 
@@ -283,15 +237,27 @@ function stepOneBody(state, rerender) {
     }),
     fieldShell(t("machines.default-directory"), state.refs.defaultRoot, t("machines.default-directory-must-be-a-path-within-one")),
   )
+  const draftNode = draftTestPanel({
+    result: state.draftTest.result,
+    error: state.draftTest.error,
+    busy: state.busy === "draft-test",
+    onConfirm: (fingerprint) => void runDraftTest(state, fingerprint),
+  })
+  if (draftNode) form.append(draftNode)
   const buttons = el("div", "machine-wizard-actions")
   const cancel = el("button", "machine-btn", t("capabilities.cancel"))
   cancel.type = "button"
   cancel.addEventListener("click", () => void cancelWizard(state))
+  const test = el("button", "machine-btn machine-wizard-draft-test", state.busy === "draft-test" ? t("machines.testing") : t("machines.test-connection"))
+  test.type = "button"
+  test.id = "machine-wizard-draft-test"
+  test.disabled = state.busy !== ""
+  test.addEventListener("click", () => void runDraftTest(state))
   const next = el("button", "machine-btn machine-btn-primary machine-wizard-next", state.busy === "create" ? t("machines.creating") : t("machines.create-and-test"))
   next.type = "submit"
   next.id = "machine-wizard-next"
   next.disabled = state.busy !== ""
-  buttons.append(cancel, next)
+  buttons.append(cancel, test, next)
   form.append(statusBlock(state), buttons)
   form.addEventListener("submit", (event) => {
     event.preventDefault()
@@ -300,12 +266,12 @@ function stepOneBody(state, rerender) {
   return form
 }
 
-function validateStepOne(state) {
+function validateStepOne(state, forDraft = false) {
   const name = state.form.name.trim()
   const host = state.form.host.trim()
   const username = state.form.username.trim()
   const port = Number.parseInt(state.form.port, 10)
-  if (name === "") return t("machines.enter-a-machine-name")
+  if (!forDraft && name === "") return t("machines.enter-a-machine-name")
   if (host === "") return t("machines.enter-a-host-address")
   if (username === "") return t("machines.enter-a-username")
   if (!Number.isInteger(port) || port < 1 || port > 65535) return t("machines.port-must-be-an-integer-from-1-to-65535")
@@ -316,8 +282,10 @@ function validateStepOne(state) {
     if (state.form.sshConfigCandidateId === "" || !identity) return t("machines.ssh-config-key-required")
     if (!identity.exists || !identity.readable || !identity.modeOk) return t("machines.ssh-config-identity-unusable-0", [identity.basename])
   }
-  const duplicate = findDuplicateMachine(state.existingMachines, host, port, username)
-  if (duplicate) return t("machines.ssh-config-duplicate-blocked-0", [duplicate.name])
+  if (!forDraft) {
+    const duplicate = findDuplicateMachine(state.existingMachines, host, port, username)
+    if (duplicate) return t("machines.ssh-config-duplicate-blocked-0", [duplicate.name])
+  }
   for (const root of state.form.roots) {
     const raw = root.path.trim()
     if (raw === "" && (root.label || "").trim() === "") continue
@@ -328,6 +296,7 @@ function validateStepOne(state) {
   if (def !== "") {
     const problem = validRemotePath(def)
     if (problem !== "") return t("machines.default-directory-0", [problem])
+    if (!draftDefaultRootInside(def, state.form.roots)) return t("machines.default-directory-outside-roots")
   }
   return ""
 }
@@ -362,6 +331,48 @@ function createPayload(state) {
   return body
 }
 
+async function runDraftTest(state, confirmFingerprint = "") {
+  if (state.busy !== "" || state.closed) return
+  syncStepOne(state)
+  const problem = validateStepOne(state, true)
+  if (problem !== "") {
+    state.draftTest = { ...state.draftTest, seq: state.draftTest.seq + 1, error: problem, result: null }
+    renderWizard(state)
+    const button = byId("machine-wizard-draft-test")
+    if (button) button.focus()
+    return
+  }
+  const payload = draftPayload(createPayload(state))
+  if (confirmFingerprint !== "") {
+    state.draftTest.confirmed = { host: payload.host, port: payload.port, fingerprint: confirmFingerprint }
+  }
+  if (matchesConfirmed(state.draftTest.confirmed, payload)) payload.hostKeyFingerprint = state.draftTest.confirmed.fingerprint
+  const seq = state.draftTest.seq + 1
+  state.draftTest = { ...state.draftTest, seq, error: "", result: null }
+  if (state.draftAbort) state.draftAbort.abort()
+  state.draftAbort = new AbortController()
+  const signal = state.draftAbort.signal
+  state.busy = "draft-test"
+  renderWizard(state)
+  try {
+    const result = await requestDraftTest(payload, signal)
+    if (state.draftTest.seq !== seq || state.closed) return
+    state.draftTest.result = result && typeof result === "object" ? result : null
+  } catch (error) {
+    if (state.draftTest.seq !== seq || state.closed) return
+    state.draftTest.error = signal.aborted ? t("machines.draft-test-cancelled") : t("machines.connection-test-failed-0", [messageOf(error)])
+  } finally {
+    if (state.draftTest.seq === seq) {
+      state.busy = ""
+      if (!state.closed) {
+        renderWizard(state)
+        const button = byId("machine-wizard-draft-test")
+        if (button) button.focus()
+      }
+    }
+  }
+}
+
 async function submitStepOne(state) {
   if (state.busy !== "") return
   syncStepOne(state)
@@ -377,7 +388,14 @@ async function submitStepOne(state) {
   renderWizard(state)
   try {
     const raw = await request(MACHINES_API, { method: "POST", body: createPayload(state) })
-    state.machine = normalizeMachine(raw)
+    const created = normalizeMachine(raw)
+    if (state.closed) {
+      state.form.privateKey = ""
+      clearSensitiveSshImport(state)
+      void request(machinePath(created.id), { method: "DELETE" }).catch(() => {})
+      return
+    }
+    state.machine = created
     state.form.privateKey = ""
     state.sshImport.keyFileName = ""
     state.sshImport.keyError = ""
@@ -595,7 +613,7 @@ function stepFourBody(state, rerender) {
 
 function renderWizard(state) {
   const host = byId("machines-wizard")
-  if (!host) return
+  if (!host || state.closed) return
   state.refs = {}
   let view = null
   if (state.step === 1) view = stepOneBody(state, () => renderWizard(state))
@@ -731,6 +749,8 @@ async function finishWizard(state) {
     const machine = normalizeMachine(raw)
     const done = state.onDone
     state.busy = ""
+    state.closed = true
+    if (state.draftAbort) state.draftAbort.abort()
     toast(t("machines.machine-saved"))
     if (typeof done === "function") done(machine)
   } catch (error) {
@@ -743,8 +763,12 @@ async function finishWizard(state) {
 async function cancelWizard(state) {
   if (state.busy === "delete") return
   const id = state.machine && state.machine.id ? state.machine.id : ""
+  state.closed = true
+  state.draftTest.seq += 1
+  if (state.draftAbort) state.draftAbort.abort()
   state.form.privateKey = ""
   clearSensitiveSshImport(state)
+  if (state.refs.privateKey) state.refs.privateKey.value = ""
   if (id !== "") {
     state.busy = "delete"
     state.error = ""
@@ -753,6 +777,8 @@ async function cancelWizard(state) {
       await request(machinePath(id), { method: "DELETE" })
     } catch {}
   }
+  const host = byId("machines-wizard")
+  if (host) host.replaceChildren()
   const cancel = state.onCancel
   if (typeof cancel === "function") cancel()
 }

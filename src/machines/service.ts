@@ -57,6 +57,7 @@ import {
   parseUsername,
 } from "./service-parse.ts"
 import type { ParsedAuth } from "./service-parse.ts"
+import { testMachineDraft } from "./draft-test.ts"
 import {
   encryptedPrivateKey,
   importSshConfigIdentity,
@@ -565,6 +566,24 @@ export class MachineService {
       ...(result.steps.hostKey.pinnedFingerprint === undefined ? {} : { pinnedFingerprint: result.steps.hostKey.pinnedFingerprint }),
       machine: this.view(machine.id, { detail: true }),
     }
+  }
+
+  async testDraft(input: unknown, options: { signal?: AbortSignal } = {}): Promise<Record<string, unknown>> {
+    if (!isRecord(input)) throw new MachineError(400, "draft test must be a JSON object")
+    const rawId = typeof input.machineId === "string" ? input.machineId.trim() : ""
+    if (input.machineId !== undefined && (typeof input.machineId !== "string" || rawId === "")) {
+      throw new MachineError(400, "machineId must be a non-empty string")
+    }
+    let existing: Machine | undefined
+    if (rawId !== "") {
+      existing = this.getOrThrow(rawId)
+      if (existing.kind === "local") throw new MachineError(400, "the built-in local machine needs no connection test")
+    }
+    return await testMachineDraft(input, existing, {
+      ctrlRoot: this.ctrlRoot,
+      homeDir: this.homeDir,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    })
   }
 
   async trust(ref: string, input: unknown, actor = "human"): Promise<Record<string, unknown>> {
