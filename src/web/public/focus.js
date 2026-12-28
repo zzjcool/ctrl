@@ -1,4 +1,5 @@
 import { t, onLocaleChange } from "./i18n.js"
+import { createVirtualList } from "./virtual-list.js"
 import { FOCUS_API, FOCUS_MAX, QUESTIONS_API } from "./constants.js"
 import { state, els } from "./store.js"
 import { el, oneLine, setBusy, retryButton } from "./web-utils.js"
@@ -482,7 +483,7 @@ function focusRetryAsk() {
 }
 
 wireFocusLocation()
-installFocusMore(els.focusMore, (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusItemEl(entry.item, entry.depth)))
+installFocusMore(els.focusMore, (entry) => (entry.more === true ? focusChainMoreEl(entry.depth) : focusItemEl(entry.item, entry.depth)), createVirtualList)
 
 installFocusUnread({ renderFocus, refreshFocus })
 

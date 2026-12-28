@@ -1835,14 +1835,7 @@ body.focus-deck-drawer-open {
 
   body.focus-deck-open .aside-scroll,
   body.focus-deck-open .fd-drawer-body {
-    scrollbar-width: none;
-  }
-
-  body.focus-deck-open .aside-scroll::-webkit-scrollbar,
-  body.focus-deck-open .fd-drawer-body::-webkit-scrollbar {
-    width: 0;
-    height: 0;
-    display: none;
+    scrollbar-width: thin;
   }
 
   #focus-detail .c-btn,

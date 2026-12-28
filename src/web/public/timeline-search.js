@@ -3,6 +3,7 @@ import { api, messageOf } from "./api.js"
 import { el } from "./web-utils.js"
 import { absoluteTime, timeAgo } from "./time-format.js"
 import { skeletonLine } from "./skeleton.js"
+import { createVirtualList } from "./virtual-list.js"
 
 let PROMPT_TEXT = t("timeline.enter-keywords-press-enter-to-search-all-cha")
 onLocaleChange(() => { PROMPT_TEXT = t("timeline.enter-keywords-press-enter-to-search-all-cha") })
@@ -29,11 +30,16 @@ const view = {
   searched: false,
   loading: false,
   ticket: 0,
+  epoch: 0,
 }
 
 let openTimeline = () => {}
 
 let wiring = null
+
+let hitsVirtual = null
+
+let hitsRenderedEpoch = -1
 
 function eventTypeLabel(type) {
   switch (String(type ?? "")) {
@@ -115,15 +121,37 @@ function nodes() {
   }
 }
 
+function timelineSearchItems() {
+  const items = view.hits.map((hit, index) => ({ kind: "hit", hit, key: `hit:${String(hit.seq)}:${index}` }))
+  if (view.loading === true) {
+    const count = view.hits.length === 0 ? SEARCH_SKELETON_ROWS : 2
+    for (let index = 0; index < count; index += 1) items.push({ kind: "skeleton", index, key: `skeleton:${view.epoch}:${index}` })
+  }
+  return items
+}
+
 function renderTimelineSearch() {
   const dom = nodes()
   if (dom.hits) {
-    const rows = view.hits.map((hit) => timelineHitEl(hit, openTimeline))
-    if (view.loading === true) {
-      const count = view.hits.length === 0 ? SEARCH_SKELETON_ROWS : 2
-      for (let index = 0; index < count; index += 1) rows.push(searchSkeletonRow(index))
+    if (!hitsVirtual || hitsVirtual.host !== dom.hits) {
+      if (hitsVirtual) hitsVirtual.destroy()
+      hitsVirtual = createVirtualList({
+        host: dom.hits,
+        threshold: 40,
+        overscan: 6,
+        estimateHeight: 88,
+        keyOf: (item) => item.key,
+        renderItem: (item) => (item.kind === "skeleton" ? searchSkeletonRow(item.index) : timelineHitEl(item.hit, openTimeline)),
+      })
+      hitsRenderedEpoch = -1
     }
-    dom.hits.replaceChildren(...rows)
+    const items = timelineSearchItems()
+    if (hitsRenderedEpoch !== view.epoch) {
+      hitsVirtual.reset(items)
+      hitsRenderedEpoch = view.epoch
+    } else {
+      hitsVirtual.sync(items, { immediate: true })
+    }
   }
   if (dom.empty) {
     const prompt = view.query === "" && !view.searched && view.error === "" && !view.loading
@@ -169,6 +197,7 @@ function resetResults() {
   view.error = ""
   view.searched = false
   view.loading = false
+  view.epoch += 1
 }
 
 async function searchPage(query, before, append) {
@@ -181,6 +210,7 @@ async function searchPage(query, before, append) {
     view.hasMore = false
     view.nextBefore = null
     view.searched = false
+    view.epoch += 1
   }
   renderTimelineSearch()
   try {
@@ -259,6 +289,11 @@ export function __resetTimelineSearchForTests() {
   view.scope = "memory"
   view.ticket += 1
   resetResults()
+  if (hitsVirtual) {
+    hitsVirtual.destroy()
+    hitsVirtual = null
+  }
+  hitsRenderedEpoch = -1
   const dom = nodes()
   if (dom.input) dom.input.value = ""
   if (dom.hits) dom.hits.replaceChildren()

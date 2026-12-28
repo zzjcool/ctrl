@@ -1,0 +1,103 @@
+:root {
+  --scrollbar-size: 8px;
+  --scrollbar-thumb: var(--line-strong);
+  --scrollbar-thumb-hover: var(--fg-faint);
+  --scrollbar-track: transparent;
+  --scroll-gutter: stable;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+*::-webkit-scrollbar {
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--radius-xs);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.work-body,
+.work-detail.is-scroll,
+#focus-detail,
+#timeline,
+#job-detail-log,
+.focus-agent-rows,
+.preview-panel-body,
+.fd-drawer-body,
+.rv-palette-list,
+.settings-dialog,
+.tool-detail-body,
+.onboarding-panel,
+.provider-model-options,
+.memory-writes,
+.queue-text {
+  scrollbar-gutter: var(--scroll-gutter);
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--space-3) var(--space-4);
+}
+
+.aside-scroll {
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--space-3) var(--space-4);
+}
+
+@media (max-width: 919px) {
+  .aside-scroll {
+    scrollbar-gutter: var(--scroll-gutter);
+  }
+}
+
+.scroll-y {
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  scrollbar-gutter: var(--scroll-gutter);
+  overscroll-behavior: contain;
+}
+
+.scroll-x {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+
+.is-virtualized {
+  overflow-anchor: none;
+  row-gap: 0;
+  column-gap: 0;
+}
+
+.is-virtualized > .virtual-list-spacer {
+  display: block;
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  list-style: none;
+  pointer-events: none;
+}

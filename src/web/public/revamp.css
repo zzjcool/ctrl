@@ -47,29 +47,6 @@ body {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
-}
-
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--line-strong);
-  border-radius: var(--radius-xs);
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--fg-faint);
-}
-
 .aside {
   padding: var(--space-4) var(--space-3);
 }

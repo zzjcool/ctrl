@@ -42,7 +42,7 @@ function focusMoreRowOf(entry, rowOf, jobId) {
   return row === undefined ? null : row
 }
 
-export function installFocusMore(node, rowOf) {
+export function installFocusMore(node, rowOf, createVirtual) {
   if (!node || typeof node.setAttribute !== "function") return null
   if (typeof node.syncMore === "function") return node.syncMore
   const list = el("ul", FOCUS_MORE_LIST_CLASS)
@@ -53,14 +53,35 @@ export function installFocusMore(node, rowOf) {
   node.setAttribute("role", "button")
   node.tabIndex = 0
   const fold = createDisclosure({ mode: "hidden", nodes: { root: list, head: node, content: list } })
+  let virtual = null
+  const keyOf = (entry, index) => (entry && entry.item && entry.item.id !== undefined && entry.item.id !== null ? String(entry.item.id) : `more:${entry && entry.depth !== undefined ? entry.depth : 0}:${index}`)
+  const renderItem = (entry) => focusMoreRowOf(entry, rowOf, focusMoreJobId(entry))
+  const syncVirtual = (extra) => {
+    if (!virtual) {
+      virtual = createVirtual({
+        host: list,
+        threshold: 40,
+        overscan: 6,
+        estimateHeight: 72,
+        keyOf,
+        renderItem,
+      })
+    }
+    if (extra.length === 0) virtual.sync([], { reset: true, immediate: true })
+    else virtual.sync(extra, { immediate: true })
+  }
   const sync = (rows, limit) => {
     const extra = focusMoreRows(rows, limit)
     node.textContent = extra.length === 0 ? "" : focusMoreLabel(extra.length)
     node.hidden = extra.length === 0
-    list.textContent = ""
-    for (const entry of extra) {
-      const row = focusMoreRowOf(entry, rowOf, focusMoreJobId(entry))
-      if (row) list.appendChild(row)
+    if (typeof createVirtual === "function") {
+      syncVirtual(extra)
+    } else {
+      list.textContent = ""
+      for (const entry of extra) {
+        const row = renderItem(entry)
+        if (row) list.appendChild(row)
+      }
     }
     if (extra.length === 0) fold.setOpen(false)
     else fold.sync()

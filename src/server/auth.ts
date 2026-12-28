@@ -266,6 +266,7 @@ const PUBLIC_PATHS = new Set([
   "/focus-deck.css",
   "/focus-skeleton.css",
   "/role-focuses.css",
+  "/scroll.css",
   "/speed.css",
   "/tool-duration.css",
   "/tool-stream.css",

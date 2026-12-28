@@ -663,7 +663,7 @@ async function verifyPhone(devtools: Devtools, url: string, theme: "light" | "da
     assert.equal(sticky.topbarPinned, true, `${label} detail topbar stays pinned inside the shared sheet`)
     assert.equal(sticky.tabsBelowTopbar, true, `${label} tab strip stays below the pinned topbar`)
     const clean = await readLayoutHygiene(page)
-    assert.equal(clean.scrollbar, "none", `${label} hides the mobile sheet scrollbar`)
+    assert.equal(clean.scrollbar, "thin", `${label} keeps the unified thin mobile sheet scrollbar`)
     assertCardHygiene(clean, `${label} run`)
     const runAlignment = await readAlignment(page)
     assertHeaderAlignment(runAlignment, `${label} run`, true)

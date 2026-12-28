@@ -7,6 +7,7 @@ import { formatHash } from "./route.js"
 import { skeletonLine } from "./skeleton.js"
 import { el, fill, oneLine, retryButton } from "./web-utils.js"
 import { timeLabel, toDate } from "./time-format.js"
+import { createVirtualList } from "./virtual-list.js"
 
 const DEFAULT_VISIBLE = 3
 const FALLBACK_LIMIT = 20
@@ -148,10 +149,10 @@ function visibleItems(state) {
 function bodyNodes(state, handlers, listId) {
   const nodes = []
   const items = visibleItems(state)
+  let list = null
   if (items.length > 0) {
-    const list = el("ul", "role-focus-list")
+    list = el("ul", "role-focus-list")
     list.id = listId
-    for (const item of items) list.append(focusRowOf(item))
     nodes.push(list)
   }
   if (state.error !== "") nodes.push(errorNode(state.error, handlers.retry))
@@ -162,16 +163,39 @@ function bodyNodes(state, handlers, listId) {
   if (state.loaded && state.items.length > 0 && state.total > DEFAULT_VISIBLE) {
     nodes.push(toggleButtonOf(state, listId, handlers))
   }
-  return nodes
+  return { nodes, list, items }
+}
+
+function destroyRoleVirtual(state) {
+  if (state.virtual) {
+    state.virtual.destroy()
+    state.virtual = null
+  }
 }
 
 function paintRoleFocuses(state, countNode, bodyNode, handlers, listId) {
   countNode.textContent = t("roles.0-total", [state.total])
   if (state.loading && !state.loaded) {
+    destroyRoleVirtual(state)
     fill(bodyNode, [skeletonRows()])
     return
   }
-  fill(bodyNode, bodyNodes(state, handlers, listId))
+  const built = bodyNodes(state, handlers, listId)
+  destroyRoleVirtual(state)
+  fill(bodyNode, built.nodes)
+  if (built.list) {
+    state.virtual = createVirtualList({
+      host: built.list,
+      scroller: null,
+      isActive: () => state.loaded && bodyNode.isConnected !== false,
+      threshold: 40,
+      overscan: 6,
+      estimateHeight: 96,
+      keyOf: (item) => item.id,
+      renderItem: (item) => focusRowOf(item),
+    })
+    state.virtual.sync(built.items, { immediate: true })
+  }
 }
 
 function toggleHadFocus() {
@@ -200,6 +224,7 @@ function createState(roleId) {
     error: "",
     moreError: "",
     seq: 0,
+    virtual: null,
   }
 }
 
