@@ -1,12 +1,14 @@
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { spawn, spawnSync } from "node:child_process"
+import net from "node:net"
 import { after, before, test, type TestContext } from "node:test"
 import { MachineError, MachineService } from "../../src/machines/service.ts"
 import { knownHostsFile, machinesSecretsFile } from "../../src/machines/secrets.ts"
-import { sshBaseArgs } from "../../src/machines/ssh.ts"
+import { classifySshStderr, inspectLocalSshEnvironment, probeSshMachine, scanHostKeys, sshBaseArgs, writeKnownHostsEntry } from "../../src/machines/ssh.ts"
+import type { Machine } from "../../src/shared/machine-types.ts"
 import { openMemoryDb } from "../../src/memory/db.ts"
 import { startSshdFixture, type SshdFixture } from "../support/sshd.ts"
 import { rmTreeSync } from "../support/scratch.ts"
@@ -46,11 +48,11 @@ interface DraftStepsView {
   probe?: { ok?: boolean }
 }
 
-function createDraftEnv(t: TestContext, label: string): DraftEnv {
+function createDraftEnv(t: TestContext, label: string, homeDir?: string): DraftEnv {
   const root = mkdtempSync(path.join(tmpdir(), `ctrl-draft-${label}-`))
   chmodSync(root, 0o700)
   const db = openMemoryDb(":memory:")
-  const service = new MachineService({ db, ctrlRoot: root })
+  const service = new MachineService({ db, ctrlRoot: root, ...(homeDir === undefined ? {} : { homeDir }) })
   t.after(() => {
     db.close()
     rmTreeSync(root)
@@ -420,6 +422,23 @@ test("ssh arguments never use /dev/null as an identity file and preserve key and
   assert.equal(keyArgs.includes("-i"), true)
   assert.equal(keyArgs[keyArgs.indexOf("-i") + 1], "/tmp/ctrl-mkey-test/id")
   assert.equal(keyArgs.includes("IdentitiesOnly=yes"), true)
+  const localMachine = { ...machine, credentialRef: "auth://local" }
+  const localArgs = sshBaseArgs(localMachine, "/tmp/ctrl-root")
+  assert.equal(localArgs.includes("-F"), false)
+  assert.equal(localArgs.includes("IdentityFile=/dev/null"), false)
+  assert.equal(localArgs.includes("IdentityFile=none"), false)
+  assert.equal(localArgs.includes("IdentitiesOnly=yes"), false)
+  assert.equal(localArgs.includes("/dev/null"), false)
+  const configuredArgs = sshBaseArgs(localMachine, "/tmp/ctrl-root", undefined, {
+    localConfig: "/tmp/ctrl-home/.ssh/config",
+    defaultIdentityFiles: ["/tmp/ctrl-home/.ssh/id_ed25519"],
+  })
+  assert.deepEqual(configuredArgs.slice(0, 2), ["-F", "/tmp/ctrl-home/.ssh/config"])
+  const firstIdentity = configuredArgs.indexOf("-i")
+  assert.ok(firstIdentity > 0)
+  assert.equal(configuredArgs[firstIdentity + 1], "/tmp/ctrl-home/.ssh/id_ed25519")
+  assert.equal(configuredArgs.includes("IdentitiesOnly=yes"), false)
+  assert.equal(configuredArgs.includes("IdentityFile=none"), false)
 })
 
 test("agent auth without a usable server-side ssh-agent returns AUTH_AGENT_UNAVAILABLE without /dev/null noise", async (t: TestContext) => {
@@ -555,4 +574,226 @@ test("stored private keys that are invalid, encrypted or missing fail with AUTH_
     },
   )
   assert.equal(env.service.view(id, { detail: true }).hasCredential, true)
+})
+
+
+function createLocalSshHome(t: TestContext, label: string): string {
+  const home = mkdtempSync(path.join(tmpdir(), `ctrl-local-home-${label}-`))
+  chmodSync(home, 0o700)
+  mkdirSync(path.join(home, ".ssh"), { recursive: true, mode: 0o700 })
+  chmodSync(path.join(home, ".ssh"), 0o700)
+  t.after(() => rmTreeSync(home))
+  return home
+}
+
+test("local default SSH mode uses temp HOME config, Host alias, default key and persists without copying keys", async (t: TestContext) => {
+  const fixture = skipWithoutSshd(t)
+  if (fixture === undefined) return
+  const home = createLocalSshHome(t, "config")
+  const keyPath = path.join(home, ".ssh", "custom_key")
+  writeFileSync(keyPath, fixture.clientKey, { mode: 0o600 })
+  chmodSync(keyPath, 0o600)
+  writeFileSync(
+    path.join(home, ".ssh", "config"),
+    `Host local-alias\n  HostName 127.0.0.1\n  User root\n  Port ${fixture.port}\n  IdentityFile ${keyPath}\n  IdentitiesOnly yes\n`,
+    { mode: 0o600 },
+  )
+  const env = createDraftEnv(t, "local-config", home)
+  const status = await inspectLocalSshEnvironment({ ...process.env, HOME: home, SSH_AUTH_SOCK: undefined }, home)
+  assert.equal(status.home, home)
+  assert.equal(status.available, true)
+  assert.equal(status.hasConfig, true)
+  assert.equal(status.config.readable, true)
+  assert.equal(status.hasUsableIdentity, false)
+  assert.equal(status.reason, undefined)
+  assert.equal(status.identities.some((entry) => entry.name === "id_rsa" && entry.exists === false), true)
+  assert.equal(JSON.stringify(status).includes("PRIVATE KEY"), false)
+
+  const body = { host: "local-alias", port: fixture.port, username: "root", auth: { type: "local" } }
+  const scan = await env.service.testDraft(body)
+  assert.equal(scan.needsTrust, true)
+  assert.match(String(scan.fingerprint), /^SHA256:/u)
+  const result = await env.service.testDraft({ ...body, hostKeyFingerprint: scan.fingerprint })
+  assertDraftSuccess(result)
+  assertNoSecret(result, fixture.clientKey)
+  assert.equal(storageSnapshot(env).secrets, null)
+
+  const created = env.service.create({ name: "local-config-box", host: "local-alias", port: fixture.port, username: "root", auth: { type: "local" } })
+  const id = String(created.id)
+  assert.equal(created.authType, "local")
+  assert.equal(created.hasCredential, false)
+  assert.equal(created.credentialHint, "local-ssh")
+  assert.equal(storageSnapshot(env).secrets, null)
+  const first = await env.service.test(id)
+  assert.equal(first.needsTrust, true)
+  await env.service.trust(id, { fingerprint: String(first.fingerprint) })
+  const online = await env.service.test(id)
+  assert.equal(online.ok, true)
+  assert.equal(online.state, "online")
+  const probed = await env.service.probe(id)
+  assert.equal(probed.ok, true)
+  assert.equal(probed.os, "Linux")
+  const audit = env.service.audit(id)
+  const createAudit = (audit.items as Array<{ action?: string; detail?: { authType?: string } }>).find((item) => item.action === "create")
+  assert.equal(createAudit?.detail?.authType, "local")
+})
+
+test("local default key mode works without config and reports missing keys, unsafe permissions and auth failures clearly", async (t: TestContext) => {
+  const fixture = skipWithoutSshd(t)
+  if (fixture === undefined) return
+  const home = createLocalSshHome(t, "default-key")
+  const defaultKey = path.join(home, ".ssh", "id_ed25519")
+  writeFileSync(defaultKey, fixture.clientKey, { mode: 0o600 })
+  chmodSync(defaultKey, 0o600)
+  const env = createDraftEnv(t, "local-default-key", home)
+  const status = await inspectLocalSshEnvironment({ ...process.env, HOME: home, SSH_AUTH_SOCK: undefined }, home)
+  assert.equal(status.available, true)
+  assert.equal(status.hasUsableIdentity, true)
+  const usable = status.identities.find((entry) => entry.name === "id_ed25519")
+  assert.equal(usable?.usable, true)
+
+  const body = { host: "127.0.0.1", port: fixture.port, username: "root", auth: { type: "local" } }
+  const scan = await env.service.testDraft(body)
+  const success = await env.service.testDraft({ ...body, hostKeyFingerprint: scan.fingerprint })
+  assertDraftSuccess(success)
+  assertNoSecret(success, fixture.clientKey)
+
+  chmodSync(defaultKey, 0o644)
+  const badPermsStatus = await inspectLocalSshEnvironment({ ...process.env, HOME: home, SSH_AUTH_SOCK: undefined }, home)
+  assert.equal(badPermsStatus.hasUsableIdentity, false)
+  const badScan = await env.service.testDraft(body)
+  const badPerms = await env.service.testDraft({ ...body, hostKeyFingerprint: badScan.fingerprint })
+  assert.equal(badPerms.ok, false)
+  assert.equal(badPerms.state, "auth_failed")
+  assert.equal(badPerms.errorCode, "AUTH_KEY_INVALID")
+  assert.match(String(badPerms.error), /local SSH key failed validation or has unsafe permissions/u)
+  assert.ok(String(badPerms.error).includes(`${home}/.ssh`))
+  assert.doesNotMatch(String(badPerms.error), /\/dev\/null|bad permissions|UNPROTECTED PRIVATE KEY FILE|Permission denied/iu)
+
+  const missingHome = createLocalSshHome(t, "missing")
+  const missingEnv = createDraftEnv(t, "local-missing", missingHome)
+  const missingStatus = await inspectLocalSshEnvironment({ ...process.env, HOME: missingHome, SSH_AUTH_SOCK: undefined }, missingHome)
+  assert.equal(missingStatus.available, false)
+  assert.equal(missingStatus.reason, "no-identity-or-config")
+  const missingBody = { host: "127.0.0.1", port: fixture.port, username: "root", auth: { type: "local" } }
+  const missingScan = await missingEnv.service.testDraft(missingBody)
+  const missing = await missingEnv.service.testDraft({ ...missingBody, hostKeyFingerprint: missingScan.fingerprint })
+  assert.equal(missing.ok, false)
+  assert.equal(missing.state, "auth_failed")
+  assert.equal(missing.errorCode, "AUTH_LOCAL_UNAVAILABLE")
+  assert.match(String(missing.error), /no SSH config or default SSH key was found/u)
+  assert.ok(String(missing.error).includes(`${missingHome}/.ssh`))
+  assert.ok(String(missing.error).includes(`ctrl HOME is ${missingHome}`))
+  assert.doesNotMatch(String(missing.error), /\/dev\/null|bad permissions|bad permissions/iu)
+
+  const unauthorizedHome = createLocalSshHome(t, "unauthorized")
+  writeFileSync(path.join(unauthorizedHome, ".ssh", "id_ed25519"), fixture.hostKeyPath ? readFileSync(fixture.hostKeyPath, "utf8") : "", { mode: 0o600 })
+  const unauthorizedEnv = createDraftEnv(t, "local-unauthorized", unauthorizedHome)
+  const staleSock = path.join(unauthorizedHome, "missing-agent.sock")
+  const previousSock = process.env.SSH_AUTH_SOCK
+  process.env.SSH_AUTH_SOCK = staleSock
+  try {
+    const unauthorizedBody = { host: "127.0.0.1", port: fixture.port, username: "root", auth: { type: "local" } }
+    const unauthorizedScan = await unauthorizedEnv.service.testDraft(unauthorizedBody)
+    const denied = await unauthorizedEnv.service.testDraft({ ...unauthorizedBody, hostKeyFingerprint: unauthorizedScan.fingerprint })
+    assert.equal(denied.ok, false)
+    assert.equal(denied.state, "auth_failed")
+    assert.equal(denied.errorCode, "AUTH_FAILED")
+    assert.match(String(denied.error), /local SSH authentication failed/u)
+    assert.ok(String(denied.error).includes(`${unauthorizedHome}/.ssh`))
+    assert.doesNotMatch(String(denied.error), /AUTH_AGENT_UNAVAILABLE|Error connecting to agent|\/dev\/null|bad permissions/iu)
+  } finally {
+    if (previousSock === undefined) delete process.env.SSH_AUTH_SOCK
+    else process.env.SSH_AUTH_SOCK = previousSock
+  }
+})
+
+test("local SSH mode rejects hostile host/user/port inputs and logs local auth classification correctly", async (t: TestContext) => {
+  const fixture = skipWithoutSshd(t)
+  if (fixture === undefined) return
+  const home = createLocalSshHome(t, "validation")
+  const env = createDraftEnv(t, "local-validation", home)
+  for (const input of [
+    { host: "-oProxyCommand=id", port: fixture.port, username: "root", auth: { type: "local" } },
+    { host: "root@127.0.0.1", port: fixture.port, username: "root", auth: { type: "local" } },
+    { host: "127.0.0.1 -o ProxyCommand=id", port: fixture.port, username: "root", auth: { type: "local" } },
+    { host: "127.0.0.1", port: 0, username: "root", auth: { type: "local" } },
+    { host: "127.0.0.1", port: 65536, username: "root", auth: { type: "local" } },
+    { host: "127.0.0.1", port: fixture.port, username: "bad user", auth: { type: "local" } },
+    { host: "127.0.0.1", port: fixture.port, username: "-oProxyCommand=id", auth: { type: "local" } },
+    { host: "127.0.0.1", port: fixture.port, username: "root", auth: { type: "bogus" } },
+  ]) {
+    await assert.rejects(
+      () => env.service.testDraft(input),
+      (error: unknown) => {
+        assert.ok(error instanceof MachineError)
+        assert.equal(error.status, 400)
+        return true
+      },
+    )
+  }
+  assert.equal(classifySshStderr("Error connecting to agent: No such file or directory\nPermission denied (publickey).", true, { local: true }), "AUTH_FAILED")
+  assert.equal(classifySshStderr("Error connecting to agent: No such file or directory\nPermission denied (publickey).", true), "AUTH_AGENT_UNAVAILABLE")
+  const agentLocal = env.service.create({ name: "credential-local", host: "127.0.0.1", port: fixture.port, username: "root", auth: { type: "agent" } })
+  const id = String(agentLocal.id)
+  const switched = env.service.setCredential(id, { type: "local" })
+  assert.equal(switched.authType, "local")
+  assert.equal(switched.hasCredential, false)
+  const switchedBack = env.service.setCredential(id, { type: "agent" })
+  assert.equal(switchedBack.authType, "agent")
+  assert.equal(storageSnapshot(env).secrets, null)
+})
+
+
+test("local SSH mode reports unreachable ports and timeouts clearly without exposing internals", async (t: TestContext) => {
+  const fixture = skipWithoutSshd(t)
+  if (fixture === undefined) return
+  const home = createLocalSshHome(t, "offline-timeout")
+  writeFileSync(path.join(home, ".ssh", "id_ed25519"), fixture.clientKey, { mode: 0o600 })
+  const env = createDraftEnv(t, "local-offline-timeout", home)
+  const offline = await env.service.testDraft({ host: "127.0.0.1", port: 1, username: "root", auth: { type: "local" } })
+  assert.equal(offline.ok, false)
+  assert.equal(offline.state, "offline")
+  assert.equal(offline.errorCode, "MACHINE_OFFLINE")
+  assert.match(String(offline.error), /MACHINE_OFFLINE|machine is unreachable/u)
+  assert.doesNotMatch(String(offline.error), /PRIVATE KEY|clientKey/u)
+
+  const sockets = new Set<net.Socket>()
+  const server = net.createServer((socket) => {
+    sockets.add(socket)
+    socket.on("error", () => undefined)
+    socket.on("close", () => sockets.delete(socket))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  t.after(() => new Promise<void>((resolve) => {
+    for (const socket of sockets) socket.destroy()
+    server.close(() => resolve())
+  }))
+  const address = server.address()
+  const port = typeof address === "object" && address !== null ? address.port : 0
+  assert.ok(port > 0)
+  const machine: Machine = {
+    id: "mach-local-timeout",
+    name: "local-timeout",
+    kind: "ssh",
+    host: "127.0.0.1",
+    port,
+    username: "root",
+    credentialRef: "auth://local",
+    tags: [],
+    policy: { disabled: false, allowedRoleIds: [] },
+    state: "unknown",
+    createdAt: "",
+    updatedAt: "",
+  }
+  const candidates = await scanHostKeys("127.0.0.1", fixture.port)
+  writeKnownHostsEntry(env.root, machine, candidates[0] as { algo: string; key: string })
+  const started = Date.now()
+  const probe = await probeSshMachine(machine, env.root, { homeDir: home, timeoutMs: 250, pinned: true })
+  assert.equal(probe.ok, false)
+  assert.equal(probe.errorCode, "TIMEOUT")
+  assert.match(String(probe.error), /TIMEOUT/u)
+  assert.equal(probe.localHome, home)
+  assert.equal(Date.now() - started < 5_000, true)
+  assert.doesNotMatch(String(probe.error), /\/dev\/null|bad permissions|PRIVATE KEY/iu)
 })

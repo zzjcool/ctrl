@@ -31,6 +31,7 @@ function actionLabel(action) {
 function credentialText(machine) {
   if (machine.kind === "local") return t("machines.local-machine-needs-no-credentials")
   if (machine.authType === "key") return machine.hasCredential ? t("machines.saved-private-key-0", [machine.credentialHint]) : t("machines.key-not-saved")
+  if (machine.authType === "local") return t("machines.local-ssh-default-mode")
   return t("machines.use-local-ssh-agent")
 }
 
@@ -95,9 +96,68 @@ async function fetchSshAgentStatus() {
   }
 }
 
+async function fetchLocalSshStatus() {
+  try {
+    const data = await request(`${MACHINES_API}/ssh-local`)
+    const value = data && typeof data === "object" ? data : null
+    if (!value) return null
+    const config = value.config && typeof value.config === "object" ? value.config : {}
+    const agent = value.agent && typeof value.agent === "object" ? value.agent : {}
+    const identities = Array.isArray(value.identities)
+      ? value.identities
+        .filter((entry) => entry && typeof entry === "object" && typeof entry.name === "string")
+        .map((entry) => ({
+          name: entry.name,
+          exists: entry.exists === true,
+          regularFile: entry.regularFile === true,
+          readable: entry.readable === true,
+          modeOk: entry.modeOk === true,
+          usable: entry.usable === true,
+        }))
+      : []
+    const reason = value.reason === "config-unreadable" || value.reason === "no-identity-or-config" ? value.reason : ""
+    const agentReason = agent.reason === "unset" || agent.reason === "unreachable" || agent.reason === "empty" || agent.reason === "unavailable" ? agent.reason : ""
+    return {
+      home: typeof value.home === "string" ? value.home : "",
+      sshDir: typeof value.sshDir === "string" ? value.sshDir : "",
+      config: {
+        path: typeof config.path === "string" ? config.path : "",
+        displayPath: typeof config.displayPath === "string" ? config.displayPath : "~/.ssh/config",
+        exists: config.exists === true,
+        readable: config.readable === true,
+      },
+      identities,
+      agent: { available: agent.available === true, reason: agentReason },
+      available: value.available === true,
+      hasConfig: value.hasConfig === true,
+      hasUsableIdentity: value.hasUsableIdentity === true,
+      reason,
+    }
+  } catch {
+    return null
+  }
+}
+
+function localSshHintText(status) {
+  if (!status || typeof status !== "object") return ""
+  const home = status.home || "~"
+  const sshDir = status.sshDir || `${home}/.ssh`
+  const usableNames = (Array.isArray(status.identities) ? status.identities : [])
+    .filter((entry) => entry && entry.usable === true && typeof entry.name === "string")
+    .map((entry) => entry.name)
+  if (status.reason === "config-unreadable") return t("machines.local-ssh-status-config-unreadable", [home])
+  if (status.available === true) {
+    if (status.hasConfig === true && usableNames.length > 0) return t("machines.local-ssh-status-available-both", [home, usableNames.join(", ")])
+    if (status.hasConfig === true) return t("machines.local-ssh-status-available-config", [home])
+    if (usableNames.length > 0) return t("machines.local-ssh-status-available-key", [home, usableNames.join(", ")])
+    if (status.agent && status.agent.available === true) return t("machines.local-ssh-status-available-agent", [home])
+  }
+  return t("machines.local-ssh-status-unavailable", [home, sshDir])
+}
+
 function sshAgentHintText(status) {
   if (status && status.available === true) return t("machines.agent-status-available")
   return t("machines.agent-status-unavailable")
 }
 
-export { actionLabel, credentialText, healthSummary, hostKeyText, auditDetailText, conflictReasons, stepWord, stepTone, fetchSshAgentStatus, sshAgentHintText }
+export { actionLabel, credentialText, healthSummary, hostKeyText, auditDetailText, conflictReasons, stepWord, stepTone, fetchSshAgentStatus, sshAgentHintText, fetchLocalSshStatus, localSshHintText }

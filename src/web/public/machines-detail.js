@@ -8,7 +8,7 @@ import { closeDetail, openDetail, setDetailTitle } from "./work.js"
 import { isRemoteMachine, machineNameOf, machineStateLabel, machineStateTone, normalizeMachine, parseTagInput } from "./machine-common.js"
 import { formatHash } from "./route.js"
 import { absoluteTime } from "./time-format.js"
-import { actionLabel, auditDetailText, conflictReasons, credentialText, fetchSshAgentStatus, healthSummary, hostKeyText, sshAgentHintText, stepTone, stepWord } from "./machines-format.js"
+import { actionLabel, auditDetailText, conflictReasons, credentialText, fetchLocalSshStatus, fetchSshAgentStatus, healthSummary, hostKeyText, localSshHintText, sshAgentHintText, stepTone, stepWord } from "./machines-format.js"
 import { machineCredentialForm, machineEditForm, editDraftProblem } from "./machines-edit-ui.js"
 import { machineErrorDetail } from "./machines-draft-test.js"
 
@@ -47,6 +47,7 @@ function detailState(id, machine) {
     credentialType: "agent",
     credentialError: "",
     agentStatus: null,
+    localSshStatus: null,
     credentialDraftKey: "",
     editDraftTest: { result: null, error: "", seq: 0, confirmed: null },
     credentialDraftTest: { result: null, error: "", seq: 0, confirmed: null },
@@ -153,7 +154,7 @@ function connectionSection(state) {
       if (state.busy === "credential-test") state.busy = ""
       if (state.credentialAbort) state.credentialAbort.abort()
       state.credentialDraftTest = { ...state.credentialDraftTest, seq: state.credentialDraftTest.seq + 1, result: null, error: "", confirmed: null }
-      if (state.credentialOpen) state.credentialType = machine.authType === "key" ? "key" : "agent"
+      if (state.credentialOpen) state.credentialType = machine.authType === "key" ? "key" : machine.authType === "local" ? "local" : "agent"
       renderDetail(state)
     })
     children.push(editCred)
@@ -410,12 +411,21 @@ export async function openMachineDetail(id) {
     fill(target, [machineDetailSkeleton()])
   }
   void loadDetail(state)
+  void fetchLocalSshStatus().then((status) => {
+    if (detail !== state) return
+    state.localSshStatus = status
+    const node = byId("machine-credential-local-status")
+    if (!node) return
+    node.hidden = state.credentialType !== "local" || !status
+    node.textContent = status ? localSshHintText(status) : ""
+    node.dataset.localAvailable = status && status.available ? "true" : "false"
+  })
   void fetchSshAgentStatus().then((status) => {
     if (detail !== state) return
     state.agentStatus = status
     const node = byId("machine-credential-agent-status")
     if (!node) return
-    node.hidden = false
+    node.hidden = state.credentialType !== "agent"
     node.textContent = sshAgentHintText(status)
     node.dataset.agentAvailable = status.available ? "true" : "false"
   })
@@ -610,7 +620,7 @@ async function deleteMachine(state) {
 async function saveCredential(state, select, keyBox, errorNode) {
   if (state.busy !== "") return
   const privateKey = keyBox.value
-  const type = select.value === "key" || privateKey.trim() !== "" ? "key" : "agent"
+  const type = select.value === "key" ? "key" : select.value === "agent" ? "agent" : "local"
   if (type === "key" && privateKey.trim() === "") {
     state.credentialError = t("machines.paste-your-ssh-private-key")
     errorNode.hidden = false
@@ -621,7 +631,7 @@ async function saveCredential(state, select, keyBox, errorNode) {
   state.credentialError = ""
   renderDetail(state)
   try {
-    const body = type === "key" ? { type: "key", privateKey } : { type: "agent" }
+    const body = type === "key" ? { type: "key", privateKey } : type === "agent" ? { type: "agent" } : { type: "local" }
     const raw = await request(`${machinePath(state.id)}/credential`, { method: "POST", body })
     keyBox.value = ""
     state.credentialDraftKey = ""

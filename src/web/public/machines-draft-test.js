@@ -37,6 +37,7 @@ function draftSummaryText(result) {
   if (result.state === "host_key_changed" || code === "HOST_KEY_CHANGED") return t("machines.host-key-changed-connection-blocked")
   if (code === "AUTH_AGENT_UNAVAILABLE") return t("machines.draft-test-auth-agent-unavailable")
   if (code === "AUTH_KEY_INVALID") return t("machines.draft-test-auth-key-invalid")
+  if (code === "AUTH_LOCAL_UNAVAILABLE") return t("machines.draft-test-auth-local-unavailable")
   if (code === "AUTH_FAILED") return t("machines.draft-test-auth-failed")
   if (code === "MACHINE_OFFLINE") return t("machines.draft-test-offline")
   if (code === "TIMEOUT") return t("machines.draft-test-timeout")
@@ -47,9 +48,11 @@ function draftSummaryText(result) {
 function machineErrorDetail(result) {
   if (!result || typeof result !== "object") return ""
   const code = typeof result.errorCode === "string" ? result.errorCode : ""
+  const localHome = typeof result.localHome === "string" && result.localHome !== "" ? result.localHome : ""
   if (code === "AUTH_AGENT_UNAVAILABLE") return t("machines.error-detail-auth-agent-unavailable")
-  if (code === "AUTH_KEY_INVALID") return t("machines.error-detail-auth-key-invalid")
-  if (code === "AUTH_FAILED") return t("machines.error-detail-auth-failed")
+  if (code === "AUTH_KEY_INVALID") return localHome !== "" ? t("machines.error-detail-auth-key-invalid-local", [localHome]) : t("machines.error-detail-auth-key-invalid")
+  if (code === "AUTH_LOCAL_UNAVAILABLE") return t("machines.error-detail-auth-local-unavailable", [localHome !== "" ? localHome : "~"])
+  if (code === "AUTH_FAILED") return localHome !== "" ? t("machines.error-detail-auth-failed-local", [localHome]) : t("machines.error-detail-auth-failed")
   return typeof result.error === "string" ? result.error : code
 }
 

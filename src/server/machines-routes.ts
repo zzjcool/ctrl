@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { MachineError, MachineService } from "../machines/service.ts"
-import { inspectSshAgent } from "../machines/ssh.ts"
+import { inspectLocalSshEnvironment, inspectSshAgent } from "../machines/ssh.ts"
 import { MAX_SSH_CONFIG_TEXT_BYTES, sshConfigHome } from "../machines/ssh-config.ts"
 import { HttpError, readJson, sendJson } from "./http.ts"
 import { methodNotAllowed, notFound } from "./route-shared.ts"
@@ -117,6 +117,53 @@ async function handleAction(
   return true
 }
 
+async function handleSshInspectionRoute(
+  request: IncomingMessage,
+  response: ServerResponse,
+  ctx: AppContext,
+  url: URL,
+  method: string,
+  segments: string[],
+  service: MachineService,
+): Promise<boolean> {
+  if (segments.length === 4 && segments[2] === "ssh-config" && segments[3] === "parse") {
+    if (method !== "POST") {
+      methodNotAllowed(response, method)
+      return true
+    }
+    const body = await readJson(request, { maxBytes: MAX_SSH_CONFIG_TEXT_BYTES * 2 + 4096 })
+    const parsed = await withMachineErrors(() => service.sshConfigCandidatesFromText(body.text, body.origin))
+    sendJson(response, 200, parsed)
+    return true
+  }
+  if (segments.length !== 3) return false
+  if (segments[2] === "ssh-config") {
+    if (method !== "GET") {
+      methodNotAllowed(response, method)
+      return true
+    }
+    sendJson(response, 200, service.sshConfigCandidates(ctx.env.CTRL_CONTAINER === "1"))
+    return true
+  }
+  if (segments[2] === "ssh-agent") {
+    if (method !== "GET") {
+      methodNotAllowed(response, method)
+      return true
+    }
+    sendJson(response, 200, await inspectSshAgent(process.env))
+    return true
+  }
+  if (segments[2] === "ssh-local") {
+    if (method !== "GET") {
+      methodNotAllowed(response, method)
+      return true
+    }
+    sendJson(response, 200, await inspectLocalSshEnvironment(ctx.env, sshConfigHome(ctx.env)))
+    return true
+  }
+  return false
+}
+
 export async function handleMachinesRoutes(
   request: IncomingMessage,
   response: ServerResponse,
@@ -134,16 +181,7 @@ export async function handleMachinesRoutes(
   const id = segments[2] === undefined ? undefined : decodeMachineId(segments[2])
   const action = segments[3]
   try {
-    if (segments.length === 4 && segments[2] === "ssh-config" && segments[3] === "parse") {
-      if (method !== "POST") {
-        methodNotAllowed(response, method)
-        return true
-      }
-      const body = await readJson(request, { maxBytes: MAX_SSH_CONFIG_TEXT_BYTES * 2 + 4096 })
-      const parsed = await withMachineErrors(() => service.sshConfigCandidatesFromText(body.text, body.origin))
-      sendJson(response, 200, parsed)
-      return true
-    }
+    if (await handleSshInspectionRoute(request, response, ctx, url, method, segments, service)) return true
     if (segments.length === 3 && segments[2] === "test") {
       if (method !== "POST") {
         methodNotAllowed(response, method)
@@ -161,22 +199,6 @@ export async function handleMachinesRoutes(
       } finally {
         request.off("aborted", abort)
       }
-      return true
-    }
-    if (segments.length === 3 && segments[2] === "ssh-config") {
-      if (method !== "GET") {
-        methodNotAllowed(response, method)
-        return true
-      }
-      sendJson(response, 200, service.sshConfigCandidates(ctx.env.CTRL_CONTAINER === "1"))
-      return true
-    }
-    if (segments.length === 3 && segments[2] === "ssh-agent") {
-      if (method !== "GET") {
-        methodNotAllowed(response, method)
-        return true
-      }
-      sendJson(response, 200, await inspectSshAgent(process.env))
       return true
     }
     if (id === undefined) {

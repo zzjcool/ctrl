@@ -897,7 +897,7 @@ test("credential draft test authenticates without saving credentials or leaking 
         firstButtonText: buttons[0] ? (buttons[0].textContent || '').trim() : '',
       }
     })()`)
-    assert.deepEqual(formFacts.options, ["agent", "key"])
+    assert.deepEqual(formFacts.options, ["local", "key", "agent"])
     assert.equal(formFacts.keyTag, "TEXTAREA")
     assert.equal(formFacts.saveText, "保存凭据")
     assert.equal(formFacts.firstButtonText, "取消")

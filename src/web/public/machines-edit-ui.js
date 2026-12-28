@@ -1,7 +1,7 @@
 import { t } from "./i18n.js"
 import { messageOf } from "./api.js"
 import { el } from "./web-utils.js"
-import { sshAgentHintText } from "./machines-format.js"
+import { localSshHintText, sshAgentHintText } from "./machines-format.js"
 import { draftTestPanel, matchesConfirmed, requestDraftTest } from "./machines-draft-test.js"
 
 function focusDraftControl(selector) {
@@ -163,12 +163,12 @@ function credentialFields(state, actions) {
   const select = el("select", "machines-input machines-select", null)
   select.id = "machine-credential-type"
   select.setAttribute("aria-label", t("machines.credential-type"))
-  for (const [value, label] of [["agent", t("machines.use-local-ssh-agent")], ["key", t("machines.import-private-key")]]) {
+  for (const [value, label] of [["local", t("machines.use-local-ssh-config")], ["key", t("machines.import-private-key")], ["agent", t("machines.use-local-ssh-agent")]]) {
     const option = el("option", null, label)
     option.value = value
     select.append(option)
   }
-  select.value = state.credentialType
+  select.value = state.credentialType === "key" || state.credentialType === "agent" || state.credentialType === "local" ? state.credentialType : "local"
   const keyBox = el("textarea", "machines-input machines-key-input")
   keyBox.id = "machine-credential-key"
   keyBox.setAttribute("aria-label", t("machines.ssh-private-key"))
@@ -179,7 +179,7 @@ function credentialFields(state, actions) {
   keyBox.hidden = state.credentialType !== "key"
   keyBox.value = state.credentialDraftKey || ""
   select.addEventListener("change", () => {
-    state.credentialType = select.value === "key" ? "key" : "agent"
+    state.credentialType = select.value === "key" ? "key" : select.value === "agent" ? "agent" : "local"
     keyBox.hidden = state.credentialType !== "key"
     if (state.credentialType !== "key") {
       keyBox.value = ""
@@ -196,7 +196,7 @@ function credentialFields(state, actions) {
 
 async function runCredentialDraftTest(state, actions, confirmFingerprint = "") {
   if (state.busy !== "" || !state.credentialOpen) return
-  const type = state.credentialType === "key" ? "key" : "agent"
+  const type = state.credentialType === "key" ? "key" : state.credentialType === "agent" ? "agent" : "local"
   const privateKey = String(state.credentialDraftKey || "")
   if (type === "key" && privateKey.trim() === "") {
     state.credentialDraftTest = { ...state.credentialDraftTest, seq: state.credentialDraftTest.seq + 1, error: t("machines.paste-your-ssh-private-key"), result: null }
@@ -204,7 +204,8 @@ async function runCredentialDraftTest(state, actions, confirmFingerprint = "") {
     focusDraftControl(".machine-credential-test")
     return
   }
-  const payload = { machineId: state.id, auth: type === "key" ? { type: "key", privateKey } : { type: "agent" } }
+  const auth = type === "key" ? { type: "key", privateKey } : type === "agent" ? { type: "agent" } : { type: "local" }
+  const payload = { machineId: state.id, auth }
   const host = state.machine && state.machine.host ? state.machine.host : ""
   const port = state.machine && state.machine.port ? state.machine.port : 22
   if (confirmFingerprint !== "") {
@@ -245,11 +246,21 @@ export function machineCredentialForm(state, actions) {
   error.setAttribute("role", "alert")
   error.hidden = state.credentialError === ""
   error.textContent = state.credentialError
+  const credentialType = state.credentialType === "key" ? "key" : state.credentialType === "agent" ? "agent" : "local"
+  const localHint = el("p", "machine-wizard-hint machine-local-ssh-hint", t("machines.local-ssh-hint"))
+  localHint.hidden = credentialType !== "local"
+  const localStatus = el("p", "machine-wizard-hint machine-local-ssh-status")
+  localStatus.id = "machine-credential-local-status"
+  localStatus.setAttribute("role", "status")
+  localStatus.hidden = credentialType !== "local" || !state.localSshStatus
+  localStatus.dataset.localAvailable = state.localSshStatus ? (state.localSshStatus.available ? "true" : "false") : ""
+  localStatus.textContent = state.localSshStatus ? localSshHintText(state.localSshStatus) : ""
   const agentHint = el("p", "machine-wizard-hint machine-agent-hint", t("machines.agent-hint"))
+  agentHint.hidden = credentialType !== "agent"
   const agentStatus = el("p", "machine-wizard-hint machine-agent-status")
   agentStatus.id = "machine-credential-agent-status"
   agentStatus.setAttribute("role", "status")
-  agentStatus.hidden = !state.agentStatus
+  agentStatus.hidden = credentialType !== "agent" || !state.agentStatus
   agentStatus.dataset.agentAvailable = state.agentStatus ? (state.agentStatus.available ? "true" : "false") : ""
   agentStatus.textContent = state.agentStatus ? sshAgentHintText(state.agentStatus) : ""
   const testNode = draftTestPanel({
@@ -271,7 +282,7 @@ export function machineCredentialForm(state, actions) {
   cancel.addEventListener("click", () => actions.closeCredential(state))
   const actionsRow = el("div", "machine-detail-actions")
   actionsRow.append(cancel, test, save)
-  box.append(fields.select, fields.keyBox, agentHint, agentStatus, error)
+  box.append(fields.select, fields.keyBox, localHint, localStatus, agentHint, agentStatus, error)
   if (testNode) box.append(testNode)
   box.append(actionsRow)
   return box

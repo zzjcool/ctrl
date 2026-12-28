@@ -425,7 +425,7 @@ async function assertStepOneLabels(page: PageContext, label: string): Promise<vo
   assert.ok(facts.total > 0, `${label}: wizard form has controls`)
   assert.deepEqual(facts.missing, [], `${label}: controls without a label: ${facts.missing.join(', ')}`)
   assert.deepEqual(facts.buttons, [], `${label}: buttons without accessible text: ${facts.buttons.join(', ')}`)
-  assert.equal(facts.radios, 2, `${label}: local key/agent radios exist (${facts.radios})`)
+  assert.equal(facts.radios, 3, `${label}: local/key/agent radios exist (${facts.radios})`)
   assert.equal(facts.selects, 0, `${label}: wizard has no root access select (${facts.selects})`)
   assert.equal(facts.rootFields, 0, `${label}: wizard has no directory fields`)
   assert.ok(facts.fileLabels["machine-ssh-local-file"] !== "", `${label}: local config file input has a label`)

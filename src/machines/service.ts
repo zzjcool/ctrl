@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 import type { Machine, MachineHealth, MachineHostKey, MachineState } from "../shared/machine-types.ts"
 import {
   LOCAL_MACHINE_ID,
+  LOCAL_SSH_AUTH_REF,
   localMachine,
   machineAllowedByRolePolicy,
   maskFingerprint,
@@ -26,6 +27,7 @@ import {
   knownHostsEntryName,
   probeSshMachine,
   readPinnedHostKey,
+  resolveLocalSshHostname,
   scanHostKeys,
   testSshConnection,
   writeKnownHostsEntry,
@@ -193,6 +195,8 @@ export class MachineService {
       writeMachineCredential(this.ctrlRoot, credentialRef, auth.privateKey as string)
     } else if (auth.type === "secret-ref") {
       credentialRef = auth.ref as string
+    } else if (auth.type === "local") {
+      credentialRef = LOCAL_SSH_AUTH_REF
     }
     try {
       this.db
@@ -439,6 +443,8 @@ export class MachineService {
     let nextRef: string | null = machine.credentialRef ?? null
     if (type === "agent") {
       nextRef = null
+    } else if (type === "local") {
+      nextRef = LOCAL_SSH_AUTH_REF
     } else if (type === "secret-ref") {
       if (typeof input.ref !== "string" || !input.ref.startsWith("secret://")) {
         throw new MachineError(400, "credential ref must start with secret://")
@@ -465,7 +471,7 @@ export class MachineService {
       machineId: machine.id,
       actor,
       action: "credential",
-      detail: { authType: nextRef === null ? "agent" : "key" },
+      detail: { authType: nextRef === null ? "agent" : nextRef === LOCAL_SSH_AUTH_REF ? "local" : "key" },
     })
     return this.view(machine.id, { detail: true })
   }
@@ -515,7 +521,7 @@ export class MachineService {
         steps: { reach: { ok: false }, hostKey: { ok: false, state: "error" }, auth: { ok: false, skipped: true }, probe: { ok: false, skipped: true } },
       }
     }
-    const result = await testSshConnection(machine, this.ctrlRoot, options)
+    const result = await testSshConnection(machine, this.ctrlRoot, { ...options, homeDir: this.homeDir })
     let nextHostKey = machine.hostKey
     if (result.steps.hostKey.state === "trusted" && result.steps.hostKey.fingerprint !== undefined) {
       nextHostKey = {
@@ -546,6 +552,7 @@ export class MachineService {
       needsTrust: result.needsTrust,
       ...(result.errorCode === undefined ? {} : { errorCode: result.errorCode }),
       ...(result.error === undefined ? {} : { error: result.error }),
+      ...(result.localHome === undefined ? {} : { localHome: result.localHome }),
       steps: result.steps,
       ...(result.steps.hostKey.fingerprint === undefined
         ? {}
@@ -584,9 +591,12 @@ export class MachineService {
     if (fingerprint === "") throw new MachineError(400, "fingerprint is required and must exactly match the tested fingerprint")
     const replace = input.replace === true
     if (machine.host === undefined) throw new MachineError(400, "machine host is missing")
+    const scanHost = machine.credentialRef === LOCAL_SSH_AUTH_REF
+      ? await resolveLocalSshHostname(machine.host, { homeDir: this.homeDir })
+      : machine.host
     let candidates
     try {
-      candidates = await scanHostKeys(machine.host, machine.port ?? 22)
+      candidates = await scanHostKeys(scanHost, machine.port ?? 22)
     } catch (error) {
       const failure = isMachineFailure(error) ? error : undefined
       throw new MachineError(502, failure?.message ?? (error instanceof Error ? error.message : String(error)), {
@@ -644,12 +654,12 @@ export class MachineService {
     if (pinned === undefined) {
       return { ok: false, errorCode: "HOST_KEY_UNKNOWN", error: "HOST_KEY_UNKNOWN: trust the host key first" }
     }
-    const outcome = await probeSshMachine(machine, this.ctrlRoot, { pinned: true })
+    const outcome = await probeSshMachine(machine, this.ctrlRoot, { pinned: true, homeDir: this.homeDir })
     if (!outcome.ok) {
       const state = outcome.errorCode === "HOST_KEY_CHANGED" ? "host_key_changed" : isAuthFailureCode(outcome.errorCode) ? "auth_failed" : outcome.errorCode === "MACHINE_OFFLINE" ? "offline" : machine.state
       if (state !== machine.state) this.db.prepare("UPDATE machines SET state = ?, updated_at = ? WHERE id = ?").run(state, this.stamp(), machine.id)
       recordMachineAudit(this.db, { machineId: machine.id, actor: "human", action: "probe", ok: false, detail: { errorCode: outcome.errorCode ?? "UNKNOWN" } })
-      return { ok: false, errorCode: outcome.errorCode, error: outcome.error, latencyMs: outcome.latencyMs }
+      return { ok: false, errorCode: outcome.errorCode, error: outcome.error, latencyMs: outcome.latencyMs, ...(outcome.localHome === undefined ? {} : { localHome: outcome.localHome }) }
     }
     const health: MachineHealth = {
       checkedAt: this.stamp(),

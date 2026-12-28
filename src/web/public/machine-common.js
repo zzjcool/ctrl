@@ -99,7 +99,7 @@ function normalizeMachine(raw) {
   const health = normalizeHealth(value.health)
   const hostKey = normalizeHostKey(value.hostKey)
   const authType = textOf(value.authType) || (id === LOCAL_ID ? "local" : value.hasCredential === true ? "key" : "agent")
-  const credentialHint = textOf(value.credentialHint) || (authType === "agent" ? "ssh-agent" : "••••")
+  const credentialHint = textOf(value.credentialHint) || (authType === "agent" ? "ssh-agent" : authType === "local" ? "local-ssh" : "••••")
   const state = textOf(value.state) || "unknown"
   return {
     id,

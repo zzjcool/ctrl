@@ -8,6 +8,7 @@ import type {
 } from "../shared/machine-types.ts"
 import {
   LOCAL_MACHINE_ID,
+  LOCAL_SSH_AUTH_REF,
   localMachine,
   maskFingerprint,
   parseRoleMachinePolicy,
@@ -212,8 +213,9 @@ export function machineView(machine: Machine, ctrlRoot: string, options: { detai
     }
   }
   const credential = machineCredentialMask(ctrlRoot, machine.credentialRef)
-  const isAgent = machine.credentialRef === undefined || machine.credentialRef === ""
-  const authType = isAgent ? "agent" : "key"
+  const isLocalSsh = machine.credentialRef === LOCAL_SSH_AUTH_REF
+  const isAgent = !isLocalSsh && (machine.credentialRef === undefined || machine.credentialRef === "")
+  const authType = isLocalSsh ? "local" : isAgent ? "agent" : "key"
   const roles = options.roles ?? []
   const maskedHostKey =
     machine.hostKey === undefined
@@ -233,7 +235,7 @@ export function machineView(machine: Machine, ctrlRoot: string, options: { detai
     username: machine.username,
     authType,
     hasCredential: credential.hasCredential,
-    credentialHint: credential.hasCredential ? credential.credentialHint : authType === "agent" ? "ssh-agent" : "••••",
+    credentialHint: credential.hasCredential ? credential.credentialHint : authType === "agent" ? "ssh-agent" : authType === "local" ? "local-ssh" : "••••",
     tags: machine.tags,
     policy: machine.policy,
     state: machine.policy.disabled ? "disabled" : machine.state,

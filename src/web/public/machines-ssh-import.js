@@ -336,6 +336,7 @@ function applyKeyFile(state, file, text) {
     refs.privateKey.value = text
     refs.privateKey.hidden = false
   }
+  if (refs.authLocal) refs.authLocal.checked = false
   if (refs.authKey) refs.authKey.checked = true
   if (refs.authAgent) refs.authAgent.checked = false
   if (refs.authConfig) refs.authConfig.checked = false
@@ -767,6 +768,7 @@ export function sshConfigIdentityPicker(state) {
     state.form.sshConfigIdentityIndex = Number.isInteger(next) ? next : 0
     state.form.authType = "ssh-config"
     state.form.authChoice = "ssh-config"
+    if (state.refs.authLocal) state.refs.authLocal.checked = false
     if (state.refs.authConfig) state.refs.authConfig.checked = true
     if (state.refs.privateKey) state.refs.privateKey.hidden = true
     syncPrivateKeyFileVisibility(state, false)

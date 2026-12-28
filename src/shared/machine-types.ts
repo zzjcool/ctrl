@@ -13,6 +13,7 @@ export const MACHINE_ERROR_CODES = [
   "AUTH_FAILED",
   "AUTH_AGENT_UNAVAILABLE",
   "AUTH_KEY_INVALID",
+  "AUTH_LOCAL_UNAVAILABLE",
   "HOST_KEY_UNKNOWN",
   "HOST_KEY_CHANGED",
   "PERMISSION_DENIED",
@@ -27,12 +28,14 @@ export const MACHINE_ERROR_CODES = [
 
 export type MachineErrorCode = (typeof MACHINE_ERROR_CODES)[number]
 
+export const LOCAL_SSH_AUTH_REF = "auth://local"
+
 export type MachineKind = "local" | "ssh"
 
 export type MachineState = "unknown" | "online" | "offline" | "auth_failed" | "host_key_changed" | "disabled"
 
 export interface MachineAuth {
-  type: "agent" | "key" | "secret-ref"
+  type: "agent" | "local" | "key" | "secret-ref"
   ref?: string
 }
 

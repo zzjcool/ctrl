@@ -5,8 +5,14 @@ import net from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import type { Machine, MachineErrorCode, MachineHealth, MachineHostKey } from "../shared/machine-types.ts"
+import { LOCAL_SSH_AUTH_REF } from "../shared/machine-types.ts"
 import { knownHostsAlias, machineCredentialRef, knownHostsFile, readMachineCredential } from "./secrets.ts"
 import { encryptedPrivateKey, looksLikePrivateKey } from "./ssh-config.ts"
+import { inspectLocalSshEnvironment, localIdentityArgs, localSshEnv, localSshHome, localSshUnavailableMessage, readableLocalConfigPath, resolveLocalSshHostname } from "./ssh-local.ts"
+import { inspectSshAgent, runTool, sshAgentUnavailableMessage } from "./ssh-tool.ts"
+
+export { inspectSshAgent, type SshAgentStatus, type SshAgentUnavailableReason } from "./ssh-tool.ts"
+export { inspectLocalSshEnvironment, localSshUnavailableMessage, resolveLocalSshHostname, type LocalSshConfigStatus, type LocalSshEnvironmentStatus, type LocalSshIdentityStatus } from "./ssh-local.ts"
 
 export const SSH_CONNECT_TIMEOUT_SEC = 15
 export const MAX_PRIVATE_KEY_BYTES = 128 * 1024
@@ -76,56 +82,6 @@ export function tcpReach(host: string, port: number, timeoutMs = 5_000): Promise
   })
 }
 
-function runTool(command: string, args: string[], timeoutMs: number, env: NodeJS.ProcessEnv = process.env): Promise<{ code: number | null; stdout: Buffer; stderr: Buffer; timedOut: boolean }> {
-  return new Promise((resolve) => {
-    const stdout: Buffer[] = []
-    const stderr: Buffer[] = []
-    let timedOut = false
-    let settled = false
-    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], env })
-    const finish = (code: number | null): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve({ code, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr), timedOut })
-    }
-    const timer = setTimeout(() => {
-      timedOut = true
-      child.kill("SIGKILL")
-    }, timeoutMs)
-    timer.unref?.()
-    child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk))
-    child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk))
-    child.once("error", () => finish(null))
-    child.once("close", (code) => finish(code))
-  })
-}
-
-export type SshAgentUnavailableReason = "unset" | "unreachable" | "empty" | "unavailable"
-
-export interface SshAgentStatus {
-  available: boolean
-  reason?: SshAgentUnavailableReason
-}
-
-export async function inspectSshAgent(env: NodeJS.ProcessEnv = process.env, timeoutMs = 4_000): Promise<SshAgentStatus> {
-  const socket = typeof env.SSH_AUTH_SOCK === "string" ? env.SSH_AUTH_SOCK.trim() : ""
-  if (socket === "") return { available: false, reason: "unset" }
-  const result = await runTool("ssh-add", ["-l"], timeoutMs, env)
-  if (result.timedOut) return { available: false, reason: "unavailable" }
-  if (result.code === 0) return { available: true }
-  if (result.code === 1) return { available: false, reason: "empty" }
-  if (result.code === 2) return { available: false, reason: "unreachable" }
-  return { available: false, reason: "unavailable" }
-}
-
-export function sshAgentUnavailableMessage(reason: SshAgentUnavailableReason): string {
-  if (reason === "unset") return "ssh-agent is not available in the ctrl service environment (SSH_AUTH_SOCK is not set); import a private key or SSH config instead"
-  if (reason === "empty") return "ssh-agent on the ctrl service has no loaded keys; add a key on the ctrl host or import a private key or SSH config instead"
-  if (reason === "unreachable") return "ssh-agent is not reachable from the ctrl service (SSH_AUTH_SOCK is stale or inaccessible); import a private key or SSH config instead"
-  return "ssh-agent is not available in the ctrl service environment; import a private key or SSH config instead"
-}
-
 export function validateSshPrivateKey(privateKey: string): string | undefined {
   if (typeof privateKey !== "string" || privateKey.trim() === "") return "private key credential is empty; re-import the private key"
   if (Buffer.byteLength(privateKey, "utf8") > MAX_PRIVATE_KEY_BYTES) return "private key is too large; import a private key within 128 KiB"
@@ -135,7 +91,7 @@ export function validateSshPrivateKey(privateKey: string): string | undefined {
 }
 
 export function isAuthFailureCode(code: MachineErrorCode | undefined): boolean {
-  return code === "AUTH_FAILED" || code === "AUTH_AGENT_UNAVAILABLE" || code === "AUTH_KEY_INVALID"
+  return code === "AUTH_FAILED" || code === "AUTH_AGENT_UNAVAILABLE" || code === "AUTH_KEY_INVALID" || code === "AUTH_LOCAL_UNAVAILABLE"
 }
 
 export async function scanHostKeys(host: string, port: number, timeoutMs = 8_000): Promise<HostKeyCandidate[]> {
@@ -263,6 +219,8 @@ export interface SshExecOptions {
   onData?: (chunk: Buffer) => void
   streamOnly?: boolean
   credential?: string
+  homeDir?: string
+  env?: NodeJS.ProcessEnv
 }
 
 interface PreparedKey {
@@ -284,14 +242,22 @@ function cleanupKeyFile(prepared: PreparedKey | undefined): void {
   } catch {}
 }
 
-export function sshBaseArgs(machine: Machine, ctrlRoot: string, keyFile?: string): string[] {
+export interface SshBaseOptions {
+  localConfig?: string
+  defaultIdentityFiles?: string[]
+}
+
+export function sshBaseArgs(machine: Machine, ctrlRoot: string, keyFile?: string, options: SshBaseOptions = {}): string[] {
   const host = machine.host ?? ""
   const port = machine.port ?? 22
   const username = machine.username ?? ""
   const alias = knownHostsAlias(machine.id)
   const knownHosts = knownHostsFile(ctrlRoot)
-  const args = [
-    "-F", "/dev/null",
+  const localMode = keyFile === undefined && machine.credentialRef === LOCAL_SSH_AUTH_REF
+  const args: string[] = []
+  if (!localMode) args.push("-F", "/dev/null")
+  else if (options.localConfig !== undefined) args.push("-F", options.localConfig)
+  args.push(
     "-o", "BatchMode=yes",
     "-o", "StrictHostKeyChecking=yes",
     "-o", `UserKnownHostsFile=${knownHosts}`,
@@ -311,9 +277,11 @@ export function sshBaseArgs(machine: Machine, ctrlRoot: string, keyFile?: string
     "-o", "PreferredAuthentications=publickey",
     "-o", "PasswordAuthentication=no",
     "-o", "KbdInteractiveAuthentication=no",
-  ]
+  )
   if (keyFile !== undefined) {
     args.push("-i", keyFile, "-o", "IdentitiesOnly=yes")
+  } else if (localMode) {
+    for (const file of options.defaultIdentityFiles ?? []) args.push("-i", file)
   } else {
     args.push("-o", "IdentityFile=none")
   }
@@ -388,12 +356,13 @@ function runSshProcess(
   timeoutMs: number,
   maxOutputBytes: number,
   options: SshExecOptions,
+  env: NodeJS.ProcessEnv,
 ): Promise<SshExecResult> {
   return new Promise<SshExecResult>((resolve, reject) => {
     const state: SshProcessState = { settled: false, timedOut: false, aborted: false, outputTruncated: false, stdout: [], stderr: [], stdoutBytes: 0, stderrBytes: 0 }
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn("ssh", args, { stdio: ["pipe", "pipe", "pipe"], env: process.env })
+      child = spawn("ssh", args, { stdio: ["pipe", "pipe", "pipe"], env })
     } catch (error) {
       cleanupKeyFile(prepared)
       reject(machineFailure("MACHINE_OFFLINE", error instanceof Error ? error.message : String(error)))
@@ -444,8 +413,13 @@ export async function execSsh(
     throw machineFailure("MACHINE_UNKNOWN", "not an SSH machine")
   }
   if (options.signal?.aborted) return abortedSshResult()
-  const usesKey = options.credential !== undefined || (machine.credentialRef !== undefined && machine.credentialRef !== "")
+  const localMode = options.credential === undefined && machine.credentialRef === LOCAL_SSH_AUTH_REF
+  const usesKey = options.credential !== undefined || (!localMode && machine.credentialRef !== undefined && machine.credentialRef !== "")
+  const homeDir = localSshHome(options.env, options.homeDir)
+  const env = localSshEnv(homeDir, options.env)
   let prepared: PreparedKey | undefined
+  let localConfig: string | undefined
+  let defaultIdentityFiles: string[] = []
   if (usesKey) {
     const credential = options.credential !== undefined
       ? options.credential
@@ -456,25 +430,37 @@ export async function execSsh(
     const invalid = validateSshPrivateKey(credential)
     if (invalid !== undefined) throw machineFailure("AUTH_KEY_INVALID", invalid)
     prepared = prepareKeyFile(credential)
+  } else if (localMode) {
+    const status = await inspectLocalSshEnvironment(env, homeDir)
+    if (!status.available) {
+      throw machineFailure("AUTH_LOCAL_UNAVAILABLE", localSshUnavailableMessage(status))
+    }
+    localConfig = readableLocalConfigPath(homeDir)
+    defaultIdentityFiles = localIdentityArgs(homeDir)
+    if (options.signal?.aborted) return abortedSshResult()
   } else {
-    const agent = await inspectSshAgent(process.env)
+    const agent = await inspectSshAgent(env)
     if (!agent.available) {
       throw machineFailure("AUTH_AGENT_UNAVAILABLE", sshAgentUnavailableMessage(agent.reason ?? "unavailable"))
     }
     if (options.signal?.aborted) return abortedSshResult()
   }
-  const args = [...sshBaseArgs(machine, ctrlRoot, prepared?.file), remoteCommand]
-  return await runSshProcess(args, prepared, options.timeoutMs ?? 20_000, options.maxOutputBytes ?? Number.POSITIVE_INFINITY, options)
+  const baseOptions: SshBaseOptions = {
+    ...(localConfig === undefined ? {} : { localConfig }),
+    ...(defaultIdentityFiles.length === 0 ? {} : { defaultIdentityFiles }),
+  }
+  const args = [...sshBaseArgs(machine, ctrlRoot, prepared?.file, baseOptions), remoteCommand]
+  return await runSshProcess(args, prepared, options.timeoutMs ?? 20_000, options.maxOutputBytes ?? Number.POSITIVE_INFINITY, options, env)
 }
 
-export function classifySshStderr(stderr: string, pinned: boolean): MachineErrorCode {
+export function classifySshStderr(stderr: string, pinned: boolean, options: { local?: boolean } = {}): MachineErrorCode {
   if (/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed|host key is known for|changed and you have requested strict checking/iu.test(stderr)) {
     return pinned ? "HOST_KEY_CHANGED" : "HOST_KEY_UNKNOWN"
   }
   if (/Load key|bad permissions|UNPROTECTED PRIVATE KEY FILE|Permissions .* are too open|invalid format|error in libcrypto/iu.test(stderr)) {
     return "AUTH_KEY_INVALID"
   }
-  if (/Could not open a connection to your authentication agent|Error connecting to agent/iu.test(stderr)) {
+  if (!options.local && /Could not open a connection to your authentication agent|Error connecting to agent/iu.test(stderr)) {
     return "AUTH_AGENT_UNAVAILABLE"
   }
   if (/Permission denied|Authentication failed|Too many authentication failures|no matching host key type/iu.test(stderr)) {
@@ -534,54 +520,63 @@ export interface SshProbeOutcome {
   errorCode?: MachineErrorCode
   error?: string
   stderr: string
+  localHome?: string
 }
 
 export async function probeSshMachine(
   machine: Machine,
   ctrlRoot: string,
-  options: { signal?: AbortSignal; timeoutMs?: number; pinned?: boolean; credential?: string } = {},
+  options: { signal?: AbortSignal; timeoutMs?: number; pinned?: boolean; credential?: string; homeDir?: string; env?: NodeJS.ProcessEnv } = {},
 ): Promise<SshProbeOutcome> {
   const started = Date.now()
   const pinned = options.pinned ?? readPinnedHostKey(ctrlRoot, machine) !== undefined
+  const localMode = options.credential === undefined && machine.credentialRef === LOCAL_SSH_AUTH_REF
+  const homeDir = localSshHome(options.env, options.homeDir)
   let result: SshExecResult
   try {
     result = await execSsh(machine, ctrlRoot, PROBE_SCRIPT, {
       timeoutMs: options.timeoutMs ?? 20_000,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(options.credential === undefined ? {} : { credential: options.credential }),
+      homeDir,
+      ...(options.env === undefined ? {} : { env: options.env }),
       maxOutputBytes: 64 * 1024,
     })
   } catch (error) {
     const failure = isMachineFailure(error) ? error : machineFailure("CONNECTION_LOST", error instanceof Error ? error.message : String(error))
-    return { ok: false, exitCode: null, latencyMs: Date.now() - started, errorCode: failure.code, error: failure.message, stderr: "" }
+    return { ok: false, exitCode: null, latencyMs: Date.now() - started, errorCode: failure.code, error: failure.message, stderr: "", ...(localMode ? { localHome: homeDir } : {}) }
   }
   const stderr = result.stderr.toString("utf8")
   if (result.aborted) {
-    return { ok: false, exitCode: result.exitCode, latencyMs: Date.now() - started, errorCode: "CANCELLED", error: "CANCELLED: operation aborted", stderr }
+    return { ok: false, exitCode: result.exitCode, latencyMs: Date.now() - started, errorCode: "CANCELLED", error: "CANCELLED: operation aborted", stderr, ...(localMode ? { localHome: homeDir } : {}) }
   }
   if (result.timedOut) {
-    return { ok: false, exitCode: result.exitCode, latencyMs: Date.now() - started, errorCode: "TIMEOUT", error: "TIMEOUT: connection timed out", stderr }
+    return { ok: false, exitCode: result.exitCode, latencyMs: Date.now() - started, errorCode: "TIMEOUT", error: "TIMEOUT: connection timed out", stderr, ...(localMode ? { localHome: homeDir } : {}) }
   }
   if (result.exitCode !== 0) {
-    const code = classifySshStderr(stderr, pinned)
+    const code = classifySshStderr(stderr, pinned, { local: localMode })
     const detail = stderr.trim().split(/\r?\n/u).filter((line) => line.trim() !== "").slice(-2).join(" ") || `ssh exited with ${String(result.exitCode)}`
     const prefix = code === "HOST_KEY_CHANGED"
       ? "host key changed; refusing to connect; verify the machine and re-trust from Machines UI"
       : code === "AUTH_FAILED"
-        ? "SSH authentication failed; check the selected private key, username and remote authorized_keys"
+        ? localMode
+          ? `local SSH authentication failed; check ~/.ssh/config and default keys under ${homeDir}/.ssh, username and remote authorized_keys, or import a private key`
+          : "SSH authentication failed; check local SSH config/default keys, the selected private key, username and remote authorized_keys"
         : code === "AUTH_AGENT_UNAVAILABLE"
           ? sshAgentUnavailableMessage("unavailable")
           : code === "AUTH_KEY_INVALID"
-            ? "private key authentication failed; re-import a valid unencrypted private key"
+            ? localMode
+              ? `local SSH key failed validation or has unsafe permissions; check default keys under ${homeDir}/.ssh (chmod 600) or import a private key`
+              : "private key authentication failed; re-import a valid unencrypted private key"
             : code === "MACHINE_OFFLINE"
               ? "machine is unreachable"
               : "SSH connection failed"
     const suffix = isAuthFailureCode(code) ? "" : ` (${detail})`
-    return { ok: false, exitCode: result.exitCode, latencyMs: Date.now() - started, errorCode: code, error: `${code}: ${prefix}${suffix}`, stderr }
+    return { ok: false, exitCode: result.exitCode, latencyMs: Date.now() - started, errorCode: code, error: `${code}: ${prefix}${suffix}`, stderr, ...(localMode ? { localHome: homeDir } : {}) }
   }
   const probe = parseProbeOutput(result.stdout.toString("utf8"))
   if (probe.os === undefined) {
-    return { ok: false, exitCode: result.exitCode, latencyMs: Date.now() - started, errorCode: "CONNECTION_LOST", error: "CONNECTION_LOST: probe returned no data", stderr }
+    return { ok: false, exitCode: result.exitCode, latencyMs: Date.now() - started, errorCode: "CONNECTION_LOST", error: "CONNECTION_LOST: probe returned no data", stderr, ...(localMode ? { localHome: homeDir } : {}) }
   }
   return { ok: true, exitCode: 0, probe, latencyMs: Date.now() - started, stderr }
 }
@@ -608,6 +603,7 @@ export interface ConnectionTestResult {
   hostKey?: MachineHostKey
   errorCode?: MachineErrorCode
   error?: string
+  localHome?: string
 }
 
 async function checkSshHostKey(
@@ -615,8 +611,9 @@ async function checkSshHostKey(
   ctrlRoot: string,
   pinned: PinnedHostKey | undefined,
   steps: ConnectionTestSteps,
+  hostOverride?: string,
 ): Promise<{ ok: true; pinned: PinnedHostKey } | { ok: false; result: ConnectionTestResult }> {
-  const host = machine.host as string
+  const host = hostOverride ?? (machine.host as string)
   let candidates: HostKeyCandidate[]
   try {
     candidates = await scanHostKeys(host, machine.port ?? 22)
@@ -688,14 +685,15 @@ function probeFailureResult(
       steps,
       errorCode: code,
       error: probe.error,
+      ...(probe.localHome === undefined ? {} : { localHome: probe.localHome }),
     }
   }
   steps.auth = { ok: false, error: probe.error }
   steps.probe = { ok: false, error: probe.error }
-  return { state: "offline", needsTrust: false, steps, errorCode: code, error: probe.error }
+  return { state: "offline", needsTrust: false, steps, errorCode: code, error: probe.error, ...(probe.localHome === undefined ? {} : { localHome: probe.localHome }) }
 }
 
-export async function testSshConnection(machine: Machine, ctrlRoot: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<ConnectionTestResult> {
+export async function testSshConnection(machine: Machine, ctrlRoot: string, options: { signal?: AbortSignal; timeoutMs?: number; homeDir?: string; env?: NodeJS.ProcessEnv } = {}): Promise<ConnectionTestResult> {
   const steps: ConnectionTestSteps = {
     reach: { ok: false },
     hostKey: { ok: false, state: "error" },
@@ -705,15 +703,24 @@ export async function testSshConnection(machine: Machine, ctrlRoot: string, opti
   if (machine.host === undefined || machine.host === "" || machine.username === undefined || machine.username === "") {
     return { state: "offline", needsTrust: false, steps, errorCode: "MACHINE_UNKNOWN", error: "MACHINE_UNKNOWN: machine host/username is missing" }
   }
-  const reach = await tcpReach(machine.host, machine.port ?? 22, Math.min(options.timeoutMs ?? 5_000, 8_000))
+  const localMode = machine.credentialRef === LOCAL_SSH_AUTH_REF
+  const connectHost = localMode
+    ? await resolveLocalSshHostname(machine.host, { ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }), ...(options.env === undefined ? {} : { env: options.env }) })
+    : machine.host
+  const reach = await tcpReach(connectHost, machine.port ?? 22, Math.min(options.timeoutMs ?? 5_000, 8_000))
   steps.reach = { ok: reach.ok, latencyMs: reach.latencyMs, ...(reach.error === undefined ? {} : { error: reach.error }) }
   if (!reach.ok) {
     return { state: "offline", needsTrust: false, steps, errorCode: "MACHINE_OFFLINE", error: `MACHINE_OFFLINE: ${reach.error ?? "cannot reach host"}` }
   }
   const pinned = readPinnedHostKey(ctrlRoot, machine)
-  const hostKeyCheck = await checkSshHostKey(machine, ctrlRoot, pinned, steps)
+  const hostKeyCheck = await checkSshHostKey(machine, ctrlRoot, pinned, steps, connectHost)
   if (!hostKeyCheck.ok) return hostKeyCheck.result
-  const probe = await probeSshMachine(machine, ctrlRoot, { ...(options.signal === undefined ? {} : { signal: options.signal }), pinned: true })
+  const probe = await probeSshMachine(machine, ctrlRoot, {
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }),
+    ...(options.env === undefined ? {} : { env: options.env }),
+    pinned: true,
+  })
   if (!probe.ok) return probeFailureResult(probe, steps, hostKeyCheck.pinned)
   steps.auth = { ok: true }
   steps.probe = { ok: true, latencyMs: probe.latencyMs, ...probe.probe }

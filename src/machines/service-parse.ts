@@ -38,7 +38,7 @@ export function parseUsername(value: unknown): string {
   if (typeof value !== "string") throw new MachineError(400, "username must be a string")
   const username = value.trim()
   if (username === "" || username.length > 64) throw new MachineError(400, "username must be 1–64 characters")
-  if (/[\s\u0000-\u001f\u007f@:/]/u.test(username)) throw new MachineError(400, "username contains unsupported characters")
+  if (/[\s\u0000-\u001f\u007f@:/]/u.test(username) || username.startsWith("-")) throw new MachineError(400, "username contains unsupported characters")
   return username
 }
 
@@ -77,7 +77,7 @@ export function parseMachinePolicyInput(value: unknown): MachinePolicy {
 }
 
 export interface ParsedAuth {
-  type: "agent" | "key" | "secret-ref"
+  type: "agent" | "local" | "key" | "secret-ref"
   ref?: string
   privateKey?: string
 }
@@ -95,6 +95,7 @@ export function parseAuthInput(value: unknown, allowEmpty: boolean): ParsedAuth 
     return { type: "agent" }
   }
   if (type === "agent") return { type: "agent" }
+  if (type === "local") return { type: "local" }
   if (type === "key") {
     const raw = value.privateKey ?? value.key ?? value.value
     if (typeof raw !== "string" || raw.trim() === "") {
@@ -108,7 +109,7 @@ export function parseAuthInput(value: unknown, allowEmpty: boolean): ParsedAuth 
     }
     return { type: "secret-ref", ref: value.ref }
   }
-  throw new MachineError(400, "auth.type must be agent, key or secret-ref")
+  throw new MachineError(400, "auth.type must be agent, local, key or secret-ref")
 }
 
 export function parseBoolean(value: unknown, field: string): boolean {
