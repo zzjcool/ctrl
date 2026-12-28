@@ -636,8 +636,8 @@ test("the app feeds the shape from autosize, which every keystroke and every pro
   const composer = read("src/web/public/composer.js")
   const autosize = composer.slice(composer.indexOf("function autosize() {"), composer.indexOf("function updateComposer() {"))
   assert.match(autosize, /composerShape\.sync\(resting\)/)
-  assert.match(autosize, /const resting = composerShape\.snapshot\(\)\s*\n\s*input\.style\.height = "auto"/, "the resting rectangle is taken before the field is resized, so the flight starts where the controls actually rest")
-  assert.match(app, /const composerShape = mountComposerShape\(els, revealReducedMotion, \{ onToggle: scheduleStickToBottom \}\)/, "the timeline re-sticks to the bottom when the composer changes height")
+  assert.match(autosize, /const resting = composerShape\.snapshot\(\)\s*\n\s*if \(typeof composerShape\.guard === "function"\) composerShape\.guard\(resting, true\)\s*\n\s*input\.style\.overflowY = "hidden"\s*\n\s*input\.style\.height = "auto"/, "the resting rectangle is taken before the guard holds the rows, clears any stale scrollbar, and resizes the field")
+  assert.match(app, /const composerShape = mountComposerShape\(els, revealReducedMotion, \{\s*onToggle: scheduleStickToBottom,\s*onResize: \(\) => restickWhileBoxMoves\(state\.stickToBottom === true\)\s*\}\)/, "the timeline re-sticks to the bottom when the composer changes height")
   const attach = composer.slice(composer.indexOf("async function attachFiles(list) {"), composer.indexOf("function pastedImages"))
   assert.match(attach, /classList\.add\("is-attaching"\)/)
   assert.match(attach, /classList\.remove\("is-attaching"\)/, "released after the last upload, failed or not")
@@ -804,12 +804,199 @@ test("the hover feedback around the morph keeps the native ease it had", () => {
   assert.match(phone.body, /transition: background var\(--motion-fast\) ease, transform var\(--motion-fast\) ease;/, "the phone's fade keeps the native ease too")
 })
 
-test("the field's own height settles on --ease-soft, the curve the box around it wears", () => {
+test("the field's own height is driven by the shape layer on the composer field token", () => {
   const styles = read("src/web/public/styles.css")
   const field = styles.match(/\.composer-input \{[^}]*\}/)?.[0] ?? ""
-  assert.match(field, /transition: height var\(--composer-morph-field\) var\(--ease-soft\);/, "the textarea's auto-grow is a composer shape change, so it settles on the composer's own height token and curve")
-  assert.doesNotMatch(field, /var\(--ease-out\)/, "the arrival curve belongs to blocks landing in the transcript, not to a 400ms height interpolation")
+  assert.doesNotMatch(field, /transition:\s*height/, "no CSS height transition can race the WAAPI field flight")
+  const shape = read("src/web/public/composer-shape.js")
+  assert.match(shape, /fieldMs: \(\) => motionTokenMs\(els\.composerBox, "--composer-morph-field"\)/, "the shape layer reads the composer field duration token")
+  assert.match(shape, /if \(deps\.reducedMotion\(\)/, "reduced motion is checked before the field flight starts")
   const reduced = splitMedia(styles).media.find((block) => block.query === "(prefers-reduced-motion: reduce)")
   assert.ok(reduced !== undefined, "styles.css carries the motion off switch")
-  assert.match(reduced.body, /\.composer-input \{\s*transition: none;/, "the off switch still turns the height transition off entirely")
+  assert.match(reduced.body, /transition-duration: 0s !important;/, "the off switch still turns CSS transitions off")
+})
+
+function fieldNode(): any {
+  const fake: any = {
+    flights: [] as any[],
+    style: {},
+    value: "",
+    animate(keyframes: Array<Record<string, string>>, options: any) {
+      const flight: any = { keyframes, options, cancelled: 0 }
+      let reject: (error: unknown) => void = () => {}
+      const finished = new Promise((resolve, fail) => {
+        reject = fail
+        void resolve
+      })
+      const animation: any = {
+        currentTime: 0,
+        playState: "running",
+        finished,
+        effect: {
+          setKeyframes(next: Array<Record<string, string>>) {
+            flight.keyframes = next
+          },
+        },
+        cancel() {
+          flight.cancelled += 1
+          animation.playState = "idle"
+          try {
+            reject(new Error("cancelled"))
+          } catch {}
+        },
+      }
+      flight.animation = animation
+      fake.flights.push(flight)
+      return animation
+    },
+    getBoundingClientRect: () => ({ left: 0, top: 0, height: 0 }),
+  }
+  return fake
+}
+
+function fieldHarness(options: { reduced?: boolean; maxInput?: string | null } = {}) {
+  const form = {
+    classes: new Set<string>(),
+    classList: {
+      contains: (name: string) => form.classes.has(name),
+      toggle: (name: string, force: boolean) => {
+        if (force) form.classes.add(name)
+        else form.classes.delete(name)
+      },
+    },
+  }
+  const input = fieldNode()
+  input.style.height = "38px"
+  const fieldHeight = { value: 38 }
+  input.getBoundingClientRect = () => ({ left: 0, top: 0, height: fieldHeight.value })
+  const expanded = () => form.classes.has("is-expanded")
+  const box = fieldNode()
+  Object.defineProperty(box, "offsetHeight", {
+    get: () => (expanded() ? 106 : 66) + (fieldHeight.value - 38),
+  })
+  const line = fieldNode()
+  Object.defineProperty(line, "offsetHeight", {
+    get: () => (expanded() ? 90 : 50) + (fieldHeight.value - 38),
+  })
+  const attach = fieldNode()
+  const expand = fieldNode()
+  const send = fieldNode()
+  const rows = fieldNode()
+  let rowPad = 56
+  Object.defineProperty(rows, "style", {
+    value: {
+      get paddingBottom() {
+        return `${rowPad}px`
+      },
+      set paddingBottom(value: string) {
+        rowPad = Number.parseFloat(value)
+      },
+    },
+  })
+  Object.defineProperty(rows, "scrollHeight", { get: () => 1000 })
+  const panel = { offsetHeight: 0 }
+  const resizes: boolean[] = []
+  const toggles: boolean[] = []
+  let watcher: (() => void) | null = null
+  const shape = createComposerShape({
+    form: form as any,
+    box,
+    line,
+    attach,
+    expand,
+    send,
+    rows,
+    panel,
+    input,
+    desktop: () => true,
+    reducedMotion: () => options.reduced === true,
+    motionMs: () => 220,
+    morphMs: (kind: string) => (MORPH.desk as Record<string, number | undefined>)[kind] ?? 0,
+    fieldMs: () => 400,
+    watch: (run: () => void) => {
+      watcher = run
+    },
+    onToggle: (next: boolean) => toggles.push(next),
+    onResize: () => resizes.push(true),
+  })
+  const resizeField = (nextHeight: number) => {
+    const before = shape.snapshot()
+    shape.guard(before, true)
+    const heldPad = rows.style.paddingBottom
+    fieldHeight.value = nextHeight
+    input.style.height = `${nextHeight}px`
+    const changed = shape.sync(before)
+    return { before, changed, heldPad }
+  }
+  return { form, input, box, line, rows, shape, fieldHeight, resizes, toggles, mutate: resizeField, rowPad: () => rowPad, watcher: () => watcher }
+}
+
+test("a field height change runs a linear flight on the field and restores the guarded rows pad", () => {
+  const ui = fieldHarness()
+  ui.form.classes.add("is-focused")
+  ui.shape.sync()
+  const { heldPad, changed } = ui.mutate(64.8)
+  assert.equal(Number.parseFloat(heldPad) > 100, true, "the guard holds a large pad while the field's inline height is rewritten")
+  assert.equal(changed, true)
+  assert.equal(ui.rows.style.paddingBottom, "56px", "the guard is released once the field flight owns the layout")
+  assert.equal(ui.shape.guardHeld, false)
+  assert.equal(ui.resizes.length, 1, "the composer hook runs so the timeline can follow the height change")
+  assert.equal(ui.input.flights.length, 1)
+  assert.deepEqual(ui.input.flights[0]?.keyframes, [{ height: "38px" }, { height: "64.8px" }])
+  assert.deepEqual(ui.input.flights[0]?.options, { duration: 120, easing: "linear", fill: "backwards" })
+  assert.equal(ui.shape.sync(), false, "a resting field does not start a second flight")
+  assert.equal(ui.input.flights.length, 1)
+})
+
+test("a moving box retargets its own flight with the field delta and syncs the field flight", () => {
+  const ui = fieldHarness()
+  ui.shape.sync()
+  ui.form.classes.add("is-focused")
+  ui.input.value = "你"
+  assert.equal(ui.shape.sync(), true)
+  assert.deepEqual(ui.box.flights[0]?.keyframes, [{ height: "66px" }, { height: "106px" }])
+  const { changed } = ui.mutate(64.8)
+  assert.equal(changed, true)
+  assert.deepEqual(ui.box.flights[0]?.keyframes, [{ height: "66px" }, { height: "132.8px" }], "the box's flight target grows with the field while it is still in the air")
+  assert.equal(ui.input.flights.length, 1)
+  assert.equal(ui.input.flights[0]?.options, ui.box.flights[0]?.options, "the field rides the box's own flight clock instead of a second animation")
+  assert.deepEqual(ui.rows.flights[0]?.keyframes, [{ paddingBottom: "56px" }, { paddingBottom: "0px" }], "the rows compensation retargets with the box")
+  const before = ui.shape.snapshot()
+  ui.shape.guard(before, true)
+  assert.equal(ui.input.flights[0]?.cancelled, 1, "a new measurement cancels a field flight that would otherwise poison scrollHeight")
+})
+
+test("reduced motion snaps the field height without a flight and releases the guard", () => {
+  const ui = fieldHarness({ reduced: true })
+  ui.form.classes.add("is-focused")
+  ui.shape.sync()
+  const { changed } = ui.mutate(64.8)
+  assert.equal(changed, true)
+  assert.equal(ui.input.flights.length, 0)
+  assert.equal(ui.rows.style.paddingBottom, "56px")
+  assert.equal(ui.resizes.length, 1)
+})
+
+test("a wide field flight clamps to the field token, stays linear, and overrides the resting max-height cap", () => {
+  const previous = (globalThis as any).getComputedStyle
+  let ui = fieldHarness({ maxInput: "100px" })
+  ;(globalThis as any).getComputedStyle = (node: any) => ({
+    paddingBottom: node === ui.rows ? `${ui.rowPad()}px` : "0px",
+    maxHeight: node === ui.input ? "100px" : "none",
+  })
+  try {
+    ui.form.classes.add("is-focused")
+    ui.form.classes.add("is-wide")
+    ui.shape.sync()
+    const { changed } = ui.mutate(396)
+    assert.equal(changed, true)
+    const flight = ui.input.flights[0]
+    assert.equal(flight?.options.duration, 398, "the 358px jump runs just under the 400ms field token, not a fixed snap")
+    assert.equal(flight?.options.easing, "linear")
+    assert.deepEqual(flight?.keyframes, [{ height: "38px", maxHeight: "396px" }, { height: "396px", maxHeight: "396px" }], "keyframes lift the cap for the wide field so the animation cannot be clamped mid-flight")
+    assert.equal(ui.rows.style.paddingBottom, "56px")
+  } finally {
+    if (previous === undefined) delete (globalThis as any).getComputedStyle
+    else (globalThis as any).getComputedStyle = previous
+  }
 })

@@ -87,15 +87,14 @@ function eligibleRow(node) {
   return { node, seq, rect }
 }
 
-function optimisticCount(rows) {
-  if (!rows || typeof rows.querySelectorAll !== "function") return 0
-  let count = 0
-  for (const node of rows.querySelectorAll(".row-optimistic")) {
-    if (!node || (node.dataset && node.dataset.seq !== undefined && node.dataset.seq !== "")) continue
-    if (node.isConnected === false) continue
-    count += 1
+function liveReplyCount(rows) {
+  if (rows && typeof rows.querySelectorAll === "function") {
+    const live = rows.querySelectorAll(".row-partial, .row-partial-frozen")
+    if (live && live.length > 0) return 1
   }
-  return count
+  if (state.partialEl && state.partialEl.row && state.partialEl.row.isConnected !== false) return 1
+  if (state.thinkingEl && state.thinkingEl.row && state.thinkingEl.row.isConnected !== false) return 1
+  return 0
 }
 
 function nextUnreadRow(rows, seen) {
@@ -193,7 +192,7 @@ function observeRows() {
 export function refreshReadingUnreadCount() {
   if (activeSeen === null) return
   observeRows()
-  const count = state.stickToBottom === true ? 0 : countUnreadRows(els.rows, activeSeen) + optimisticCount(els.rows)
+  const count = state.stickToBottom === true ? 0 : countUnreadRows(els.rows, activeSeen) + liveReplyCount(els.rows)
   if (state.pendingNewCount !== count) state.pendingNewCount = count
   updateJumpPill()
 }

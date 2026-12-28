@@ -478,6 +478,21 @@ async function sendFromUi(page: PageContext, config: Config, text: string): Prom
   await tap(page, '#send', config.viewport.mobile)
 }
 
+async function expectedUnreadCount(page: PageContext, seenSeq: number): Promise<number> {
+  return await page.evaluate<number>(`(() => {
+    let count = 0
+    for (const row of document.querySelectorAll('#rows .row[data-seq]')) {
+      const seq = Number(row.dataset.seq)
+      if (!Number.isFinite(seq) || seq <= ${Number(seenSeq)}) continue
+      if (row.classList.contains('row-pending') || row.classList.contains('row-optimistic') || row.classList.contains('row-partial')) continue
+      if (row.dataset.localSend === 'true' || row.dataset.localSend === '1') continue
+      count += 1
+    }
+    if (document.querySelector('.row-partial, .row-partial-frozen, .row-thinking')) count += 1
+    return count
+  })()`)
+}
+
 async function waitOwnRow(page: PageContext, text: string): Promise<void> {
   await page.waitFor(`Array.from(document.querySelectorAll('#rows .row-user')).some((row) => (row.textContent || '').includes(${JSON.stringify(text)}))`, 8_000)
 }
@@ -509,7 +524,10 @@ async function runDetachedSend(
   assert.ok(afterSend && afterSend.anchor, `${label}: anchor remains visible right after send`)
   assert.ok(Math.abs(Number(afterSend.pixelTop) - Number(before.pixelTop)) <= 0.5, `${label}: anchor moved ${Number(afterSend.pixelTop) - Number(before.pixelTop)}px right after send`)
   assert.equal(afterSend.jumpPillHidden, false, `${label}: pill remains after the optimistic row lands`)
-  assert.match(String(afterSend.jumpPillText), /条新消息/, `${label}: pill counts the sent message`)
+  assert.equal(await page.evaluate<boolean>(`Array.from(document.querySelectorAll('#rows .row-user')).some((row) => row.dataset.localSend === 'true' && (row.textContent || '').includes(${JSON.stringify(sendText)}))`), true, `${label}: the sent row carries the local-send marker`)
+  const expectedAfterSend = await expectedUnreadCount(page, Number(saved.seenThroughSeq))
+  if (expectedAfterSend === 0) assert.doesNotMatch(String(afterSend.jumpPillText), /条新消息/, `${label}: the reader's own sent message alone prints no unread count`)
+  else assert.match(String(afterSend.jumpPillText), new RegExp(`${expectedAfterSend} 条新消息`), `${label}: unread count matches other-party rows only, never the local send`)
   await shot(page, `${label}-2-after-send.png`)
   await page.waitFor(`Boolean(document.querySelector('.row-tool, .row-tool-stream'))`, 10_000)
   await sleep(60)
@@ -525,7 +543,9 @@ async function runDetachedSend(
   assert.ok(Math.abs(Number(settled.pixelTop) - Number(before.pixelTop)) <= 0.5, `${label}: anchor drifted ${Number(settled.pixelTop) - Number(before.pixelTop)}px after settlement`)
   assert.equal(settled.scrollTop, before.scrollTop, `${label}: scrollTop stayed at ${before.scrollTop} after settlement`)
   assert.equal(settled.jumpPillHidden, false, `${label}: jump pill stays available after the reply settles`)
-  assert.match(String(settled.jumpPillText), /条新消息 · 回到最新/)
+  const expectedUnread = await expectedUnreadCount(page, Number(saved.seenThroughSeq))
+  assert.ok(expectedUnread >= 2, `${label}: settled turn lands durable cards besides the local send, got ${expectedUnread}`)
+  assert.match(String(settled.jumpPillText), new RegExp(`${expectedUnread} 条新消息 · 回到最新`), `${label}: unread counts only durable other-party rows, never the local send`)
   assert.equal(await noOverflow(page), true, `${label}: no horizontal overflow while reading`)
   const facts = await page.evaluate<Record<string, any>>(`(() => ({
     own: Array.from(document.querySelectorAll('#rows .row-user')).filter((row) => (row.textContent || '').includes(${JSON.stringify(sendText)})).length,

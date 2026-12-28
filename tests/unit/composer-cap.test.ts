@@ -254,20 +254,20 @@ test("one token caps the field, so the phone and the desktop stop at the same he
   )
 })
 
-test("the height interpolates, and reduced motion turns that interpolation off", () => {
+test("the field height is interpolated in the shape layer and reduced motion turns that interpolation off", () => {
   assert.equal(
     valueOf(inputBase, "transition"),
-    "height var(--composer-morph-field) var(--ease-soft)",
-    `.composer-input must animate its height on the composer's own height token, on --ease-soft, got: ${valueOf(inputBase, "transition")}`,
+    undefined,
+    "no CSS height transition may race the shape layer's field flight",
   )
+  const shape = moduleText("composer-shape.js")
+  assert.match(shape, /fieldMs: \(\) => motionTokenMs\(els\.composerBox, "--composer-morph-field"\)/, "the field flight reads the composer field token")
+  assert.match(shape, /const options = \{ duration, easing: RESIZE_EASING, fill: "backwards" \}/, "the field flight is a single linear interpolation")
+  assert.match(shape, /if \(deps\.reducedMotion\(\)/, "reduced motion skips the field flight")
   const reduced = mediaBlocks(styles).filter((block) => block.query.includes("prefers-reduced-motion: reduce"))
   assert.equal(reduced.length, 1, "styles.css must carry exactly one reduced-motion block")
   const body = reduced[0]?.body ?? ""
-  assert.equal(
-    valueOf(bodiesFor(body, ".composer-input"), "transition"),
-    "none",
-    "reduced motion must stop the composer's height transition",
-  )
+  assert.match(body, /transition-duration: 0s !important;/, "reduced motion still zeroes CSS transitions")
 })
 
 test("inputMaxHeight reads the computed max-height, so the 200px constant is only the fallback", () => {
@@ -286,6 +286,28 @@ test("inputMaxHeight reads the computed max-height, so the 200px constant is onl
   assert.equal(inputMaxHeightReader("none", 200)({}), 200, "an uncapped field falls back to the constant")
   assert.equal(inputMaxHeightReader("", 200)({}), 200, "an unreadable max-height falls back to the constant")
   assert.match(constants, /MAX_INPUT_HEIGHT = 200/, "MAX_INPUT_HEIGHT stays the fallback, not the cap")
+})
+
+test("the field never flashes a scrollbar at the rounded two-line boundary and measures without a stale scrollbar", () => {
+  const cap = capPixels()
+  const reads: Array<{ overflow: string; height: string; scrollHeight: number }> = []
+  let phase = 0
+  const field = {
+    style: { overflowY: "auto", height: "64.8px" },
+    get scrollHeight() {
+      reads.push({ overflow: String(this.style.overflowY), height: String(this.style.height), scrollHeight: phase === 0 ? cap + 0.2 : cap + 0.2 })
+      return phase === 0 ? cap + 0.2 : cap + 0.2
+    },
+  }
+  autosized(field as unknown as Field, cap)
+  assert.equal(reads[0]?.overflow, "hidden", "the stale scrollbar is cleared before the content height is measured")
+  assert.equal(reads[0]?.height, "auto", "the height is reset after the scrollbar is hidden and before measuring")
+  assert.equal(field.style.height, `${cap}px`, "two rounded lines land on the cap")
+  assert.equal(field.style.overflowY, "hidden", "the 0.2px scrollHeight rounding at two lines must not turn scrolling on")
+  phase = 1
+  const third = { style: { overflowY: "hidden", height: `${cap}px` }, scrollHeight: cap + 1.6 }
+  autosized(third as unknown as Field, cap)
+  assert.equal(third.style.overflowY, "auto", "a genuinely taller third line keeps its scrollbar")
 })
 
 test("the field grows line by line, then caps and scrolls its third line", () => {

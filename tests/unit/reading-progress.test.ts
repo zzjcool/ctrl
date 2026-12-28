@@ -11,8 +11,9 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function node(seq: number, top: number, height: number, kind = "row-agent") {
   const classes = ["row", kind]
+  const dataset: Record<string, string> = { seq: String(seq), type: "user_message" }
   return {
-    dataset: { seq: String(seq), type: "user_message" },
+    dataset,
     isConnected: true,
     classList: { contains: (name: string) => classes.includes(name) },
     textContent: `row ${seq}`,
@@ -131,14 +132,14 @@ test("fast movement, hidden/offline gating and later holes never confirm unread 
   assert.ok(gated && blocked)
 })
 
-test("last rendered row covers merged trailing event seq and optimistic rows add one", async () => {
+test("local sends stay unread-free and the last rendered row covers its trailing event seq", async () => {
   const rows = [node(11, 380, 100), node(12, 390, 100)]
   const advances = setup(rows, 10)
   store.state.since = 13
   const fakeOptimistic = optimistic(420)
-  store.els.rows.querySelectorAll = (selector: string) => selector === ".row-optimistic" ? [fakeOptimistic] : rows
+  store.els.rows.querySelectorAll = (selector: string) => selector === ".row-optimistic" ? [fakeOptimistic] : selector === ".row-partial, .row-partial-frozen" ? [] : rows
   progress.refreshReadingUnreadCount()
-  assert.equal(store.state.pendingNewCount, 3, "two persisted plus one optimistic pending placeholder")
+  assert.equal(store.state.pendingNewCount, 2, "the reader's own optimistic message is never unread")
   rows.pop()
   rows.pop()
   rows.push(node(11, 380, 100))
@@ -147,6 +148,25 @@ test("last rendered row covers merged trailing event seq and optimistic rows add
   await sleep(190)
   assert.deepEqual(advances, [12], "reading the final merged card advances through its trailing event seq")
   assert.equal(progress.readingProgressSeen(), 12)
-  assert.equal(store.state.pendingNewCount, 1, "only the optimistic placeholder remains unread")
+  assert.equal(store.state.pendingNewCount, 0, "the reader's own optimistic message keeps no unread count")
+  progress.pauseReadingProgress()
+})
+
+test("a local sent row and a live streaming reply count once, never per chunk or as the sender's message", () => {
+  const own = node(11, 380, 100, "row-user")
+  own.dataset.localSend = "true"
+  const rows = [own, node(12, 390, 100)]
+  setup(rows, 10)
+  const partial = { classes: ["row", "row-agent", "row-partial"], dataset: {}, isConnected: true, classList: { contains: (name: string) => name === "row-partial" } }
+  store.els.rows.querySelectorAll = (selector: string) => selector === ".row-partial, .row-partial-frozen" ? [partial] : selector === ".row" ? rows : []
+  progress.refreshReadingUnreadCount()
+  assert.equal(store.state.pendingNewCount, 2, "one durable reply plus one live reply; the local send row and delta chunks add nothing")
+  store.state.partialEl = { row: partial }
+  progress.refreshReadingUnreadCount()
+  assert.equal(store.state.pendingNewCount, 2, "the live partial has a single logical count even when queried by state and DOM")
+  store.state.partialEl = null
+  store.els.rows.querySelectorAll = (selector: string) => selector === ".row-partial, .row-partial-frozen" ? [] : selector === ".row" ? rows : []
+  progress.refreshReadingUnreadCount()
+  assert.equal(store.state.pendingNewCount, 1, "a settled reply replaces the live block without double counting")
   progress.pauseReadingProgress()
 })

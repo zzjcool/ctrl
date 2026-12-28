@@ -398,7 +398,7 @@ test("mixed tool, focus, pending and partial rows count actual unread cards with
         return true
       })()`)
       await sleep(160)
-      assert.equal((await visibleOf(page, "混合未读标记"))?.jumpPillCount, `${expected + 1} 条新消息 · `, "partial is excluded while the optimistic pending row counts once")
+      assert.equal((await visibleOf(page, "混合未读标记"))?.jumpPillCount, `${expected + 1} 条新消息 · `, "the live reply counts once while the local optimistic row adds nothing")
       await page.evaluate(`(() => {
         const rows = document.getElementById('rows')
         const unread = Array.from(rows.querySelectorAll('.row[data-seq]')).filter((row) => Number(row.dataset.seq) > ${bottom.saved.seenThroughSeq})
@@ -406,7 +406,7 @@ test("mixed tool, focus, pending and partial rows count actual unread cards with
         document.getElementById('mixed-partial').classList.remove('row-partial')
         return true
       })()`)
-      await waitPillCount(page, expected + 2)
+      await waitPillCount(page, expected + 1)
       await page.evaluate(`(() => {
         document.getElementById('mixed-partial')?.remove()
         document.getElementById('mixed-optimistic')?.remove()

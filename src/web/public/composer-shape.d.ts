@@ -9,6 +9,7 @@ interface ShapeOptions {
   duration: number
   easing: string
   delay?: number
+  fill?: string
 }
 
 interface ShapeRect {
@@ -27,9 +28,10 @@ export interface ShapeRest {
 }
 
 interface ComposerShape {
+  guardHeld: boolean
   sync: (held?: ShapeRest) => boolean
   refit: (before: ShapeRest) => boolean
-  guard: (before: ShapeRest) => void
+  guard: (before: ShapeRest, field?: boolean) => void
   release: () => void
   snapshot: () => ShapeRest
   isWide: () => boolean
@@ -57,9 +59,11 @@ interface ComposerShapeDeps {
   desktop: () => boolean
   reducedMotion: () => boolean
   motionMs?: () => number
+  fieldMs?: () => number
   morphMs?: (kind: "box" | "travel" | "name") => number
   watch?: (run: () => void) => void
   onToggle?: (expanded: boolean) => void
+  onResize?: () => void
 }
 
 export function composerExpanded(
@@ -82,7 +86,7 @@ interface ShapeEls {
   input: { value: string }
 }
 
-export function mountComposerShape(els: ShapeEls, reducedMotion: () => boolean, hooks?: { onToggle?: (expanded: boolean) => void }): ComposerShape
+export function mountComposerShape(els: ShapeEls, reducedMotion: () => boolean, hooks?: { onToggle?: (expanded: boolean) => void; onResize?: () => void }): ComposerShape
 
 export function motionTokenMs(node: unknown, name: string): number
 

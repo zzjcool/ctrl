@@ -80,7 +80,7 @@ function makeFactory() {
     "let scheduleTaskMeasure = () => {}",
     scrollerSource,
     "booting = false",
-    "return { scheduleStickToBottom, noteTimelineScroll, scrollToBottom, stopStickToBottom, setBooting, wireScroll }",
+    "return { scheduleStickToBottom, noteTimelineScroll, noteSmoothSettle, scrollToBottom, stopStickToBottom, setBooting, wireScroll }",
   ].join("\n")
   return new Function("els", "state", "window", "document", "ResizeObserver", body) as (
     els: Record<string, unknown>,
@@ -91,6 +91,7 @@ function makeFactory() {
   ) => {
     scheduleStickToBottom: () => void
     noteTimelineScroll: () => void
+    noteSmoothSettle: (ms?: number) => void
     scrollToBottom: () => void
     stopStickToBottom: () => void
     setBooting: (value: boolean) => void
@@ -197,6 +198,32 @@ test("smooth follow settles to exact bottom and clears transform when streaming 
   assert.equal(h.rows.style.willChange, "", "will-change is cleared")
 })
 
+test("sending and optimistic rows use smooth follow instead of snapping on insert", () => {
+  const sending = harness({ top: 480, height: 1000, client: 500, state: { partialEl: null, turn: null, sending: true } })
+  sending.api.scheduleStickToBottom()
+  assert.equal(sending.frames.size, 1, "sending schedules a follow frame")
+  sending.pump(1000)
+  const moved = sending.effective() - 480
+  assert.ok(moved > 0 && moved <= 19.01, `sending follow moved ${moved}px, not a full jump`)
+  assert.ok(sending.top() <= 500, "sending follow never passes the bottom target")
+  const optimistic = harness({ top: 480, height: 1000, client: 500, state: { partialEl: null, turn: null, sending: false, optimisticRows: [{ id: "pending" }] } })
+  optimistic.api.scheduleStickToBottom()
+  assert.equal(optimistic.frames.size, 1, "an optimistic row keeps smooth follow after the send promise settles")
+  optimistic.pump(1000)
+  const optimisticMoved = optimistic.effective() - 480
+  assert.ok(optimisticMoved > 0 && optimisticMoved <= 19.01, `optimistic follow moved ${optimisticMoved}px, not a full jump`)
+})
+
+test("a settling turn keeps smooth follow after the run panel hides", () => {
+  const h = harness({ top: 480, height: 1000, client: 500, state: { partialEl: null, turn: null, sending: false } })
+  h.api.noteSmoothSettle(600)
+  h.api.scheduleStickToBottom()
+  assert.equal(h.frames.size, 1, "the settle window still schedules a follow frame")
+  h.pump(1000)
+  const moved = h.effective() - 480
+  assert.ok(moved > 0 && moved <= 19.01, `settle follow moved ${moved}px, not a snap`)
+})
+
 test("reduced motion skips smooth interpolation and pins directly", () => {
   const h = harness({ reduced: true, top: 0, height: 1000, client: 500 })
   h.api.scheduleStickToBottom()
@@ -205,6 +232,14 @@ test("reduced motion skips smooth interpolation and pins directly", () => {
   assert.equal(h.top(), 500, "reduced motion lands at the bottom in one step")
   assert.equal(h.rows.style.transform, "", "no transform compensation under reduced motion")
   assert.equal(h.frames.size, 0, "no follow loop is left running")
+  h.api.noteSmoothSettle(600)
+  h.timeline.scrollTop = 0
+  h.api.scheduleStickToBottom()
+  assert.equal(h.frames.size, 1, "reduced motion still schedules one settle frame")
+  h.pump(1000)
+  assert.equal(h.top(), 500, "reduced motion settle pins to the bottom directly")
+  assert.equal(h.rows.style.transform, "", "reduced motion settle writes no transform")
+  assert.equal(h.frames.size, 0, "reduced motion settle stops its loop")
 })
 
 test("a genuine upward scroll detaches the follower and leaves the reader alone", () => {

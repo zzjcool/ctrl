@@ -263,6 +263,7 @@ export function countUnreadRows(rows, seenSeq) {
   if (!rows || seen === null) return 0
   const seqs = new Set()
   for (const node of rowChildren(rows)) {
+    if (node && node.dataset && (node.dataset.localSend === "true" || node.dataset.localSend === "1")) continue
     const info = rowInfo(node)
     if (info && info.seq > seen) seqs.add(info.seq)
   }

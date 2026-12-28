@@ -206,6 +206,7 @@ function insertOptimisticUser(text) {
   if (typeof record.day === "string") record.el.__timelineDay = record.day
   record.el.__timelineDate = record.date
   record.el.classList.add("row-optimistic")
+  if (record.el.dataset) record.el.dataset.localSend = "true"
   let base = Number.isFinite(Number(state.since)) ? Math.trunc(Number(state.since)) - 1 : 0
   for (const row of state.rows) {
     if (!row || row.seq === null || row.seq === undefined || row.seq === "") continue
@@ -224,13 +225,9 @@ function insertOptimisticUser(text) {
     sep.remove()
     els.rows.insertBefore(sep, record.el)
   }
-  const entry = { text, record, sep, timer: 0, unconfirmed: false, pending: false }
+  const entry = { text, record, sep, timer: 0, unconfirmed: false }
   optimisticUserRows().push(entry)
   entry.timer = window.setTimeout(() => markUnconfirmedUser(entry), OPTIMISTIC_USER_TTL_MS)
-  if (state.stickToBottom !== true) {
-    entry.pending = true
-    state.pendingNewCount = (Number(state.pendingNewCount) || 0) + 1
-  }
   invalidatePillAnchor()
   updateJumpPill()
   scheduleTaskMeasure()
@@ -258,10 +255,6 @@ function dropOptimisticUser(entry) {
   if (at < 0) return false
   queue.splice(at, 1)
   if (entry.timer) window.clearTimeout(entry.timer)
-  if (entry.pending === true) {
-    entry.pending = false
-    state.pendingNewCount = Math.max(0, (Number(state.pendingNewCount) || 0) - 1)
-  }
   const rowAt = state.rows.indexOf(entry.record)
   if (rowAt >= 0) state.rows.splice(rowAt, 1)
   orderDropNode(state, entry.record.el)

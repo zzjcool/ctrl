@@ -504,6 +504,10 @@ body.is-splitting .preview-panel-body .html-frame { pointer-events: none; }
   visibility: hidden;
 }
 
+.timeline:focus {
+  outline: none;
+}
+
 .row.is-history {
   animation: none;
 }
@@ -2387,7 +2391,6 @@ body[data-conn="down"] .face-mouth-glow { fill: var(--conn-down); }
   overflow-y: auto;
   resize: none;
   font-size: var(--text-body);
-  transition: height var(--composer-morph-field) var(--ease-soft);
 }
 
 .composer-input::placeholder {
@@ -3595,9 +3598,6 @@ input:where(:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=
     transition: none;
   }
 
-  .composer-input {
-    transition: none;
-  }
 
   .skeleton-line {
     animation: none;

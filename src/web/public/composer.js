@@ -45,12 +45,14 @@ function autosize() {
   const input = els.input
   if (typeof pasteComposer !== "undefined" && pasteComposer) pasteComposer.syncValue(input.value)
   const resting = composerShape.snapshot()
+  if (typeof composerShape.guard === "function") composerShape.guard(resting, true)
+  input.style.overflowY = "hidden"
   input.style.height = "auto"
   const cap = inputMaxHeight(input)
   const grown = Math.min(input.scrollHeight || 0, cap)
   const next = composerShape.isWide?.() === true ? cap : grown
   input.style.height = `${next}px`
-  input.style.overflowY = (input.scrollHeight || 0) > cap ? "auto" : "hidden"
+  input.style.overflowY = (input.scrollHeight || 0) > cap + 1 ? "auto" : "hidden"
   composerShape.sync(resting)
 }
 
@@ -74,7 +76,16 @@ function hintText(open) {
     : t("composer.enter-to-send-shift-enter-for-a-new-line-pas")
 }
 
+function smoothFollowActive() {
+  if (state.sending === true) return true
+  if (state.turn && state.turn.running === true) return true
+  if (state.partialEl && state.partialEl.row) return true
+  if (state.thinkingEl && state.thinkingEl.row) return true
+  return Array.isArray(state.optimisticRows) && state.optimisticRows.length > 0
+}
+
 function restickWhileBoxMoves(follow) {
+  const token = (restickWhileBoxMoves.token = (restickWhileBoxMoves.token || 0) + 1)
   if (follow !== true) {
     scheduleStickToBottom()
     return
@@ -90,8 +101,11 @@ function restickWhileBoxMoves(follow) {
   let last = els.composerBox.offsetHeight
   let still = 0
   const tick = () => {
+    if (token !== restickWhileBoxMoves.token) return
+    if (state.stickToBottom !== true) return
     const height = els.composerBox.offsetHeight
-    stickToLatest()
+    if (smoothFollowActive()) scheduleStickToBottom()
+    else stickToLatest()
     still = height === last ? still + 1 : 0
     last = height
     if (still >= 2) return
@@ -118,15 +132,17 @@ function setWide(open) {
   if (wideOpen() === next) return
   const follow = state.stickToBottom === true
   const resting = composerShape.snapshot()
+  if (typeof composerShape.guard === "function") composerShape.guard(resting, true)
   els.composer.classList.toggle("is-wide", next)
   paintWide(next)
+  input.style.overflowY = "hidden"
   input.style.height = "auto"
   const cap = inputMaxHeight(input)
   const grown = next ? cap : Math.min(input.scrollHeight || 0, cap)
   input.style.height = `${grown}px`
-  input.style.overflowY = (input.scrollHeight || 0) > cap ? "auto" : "hidden"
-  composerShape.sync(resting)
-  restickWhileBoxMoves(follow)
+  input.style.overflowY = (input.scrollHeight || 0) > cap + 1 ? "auto" : "hidden"
+  const changed = composerShape.sync(resting)
+  if (changed !== false) restickWhileBoxMoves(follow)
   scheduleStickToBottom()
   input.focus()
 }
@@ -141,8 +157,8 @@ function setComposerFocus(active) {
   const follow = state.stickToBottom === true
   const resting = composerShape.snapshot()
   els.composer.classList.toggle("is-focused", next)
-  composerShape.sync(resting)
-  restickWhileBoxMoves(follow)
+  const changed = composerShape.sync(resting)
+  if (changed !== false) restickWhileBoxMoves(follow)
   scheduleStickToBottom()
 }
 
@@ -542,7 +558,7 @@ function composerKey(event) {
   void sendMessage()
 }
 
-export { abortTurn, attachFiles, autosize, composerKey, droppedImages, inputMaxHeight, jobStopPath, pastedImages, sendMessage, setComposerFocus, stopRunningJob, stopWorker, stopWork, toggleWide, updateComposer }
+export { abortTurn, attachFiles, autosize, composerKey, droppedImages, inputMaxHeight, jobStopPath, pastedImages, restickWhileBoxMoves, sendMessage, setComposerFocus, stopRunningJob, stopWorker, stopWork, toggleWide, updateComposer }
 
 export function wireComposer(deps) {
   ({ composerShape, renderQueue, insertOptimisticUser, dropOptimisticUser, refreshInbox, schedulePoll, scheduleStickToBottom, stickToLatest, syncRunPanel, updateHead } = deps)

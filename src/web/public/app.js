@@ -25,7 +25,7 @@ import { noteSkeleton, bootRow, fillBootRows } from "./skeleton.js"
 import { clearBootSkeleton, lockForAuth, mountBootSkeleton, unlockForAuth, wireBootSkeleton, bootPause, revealTimelineStatus, showTimelineProblem, clearTimelineProblem, noteSlowBoot, handleConnectionState, setLoadOnline, beginLoadRecovery } from "./boot-skeleton.js"
 import { buildPartial, clearPartial, completePartialReveal, dropOptimisticUser, freezePartialRow, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial, wireComposerQueue } from "./composer-queue.js"
 import { mountComposerShape } from "./composer-shape.js"
-import { abortTurn, attachFiles, autosize, composerKey, droppedImages, pastedImages, sendMessage, stopWork, toggleWide, updateComposer, wireComposer } from "./composer.js"
+import { abortTurn, attachFiles, autosize, composerKey, droppedImages, pastedImages, restickWhileBoxMoves, sendMessage, stopWork, toggleWide, updateComposer, wireComposer } from "./composer.js"
 import { applyDevMode, refreshDevMode, toggleDevMode } from "./dev-mode.js"
 import { state, els } from "./store.js"
 import { MERMAID_CDN, mermaidNote, mermaidSkeleton } from "./mermaid.js"
@@ -48,7 +48,7 @@ import { attachRollingText } from "./rolling-text.js"
 import { pollOnce, refreshPanel, refreshMemories, wirePolling } from "./polling.js"
 import { __resetMemoryDrawerForTests, applyPinnedMemory, memoryItemEl, memoryStateText, refreshMemoryWrites, renderMemories, renderMemoryWrites, rollbackMemoryOp, toggleMemoryOps, toggleMemoryPin } from "./lazy-views.js"
 import "./iui-send.js"
-import { invalidatePillAnchor, jumpToLatest, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
+import { invalidatePillAnchor, jumpToLatest, noteSmoothSettle, noteTimelineScroll, onRowToggle, onViewportResize, scheduleStickToBottom, scrollToBottom, setBooting, stickObserver, watchTimelineGrowth, watchViewportSize, wireScroll } from "./scroll.js"
 import "./splitter.js"
 import { applyToolStreamFrame, resumeToolStreams, sealToolStreamStep, settleToolStreams } from "./tool-stream.js"
 wireStatusDigits([els.events, els.workers, els.focusStatus, els.speed, els.proposalsValue, els.memoryValue, els.windowValue])
@@ -488,7 +488,7 @@ syncRailToggle()
 
 const narrowViewport = window.matchMedia("(max-width: 620px)")
 
-const composerShape = mountComposerShape(els, revealReducedMotion, { onToggle: scheduleStickToBottom })
+const composerShape = mountComposerShape(els, revealReducedMotion, { onToggle: scheduleStickToBottom, onResize: () => restickWhileBoxMoves(state.stickToBottom === true) })
 
 let runPanelShown = false
 
@@ -499,7 +499,7 @@ function syncRunPanel() {
   if (before) composerShape.guard(before)
   syncRunPanelBase(); if (!next) flushTimelineLocale()
   if (!changed) return
-  runPanelShown = next
+  runPanelShown = next; if (!next) noteSmoothSettle(1000)
   composerShape.refit(before)
 }
 
@@ -752,7 +752,7 @@ function wireTimelineEvents() {
     jumpToLatest()
   })
 
-  els.jumpPill.addEventListener("click", jumpToLatest)
+  els.jumpPill.addEventListener("click", () => { jumpToLatest(); if (els.timeline && typeof els.timeline.focus === "function") els.timeline.focus({ preventScroll: true }) })
 
   els.rows.addEventListener("toggle", onRowToggle, true)
 

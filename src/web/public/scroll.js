@@ -26,6 +26,15 @@ let followY = 0
 let followLastTs = 0
 let followWrittenTop = null
 let touchStartY = null
+let smoothUntil = 0
+
+function wallNow() {
+  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()
+}
+
+function noteSmoothSettle(ms) {
+  smoothUntil = wallNow() + (Number.isFinite(ms) ? Math.max(0, ms) : 1000)
+}
 
 function timelineGap() {
   return els.timeline.scrollHeight - els.timeline.clientHeight - els.timeline.scrollTop
@@ -176,9 +185,12 @@ function followMotionAvailable() {
 }
 
 function smoothStreaming() {
+  if (wallNow() < smoothUntil) return true
+  if (state.sending === true) return true
   if (state.turn && state.turn.running === true) return true
   if (state.partialEl && state.partialEl.row) return true
   if (state.thinkingEl && state.thinkingEl.row) return true
+  if (Array.isArray(state.optimisticRows) && state.optimisticRows.length > 0) return true
   return false
 }
 
@@ -498,6 +510,7 @@ export {
   scrollToBottom,
   jumpToLatest,
   noteTimelineScroll,
+  noteSmoothSettle,
   onRowToggle,
   onViewportResize,
   watchViewportSize,
