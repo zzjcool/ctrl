@@ -153,17 +153,17 @@ function focusCardAckEl(item) {
     if (event && typeof event.stopPropagation === "function") event.stopPropagation()
     beginFocusAck(item.id)
     const row = typeof ack.closest === "function" ? ack.closest(".focus-item") : null
-    const flag = row && typeof row.querySelectorAll === "function" ? row.querySelectorAll(".focus-unread-flag")[0] : null
-    if (flag && flag.classList) flag.classList.add("is-gone")
+    const mark = row && typeof row.querySelectorAll === "function" ? row.querySelectorAll(".focus-state")[0] : null
+    if (mark && mark.classList) mark.classList.add("is-gone")
     ack.disabled = true
     if (ack.classList) ack.classList.add("is-busy")
     const run = () => {
       void acknowledgeUnreadItem(item.id, ack).then((acked) => {
-        if (acked === false && flag && flag.classList) flag.classList.remove("is-gone")
+        if (acked === false && mark && mark.classList) mark.classList.remove("is-gone")
         if (acked === false) ack.disabled = false
       })
     }
-    const goneMs = focusUnreadGoneMs(flag || row)
+    const goneMs = focusUnreadGoneMs(mark || row)
     if (typeof window !== "undefined" && window && typeof window.setTimeout === "function") window.setTimeout(run, goneMs)
     else run()
   })
@@ -219,7 +219,6 @@ function focusQueuedBlockedEl(item) {
 
 function focusCardBandEl(item, prev, mode) {
   const band = el("div", "focus-band")
-  if (item !== null && typeof item === "object" && item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) band.append(el("span", "focus-unread-flag", t("focus.unread")))
   const info = item.state === "queued" ? null : focusCardStageInfo(item)
   const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
   if (info !== null) {
@@ -400,7 +399,7 @@ function focusCardEl(item, depth, notes, rerender, prev, between) {
   const head = el("div", "focus-head")
   const name = paintMarkdownInline(el("h2", "focus-title"), text.heading)
   name.tabIndex = 0
-  head.append(name, focusCardChipEl(item))
+  head.append(name)
   row.append(head)
   if (text.summary !== "") {
     const summary = paintMarkdownInline(el("span", "focus-text", text.summary), text.summary)
@@ -415,6 +414,7 @@ function focusCardEl(item, depth, notes, rerender, prev, between) {
   }
   const answered = typeof focusAnsweredBlockEl === "function" ? focusAnsweredBlockEl(item) : null
   if (answered !== null) row.append(answered)
+  row.append(focusCardChipEl(item))
   row.append(focusCardBandEl(item, prev, "card"))
   if (typeof stripFocusTitles === "function") stripFocusTitles(row)
   return row
@@ -438,7 +438,7 @@ function deliveredCardEl(item, notes, rerender, prev) {
   const head = el("div", "focus-head")
   const name = paintMarkdownInline(el("h2", "focus-title"), text.heading)
   name.tabIndex = 0
-  head.append(name, focusCardChipEl(item, kind, "ok"))
+  head.append(name)
   row.append(head)
   if (text.summary !== "") {
     const summary = paintMarkdownInline(el("span", "focus-text", text.summary), text.summary)
@@ -449,6 +449,7 @@ function deliveredCardEl(item, notes, rerender, prev) {
   for (const node of extras) row.appendChild(node)
   const answered = typeof focusAnsweredBlockEl === "function" ? focusAnsweredBlockEl(item) : null
   if (answered !== null) row.append(answered)
+  row.append(focusCardChipEl(item, kind, "ok"))
   row.append(deliveredBandEl(item, prev))
   if (typeof stripFocusTitles === "function") stripFocusTitles(row)
   return row
@@ -472,7 +473,7 @@ function doneCardEl(item, notes, rerender, prev) {
   const head = el("div", "focus-head")
   const name = paintMarkdownInline(el("h2", "focus-title"), text.heading)
   name.tabIndex = 0
-  head.append(name, focusCardChipEl(item))
+  head.append(name)
   row.append(head)
   if (text.summary !== "") {
     const summary = paintMarkdownInline(el("span", "focus-text", text.summary), text.summary)
@@ -483,6 +484,7 @@ function doneCardEl(item, notes, rerender, prev) {
   for (const node of extras) row.appendChild(node)
   const answered = typeof focusAnsweredBlockEl === "function" ? focusAnsweredBlockEl(item) : null
   if (answered !== null) row.append(answered)
+  row.append(focusCardChipEl(item))
   row.append(doneBandEl(item, prev))
   if (typeof stripFocusTitles === "function") stripFocusTitles(row)
   return row

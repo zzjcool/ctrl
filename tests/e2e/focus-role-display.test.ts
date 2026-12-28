@@ -161,8 +161,13 @@ interface CardFacts {
   bodyOverflow: number
   cardOverflow: number
   headOverflow: number
+  tagsOverflow: number
   roleText: string
   roleInsideHead: boolean
+  roleInsideTags: boolean
+  tagsBeforeBand: boolean
+  tagsLeftAligned: boolean
+  roleStateSameRow: boolean
   roleBeforeState: boolean
   roleHeight: number
   stateHeight: number
@@ -170,6 +175,9 @@ interface CardFacts {
   hiddenRoleHeight: number
   headHeight: number
   hiddenHeadHeight: number
+  headWidth: number
+  tagsWidth: number
+  tagsHeight: number
   titleWidth: number
   roleInViewport: boolean
   contrast: number
@@ -182,8 +190,12 @@ interface CardFacts {
   bandSize: string
 }
 
-function cardFacts(context: PageContext): Promise<CardFacts> {
-  return context.evaluate<CardFacts>(`(() => {
+type CardBaseFacts = Omit<CardFacts, "tagsOverflow" | "roleInsideTags" | "tagsBeforeBand" | "tagsLeftAligned" | "roleStateSameRow" | "headWidth" | "tagsWidth" | "tagsHeight" | "titleWidth">
+
+type CardLayoutFacts = Pick<CardFacts, "tagsOverflow" | "roleInsideTags" | "tagsBeforeBand" | "tagsLeftAligned" | "roleStateSameRow" | "headWidth" | "tagsWidth" | "tagsHeight" | "titleWidth">
+
+async function cardBaseFacts(context: PageContext): Promise<CardBaseFacts> {
+  const base = await context.evaluate<CardBaseFacts>(`(() => {
     const card = document.querySelector('.focus-item[data-focus-id="${ROLE_ID}"]')
     if (!card) throw new Error("role card missing")
     const head = card.querySelector('.focus-head')
@@ -214,7 +226,6 @@ function cardFacts(context: PageContext): Promise<CardFacts> {
     const headBox = head.getBoundingClientRect()
     const roleBox = role.getBoundingClientRect()
     const stateBox = state.getBoundingClientRect()
-    const titleBox = title.getBoundingClientRect()
     const colors = getComputedStyle(role)
     const l1 = lum(parse(colors.color))
     const l2 = lum(parse(background(card)))
@@ -245,7 +256,6 @@ function cardFacts(context: PageContext): Promise<CardFacts> {
       hiddenRoleHeight,
       headHeight,
       hiddenHeadHeight,
-      titleWidth: titleBox.width,
       roleInViewport: roleBox.left >= 0 && roleBox.right <= window.innerWidth + 0.5,
       contrast,
       plainRoleCount: plain ? plain.querySelectorAll('.focus-role').length : -1,
@@ -257,6 +267,48 @@ function cardFacts(context: PageContext): Promise<CardFacts> {
       bandSize,
     }
   })()`)
+  return base
+}
+
+function cardLayoutFacts(context: PageContext): Promise<CardLayoutFacts> {
+  return context.evaluate<CardLayoutFacts>(`(() => {
+    const card = document.querySelector('.focus-item[data-focus-id="${ROLE_ID}"]')
+    if (!card) throw new Error("role card missing")
+    const head = card.querySelector('.focus-head')
+    const role = card.querySelector('.focus-role')
+    const state = card.querySelector('.focus-state')
+    const title = card.querySelector('.focus-title')
+    const tags = card.querySelector('.focus-head-tags')
+    const band = card.querySelector('.focus-band')
+    const cardBox = card.getBoundingClientRect()
+    const headBox = head.getBoundingClientRect()
+    const roleBox = role.getBoundingClientRect()
+    const stateBox = state.getBoundingClientRect()
+    const titleBox = title.getBoundingClientRect()
+    const tagsBox = tags ? tags.getBoundingClientRect() : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }
+    const bandBox = band.getBoundingClientRect()
+    const cardChildren = [...card.children]
+    const tagsIndex = tags ? cardChildren.indexOf(tags) : -1
+    const bandIndex = cardChildren.indexOf(band)
+    const contentLeft = cardBox.left + Number.parseFloat(getComputedStyle(card).paddingLeft || '0')
+    return {
+      tagsOverflow: tags ? tags.scrollWidth - tags.clientWidth : 0,
+      roleInsideTags: Boolean(tags && tags.contains(role)),
+      tagsBeforeBand: tagsIndex >= 0 && bandIndex >= 0 && tagsIndex < bandIndex && tagsBox.bottom <= bandBox.top + 0.5,
+      tagsLeftAligned: Boolean(tags) && Math.abs(tagsBox.left - contentLeft) <= 1,
+      roleStateSameRow: Math.abs(roleBox.top - stateBox.top) <= 1 && Math.abs(roleBox.bottom - stateBox.bottom) <= 1,
+      headWidth: headBox.width,
+      tagsWidth: tagsBox.width,
+      tagsHeight: tagsBox.height,
+      titleWidth: titleBox.width,
+    }
+  })()`)
+}
+
+async function cardFacts(context: PageContext): Promise<CardFacts> {
+  const base = await cardBaseFacts(context)
+  const layout = await cardLayoutFacts(context)
+  return { ...base, ...layout }
 }
 
 interface BandActionFact {
@@ -283,7 +335,15 @@ interface BandFacts {
   cardPaddingTop: string
   cardPaddingBottom: string
   rowGap: string
-  stageToBand: number | null
+  stageToTags: number | null
+  tagsToBand: number | null
+  timeText: string
+  timeWidth: number
+  stateText: string
+  unreadFlagCount: number
+  bandUnreadFlag: boolean
+  unreadTextCount: number
+  tagsInsideHead: boolean
   actions: BandActionFact[]
   actionBeyondCard: number
   nextCardOverlap: number
@@ -360,6 +420,11 @@ function bandFacts(context: PageContext): Promise<Record<string, BandFacts>> {
       const summary = band.querySelector(".focus-stage-summary")
       const stage = card.querySelector(".focus-stage")
       const stageRect = stage ? stage.getBoundingClientRect() : null
+      const tags = card.querySelector(".focus-head-tags")
+      const tagsRect = tags ? tags.getBoundingClientRect() : null
+      const time = band.querySelector(".focus-time")
+      const timeRect = time ? time.getBoundingClientRect() : null
+      const state = card.querySelector(".focus-state")
       const cardStyle = getComputedStyle(card)
       out[key] = {
         cardHeight: cardRect.height,
@@ -371,7 +436,15 @@ function bandFacts(context: PageContext): Promise<Record<string, BandFacts>> {
         cardPaddingTop: cardStyle.paddingTop,
         cardPaddingBottom: cardStyle.paddingBottom,
         rowGap: cardStyle.rowGap,
-        stageToBand: stageRect === null ? null : Math.round((bandRect.top - stageRect.bottom) * 10) / 10,
+        stageToTags: stageRect === null || tagsRect === null ? null : Math.round((tagsRect.top - stageRect.bottom) * 10) / 10,
+        tagsToBand: tagsRect === null ? null : Math.round((bandRect.top - tagsRect.bottom) * 10) / 10,
+        timeText: time ? time.textContent.trim() : "",
+        timeWidth: timeRect ? timeRect.width : 0,
+        stateText: state ? state.textContent.trim() : "",
+        unreadFlagCount: card.querySelectorAll(".focus-unread-flag").length,
+        bandUnreadFlag: Boolean(band.querySelector(".focus-unread-flag")),
+        unreadTextCount: (String(card.textContent || "").match(/未读/g) || []).length,
+        tagsInsideHead: Boolean(tags && tags.closest(".focus-head")),
         actions: rawActions.map(({ bottom, ...rest }) => rest),
         actionBeyondCard: Math.max(...rawActions.map((action) => action.bottom - cardRect.bottom)),
         nextCardOverlap: nextTop === null ? 0 : Math.max(0, Math.max(...rawActions.map((action) => action.bottom)) - nextTop),
@@ -463,7 +536,19 @@ function assertBandFacts(bands: Record<string, BandFacts>, width: number, mobile
     assert.equal(band.cardPaddingTop, "16px", `${width}px ${theme} ${label} card keeps a 16px top inset`)
     assert.equal(band.cardPaddingBottom, "16px", `${width}px ${theme} ${label} card keeps a 16px bottom inset`)
     assert.equal(band.rowGap, "8px", `${width}px ${theme} ${label} card blocks sit on an 8px rhythm`)
-    assert.equal(band.stageToBand, 8, `${width}px ${theme} ${label} stage sits 8px above the band`)
+    assert.equal(band.stageToTags, 8, `${width}px ${theme} ${label} stage sits 8px above the tags row`)
+    assert.equal(band.tagsToBand, 8, `${width}px ${theme} ${label} tags row sits 8px above the band`)
+    assert.ok(band.timeText.length > 0 && band.timeWidth > 0, `${width}px ${theme} ${label} band keeps its time stamp`)
+    assert.equal(band.tagsInsideHead, false, `${width}px ${theme} ${label} tags row leaves the head`)
+    assert.equal(band.unreadFlagCount, 0, `${width}px ${theme} ${label} card has no separate unread pill`)
+    assert.equal(band.bandUnreadFlag, false, `${width}px ${theme} ${label} band has no separate unread pill`)
+    if (label === "unread") {
+      assert.equal(band.stateText, "刚交付 · 未读", `${width}px ${theme} unread card names unread once in the state chip`)
+      assert.equal(band.unreadTextCount, 1, `${width}px ${theme} unread card repeats 未读 nowhere else`)
+    } else {
+      assert.equal(band.stateText, "在跑", `${width}px ${theme} doing card keeps its state chip`)
+      assert.equal(band.unreadTextCount, 0, `${width}px ${theme} doing card shows no unread copy`)
+    }
     assert.ok(band.summaryWidth > 0, `${width}px ${theme} ${label} stage summary keeps room`)
     assert.ok(band.actionBeyondCard <= (mobile ? 8.5 : 0.5), `${width}px ${theme} ${label} actions stay inside or in the 8px card gap`)
     assert.ok(band.nextCardOverlap <= 0.5, `${width}px ${theme} ${label} actions never overlap the next card (overlap ${band.nextCardOverlap.toFixed(3)}px)`)
@@ -490,11 +575,11 @@ function assertBandFacts(bands: Record<string, BandFacts>, width: number, mobile
   assert.equal(doingBand.actions[1]?.tag, "BUTTON")
   assert.deepEqual(unreadBand.actions.map((action) => action.text), ["对话", "知道了", "看对话"])
   if (mobile) {
-    assert.ok(doingBand.cardHeight <= 172, `${width}px ${theme} phone action card stays compact at ${doingBand.cardHeight.toFixed(1)}px`)
-    assert.ok(unreadBand.cardHeight <= 154, `${width}px ${theme} phone unread card stays compact at ${unreadBand.cardHeight.toFixed(1)}px`)
+    assert.ok(doingBand.cardHeight <= 204, `${width}px ${theme} phone action card stays compact at ${doingBand.cardHeight.toFixed(1)}px`)
+    assert.ok(unreadBand.cardHeight <= 186, `${width}px ${theme} phone unread card stays compact at ${unreadBand.cardHeight.toFixed(1)}px`)
   } else {
-    assert.ok(doingBand.cardHeight <= 168, `${width}px ${theme} desktop action card stays at ${doingBand.cardHeight.toFixed(1)}px`)
-    assert.ok(unreadBand.cardHeight <= 150, `${width}px ${theme} desktop unread card stays at ${unreadBand.cardHeight.toFixed(1)}px`)
+    assert.ok(doingBand.cardHeight <= 200, `${width}px ${theme} desktop action card stays at ${doingBand.cardHeight.toFixed(1)}px`)
+    assert.ok(unreadBand.cardHeight <= 182, `${width}px ${theme} desktop unread card stays at ${unreadBand.cardHeight.toFixed(1)}px`)
   }
 }
 
@@ -515,11 +600,19 @@ async function verifyViewport(devtools: Devtools, url: string, width: number, he
     assert.equal(facts.bodyOverflow, 0, `${width}px ${theme} body overflows`)
     assert.equal(facts.cardOverflow, 0, `${width}px ${theme} card overflows`)
     assert.equal(facts.headOverflow, 0, `${width}px ${theme} head overflows`)
-    assert.equal(facts.roleInsideHead, true, `${width}px ${theme} role chip stays inside the title row`)
+    assert.equal(facts.tagsOverflow, 0, `${width}px ${theme} tags row overflows`)
+    assert.equal(facts.roleInsideHead, false, `${width}px ${theme} role chip leaves the title row`)
+    assert.equal(facts.roleInsideTags, true, `${width}px ${theme} role chip rides the bottom tags row`)
+    assert.equal(facts.tagsBeforeBand, true, `${width}px ${theme} tags row sits before the band`)
+    assert.equal(facts.tagsLeftAligned, true, `${width}px ${theme} tags row left-aligns to the card inset`)
     assert.equal(facts.roleBeforeState, true, `${width}px ${theme} role chip sits before the state chip on one line`)
+    assert.equal(facts.roleStateSameRow, true, `${width}px ${theme} role and state chips share the bottom-left row`)
     assert.ok(facts.roleHeight <= facts.stateHeight + 0.5, `${width}px ${theme} role chip is no taller than the state chip`)
     assert.ok(Math.abs(facts.cardHeight - facts.hiddenRoleHeight) <= 0.5, `${width}px ${theme} role chip adds no card height`)
     assert.ok(Math.abs(facts.headHeight - facts.hiddenHeadHeight) <= 0.5, `${width}px ${theme} role chip adds no head height`)
+    assert.ok(facts.titleWidth >= facts.headWidth - 1, `${width}px ${theme} title fills the full head width at ${facts.titleWidth.toFixed(1)}px / ${facts.headWidth.toFixed(1)}px`)
+    const squeezedTitleWidth = facts.headWidth - facts.tagsWidth - 12
+    assert.ok(facts.titleWidth >= squeezedTitleWidth, `${width}px ${theme} title keeps more width than the old tag-squeezed ${squeezedTitleWidth.toFixed(1)}px (got ${facts.titleWidth.toFixed(1)}px)`)
     assert.ok(facts.titleWidth > 40, `${width}px ${theme} title keeps room to truncate`)
     assert.equal(facts.roleInViewport, true, `${width}px ${theme} role chip stays inside the viewport`)
     assert.ok(facts.contrast >= 4.5, `${width}px ${theme} role contrast ${facts.contrast.toFixed(2)}`)
@@ -531,7 +624,7 @@ async function verifyViewport(devtools: Devtools, url: string, width: number, he
     assert.equal(facts.textSize, "12px", `${width}px ${theme} summary steps down to --text-micro`)
     assert.equal(facts.bandSize, "12px", `${width}px ${theme} card band steps down to --text-micro`)
     assert.ok(Math.abs(facts.roleHeight - facts.stateHeight) <= 0.5, `${width}px ${theme} role and state chips share one compact height`)
-    assert.ok(facts.cardHeight <= (mobile ? 122 : 118), `${width}px ${theme} card stays compact at ${facts.cardHeight.toFixed(1)}px`)
+    assert.ok(facts.cardHeight <= (mobile ? 154 : 150), `${width}px ${theme} card stays compact at ${facts.cardHeight.toFixed(1)}px`)
     await assertBandFacts(await bandFacts(context), width, mobile, theme)
     await context.evaluate(`(() => { location.hash = '#/focus/${ROLE_ID}'; return true })()`)
     await context.waitFor(`!document.getElementById('focus-detail').hidden && document.querySelector('.focus-detail-role')`)

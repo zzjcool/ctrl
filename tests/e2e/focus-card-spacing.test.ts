@@ -34,9 +34,12 @@ interface CardSpacing {
   padLeft: string
   rowGap: string
   listGap: string
-  stageToBand: number
+  tagsHeight: number
+  tagsOverflow: number
+  stageToTags: number
   stageToWorkers: number | null
-  workersToBand: number | null
+  workersToTags: number | null
+  tagsToBand: number
   bandToCardBottom: number
   stripHeight: number | null
   stripRect: { left: number; top: number; bottom: number; width: number } | null
@@ -55,11 +58,13 @@ function readSpacing(page: PageContext, id: string): Promise<CardSpacing> {
     const style = getComputedStyle(card)
     const stage = card.querySelector(".focus-stage")
     const band = card.querySelector(".focus-band")
+    const tags = card.querySelector(".focus-head-tags")
     const workers = card.querySelector(".focus-workers")
     const strip = card.querySelector(".focus-workers-strip")
     const cardRect = rectOf(card)
     const stageRect = rectOf(stage)
     const bandRect = rectOf(band)
+    const tagsRect = tags ? rectOf(tags) : null
     const workersRect = workers ? rectOf(workers) : null
     const stripRect = strip ? rectOf(strip) : null
     const actions = [...band.querySelectorAll(".focus-actions > *")]
@@ -74,9 +79,12 @@ function readSpacing(page: PageContext, id: string): Promise<CardSpacing> {
       padLeft: style.paddingLeft,
       rowGap: style.rowGap,
       listGap: list ? getComputedStyle(list).gap : "",
-      stageToBand: round(bandRect.top - stageRect.bottom),
+      tagsHeight: tagsRect === null ? 0 : round(tagsRect.height),
+      tagsOverflow: tags ? tags.scrollWidth - tags.clientWidth : 0,
+      stageToTags: tagsRect === null ? -1 : round(tagsRect.top - stageRect.bottom),
       stageToWorkers: workersRect === null ? null : round(workersRect.top - stageRect.bottom),
-      workersToBand: workersRect === null ? null : round(bandRect.top - workersRect.bottom),
+      workersToTags: workersRect === null || tagsRect === null ? null : round(tagsRect.top - workersRect.bottom),
+      tagsToBand: tagsRect === null ? -1 : round(bandRect.top - tagsRect.bottom),
       bandToCardBottom: round(cardRect.bottom - bandRect.bottom),
       stripHeight: stripRect === null ? null : round(stripRect.height),
       stripRect: stripRect === null ? null : { left: round(stripRect.left), top: round(stripRect.top), bottom: round(stripRect.bottom), width: round(stripRect.width) },
@@ -182,15 +190,18 @@ async function verifyViewport(devtools: Devtools, url: string, viewport: Viewpor
       assert.equal(facts.padLeft, "16px", `${label} ${kind} card keeps a 16px left inset`)
       assert.equal(facts.rowGap, "8px", `${label} ${kind} card keeps an 8px row rhythm`)
       assert.equal(facts.listGap, "12px", `${label} ${kind} list keeps the 12px track`)
+      assert.equal(facts.tagsHeight, 24, `${label} ${kind} tags row keeps one compact 24px line`)
+      assert.ok(facts.tagsOverflow <= 0, `${label} ${kind} tags row overflows by ${facts.tagsOverflow}px`)
+      assert.equal(facts.tagsToBand, 8, `${label} ${kind} tags row sits 8px above the band`)
       assert.equal(facts.bandToCardBottom, 16, `${label} ${kind} footer clears the card bottom by 16px`)
       assert.ok(facts.actionBeyondCard <= 0.5, `${label} ${kind} actions stay inside the card at ${facts.actionBeyondCard}px`)
       assert.equal(facts.docOverflow, 0, `${label} ${kind} document overflows`)
       assert.equal(facts.bodyOverflow, 0, `${label} ${kind} body overflows`)
       assert.equal(facts.cardOverflow, 0, `${label} ${kind} card overflows`)
     }
-    assert.equal(plain.stageToBand, 8, `${label} stage sits 8px above the band without workers`)
+    assert.equal(plain.stageToTags, 8, `${label} stage sits 8px above the tags row without workers`)
     assert.equal(worker.stageToWorkers, 8, `${label} stage sits 8px above the worker strip`)
-    assert.equal(worker.workersToBand, 8, `${label} worker strip sits 8px above the band`)
+    assert.equal(worker.workersToTags, 8, `${label} worker strip sits 8px above the tags row`)
     assert.equal(worker.stripHeight, viewport.mobile ? 28 : 32, `${label} worker strip rail height`)
     if (viewport.mobile) await verifyMobileTap(page, label)
     else await verifyDesktopClick(page, label)

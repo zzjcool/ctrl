@@ -863,7 +863,7 @@ async function verifyMobile(devtools: Devtools, url: string, theme: "light" | "d
     await tap(page.devtools, page, outside)
     await waitTipHidden(page, RUN_ONE, "stats")
     assert.equal(await page.evaluate(`document.getElementById("focus-detail").hidden`), true, `${theme} mobile outside tap closes stats without opening detail`)
-    await tap(page.devtools, page, await chipPoint(page, RUN_ONE, false))
+    await tap(page.devtools, page, await chipPoint(page, RUN_ONE))
     await waitTipVisible(page, RUN_ONE, "stats", 1500)
     await pressEscape(page.devtools, page)
     await waitTipHidden(page, RUN_ONE, "stats")
