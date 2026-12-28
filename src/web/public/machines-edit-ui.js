@@ -3,6 +3,7 @@ import { messageOf } from "./api.js"
 import { el } from "./web-utils.js"
 import { localSshHintText, sshAgentHintText } from "./machines-format.js"
 import { draftTestPanel, matchesConfirmed, requestDraftTest } from "./machines-draft-test.js"
+import { createProxySection, proxyPayload, proxyProblem, proxyTypeOf } from "./machines-proxy.js"
 
 function focusDraftControl(selector) {
   if (typeof document === "undefined") return
@@ -28,16 +29,20 @@ export function editDraftProblem(draft) {
   if (host === "") return t("machines.enter-a-host-address")
   if (username === "") return t("machines.enter-a-username")
   if (!Number.isInteger(port) || port < 1 || port > 65535) return t("machines.port-must-be-an-integer-from-1-to-65535")
+  const proxy = proxyProblem(draft)
+  if (proxy !== "") return proxy
   return ""
 }
 
 function editPayloadOf(state) {
   const draft = state.draft
+  const proxy = proxyPayload(draft)
   return {
     machineId: state.id,
     host: String(draft.host || "").trim(),
     port: Number.parseInt(String(draft.port || "").trim(), 10),
     username: String(draft.username || "").trim(),
+    proxy: proxy ?? { type: "none" },
   }
 }
 
@@ -53,6 +58,13 @@ function syncEditDraft(draft, fields) {
   draft.port = fields.port.value
   draft.username = fields.username.value
   draft.tags = fields.tags.value
+  draft.proxyType = proxyTypeOf(fields.proxyType.value)
+  draft.proxyJump = fields.proxyJump.value
+  draft.proxyCommand = fields.proxyCommand.value
+  draft.socks5Host = fields.socks5Host.value
+  draft.socks5Port = fields.socks5Port.value
+  draft.socks5Username = fields.socks5Username.value
+  draft.socks5Password = fields.socks5Password.value
   return draft
 }
 
@@ -118,9 +130,17 @@ export function machineEditForm(state, actions) {
     [t("machines.host-address"), fields.host],
     [t("machines.port"), fields.port],
     [t("machines.username"), fields.username],
-    [t("machines.tags-comma-separated"), fields.tags],
   ]
   for (const [label, input] of pairs) form.append(el("label", "machine-edit-field", label), input)
+  const proxy = createProxySection({
+    variant: "edit",
+    fields: draft,
+    onTypeChange: (value) => { draft.proxyType = value },
+    onInput: (key, value) => { draft[key] = value },
+  })
+  Object.assign(fields, proxy.controls)
+  form.append(proxy.node)
+  form.append(el("label", "machine-edit-field", t("machines.tags-comma-separated")), fields.tags)
   const error = el("p", "panel-note is-fail machine-edit-error")
   error.setAttribute("role", "alert")
   error.hidden = draft.error === ""

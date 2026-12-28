@@ -52,6 +52,7 @@ export function migrateMachines(db: MemoryDb): void {
   db.exec(MACHINES_DDL)
   db.exec(MACHINE_AUDIT_DDL)
   addColumnIfMissing(db, "roles", "machine_policy_json", "TEXT NOT NULL DEFAULT '{}'")
+  addColumnIfMissing(db, "machines", "proxy_json", "TEXT NOT NULL DEFAULT '{}'")
   for (const table of ["focus", "focus_archive"]) {
     addColumnIfMissing(db, table, "machine_id", "TEXT")
     addColumnIfMissing(db, table, "machine_name", "TEXT")

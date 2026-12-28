@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { existsSync } from "node:fs"
 import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises"
 import { request as httpRequest } from "node:http"
 import { tmpdir } from "node:os"
@@ -141,6 +142,13 @@ async function prepareConfiguredHome(): Promise<string> {
       "  User keyuser",
       "  Port 22",
       "  IdentityFile ~/.ssh/id_encrypted_fixture",
+      "Host jump-key-box",
+      "  HostName 10.20.30.43",
+      "  User jumpuser",
+      "  Port 2204",
+      "  IdentityFile ~/.ssh/id_jump_fixture",
+      "  IdentitiesOnly yes",
+      "  ProxyJump bastion.example",
       "Include ~/.ssh/included.conf",
       `Include ${outsideConfig}`,
       "",
@@ -159,8 +167,10 @@ async function prepareConfiguredHome(): Promise<string> {
   )
   await writeFile(path.join(sshDir, "id_contract_fixture"), FAKE_KEY, { mode: 0o600 })
   await writeFile(path.join(sshDir, "id_encrypted_fixture"), ENCRYPTED_KEY, { mode: 0o600 })
+  await writeFile(path.join(sshDir, "id_jump_fixture"), FAKE_KEY, { mode: 0o600 })
   await chmod(path.join(sshDir, "id_contract_fixture"), 0o600)
   await chmod(path.join(sshDir, "id_encrypted_fixture"), 0o600)
+  await chmod(path.join(sshDir, "id_jump_fixture"), 0o600)
   return home
 }
 
@@ -234,6 +244,88 @@ test("ssh-config inventory returns sanitized candidates from safe includes only"
   for (const secret of [KEY_HEADER, KEY_BODY, SECRET_COMMENT, SECRET_PASSPHRASE]) {
     assert.equal(reply.text.includes(secret), false)
   }
+})
+
+test("ssh-config inventory returns parsed ProxyJump for server config", async () => {
+  const reply = await requestOn(fixture, "GET", "/api/v1/machines/ssh-config")
+  assert.equal(reply.status, 200, reply.text)
+  const candidate = (reply.json.candidates as Array<Record<string, any>>).find((entry) => entry.alias === "jump-key-box")
+  assert.ok(candidate)
+  assert.equal(candidate.supported, true)
+  assert.deepEqual(candidate.proxy, { type: "jump", jump: "bastion.example" })
+  assert.equal(candidate.unsupported.includes("ProxyJump"), false)
+  assert.equal(candidate.unsupported.includes("ProxyCommand"), false)
+  assert.equal(candidate.issues.includes("unsupported-transport"), false)
+  assert.equal(candidate.auth, "key")
+  assert.equal(candidate.identityFiles.length, 1)
+  assert.equal(candidate.identityFiles[0].basename, "id_jump_fixture")
+  assert.equal(
+    (reply.json.warnings as Array<{ code: string; detail?: string }>).some(
+      (entry) => entry.code === "unsupported-directive" && (entry.detail === "ProxyJump" || entry.detail === "ProxyCommand"),
+    ),
+    false,
+  )
+})
+
+test("machines ssh-config parse returns ProxyCommand without executing it", async () => {
+  const marker = path.join(fixture.home, "pasted-proxy-command-executed")
+  const reply = await requestOn(fixture, "POST", "/api/v1/machines/ssh-config/parse", {
+    body: {
+      text: [
+        "Host paste-proxy-box",
+        "  HostName 10.20.30.44",
+        "  User pasteuser",
+        "  Port 22",
+        `  ProxyCommand touch ${marker}`,
+        "  ProxyJump fallback.example",
+      ].join("\n"),
+      origin: "paste",
+    },
+  })
+  assert.equal(reply.status, 200, reply.text)
+  assert.equal(existsSync(marker), false)
+  const candidate = (reply.json.candidates as Array<Record<string, any>>).find((entry) => entry.alias === "paste-proxy-box")
+  assert.ok(candidate)
+  assert.equal(candidate.supported, true)
+  assert.deepEqual(candidate.proxy, { type: "command", command: `touch ${marker}` })
+  assert.deepEqual(candidate.unsupported, [])
+  assert.equal(candidate.issues.includes("unsupported-transport"), false)
+  assert.equal(
+    (reply.json.warnings as Array<{ code: string; detail?: string }>).some(
+      (entry) => entry.code === "unsupported-directive" && (entry.detail === "ProxyCommand" || entry.detail === "ProxyJump"),
+    ),
+    false,
+  )
+  assert.equal(existsSync(marker), false)
+})
+
+test("ssh-config-key create persists ProxyJump proxy from imported candidate", async () => {
+  const candidate = await candidateByAlias("jump-key-box")
+  assert.deepEqual(candidate.proxy, { type: "jump", jump: "bastion.example" })
+  const created = await requestOn(fixture, "POST", "/api/v1/machines", {
+    body: {
+      name: "imported-jump-key",
+      host: candidate.host,
+      port: candidate.port,
+      username: candidate.user,
+      auth: { type: "ssh-config-key", candidateId: candidate.id, identityFileIndex: 0 },
+      proxy: candidate.proxy,
+    },
+  })
+  assert.equal(created.status, 201, created.text)
+  assert.equal(created.json.authType, "key")
+  assert.equal(created.json.hasCredential, true)
+  assert.deepEqual(created.json.proxy, { type: "jump", jump: "bastion.example" })
+  assert.equal(created.text.includes(KEY_BODY), false)
+  const fetched = await requestOn(fixture, "GET", `/api/v1/machines/${String(created.json.id)}`)
+  assert.equal(fetched.status, 200, fetched.text)
+  assert.deepEqual(fetched.json.proxy, { type: "jump", jump: "bastion.example" })
+  assert.equal(fetched.json.host, "10.20.30.43")
+  assert.equal(fetched.json.port, 2204)
+  assert.equal(fetched.json.username, "jumpuser")
+  assert.equal(fetched.json.authType, "key")
+  const duplicate = await candidateByAlias("jump-key-box")
+  assert.deepEqual(duplicate.duplicateOf, { id: created.json.id, name: "imported-jump-key" })
 })
 
 test("ssh-config-key import stores a 0600 credential, audits cleanly and marks duplicates", async () => {

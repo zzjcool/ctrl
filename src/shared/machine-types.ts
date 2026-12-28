@@ -14,6 +14,7 @@ export const MACHINE_ERROR_CODES = [
   "AUTH_LOCAL_UNAVAILABLE",
   "HOST_KEY_UNKNOWN",
   "HOST_KEY_CHANGED",
+  "PROXY_FAILED",
   "PERMISSION_DENIED",
   "ROOT_NOT_FOUND",
   "PATH_DENIED",
@@ -58,6 +59,26 @@ export interface MachineHostKey {
   trustedAt: string
 }
 
+export interface MachineProxyJump {
+  type: "jump"
+  jump: string
+}
+
+export interface MachineProxyCommand {
+  type: "command"
+  command: string
+}
+
+export interface MachineProxySocks5 {
+  type: "socks5"
+  host: string
+  port: number
+  username?: string
+  hasPassword?: boolean
+}
+
+export type MachineProxy = MachineProxyJump | MachineProxyCommand | MachineProxySocks5
+
 export interface Machine {
   id: string
   name: string
@@ -69,6 +90,7 @@ export interface Machine {
   credentialRef?: string
   hasCredential?: boolean
   credentialHint?: string
+  proxy?: MachineProxy
   tags: string[]
   policy: MachinePolicy
   state: MachineState

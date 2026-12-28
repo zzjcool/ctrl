@@ -2,6 +2,8 @@ import { createHash } from "node:crypto"
 import { accessSync, constants, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
+import type { MachineProxy } from "../shared/machine-types.ts"
+import { applyProxyDirective, rawValueOf } from "./ssh-config-proxy.ts"
 
 export interface SshConfigIdentityFile {
   index: number
@@ -30,6 +32,7 @@ export interface SshConfigCandidate {
   auth: "key" | "agent"
   identitiesOnly: boolean
   identityFiles: SshConfigIdentityFile[]
+  proxy?: MachineProxy
   supported: boolean
   unsupported: string[]
   issues: string[]
@@ -66,6 +69,7 @@ export class SshConfigImportError extends Error {
 interface Directive {
   key: string
   values: string[]
+  raw: string
   file: string
   line: number
 }
@@ -103,8 +107,6 @@ const MAX_CANDIDATES = 200
 const MAX_WARNINGS = 80
 
 const DIRECTIVE_LABELS: Record<string, string> = {
-  proxycommand: "ProxyCommand",
-  proxyjump: "ProxyJump",
   proxyusefdpass: "ProxyUseFdpass",
   localcommand: "LocalCommand",
   remotecommand: "RemoteCommand",
@@ -116,7 +118,7 @@ const DIRECTIVE_LABELS: Record<string, string> = {
   canonicalizefallbacklocal: "CanonicalizeFallbackLocal",
 }
 
-const BLOCKING_DIRECTIVES = new Set(["proxycommand", "proxyjump", "proxyusefdpass"])
+const BLOCKING_DIRECTIVES = new Set(["proxyusefdpass"])
 
 export function sshConfigHome(env: NodeJS.ProcessEnv = process.env): string {
   const fromEnv = typeof env.HOME === "string" ? env.HOME.trim() : ""
@@ -153,7 +155,7 @@ function pushUnique(list: string[], value: string): void {
   if (!list.includes(value)) list.push(value)
 }
 
-function parseLine(rawLine: string): { key: string; values: string[] } | undefined {
+function parseLine(rawLine: string): { key: string; values: string[]; raw: string } | undefined {
   const line = rawLine.replace(/\r$/u, "").replace(/^\ufeff/u, "")
   let index = 0
   const skipSpace = (): void => {
@@ -197,7 +199,7 @@ function parseLine(rawLine: string): { key: string; values: string[] } | undefin
     while (index < line.length && line[index] !== " " && line[index] !== "\t" && line[index] !== "#") index += 1
     values.push(line.slice(start, index))
   }
-  return { key, values }
+  return { key, values, raw: rawValueOf(line) }
 }
 
 function globRegex(pattern: string): RegExp {
@@ -395,8 +397,11 @@ function parseText(state: ParseState, text: string, file: string, depth: number)
       continue
     }
     const label = DIRECTIVE_LABELS[parsed.key]
-    if (label !== undefined) addWarning(state, "unsupported-directive", label)
-    state.current.directives.push({ key: parsed.key, values: parsed.values, file, line: index + 1 })
+    if (parsed.key === "proxyusefdpass") {
+      const enabled = parsed.values.some((value) => /^(yes|true|on)$/iu.test(value.trim()))
+      if (enabled) addWarning(state, "unsupported-directive", label as string)
+    } else if (label !== undefined) addWarning(state, "unsupported-directive", label)
+    state.current.directives.push({ key: parsed.key, values: parsed.values, raw: parsed.raw, file, line: index + 1 })
   }
 }
 
@@ -477,6 +482,9 @@ interface ResolvedFields {
   port?: string
   identitiesOnly?: string
   identityFiles: string[]
+  proxy?: MachineProxy
+  proxyResolved?: boolean
+  proxyInvalid?: boolean
   unsupported: string[]
   blocking: boolean
 }
@@ -492,6 +500,8 @@ function applyDirective(fields: ResolvedFields, directive: Directive): void {
       if (fields.identityFiles.length >= MAX_IDENTITY_FILES) break
       fields.identityFiles.push(entry)
     }
+  } else if (applyProxyDirective(fields, directive)) {
+    return
   }
   const label = DIRECTIVE_LABELS[directive.key]
   if (label !== undefined) {
@@ -549,6 +559,7 @@ function candidateOf(state: ParseState, alias: string): SshConfigCandidate {
     if (identity !== undefined) identityFiles.push(identity)
   }
   if (state.clientOnly && identityFiles.length > 0) pushUnique(issues, "identity-file-client")
+  if (fields.proxyInvalid === true) pushUnique(issues, "proxy-invalid")
   if (fields.blocking) pushUnique(issues, "unsupported-transport")
   if (fields.unsupported.length > 0) pushUnique(issues, "unsupported-directive")
   const identitiesOnly = fields.identitiesOnly !== undefined && /^(yes|true|on)$/iu.test(fields.identitiesOnly)
@@ -563,7 +574,8 @@ function candidateOf(state: ParseState, alias: string): SshConfigCandidate {
     auth: identityFiles.length > 0 ? "key" : "agent",
     identitiesOnly,
     identityFiles,
-    supported: !fields.blocking && validHost(host),
+    ...(fields.proxy === undefined ? {} : { proxy: fields.proxy }),
+    supported: !fields.blocking && fields.proxyInvalid !== true && validHost(host),
     unsupported: fields.unsupported,
     issues,
     ...(state.clientOnly ? { clientOnly: true } : {}),
@@ -720,6 +732,7 @@ export interface SshIdentityImport {
   privateKey: string
   identityFile: SshConfigIdentityFile
   alias: string
+  proxy?: MachineProxy
 }
 
 export function importSshConfigIdentity(options: {
@@ -769,5 +782,5 @@ export function importSshConfigIdentity(options: {
   if (encryptedPrivateKey(text)) {
     throw new SshConfigImportError(400, "SSH_CONFIG_IDENTITY_ENCRYPTED", "encrypted private keys are not supported; decrypt the key first")
   }
-  return { privateKey: text, identityFile: identity, alias: candidate.alias }
+  return { privateKey: text, identityFile: identity, alias: candidate.alias, ...(candidate.proxy === undefined ? {} : { proxy: candidate.proxy }) }
 }

@@ -1,10 +1,12 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent"
+import type { Machine } from "../shared/machine-types.ts"
 import { cleanRemotePath, validateRemoteAbsolutePath } from "../shared/machine-types.ts"
 import { scriptCommand } from "./remote-env.ts"
 import {
   classifySshStderr,
   execSsh,
   machineFailure,
+  scrubProxyDiagnostic,
   type SshExecResult,
 } from "./ssh.ts"
 import { authorizeState, currentSignal, pathInfo, type RemoteToolRuntime } from "./remote-tools-runtime.ts"
@@ -69,12 +71,14 @@ export function firstLineOf(value: string): string {
   return value.split(/\r?\n/u)[0] ?? value
 }
 
-export function sshFailureFromResult(result: SshExecResult, fallback: string): Error {
+export function sshFailureFromResult(result: SshExecResult, fallback: string, machine?: Machine): Error {
   if (result.aborted) return machineFailure("CANCELLED", "operation aborted")
   if (result.timedOut) return machineFailure("TIMEOUT", "remote operation timed out")
-  const stderr = result.stderr.toString("utf8").trim()
-  if (result.exitCode === 255 || /Host key verification failed|REMOTE HOST IDENTIFICATION|Permission denied|ssh: connect/iu.test(stderr)) {
-    const code = classifySshStderr(stderr, true)
+  const rawStderr = result.stderr.toString("utf8").trim()
+  const stderr = machine === undefined ? rawStderr : scrubProxyDiagnostic(rawStderr, machine)
+  if (result.exitCode === 255 || /Host key verification failed|REMOTE HOST IDENTIFICATION|Permission denied|ssh: connect|CTRL_PROXY_ERROR/iu.test(stderr)) {
+    const proxy = machine?.proxy !== undefined || (/CTRL_PROXY_ERROR|Connection closed by UNKNOWN|kex_exchange_identification/iu.test(stderr) && !/Permission denied/iu.test(stderr))
+    const code = classifySshStderr(stderr, true, { proxy })
     return machineFailure(code, `${fallback}: ${stderr || "SSH connection failed"}`)
   }
   return machineFailure("CONNECTION_LOST", `${fallback}: ${stderr || `exit ${String(result.exitCode)}`}`)
@@ -88,7 +92,7 @@ export async function remoteReadBuffer(runtime: RemoteToolRuntime, tool: "read" 
     ...(currentSignal() === undefined ? {} : { signal: currentSignal() }),
   })
   if (result.outputTruncated) throw machineFailure("OUTPUT_TRUNCATED", "remote file exceeds the 16MB P1 read limit")
-  if (result.exitCode !== 0) throw sshFailureFromResult(result, `cannot read ${resolvedPath}`)
+  if (result.exitCode !== 0) throw sshFailureFromResult(result, `cannot read ${resolvedPath}`, auth.machine)
   return result.stdout
 }
 
@@ -100,7 +104,7 @@ export async function remoteWriteBuffer(runtime: RemoteToolRuntime, tool: "write
     maxOutputBytes: 64 * 1024,
     ...(currentSignal() === undefined ? {} : { signal: currentSignal() }),
   })
-  if (result.exitCode !== 0) throw sshFailureFromResult(result, `cannot write ${resolvedPath}`)
+  if (result.exitCode !== 0) throw sshFailureFromResult(result, `cannot write ${resolvedPath}`, auth.machine)
 }
 
 function globToRegExp(pattern: string, ignoreCase: boolean): RegExp {
@@ -162,7 +166,7 @@ export async function runRemoteLs(runtime: RemoteToolRuntime, pi: typeof import(
     ...(signal === undefined ? {} : { signal }),
   })
   if (result.exitCode === 4) throw new Error(`Path not found: ${absolutePath}`)
-  if (result.exitCode !== 0) throw sshFailureFromResult(result, `cannot list ${absolutePath}`)
+  if (result.exitCode !== 0) throw sshFailureFromResult(result, `cannot list ${absolutePath}`, auth.machine)
   const entries = splitLines(result.stdout).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
   let entryLimitReached = false
   const kept: string[] = []

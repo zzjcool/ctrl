@@ -81,9 +81,9 @@ const TEXT = {
     localCta: "改从我的电脑导入 SSH 配置",
     unreadable: "无法读取 ctrl 服务所在机器上的 SSH 配置：无权限或不是普通文件",
     wildcard: "已跳过通配 Host 模式：*",
-    unsupportedDirective: "已忽略不支持的指令：ProxyJump",
+    unsupportedDirective: "已忽略不支持的指令：LocalCommand",
     includeDenied: "已拒绝越界的 Include：../outside.conf",
-    candidateUnsupported: "不支持：ProxyJump",
+    candidateUnsupported: "不支持：LocalCommand",
     prefilled: "已填入 import-box，可继续修改",
     prefilledDuplicate: "已填入 import-box；注意：已有机器 import-box-ui 使用相同连接",
     duplicateFlag: "已有机器 import-box-ui 使用相同连接",
@@ -103,9 +103,9 @@ const TEXT = {
     localCta: "Import SSH config from my computer instead",
     unreadable: "Cannot read SSH config on the ctrl server machine: permission denied or not a regular file",
     wildcard: "Skipped wildcard Host pattern: *",
-    unsupportedDirective: "Ignored unsupported directive: ProxyJump",
+    unsupportedDirective: "Ignored unsupported directive: LocalCommand",
     includeDenied: "Denied out-of-scope Include: ../outside.conf",
-    candidateUnsupported: "Unsupported: ProxyJump",
+    candidateUnsupported: "Unsupported: LocalCommand",
     prefilled: "Prefilled import-box; edit as needed",
     prefilledDuplicate: "Prefilled import-box; note: machine import-box-ui already uses the same connection",
     duplicateFlag: "Machine import-box-ui already uses the same connection",
@@ -196,6 +196,7 @@ function writeSshImportFixture(): void {
       `  Port ${fixture.sshd.port}`,
       "  User root",
       "  ProxyJump bastion",
+      "  LocalCommand echo hi",
       "",
       "Host *",
       "  ServerAliveInterval 30",
@@ -393,7 +394,7 @@ async function setReducedMotion(page: PageContext, variant: Variant): Promise<vo
   await page.devtools.send("Emulation.setEmulatedMedia", { media: "", features }, page.sessionId)
 }
 
-async function candidateFacts(page: PageContext): Promise<Array<{ alias: string; id: string; disabled: boolean; ariaPressed: string; ariaDisabled: string; text: string; flags: string[] }>> {
+async function candidateFacts(page: PageContext): Promise<Array<{ alias: string; id: string; disabled: boolean; ariaPressed: string; ariaDisabled: string; text: string; proxy: string; flags: string[] }>> {
   return await page.evaluate(`(() => Array.from(document.querySelectorAll('.machine-ssh-candidate')).map((button) => ({
     alias: (button.querySelector('.machine-ssh-candidate-name')?.textContent || '').trim(),
     id: button.dataset.candidateId || '',
@@ -401,8 +402,35 @@ async function candidateFacts(page: PageContext): Promise<Array<{ alias: string;
     ariaPressed: button.getAttribute('aria-pressed') || '',
     ariaDisabled: button.getAttribute('aria-disabled') || '',
     text: button.innerText,
+    proxy: (button.querySelector('.machine-ssh-candidate-proxy')?.innerText || '').trim(),
     flags: Array.from(button.querySelectorAll('.machine-ssh-candidate-flag')).map((node) => node.innerText),
   })))()`)
+}
+
+async function selectJumpBoxCandidate(page: PageContext, noticePrefix: string): Promise<void> {
+  const target = (await candidateFacts(page)).find((entry) => entry.alias === "jump-box")
+  assert.ok(target, "jump-box candidate exists")
+  await click(page, `.machine-ssh-candidate[data-candidate-id="${target.id}"]`)
+  await page.waitFor(`document.getElementById('machine-name')?.value === 'jump-box'`, 10_000)
+  const prefilled = await page.evaluate<{ type: string; jump: string; visible: boolean; pressed: string; notice: string }>(`(() => {
+    const type = document.querySelector('.machine-proxy-type')
+    const jump = document.querySelector('.machine-proxy-jump')
+    const field = jump ? jump.closest('label') : null
+    const rect = field ? field.getBoundingClientRect() : null
+    const button = document.querySelector('.machine-ssh-candidate[data-candidate-id="${target.id}"]')
+    return {
+      type: type ? type.value : '',
+      jump: jump ? jump.value : '',
+      visible: Boolean(field && !field.hidden && rect && rect.width > 0 && rect.height > 0),
+      pressed: button ? button.getAttribute('aria-pressed') || '' : '',
+      notice: document.querySelector('.machine-ssh-import-notice')?.innerText || '',
+    }
+  })()`)
+  assert.equal(prefilled.type, "jump")
+  assert.equal(prefilled.jump, "bastion")
+  assert.equal(prefilled.visible, true)
+  assert.equal(prefilled.pressed, "true")
+  assert.ok(prefilled.notice.includes(noticePrefix), `jump-box prefilled notice: ${prefilled.notice}`)
 }
 
 async function remoteMachineCount(): Promise<number> {
@@ -673,9 +701,10 @@ async function verifyMainCandidates(page: PageContext): Promise<void> {
   assert.equal(panelText.includes("outside-box"), false)
   const jump = candidates.find((entry) => entry.alias === "jump-box")
   assert.ok(jump, "jump-box candidate exists")
-  assert.equal(jump.disabled, true)
-  assert.equal(jump.ariaDisabled, "true")
-  assert.ok(jump.text.includes("ProxyJump"), `jump-box reason: ${jump.text}`)
+  assert.equal(jump.disabled, false)
+  assert.notEqual(jump.ariaDisabled, "true")
+  assert.ok(jump.text.includes("ProxyJump bastion"), `jump-box proxy text: ${jump.text}`)
+  assert.equal(jump.proxy, "ProxyJump bastion", `jump-box proxy chip: ${jump.proxy}`)
   assert.ok(jump.text.includes(TEXT["zh-CN"].candidateUnsupported), `jump-box unsupported label: ${jump.text}`)
   assert.equal(candidates.find((entry) => entry.alias === "import-box")?.ariaPressed, "false")
   assert.equal(candidates.find((entry) => entry.alias === "import-box")?.disabled, false)
@@ -684,6 +713,7 @@ async function verifyMainCandidates(page: PageContext): Promise<void> {
 }
 
 async function verifyMainSelection(page: PageContext): Promise<void> {
+  await selectJumpBoxCandidate(page, "已填入 jump-box")
   await selectImportBox(page, true, "zh-CN")
   const selected = await page.evaluate<Record<string, any>>(`(() => {
     const picker = document.getElementById('machine-ssh-identity-picker')
@@ -807,8 +837,13 @@ async function verifyMainDuplicateBlock(page: PageContext): Promise<void> {
   assert.ok(duplicateImport.text.includes(TEXT["zh-CN"].duplicateFlag), `duplicate warning text: ${duplicateImport.text}`)
   assert.ok(duplicateImport.text.includes("import-box-ui"), `duplicate warning machine name: ${duplicateImport.text}`)
   const duplicateJump = duplicateCandidates.find((entry) => entry.alias === "jump-box")
-  assert.equal(duplicateJump?.disabled, true)
-  assert.equal(duplicateJump?.ariaDisabled, "true")
+  assert.ok(duplicateJump, "jump-box candidate present after machine creation")
+  assert.equal(duplicateJump.disabled, false)
+  assert.notEqual(duplicateJump.ariaDisabled, "true")
+  assert.ok(duplicateJump.flags.includes(TEXT["zh-CN"].duplicateFlag), `duplicate jump flag: ${duplicateJump.flags.join(' | ')}`)
+  assert.ok(duplicateJump.text.includes("ProxyJump bastion"), `duplicate jump proxy text: ${duplicateJump.text}`)
+  assert.equal(duplicateJump.proxy, "ProxyJump bastion", `duplicate jump proxy chip: ${duplicateJump.proxy}`)
+  assert.ok(duplicateJump.text.includes(TEXT["zh-CN"].candidateUnsupported), `duplicate jump unsupported label: ${duplicateJump.text}`)
 
   await selectImportBox(page, false, "zh-CN")
   const duplicateNotice = await textOf(page, ".machine-ssh-import-notice")
@@ -931,12 +966,15 @@ async function verifyVariantCandidates(page: PageContext, variant: Variant, copy
   assert.equal(importCandidate?.ariaPressed, "false")
   assert.ok(importCandidate?.flags.includes(copy.duplicateFlag), `${variant.name}: duplicate flag: ${importCandidate?.flags.join(' | ')}`)
   const jump = candidates.find((entry) => entry.alias === "jump-box")
-  assert.equal(jump?.disabled, true, `${variant.name}: jump-box disabled`)
-  assert.equal(jump?.ariaDisabled, "true")
-  assert.ok(jump?.text.includes("ProxyJump"), `${variant.name}: jump-box reason`)
+  assert.equal(jump?.disabled, false, `${variant.name}: jump-box enabled`)
+  assert.notEqual(jump?.ariaDisabled, "true", `${variant.name}: jump-box aria-disabled`)
+  assert.ok(jump?.text.includes("ProxyJump bastion"), `${variant.name}: jump-box proxy text`)
+  assert.equal(jump?.proxy, "ProxyJump bastion", `${variant.name}: jump-box proxy chip`)
+  assert.ok(jump?.text.includes(copy.candidateUnsupported), `${variant.name}: jump-box unsupported label`)
 }
 
 async function verifyVariantSelection(page: PageContext, variant: Variant, copy: (typeof TEXT)[Variant["locale"]]): Promise<void> {
+  await selectJumpBoxCandidate(page, variant.locale === "zh-CN" ? "已填入 jump-box" : "Prefilled jump-box")
   await selectImportBox(page, false, variant.locale)
   const authFacts = await page.evaluate<{ configLabel: string; configChecked: boolean; pickerHidden: boolean; identityText: string; identityHint: string }>(`(() => {
     const configRadio = document.querySelector('input.machine-auth-radio[value="ssh-config"]')

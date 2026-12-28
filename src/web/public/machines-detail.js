@@ -8,10 +8,11 @@ import { closeDetail, openDetail, setDetailTitle } from "./work.js"
 import { isRemoteMachine, machineNameOf, machineStateLabel, machineStateTone, normalizeMachine, parseTagInput } from "./machine-common.js"
 import { formatHash } from "./route.js"
 import { absoluteTime } from "./time-format.js"
-import { actionLabel, auditDetailText, conflictReasons, credentialText, fetchLocalSshStatus, fetchSshAgentStatus, healthSummary, hostKeyText, localSshHintText, sshAgentHintText, stepTone, stepWord } from "./machines-format.js"
+import { actionLabel, auditDetailText, conflictReasons, credentialText, fetchLocalSshStatus, fetchSshAgentStatus, healthSummary, hostKeyText, localSshHintText, proxySummary, sshAgentHintText, stepTone, stepWord } from "./machines-format.js"
 import { machineCredentialForm, machineEditForm, editDraftProblem } from "./machines-edit-ui.js"
 import { machineErrorDetail } from "./machines-draft-test.js"
 import { createVirtualList } from "./virtual-list.js"
+import { proxyFieldsFrom, proxyPayload } from "./machines-proxy.js"
 
 const AUDIT_DEFAULT_VISIBLE = 3
 const AUDIT_PAGE_LIMIT = 200
@@ -187,6 +188,7 @@ function connectionSection(state) {
   } else {
     children.push(infoRow(t("machines.connection"), `SSH · ${machine.username}@${machine.host}:${machine.port}`))
     children.push(infoRow(t("machines.authentication"), credentialText(machine)))
+    if (machine.proxy) children.push(infoRow(t("machines.ssh-proxy"), proxySummary(machine.proxy)))
     children.push(infoRow(t("machines.host-key"), hostKeyText(machine)))
     children.push(infoRow(t("machines.last-probe"), healthSummary(machine)))
     children.push(el("p", "machine-detail-note", t("machines.bash-runs-with-the-os-permissions-of-remote", [machine.username])))
@@ -681,6 +683,7 @@ function openEdit(state) {
     host: machine.host || "",
     port: String(machine.port || 22),
     username: machine.username || "",
+    ...proxyFieldsFrom(machine.proxy),
     tags: machine.tags.join(", "),
     error: "",
   }
@@ -708,6 +711,7 @@ async function saveEdit(state) {
         port: Number.parseInt(String(draft.port || "").trim(), 10),
         username: String(draft.username || "").trim(),
         tags: parseTagInput(draft.tags),
+        proxy: proxyPayload(draft) ?? { type: "none" },
       },
     })
     if (detail !== state) return

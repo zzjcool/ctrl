@@ -88,7 +88,7 @@ function passwdHomeDir(): string | undefined {
 
 export function localIdentityArgs(homeDir: string): string[] {
   if (passwdHomeDir() === path.resolve(homeDir)) return []
-  return defaultLocalIdentityFiles(homeDir).flatMap((file) => ["-i", file])
+  return defaultLocalIdentityFiles(homeDir)
 }
 
 export async function inspectLocalSshEnvironment(
@@ -147,20 +147,51 @@ export function localSshUnavailableMessage(status: LocalSshEnvironmentStatus): s
   return `no SSH config or default SSH key was found under ${status.sshDir} (ctrl HOME is ${status.home}); place your key/config in ${status.sshDir} (for example id_rsa or config), or import a private key`
 }
 
-export async function resolveLocalSshHostname(
+export interface LocalSshResolvedConfig {
+  hostname: string
+  proxyCommand?: string
+  proxyJump?: string
+}
+
+export async function resolveLocalSshConfig(
   host: string,
   options: { homeDir?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
-): Promise<string> {
+): Promise<LocalSshResolvedConfig> {
   const home = localSshHome(options.env, options.homeDir)
   const env = localSshEnv(home, options.env)
   const configPath = readableLocalConfigPath(home)
   const args = ["-G", ...(configPath === undefined ? [] : ["-F", configPath]), "-o", "BatchMode=yes", "--", host]
   const result = await runTool("ssh", args, options.timeoutMs ?? 4_000, env)
-  if (result.timedOut || result.code !== 0) return host
+  if (result.timedOut || result.code !== 0) return { hostname: host }
+  let hostname = host
+  let proxyCommand: string | undefined
+  let proxyJump: string | undefined
   for (const line of result.stdout.toString("utf8").split(/\r?\n/u)) {
-    if (!line.startsWith("hostname ")) continue
-    const value = line.slice("hostname ".length).trim()
-    if (value !== "" && value.length <= 255 && !/[\s\u0000-\u001f\u007f]/u.test(value)) return value
+    if (line.startsWith("hostname ")) {
+      const value = line.slice("hostname ".length).trim()
+      if (value !== "" && value.length <= 255 && !/[\s\u0000-\u001f\u007f]/u.test(value)) hostname = value
+      continue
+    }
+    if (line.startsWith("proxycommand ")) {
+      const value = line.slice("proxycommand ".length).trim()
+      if (value !== "" && value.length <= 2048 && value.toLowerCase() !== "none" && !/[\u0000-\u001f\u007f]/u.test(value)) proxyCommand = value
+      continue
+    }
+    if (line.startsWith("proxyjump ")) {
+      const value = line.slice("proxyjump ".length).trim()
+      if (value !== "" && value.length <= 512 && value.toLowerCase() !== "none" && !/[\s\u0000-\u001f\u007f]/u.test(value)) proxyJump = value
+    }
   }
-  return host
+  return {
+    hostname,
+    ...(proxyCommand === undefined ? {} : { proxyCommand }),
+    ...(proxyJump === undefined ? {} : { proxyJump }),
+  }
+}
+
+export async function resolveLocalSshHostname(
+  host: string,
+  options: { homeDir?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
+): Promise<string> {
+  return (await resolveLocalSshConfig(host, options)).hostname
 }

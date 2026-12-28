@@ -13,7 +13,8 @@ import {
   maskFingerprint,
 } from "../shared/machine-types.ts"
 import { parseStoredRoleMachines } from "../shared/role-machines.ts"
-import { machineCredentialMask } from "./secrets.ts"
+import { hasMachineProxyPassword, machineCredentialMask } from "./secrets.ts"
+import { maskProxyForList, parseStoredProxy } from "./proxy.ts"
 
 export class MachineError extends Error {
   readonly status: number
@@ -57,6 +58,7 @@ interface MachineRow {
   port: number
   username: string
   credential_ref: string | null
+  proxy_json: string | null
   tags_json: string
   policy_json: string
   state: string
@@ -80,6 +82,7 @@ function rowToMachine(row: MachineRow): Machine {
   const policyRaw = parseJson<Record<string, unknown>>(row.policy_json, {})
   const health = parseJson<MachineHealth | null>(row.health_json, null)
   const hostKey = parseJson<MachineHostKey | null>(row.host_key_json, null)
+  const proxy = parseStoredProxy(row.proxy_json)
   const kind: MachineKind = row.kind === "ssh" ? "ssh" : "ssh"
   return {
     id: String(row.id),
@@ -89,6 +92,7 @@ function rowToMachine(row: MachineRow): Machine {
     port: Number(row.port),
     username: String(row.username),
     ...(row.credential_ref === null || row.credential_ref === "" ? {} : { credentialRef: String(row.credential_ref) }),
+    ...(proxy === undefined ? {} : { proxy }),
     tags: Array.isArray(tags) ? tags.filter((tag): tag is string => typeof tag === "string") : [],
     policy: {
       disabled: policyRaw.disabled === true,
@@ -217,6 +221,13 @@ export function machineView(machine: Machine, ctrlRoot: string, options: { detai
     }
   }
   const credential = machineCredentialMask(ctrlRoot, machine.credentialRef)
+  const proxyView = machine.proxy === undefined
+    ? undefined
+    : machine.proxy.type === "socks5"
+      ? { ...machine.proxy, hasPassword: hasMachineProxyPassword(ctrlRoot, machine.id) }
+      : options.detail === true
+        ? machine.proxy
+        : maskProxyForList(machine.proxy)
   const isLocalSsh = machine.credentialRef === LOCAL_SSH_AUTH_REF
   const isAgent = !isLocalSsh && (machine.credentialRef === undefined || machine.credentialRef === "")
   const authType = isLocalSsh ? "local" : isAgent ? "agent" : "key"
@@ -240,6 +251,7 @@ export function machineView(machine: Machine, ctrlRoot: string, options: { detai
     authType,
     hasCredential: credential.hasCredential,
     credentialHint: credential.hasCredential ? credential.credentialHint : authType === "agent" ? "ssh-agent" : authType === "local" ? "local-ssh" : "••••",
+    ...(proxyView === undefined ? {} : { proxy: proxyView }),
     tags: machine.tags,
     policy: machine.policy,
     state: machine.policy.disabled ? "disabled" : machine.state,

@@ -2,6 +2,7 @@ import { t } from "./i18n.js"
 import { clearRequestCache, messageOf, request } from "./api.js"
 import { MACHINES_API } from "./constants.js"
 import { el, fill } from "./web-utils.js"
+import { normalizeProxy, proxyFieldsFrom } from "./machines-proxy.js"
 
 const SSH_CONFIG_API = `${MACHINES_API}/ssh-config`
 const SSH_CONFIG_PARSE_API = `${SSH_CONFIG_API}/parse`
@@ -73,11 +74,13 @@ function normalizeCandidate(raw) {
   const issues = Array.isArray(value.issues) ? value.issues.map(textOf).filter((entry) => entry !== "") : []
   const host = textOf(value.host)
   const port = typeof value.port === "number" && Number.isFinite(value.port) ? Math.trunc(value.port) : 22
+  const proxy = normalizeProxy(value.proxy)
   return {
     id: textOf(value.id), alias: textOf(value.alias), name: textOf(value.name) || textOf(value.alias),
     host, port, user: textOf(value.user), auth: value.auth === "key" ? "key" : "agent",
     identitiesOnly: value.identitiesOnly === true, identityFiles, supported: value.supported === true,
     unsupported, issues, clientOnly: value.clientOnly === true,
+    ...(proxy === undefined ? {} : { proxy }),
     ...(textOf(duplicate.id) === "" ? {} : { duplicateOf: { id: textOf(duplicate.id), name: textOf(duplicate.name) || textOf(duplicate.id) } }),
   }
 }
@@ -132,6 +135,7 @@ function issueText(code) {
     case "identity-file-permissions": return t("machines.ssh-config-issue-identity-permissions")
     case "identity-file-token-unsupported": return t("machines.ssh-config-issue-identity-token")
     case "identity-file-client": return t("machines.ssh-config-issue-identity-client")
+    case "proxy-invalid": return t("machines.ssh-config-issue-proxy-invalid")
     default: return ""
   }
 }
@@ -443,6 +447,12 @@ function candidateNode(state, candidate, rerender, mode) {
   if (candidate.unsupported.length > 0) {
     button.append(el("span", "machine-ssh-candidate-flag is-fail", t("machines.ssh-config-unsupported-0", [candidate.unsupported.join(", ")])))
   }
+  if (candidate.proxy) {
+    const label = candidate.proxy.type === "jump"
+      ? t("machines.proxy-jump-summary", [candidate.proxy.jump])
+      : t("machines.proxy-command-summary")
+    button.append(el("span", "machine-ssh-candidate-flag machine-ssh-candidate-proxy", label))
+  }
   for (const issue of candidate.issues) {
     const text = issueText(issue)
     if (text !== "") button.append(el("span", "machine-ssh-candidate-flag is-warn", text))
@@ -463,6 +473,7 @@ function selectCandidate(state, candidate, rerender) {
   form.host = candidate.host
   form.port = String(candidate.port)
   form.username = candidate.user
+  Object.assign(form, proxyFieldsFrom(candidate.proxy))
   form.sshConfigCandidateId = candidate.id
   form.sshConfigIdentities = candidate.identityFiles.map((entry) => ({
     index: entry.index, basename: entry.basename, displayPath: entry.displayPath,
@@ -492,6 +503,7 @@ function selectLocalCandidate(state, candidate, rerender) {
   form.host = candidate.host
   form.port = String(candidate.port)
   form.username = candidate.user
+  Object.assign(form, proxyFieldsFrom(candidate.proxy))
   form.sshConfigCandidateId = ""
   form.sshConfigIdentities = []
   form.sshConfigIdentityIndex = 0

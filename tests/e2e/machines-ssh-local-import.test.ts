@@ -102,8 +102,8 @@ const LOCAL_TEXT = {
     wildcard: "已跳过通配 Host 模式：*",
     match: "已忽略 Match 条件块",
     includeUnavailable: "本地配置中的 Include 无法在您的电脑上读取，已跳过：~/.ssh/whatever",
-    unsupported: "已忽略不支持的指令：ProxyJump",
-    candidateUnsupported: "不支持：ProxyJump",
+    unsupported: "已忽略不支持的指令：LocalCommand",
+    candidateUnsupported: "不支持：LocalCommand",
     identityClient: "密钥在您的电脑，服务器不可读取；请选择本地私钥文件或改用 ssh-agent/手动凭据",
     prefilled: "已填入 import-local",
     localKeyReminder: "本地密钥不会被自动读取",
@@ -148,8 +148,8 @@ const LOCAL_TEXT = {
     wildcard: "Skipped wildcard Host pattern: *",
     match: "Ignored Match block",
     includeUnavailable: "Include from the local config cannot be read on your computer; skipped: ~/.ssh/whatever",
-    unsupported: "Ignored unsupported directive: ProxyJump",
-    candidateUnsupported: "Unsupported: ProxyJump",
+    unsupported: "Ignored unsupported directive: LocalCommand",
+    candidateUnsupported: "Unsupported: LocalCommand",
     identityClient: "The key is on your computer and cannot be read by the server; choose a local private key file or use ssh-agent / manual credentials",
     prefilled: "Prefilled import-local",
     localKeyReminder: "Local keys are not read automatically",
@@ -252,6 +252,7 @@ function buildLocalConfig(includeExtras: boolean): string {
       `  Port ${fixture.sshd.port}`,
       "  User root",
       "  ProxyJump bastion",
+      "  LocalCommand echo hi",
       "",
       "Host *",
       "  ServerAliveInterval 30",
@@ -426,7 +427,7 @@ async function assertStepOneLabels(page: PageContext, label: string): Promise<vo
   assert.deepEqual(facts.missing, [], `${label}: controls without a label: ${facts.missing.join(', ')}`)
   assert.deepEqual(facts.buttons, [], `${label}: buttons without accessible text: ${facts.buttons.join(', ')}`)
   assert.equal(facts.radios, 3, `${label}: local/key/agent radios exist (${facts.radios})`)
-  assert.equal(facts.selects, 0, `${label}: wizard has no root access select (${facts.selects})`)
+  assert.ok(facts.selects >= 1, `${label}: proxy type select exists (${facts.selects})`)
   assert.equal(facts.rootFields, 0, `${label}: wizard has no directory fields`)
   assert.ok(facts.fileLabels["machine-ssh-local-file"] !== "", `${label}: local config file input has a label`)
   assert.ok(facts.fileLabels["machine-private-key-file"] !== "", `${label}: private key file input has a label`)
@@ -456,16 +457,30 @@ async function assertTouchTargets(page: PageContext, label: string): Promise<voi
   })()`)
   assert.deepEqual(small, [], `${label}: touch targets smaller than 44px: ${JSON.stringify(small)}`)
 }
-async function candidateFacts(page: PageContext): Promise<Array<{ alias: string; id: string; disabled: boolean; ariaPressed: string; ariaDisabled: string; text: string; flags: string[] }>> {
+async function candidateFacts(page: PageContext): Promise<Array<{ alias: string; id: string; disabled: boolean; ariaPressed: string; ariaDisabled: string; text: string; proxy: string; flags: string[] }>> {
   return await page.evaluate(`(() => Array.from(document.querySelectorAll('.machine-ssh-candidate')).map((button) => ({
-    alias: (button.querySelector('.machine-ssh-candidate-name')?.textContent || '').trim(),
-    id: button.dataset.candidateId || '',
-    disabled: button.disabled === true,
-    ariaPressed: button.getAttribute('aria-pressed') || '',
-    ariaDisabled: button.getAttribute('aria-disabled') || '',
-    text: button.innerText,
+    alias: (button.querySelector('.machine-ssh-candidate-name')?.textContent || '').trim(), id: button.dataset.candidateId || '', disabled: button.disabled === true,
+    ariaPressed: button.getAttribute('aria-pressed') || '', ariaDisabled: button.getAttribute('aria-disabled') || '', text: button.innerText,
+    proxy: (button.querySelector('.machine-ssh-candidate-proxy')?.innerText || '').trim(),
     flags: Array.from(button.querySelectorAll('.machine-ssh-candidate-flag')).map((node) => node.innerText),
   })))()`)
+}
+async function selectJumpLocalCandidate(page: PageContext, noticePrefix: string): Promise<void> {
+  const target = (await candidateFacts(page)).find((entry) => entry.alias === "jump-local")
+  assert.ok(target, "jump-local candidate exists")
+  await click(page, `.machine-ssh-candidate[data-candidate-id="${target.id}"]`)
+  await page.waitFor(`document.getElementById('machine-name')?.value === 'jump-local'`, 10_000)
+  const prefilled = await page.evaluate<{ type: string; jump: string; visible: boolean; pressed: string; notice: string }>(`(() => {
+    const type = document.querySelector('.machine-proxy-type'), jump = document.querySelector('.machine-proxy-jump')
+    const field = jump ? jump.closest('label') : null, rect = field ? field.getBoundingClientRect() : null
+    const button = document.querySelector('.machine-ssh-candidate[data-candidate-id="${target.id}"]')
+    return { type: type ? type.value : '', jump: jump ? jump.value : '', visible: Boolean(field && !field.hidden && rect && rect.width > 0 && rect.height > 0), pressed: button ? button.getAttribute('aria-pressed') || '' : '', notice: document.querySelector('.machine-ssh-import-notice')?.innerText || '' }
+  })()`)
+  assert.equal(prefilled.type, "jump")
+  assert.equal(prefilled.jump, "bastion")
+  assert.equal(prefilled.visible, true)
+  assert.equal(prefilled.pressed, "true")
+  assert.ok(prefilled.notice.includes(noticePrefix), `jump-local prefilled notice: ${prefilled.notice}`)
 }
 async function openWizardPage(page: PageContext, locale: Locale, delayMs = 0, existingName = ""): Promise<void> {
   await installFetchProbe(page, delayMs)
@@ -484,10 +499,8 @@ async function verifyServerMissing(page: PageContext, copy: Copy): Promise<void>
   await page.waitFor(`Boolean(document.querySelector('#machine-ssh-import-panel [role="status"]'))`, 5_000)
   assert.equal(await textOf(page, '#machine-ssh-import-panel [role="status"]'), copy.loading)
   const panel = await page.evaluate<Record<string, string>>(`(() => {
-    const toggle = document.getElementById('machine-ssh-import-toggle')
-    const node = document.getElementById('machine-ssh-import-panel')
-    const server = document.getElementById('machine-ssh-import-source-server')
-    const local = document.getElementById('machine-ssh-import-source-local')
+    const toggle = document.getElementById('machine-ssh-import-toggle'), node = document.getElementById('machine-ssh-import-panel')
+    const server = document.getElementById('machine-ssh-import-source-server'), local = document.getElementById('machine-ssh-import-source-local')
     const group = node ? node.querySelector('[role="group"]') : null
     return {
       role: node ? node.getAttribute('role') || '' : '', label: node ? node.getAttribute('aria-label') || '' : '',
@@ -509,12 +522,8 @@ async function verifyServerMissing(page: PageContext, copy: Copy): Promise<void>
   assert.equal(panel.localPressed, "false")
   await page.waitFor(`Boolean(document.getElementById('machine-ssh-import-empty')) && document.getElementById('machine-ssh-import-empty').innerText.includes(${JSON.stringify(copy.notFound)})`, 15_000)
   const empty = await page.evaluate<{ text: string; cta: string; source: string }>(`(() => {
-    const node = document.getElementById('machine-ssh-import-empty')
-    const cta = document.getElementById('machine-ssh-import-local-cta')
-    return {
-      text: node ? node.innerText : '', cta: cta ? (cta.innerText || '').trim() : '',
-      source: document.querySelector('.machine-ssh-import-source')?.innerText || '',
-    }
+    const node = document.getElementById('machine-ssh-import-empty'), cta = document.getElementById('machine-ssh-import-local-cta')
+    return { text: node ? node.innerText : '', cta: cta ? (cta.innerText || '').trim() : '', source: document.querySelector('.machine-ssh-import-source')?.innerText || '' }
   })()`)
   assert.ok(empty.text.includes(copy.notComputer), `not computer explanation: ${empty.text}`)
   assert.ok(empty.text.includes(copy.containerHome), `container home explanation: ${empty.text}`)
@@ -526,12 +535,9 @@ async function activateLocal(page: PageContext, copy: Copy): Promise<void> {
   await click(page, "#machine-ssh-import-local-cta")
   await page.waitFor(`Boolean(document.getElementById('machine-ssh-local-paste')) && Boolean(document.getElementById('machine-ssh-local-file')) && Boolean(document.getElementById('machine-ssh-local-parse'))`, 10_000)
   const facts = await page.evaluate<Record<string, any>>(`(() => {
-    const server = document.getElementById('machine-ssh-import-source-server')
-    const local = document.getElementById('machine-ssh-import-source-local')
-    const file = document.getElementById('machine-ssh-local-file')
-    const paste = document.getElementById('machine-ssh-local-paste')
-    const parse = document.getElementById('machine-ssh-local-parse')
-    const manual = document.getElementById('machine-ssh-import-manual')
+    const server = document.getElementById('machine-ssh-import-source-server'), local = document.getElementById('machine-ssh-import-source-local')
+    const file = document.getElementById('machine-ssh-local-file'), paste = document.getElementById('machine-ssh-local-paste')
+    const parse = document.getElementById('machine-ssh-local-parse'), manual = document.getElementById('machine-ssh-import-manual')
     const fileLabel = document.querySelector('label[for="machine-ssh-local-file"]')
     return {
       serverPressed: server ? server.getAttribute('aria-pressed') || '' : '', localPressed: local ? local.getAttribute('aria-pressed') || '' : '',
@@ -582,9 +588,10 @@ async function verifyLocalPaste(page: PageContext, copy: Copy): Promise<void> {
   assert.equal(importEntry.ariaPressed, "false")
   assert.ok(importEntry.flags.includes(copy.identityClient), `identity client flag: ${importEntry.flags.join(' | ')}`)
   assert.ok(importEntry.text.includes(copy.identityClient), `identity client text: ${importEntry.text}`)
-  assert.equal(jump.disabled, true)
-  assert.equal(jump.ariaDisabled, "true")
-  assert.ok(jump.text.includes("ProxyJump"), `jump reason: ${jump.text}`)
+  assert.equal(jump.disabled, false)
+  assert.notEqual(jump.ariaDisabled, "true")
+  assert.ok(jump.text.includes("ProxyJump bastion"), `jump proxy text: ${jump.text}`)
+  assert.equal(jump.proxy, "ProxyJump bastion", `jump proxy chip: ${jump.proxy}`)
   assert.ok(jump.text.includes(copy.candidateUnsupported), `jump unsupported: ${jump.text}`)
   assert.equal(await textOf(page, ".machine-ssh-import-source"), copy.localSourcePaste)
   assert.equal(existsSync(fixture.configPath), false)
@@ -602,6 +609,7 @@ async function verifyLocalSelection(page: PageContext, copy: Copy): Promise<void
   const before = await candidateFacts(page)
   const target = before.find((entry) => entry.alias === "import-local")
   assert.ok(target, "import-local candidate present")
+  await selectJumpLocalCandidate(page, "已填入 jump-local")
   await click(page, `.machine-ssh-candidate[data-candidate-id="${target.id}"]`)
   await page.waitFor(`document.getElementById('machine-name')?.value === 'import-local'`, 10_000)
   assert.equal(await page.evaluate<string>(`document.activeElement?.id || ''`), "machine-name")
@@ -616,19 +624,10 @@ async function verifyLocalSelection(page: PageContext, copy: Copy): Promise<void
   assert.equal(after.find((entry) => entry.alias === "import-local")?.ariaPressed, "true")
   assert.equal(after.find((entry) => entry.alias === "jump-local")?.ariaPressed, "false")
   const facts = await page.evaluate<Record<string, any>>(`(() => {
-    const keyRadio = document.querySelector('input.machine-auth-radio[value="key"]')
-    const agentRadio = document.querySelector('input.machine-auth-radio[value="agent"]')
-    const configRadio = document.querySelector('input.machine-auth-radio[value="ssh-config"]')
-    const fileArea = document.getElementById('machine-private-key-file-area')
-    const fileInput = document.getElementById('machine-private-key-file')
-    const fileName = document.getElementById('machine-private-key-file-name')
-    const fileError = document.getElementById('machine-private-key-file-error')
-    const keyBox = document.getElementById('machine-private-key')
+    const keyRadio = document.querySelector('input.machine-auth-radio[value="key"]'), agentRadio = document.querySelector('input.machine-auth-radio[value="agent"]'), configRadio = document.querySelector('input.machine-auth-radio[value="ssh-config"]')
+    const fileArea = document.getElementById('machine-private-key-file-area'), fileInput = document.getElementById('machine-private-key-file'), fileName = document.getElementById('machine-private-key-file-name'), fileError = document.getElementById('machine-private-key-file-error'), keyBox = document.getElementById('machine-private-key')
     const rect = fileInput ? fileInput.getBoundingClientRect() : null
-    const editable = (id) => {
-      const node = document.getElementById(id)
-      return Boolean(node && !node.disabled && !node.readOnly)
-    }
+    const editable = (id) => { const node = document.getElementById(id); return Boolean(node && !node.disabled && !node.readOnly) }
     return {
       name: document.getElementById('machine-name')?.value || '', host: document.getElementById('machine-host')?.value || '',
       port: document.getElementById('machine-port')?.value || '', username: document.getElementById('machine-username')?.value || '',
@@ -664,10 +663,8 @@ async function verifyLocalKeyUpload(page: PageContext, copy: Copy): Promise<void
   await setInputFiles(fixture.devtools, page, "#machine-private-key-file", [fixture.clientKeyFile])
   await page.waitFor(`document.getElementById('machine-private-key')?.value.length === ${fixture.sshd.clientKey.length} && (document.getElementById('machine-private-key-file-name')?.innerText || '').includes('client_key')`, 10_000)
   const facts = await page.evaluate<Record<string, any>>(`(() => {
-    const box = document.getElementById('machine-private-key')
-    const fileName = document.getElementById('machine-private-key-file-name')
-    const error = document.getElementById('machine-private-key-file-error')
-    const keyRadio = document.querySelector('input.machine-auth-radio[value="key"]')
+    const box = document.getElementById('machine-private-key'), fileName = document.getElementById('machine-private-key-file-name')
+    const error = document.getElementById('machine-private-key-file-error'), keyRadio = document.querySelector('input.machine-auth-radio[value="key"]')
     const value = box ? box.value : ''
     return {
       marker: value.startsWith('-----BEGIN OPENSSH PRIVATE KEY-----'), length: value.length, fileName: fileName ? (fileName.innerText || '').trim() : '', fileNameHidden: fileName ? fileName.hidden : null,
@@ -849,8 +846,7 @@ async function verifyLocalClientErrors(page: PageContext, copy: Copy): Promise<v
   await setInputFiles(fixture.devtools, page, "#machine-ssh-local-file", [oversizeFile])
   await page.waitFor(`(document.getElementById('machine-ssh-local-filename')?.innerText || '').includes('oversize.conf') && document.getElementById('machine-ssh-local-error')?.innerText.includes(${JSON.stringify(copy.tooLargeError)})`, 10_000)
   const facts = await page.evaluate<{ role: string; text: string; fileName: string; hasCandidates: boolean }>(`(() => {
-    const error = document.getElementById('machine-ssh-local-error')
-    const name = document.getElementById('machine-ssh-local-filename')
+    const error = document.getElementById('machine-ssh-local-error'), name = document.getElementById('machine-ssh-local-filename')
     return {
       role: error ? error.getAttribute('role') || '' : '',
       text: error ? error.innerText : '',
@@ -955,9 +951,12 @@ async function verifyVariantCandidates(page: PageContext, variant: Variant, copy
   assert.equal(target.disabled, false)
   assert.ok(target.flags.includes(copy.duplicateFlag), `${variant.name}: duplicate flag ${target.flags.join(' | ')}`)
   assert.ok(target.flags.includes(copy.identityClient), `${variant.name}: identity client flag`)
-  assert.equal(jump.disabled, true)
-  assert.equal(jump.ariaDisabled, "true")
-  assert.ok(jump.text.includes("ProxyJump"))
+  assert.equal(jump.disabled, false, `${variant.name}: jump-local enabled`)
+  assert.notEqual(jump.ariaDisabled, "true", `${variant.name}: jump-local aria-disabled`)
+  assert.ok(jump.text.includes("ProxyJump bastion"), `${variant.name}: jump-local proxy text`)
+  assert.equal(jump.proxy, "ProxyJump bastion", `${variant.name}: jump-local proxy chip`)
+  assert.ok(jump.text.includes(copy.candidateUnsupported), `${variant.name}: jump-local unsupported label`)
+  await selectJumpLocalCandidate(page, variant.locale === "zh-CN" ? "已填入 jump-local" : "Prefilled jump-local")
   await click(page, `.machine-ssh-candidate[data-candidate-id="${target.id}"]`)
   await page.waitFor(`document.getElementById('machine-name')?.value === 'import-local'`, 10_000)
   const notice = await textOf(page, ".machine-ssh-import-notice")
@@ -968,19 +967,14 @@ async function verifyVariantCandidates(page: PageContext, variant: Variant, copy
 }
 async function variantLayoutFacts(page: PageContext): Promise<Record<string, any>> {
   return await page.evaluate<Record<string, any>>(`(() => {
-    const panel = document.getElementById('machine-ssh-import-panel')
-    const toggle = document.getElementById('machine-ssh-import-toggle')
+    const panel = document.getElementById('machine-ssh-import-panel'), toggle = document.getElementById('machine-ssh-import-toggle')
     const group = panel ? panel.querySelector('[role="group"]') : null
-    const server = document.getElementById('machine-ssh-import-source-server')
-    const local = document.getElementById('machine-ssh-import-source-local')
-    const paste = document.getElementById('machine-ssh-local-paste')
-    const parse = document.getElementById('machine-ssh-local-parse')
+    const server = document.getElementById('machine-ssh-import-source-server'), local = document.getElementById('machine-ssh-import-source-local')
+    const paste = document.getElementById('machine-ssh-local-paste'), parse = document.getElementById('machine-ssh-local-parse')
     const manual = document.getElementById('machine-ssh-import-manual')
-    const fileLabel = document.querySelector('label[for="machine-ssh-local-file"]')
-    const keyLabel = document.querySelector('label[for="machine-private-key-file"]')
+    const fileLabel = document.querySelector('label[for="machine-ssh-local-file"]'), keyLabel = document.querySelector('label[for="machine-private-key-file"]')
     const rectOf = (id) => {
-      const node = document.getElementById(id)
-      const rect = node ? node.getBoundingClientRect() : null
+      const node = document.getElementById(id), rect = node ? node.getBoundingClientRect() : null
       return { hidden: node ? node.hidden : true, height: rect ? rect.height : 0, width: rect ? rect.width : 0 }
     }
     const durations = {}

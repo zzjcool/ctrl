@@ -5,6 +5,7 @@ import {
   MACHINE_TAGS_MAX,
 } from "../shared/machine-types.ts"
 import { MachineError, isRecord, rejectUnknown } from "./service-store.ts"
+import { parseProxyInput, type ProxyParseValue } from "./proxy.ts"
 
 export function parseName(value: unknown): string {
   if (typeof value !== "string") throw new MachineError(400, "name must be a string")
@@ -110,6 +111,12 @@ export function parseAuthInput(value: unknown, allowEmpty: boolean): ParsedAuth 
     return { type: "secret-ref", ref: value.ref }
   }
   throw new MachineError(400, "auth.type must be agent, local, key or secret-ref")
+}
+
+export function parseProxy(value: unknown): ProxyParseValue {
+  const parsed = parseProxyInput(value)
+  if (!parsed.ok) throw new MachineError(400, parsed.error, { code: "machines.error-proxy-invalid" })
+  return parsed.value
 }
 
 export function parseBoolean(value: unknown, field: string): boolean {

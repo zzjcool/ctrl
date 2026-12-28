@@ -9,7 +9,7 @@ import {
   validateRemoteAbsolutePath,
 } from "../shared/machine-types.ts"
 import { getRemoteMachineFromDb, machineView, recordMachineAudit } from "./service.ts"
-import { base64Text, classifySshStderr, execSsh, isMachineFailure, machineFailure, readPinnedHostKey, shellQuote } from "./ssh.ts"
+import { base64Text, classifySshStderr, execSsh, isMachineFailure, machineFailure, readPinnedHostKey, scrubProxyDiagnostic, shellQuote } from "./ssh.ts"
 
 interface RemoteRoleRow {
   id: string
@@ -251,9 +251,10 @@ export async function resolveRemotePath(
   if (result.timedOut) throw machineFailure("TIMEOUT", "remote path resolution timed out")
   if (result.exitCode !== 0) {
     const stderr = result.stderr.toString("utf8")
-    if (result.exitCode === 255 || /Host key verification failed|REMOTE HOST IDENTIFICATION|Permission denied|Authentication failed|Could not resolve hostname|Connection refused|Connection timed out|Operation timed out|No route to host|Network is unreachable/iu.test(stderr)) {
-      const code = classifySshStderr(stderr, readPinnedHostKey(ctrlRoot, machine) !== undefined)
-      throw machineFailure(code, stderr.trim() || "SSH connection failed")
+    if (result.exitCode === 255 || /Host key verification failed|REMOTE HOST IDENTIFICATION|Permission denied|Authentication failed|Could not resolve hostname|Connection refused|Connection timed out|Operation timed out|No route to host|Network is unreachable|CTRL_PROXY_ERROR/iu.test(stderr)) {
+      const proxy = machine.proxy !== undefined || /CTRL_PROXY_ERROR|Connection closed by UNKNOWN|kex_exchange_identification/iu.test(stderr)
+      const code = classifySshStderr(stderr, readPinnedHostKey(ctrlRoot, machine) !== undefined, { proxy })
+      throw machineFailure(code, scrubProxyDiagnostic(stderr.trim() || "SSH connection failed", machine))
     }
     throw machineFailure("ROOT_NOT_FOUND", `could not resolve remote path: ${cleaned}`)
   }

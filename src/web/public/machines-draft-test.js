@@ -39,6 +39,7 @@ function draftSummaryText(result) {
   if (code === "AUTH_KEY_INVALID") return t("machines.draft-test-auth-key-invalid")
   if (code === "AUTH_LOCAL_UNAVAILABLE") return t("machines.draft-test-auth-local-unavailable")
   if (code === "AUTH_FAILED") return t("machines.draft-test-auth-failed")
+  if (code === "PROXY_FAILED") return t("machines.draft-test-proxy-failed")
   if (code === "MACHINE_OFFLINE") return t("machines.draft-test-offline")
   if (code === "TIMEOUT") return t("machines.draft-test-timeout")
   if (code === "CANCELLED") return t("machines.draft-test-cancelled")
@@ -53,6 +54,7 @@ function machineErrorDetail(result) {
   if (code === "AUTH_KEY_INVALID") return localHome !== "" ? t("machines.error-detail-auth-key-invalid-local", [localHome]) : t("machines.error-detail-auth-key-invalid")
   if (code === "AUTH_LOCAL_UNAVAILABLE") return t("machines.error-detail-auth-local-unavailable", [localHome !== "" ? localHome : "~"])
   if (code === "AUTH_FAILED") return localHome !== "" ? t("machines.error-detail-auth-failed-local", [localHome]) : t("machines.error-detail-auth-failed")
+  if (code === "PROXY_FAILED") return t("machines.error-detail-proxy-failed")
   return typeof result.error === "string" ? result.error : code
 }
 

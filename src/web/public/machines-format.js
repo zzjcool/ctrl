@@ -3,6 +3,24 @@ import { request } from "./api.js"
 import { MACHINES_API } from "./constants.js"
 import { absoluteTime } from "./time-format.js"
 
+function maskProxyCommand(command) {
+  return String(command)
+    .replace(/:\/\/([^:@/\s]+):([^@/\s]+)@/gu, "://$1:••••@")
+    .replace(/(^|[\s'"=-])([^@\s:'"=-]+):(?!\/\/)([^@\s]+)@/gu, "$1$2:••••@")
+    .replace(/\b(password|passwd|pass|token|secret|proxy-authorization)=([^\s'";]+)/giu, "$1=••••")
+}
+
+function proxySummary(proxy) {
+  if (!proxy || typeof proxy !== "object") return ""
+  if (proxy.type === "jump") return t("machines.proxy-jump-summary", [String(proxy.jump ?? "")])
+  if (proxy.type === "command") {
+    const masked = maskProxyCommand(proxy.command ?? "")
+    return masked === "" ? t("machines.proxy-command-summary") : `${t("machines.proxy-command-summary")} · ${masked}`
+  }
+  if (proxy.type === "socks5") return t("machines.proxy-socks5-summary", [String(proxy.host ?? ""), String(proxy.port ?? "")])
+  return ""
+}
+
 let ACTION_LABELS = {
   create: t("machines.create"),
   update: t("focus.updated"),
@@ -160,4 +178,4 @@ function sshAgentHintText(status) {
   return t("machines.agent-status-unavailable")
 }
 
-export { actionLabel, credentialText, healthSummary, hostKeyText, auditDetailText, conflictReasons, stepWord, stepTone, fetchSshAgentStatus, sshAgentHintText, fetchLocalSshStatus, localSshHintText }
+export { actionLabel, credentialText, healthSummary, hostKeyText, auditDetailText, conflictReasons, stepWord, stepTone, fetchSshAgentStatus, sshAgentHintText, fetchLocalSshStatus, localSshHintText, proxySummary }

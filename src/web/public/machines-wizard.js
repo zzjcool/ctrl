@@ -6,6 +6,7 @@ import { blankSshImport, blankSshImportFields, clearSensitiveSshImport, privateK
 import { fetchLocalSshStatus, fetchSshAgentStatus, localSshHintText, sshAgentHintText, stepTone, stepWord } from "./machines-format.js"
 import { el, fill } from "./web-utils.js"
 import { draftPayload, draftTestPanel, machineErrorDetail, matchesConfirmed, requestDraftTest } from "./machines-draft-test.js"
+import { blankProxyFields, createProxySection, proxyPayload, proxyProblem, proxyTypeOf } from "./machines-proxy.js"
 
 let STEP_LABELS = [
   ["1", t("machines.connection")],
@@ -30,6 +31,7 @@ function blankState() {
       authChoice: "",
       privateKey: "",
       tags: "",
+      ...blankProxyFields(),
       ...blankSshImportFields(),
     },
     sshImport: blankSshImport(),
@@ -206,6 +208,13 @@ function syncStepOne(state) {
   state.form.port = refs.port ? refs.port.value : state.form.port
   state.form.username = refs.username ? refs.username.value : state.form.username
   state.form.tags = refs.tags ? refs.tags.value : state.form.tags
+  if (refs.proxyType) state.form.proxyType = proxyTypeOf(refs.proxyType.value)
+  if (refs.proxyJump) state.form.proxyJump = refs.proxyJump.value
+  if (refs.proxyCommand) state.form.proxyCommand = refs.proxyCommand.value
+  if (refs.socks5Host) state.form.socks5Host = refs.socks5Host.value
+  if (refs.socks5Port) state.form.socks5Port = refs.socks5Port.value
+  if (refs.socks5Username) state.form.socks5Username = refs.socks5Username.value
+  if (refs.socks5Password) state.form.socks5Password = refs.socks5Password.value
   const agentChecked = Boolean(refs.authAgent && refs.authAgent.checked)
   const localChecked = Boolean(refs.authLocal && refs.authLocal.checked)
   const keyChecked = Boolean(refs.authKey && refs.authKey.checked)
@@ -246,6 +255,13 @@ function stepOneBody(state, rerender) {
   state.syncDraft = () => syncStepOne(state)
   state.rerender = () => renderWizard(state)
   const auth = authSection(state)
+  const proxy = createProxySection({
+    variant: "wizard",
+    fields: state.form,
+    onTypeChange: (value) => { state.form.proxyType = value },
+    onInput: (key, value) => { state.form[key] = value },
+  })
+  Object.assign(state.refs, proxy.controls)
   form.append(
     wizardHeader(state, t("machines.connect-machine"), t("machines.direct-ssh-connection-no-inbound-port-requir")),
     sshImportSection(state, rerender),
@@ -253,6 +269,7 @@ function stepOneBody(state, rerender) {
     hostRow,
     usernameRow,
     auth,
+    proxy.node,
     fieldShell(t("machines.tags-comma-separated"), state.refs.tags),
   )
   const draftNode = draftTestPanel({
@@ -293,6 +310,8 @@ function validateStepOne(state, forDraft = false) {
   if (host === "") return t("machines.enter-a-host-address")
   if (username === "") return t("machines.enter-a-username")
   if (!Number.isInteger(port) || port < 1 || port > 65535) return t("machines.port-must-be-an-integer-from-1-to-65535")
+  const proxy = proxyProblem(state.form)
+  if (proxy !== "") return proxy
   if (state.form.authType === "key" && state.form.privateKey.trim() === "") return t("machines.importing-a-private-key-requires-pasting-the")
   if (state.form.authType === "ssh-config") {
     const identities = Array.isArray(state.form.sshConfigIdentities) ? state.form.sshConfigIdentities : []
@@ -317,6 +336,7 @@ function createPayload(state) {
         : authType === "ssh-config"
           ? { type: "ssh-config-key", candidateId: state.form.sshConfigCandidateId, identityFileIndex: state.form.sshConfigIdentityIndex }
           : { type: "agent" }
+  const proxy = proxyPayload(state.form)
   return {
     name: state.form.name.trim(),
     kind: "ssh",
@@ -325,6 +345,7 @@ function createPayload(state) {
     username: state.form.username.trim(),
     auth,
     tags: parseTagInput(state.form.tags),
+    ...(proxy === undefined ? {} : { proxy }),
   }
 }
 
@@ -388,12 +409,14 @@ async function submitStepOne(state) {
     const created = normalizeMachine(raw)
     if (state.closed) {
       state.form.privateKey = ""
+      state.form.socks5Password = ""
       clearSensitiveSshImport(state)
       void request(machinePath(created.id), { method: "DELETE" }).catch(() => {})
       return
     }
     state.machine = created
     state.form.privateKey = ""
+    state.form.socks5Password = ""
     state.sshImport.keyFileName = ""
     state.sshImport.keyError = ""
     state.busy = ""
@@ -656,6 +679,7 @@ async function finishWizard(state) {
   state.draftTest.seq += 1
   if (state.draftAbort) state.draftAbort.abort()
   state.form.privateKey = ""
+  state.form.socks5Password = ""
   clearSensitiveSshImport(state)
   toast(t("machines.machine-saved"))
   if (typeof done === "function") done(machine)
@@ -668,6 +692,7 @@ async function cancelWizard(state) {
   state.draftTest.seq += 1
   if (state.draftAbort) state.draftAbort.abort()
   state.form.privateKey = ""
+  state.form.socks5Password = ""
   clearSensitiveSshImport(state)
   if (state.refs.privateKey) state.refs.privateKey.value = ""
   if (id !== "") {

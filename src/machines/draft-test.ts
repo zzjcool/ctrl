@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto"
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import type { Machine, MachineHealth } from "../shared/machine-types.ts"
+import type { Machine, MachineHealth, MachineProxy } from "../shared/machine-types.ts"
 import { LOCAL_SSH_AUTH_REF } from "../shared/machine-types.ts"
-import { readMachineCredential } from "./secrets.ts"
+import { machineProxyPasswordRef, readMachineCredential } from "./secrets.ts"
 import { MachineError, isRecord, rejectUnknown } from "./service-store.ts"
-import { parseAuthInput, parseHost, parsePort, parseUsername } from "./service-parse.ts"
+import { parseAuthInput, parseHost, parsePort, parseProxy, parseUsername } from "./service-parse.ts"
 import {
   formatKnownHostsLine,
   isAuthFailureCode,
@@ -14,8 +14,10 @@ import {
   machineFailure,
   probeSshMachine,
   readPinnedHostKey,
+  resolveEffectiveProxy,
   resolveLocalSshHostname,
   scanHostKeys,
+  scanHostKeysForMachine,
   tcpReach,
   type ConnectionTestSteps,
   type HostKeyCandidate,
@@ -28,13 +30,16 @@ const MAX_DRAFT_KEY_BYTES = 128 * 1024
 const DRAFT_TCP_TIMEOUT_MS = 5_000
 const DRAFT_PROBE_TIMEOUT_MS = 15_000
 
-type DraftAuth = { kind: "agent" } | { kind: "local" } | { kind: "key"; privateKey: string } | { kind: "vault"; ref: string }
+type DraftAuth = { kind: "agent" } | { kind: "local" } | { kind: "key"; privateKey: string; proxy?: MachineProxy } | { kind: "vault"; ref: string }
+type DraftCredential = { ok: true; credential?: string } | { ok: false; code: "AUTH_KEY_INVALID"; detail: string }
 
 interface DraftSpec {
   host: string
   port: number
   username: string
   auth: DraftAuth
+  proxy?: MachineProxy
+  proxyPassword?: string
   hostKeyFingerprint: string
 }
 
@@ -62,12 +67,12 @@ function validateDraftKey(privateKey: string): void {
   }
 }
 
-function importDraftSshConfigKey(credentials: { homeDir: string; candidateId: string; identityFileIndex: number }): string {
+function importDraftSshConfigKey(credentials: { homeDir: string; candidateId: string; identityFileIndex: number }): { privateKey: string; proxy?: MachineProxy } {
   const { homeDir, candidateId, identityFileIndex } = credentials
   try {
     const imported = importSshConfigIdentity({ homeDir, candidateId, identityFileIndex })
     validateDraftKey(imported.privateKey)
-    return imported.privateKey
+    return { privateKey: imported.privateKey, ...(imported.proxy === undefined ? {} : { proxy: imported.proxy }) }
   } catch (error) {
     if (error instanceof SshConfigImportError) {
       const code = `machines.error-${error.code.toLowerCase().replaceAll("_", "-")}`
@@ -77,7 +82,7 @@ function importDraftSshConfigKey(credentials: { homeDir: string; candidateId: st
   }
 }
 
-function parseDraftSshConfigKey(raw: Record<string, unknown>, homeDir: string): string {
+function parseDraftSshConfigKey(raw: Record<string, unknown>, homeDir: string): { privateKey: string; proxy?: MachineProxy } {
   const candidateId = typeof raw.candidateId === "string" ? raw.candidateId.trim() : ""
   if (candidateId === "") throw new MachineError(400, "auth.candidateId is required for auth.type=ssh-config-key")
   const rawIndex = raw.identityFileIndex
@@ -95,7 +100,10 @@ function resolveDraftAuth(raw: unknown, existing: Machine | undefined, options: 
     return { kind: "vault", ref: existing.credentialRef }
   }
   if (!isRecord(raw)) throw new MachineError(400, "auth must be an object")
-  if (raw.type === "ssh-config-key") return { kind: "key", privateKey: parseDraftSshConfigKey(raw, options.homeDir) }
+  if (raw.type === "ssh-config-key") {
+    const imported = parseDraftSshConfigKey(raw, options.homeDir)
+    return { kind: "key", privateKey: imported.privateKey, ...(imported.proxy === undefined ? {} : { proxy: imported.proxy }) }
+  }
   const parsed = parseAuthInput(raw, true) ?? { type: "agent" as const }
   if (parsed.type === "local") return { kind: "local" }
   if (parsed.type === "agent") return { kind: "agent" }
@@ -115,7 +123,27 @@ function parseDraftSpec(input: Record<string, unknown>, existing: Machine | unde
   }
   const hostKeyFingerprint = typeof rawFingerprint === "string" ? rawFingerprint.trim() : ""
   const auth = resolveDraftAuth(input.auth, existing, options)
-  return { host, port, username, auth, hostKeyFingerprint }
+  let proxy: MachineProxy | undefined = existing?.proxy ?? (auth.kind === "key" ? auth.proxy : undefined)
+  let proxyPassword = existing?.proxy?.type === "socks5"
+    ? readMachineCredential(options.ctrlRoot, machineProxyPasswordRef(existing.id))
+    : undefined
+  if (input.proxy !== undefined) {
+    const parsed = parseProxy(input.proxy)
+    proxy = parsed.proxy
+    if (proxy?.type !== "socks5") proxyPassword = undefined
+    else if (parsed.password !== undefined) proxyPassword = parsed.password
+    else if (existing?.proxy?.type !== "socks5") proxyPassword = undefined
+  }
+  if (proxyPassword === "") proxyPassword = undefined
+  return {
+    host,
+    port,
+    username,
+    auth,
+    ...(proxy === undefined ? {} : { proxy }),
+    ...(proxyPassword === undefined ? {} : { proxyPassword }),
+    hostKeyFingerprint,
+  }
 }
 
 function baseSteps(): DraftTestSteps {
@@ -167,16 +195,21 @@ async function evaluateHostKey(
   options: DraftTestOptions,
   steps: DraftTestSteps,
   connectHost: string,
+  scannedCandidates?: HostKeyCandidate[],
 ): Promise<HostKeyEvaluation> {
   let candidates: HostKeyCandidate[]
-  try {
-    candidates = await scanHostKeys(connectHost, spec.port)
-  } catch (error) {
-    const failure = isMachineFailure(error) ? error : machineFailure("MACHINE_OFFLINE", error instanceof Error ? error.message : String(error))
-    steps.hostKey = { ok: false, state: "error", error: failure.message }
-    return {
-      ok: false,
-      result: withHostKeyMeta({ ok: false, state: "offline", needsTrust: false, errorCode: failure.code, error: failure.message, steps }, steps),
+  if (scannedCandidates !== undefined) {
+    candidates = scannedCandidates
+  } else {
+    try {
+      candidates = await scanHostKeys(connectHost, spec.port)
+    } catch (error) {
+      const failure = isMachineFailure(error) ? error : machineFailure("MACHINE_OFFLINE", error instanceof Error ? error.message : String(error))
+      steps.hostKey = { ok: false, state: "error", error: failure.message }
+      return {
+        ok: false,
+        result: withHostKeyMeta({ ok: false, state: "offline", needsTrust: false, errorCode: failure.code, error: failure.message, steps }, steps),
+      }
     }
   }
   if (options.signal?.aborted) return { ok: false, result: cancelledResult(steps) }
@@ -229,7 +262,7 @@ async function evaluateHostKey(
   }
 }
 
-function resolveCredential(auth: DraftAuth, ctrlRoot: string): { ok: true; credential?: string } | { ok: false; code: "AUTH_KEY_INVALID"; detail: string } {
+function resolveCredential(auth: DraftAuth, ctrlRoot: string): DraftCredential {
   if (auth.kind === "agent" || auth.kind === "local") return { ok: true }
   if (auth.kind === "key") return { ok: true, credential: auth.privateKey }
   const value = readMachineCredential(ctrlRoot, auth.ref)
@@ -246,6 +279,7 @@ function draftMachineOf(spec: DraftSpec, existing: Machine | undefined, id: stri
     port: spec.port,
     username: spec.username,
     ...(spec.auth.kind === "local" ? { credentialRef: LOCAL_SSH_AUTH_REF } : {}),
+    ...(spec.proxy === undefined ? {} : { proxy: spec.proxy }),
     tags: [],
     policy: existing?.policy ?? { disabled: false, allowedRoleIds: [] },
     state: "unknown",
@@ -302,25 +336,77 @@ function scrubValue(value: unknown, secrets: readonly string[]): unknown {
   return value
 }
 
+async function scanProxyReach(
+  preview: Machine,
+  spec: DraftSpec,
+  options: DraftTestOptions,
+  steps: DraftTestSteps,
+): Promise<{ ok: true; credential: { ok: true; credential?: string }; candidates: HostKeyCandidate[] } | { ok: false; result: Record<string, unknown> }> {
+  const credential = resolveCredential(spec.auth, options.ctrlRoot)
+  if (!credential.ok) {
+    const error = `${credential.code}: ${credential.detail}`
+    steps.auth = { ok: false, error }
+    return { ok: false, result: withHostKeyMeta({ ok: false, state: "auth_failed", needsTrust: false, errorCode: credential.code, error, steps }, steps) }
+  }
+  const scan = await scanHostKeysForMachine(preview, options.ctrlRoot, {
+    homeDir: options.homeDir,
+    ...(credential.credential === undefined ? {} : { credential: credential.credential }),
+    ...(spec.proxyPassword === undefined ? {} : { proxyPassword: spec.proxyPassword }),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    timeoutMs: DRAFT_PROBE_TIMEOUT_MS,
+  })
+  if (options.signal?.aborted || scan.errorCode === "CANCELLED") return { ok: false, result: cancelledResult(steps) }
+  steps.reach = { ok: scan.ok, latencyMs: scan.latencyMs, ...(scan.ok ? {} : { error: scan.error ?? scan.errorCode ?? "connection failed" }) }
+  if (!scan.ok) {
+    const code = scan.errorCode ?? "CONNECTION_LOST"
+    const error = scan.error ?? `${code}: SSH connection failed`
+    if (isAuthFailureCode(code)) {
+      steps.auth = { ok: false, error }
+      return { ok: false, result: withHostKeyMeta({ ok: false, state: "auth_failed", needsTrust: false, errorCode: code, error, steps }, steps) }
+    }
+    steps.hostKey = { ok: false, state: "error", error }
+    return { ok: false, result: withHostKeyMeta({ ok: false, state: "offline", needsTrust: false, errorCode: code, error, steps }, steps) }
+  }
+  return { ok: true, credential, candidates: scan.candidates }
+}
+
 async function runDraftTest(spec: DraftSpec, existing: Machine | undefined, options: DraftTestOptions): Promise<Record<string, unknown>> {
   const steps = baseSteps()
   if (options.signal?.aborted) return cancelledResult(steps)
-  const connectHost = spec.auth.kind === "local"
-    ? await resolveLocalSshHostname(spec.host, { homeDir: options.homeDir })
-    : spec.host
-  if (options.signal?.aborted) return cancelledResult(steps)
-  const reach = await tcpReach(connectHost, spec.port, DRAFT_TCP_TIMEOUT_MS)
-  steps.reach = { ok: reach.ok, latencyMs: reach.latencyMs, ...(reach.error === undefined ? {} : { error: reach.error }) }
-  if (!reach.ok) {
-    return withHostKeyMeta(
-      { ok: false, state: "offline", needsTrust: false, errorCode: "MACHINE_OFFLINE", error: `MACHINE_OFFLINE: ${reach.error ?? "cannot reach host"}`, steps },
-      steps,
-    )
+  const localAuth = spec.auth.kind === "local"
+  const preview = draftMachineOf(spec, existing, existing?.id ?? "draft-scan")
+  const effective = spec.proxy !== undefined
+    ? { hasProxy: true }
+    : localAuth
+      ? await resolveEffectiveProxy(preview, { localAuth: true, homeDir: options.homeDir })
+      : { hasProxy: false }
+  const proxyActive = effective.hasProxy
+  let connectHost = spec.host
+  let credential: DraftCredential | undefined
+  let scannedCandidates: HostKeyCandidate[] | undefined
+  if (proxyActive) {
+    const scan = await scanProxyReach(preview, spec, options, steps)
+    if (!scan.ok) return scan.result
+    credential = scan.credential
+    scannedCandidates = scan.candidates
+  } else {
+    connectHost = localAuth
+      ? await resolveLocalSshHostname(spec.host, { homeDir: options.homeDir })
+      : spec.host
+    if (options.signal?.aborted) return cancelledResult(steps)
+    const reach = await tcpReach(connectHost, spec.port, DRAFT_TCP_TIMEOUT_MS)
+    steps.reach = { ok: reach.ok, latencyMs: reach.latencyMs, ...(reach.error === undefined ? {} : { error: reach.error }) }
+    if (!reach.ok) {
+      return withHostKeyMeta(
+        { ok: false, state: "offline", needsTrust: false, errorCode: "MACHINE_OFFLINE", error: `MACHINE_OFFLINE: ${reach.error ?? "cannot reach host"}`, steps },
+        steps,
+      )
+    }
   }
   if (options.signal?.aborted) return cancelledResult(steps)
-  const hostKey = await evaluateHostKey(spec, existing, options, steps, connectHost)
+  const hostKey = await evaluateHostKey(spec, existing, options, steps, connectHost, scannedCandidates)
   if (!hostKey.ok) return hostKey.result
-  const credential = resolveCredential(spec.auth, options.ctrlRoot)
+  if (credential === undefined) credential = resolveCredential(spec.auth, options.ctrlRoot)
   if (!credential.ok) {
     const error = `${credential.code}: ${credential.detail}`
     steps.auth = { ok: false, error }
@@ -332,6 +418,8 @@ async function runDraftTest(spec: DraftSpec, existing: Machine | undefined, opti
     const probe = await probeSshMachine(machine, tempRoot, {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(credential.credential === undefined ? {} : { credential: credential.credential }),
+      ...(spec.proxyPassword === undefined ? {} : { proxyPassword: spec.proxyPassword }),
+      proxyActive,
       homeDir: options.homeDir,
       timeoutMs: DRAFT_PROBE_TIMEOUT_MS,
       pinned: true,
@@ -360,9 +448,13 @@ export async function testMachineDraft(
   options: DraftTestOptions,
 ): Promise<Record<string, unknown>> {
   if (!isRecord(input)) throw new MachineError(400, "draft test must be a JSON object")
-  rejectUnknown(input, ["machineId", "host", "port", "username", "auth", "hostKeyFingerprint"], "draft test")
+  rejectUnknown(input, ["machineId", "host", "port", "username", "auth", "proxy", "hostKeyFingerprint"], "draft test")
   const spec = parseDraftSpec(input, existing, options)
   const result = await runDraftTest(spec, existing, options)
-  const secrets = spec.auth.kind === "key" ? [spec.auth.privateKey] : []
+  const secrets = [
+    ...(spec.auth.kind === "key" ? [spec.auth.privateKey] : []),
+    ...(spec.proxy?.type === "command" ? [spec.proxy.command] : []),
+    ...(spec.proxyPassword === undefined ? [] : [spec.proxyPassword]),
+  ]
   return scrubValue(result, secrets) as Record<string, unknown>
 }

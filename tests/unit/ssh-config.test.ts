@@ -160,16 +160,24 @@ function assertWildcardHostsConfig(home: string, markers: { proxy: string; local
   assert.ok(inventory.warnings.some((entry) => entry.code === "wildcard-host" && entry.detail === "!skip"))
 
   const real = candidateByAlias(inventory, "real")
-  assert.equal(real.supported, false)
-  assert.ok(real.unsupported.includes("ProxyCommand"))
-  assert.ok(real.unsupported.includes("ProxyJump"))
+  assert.equal(real.supported, true)
+  assert.deepEqual(real.proxy, { type: "command", command: `touch ${markers.proxy}` })
+  assert.equal(real.unsupported.includes("ProxyCommand"), false)
+  assert.equal(real.unsupported.includes("ProxyJump"), false)
   assert.ok(real.unsupported.includes("LocalCommand"))
-  assert.ok(real.issues.includes("unsupported-transport"))
+  assert.equal(real.issues.includes("unsupported-transport"), false)
   assert.ok(real.issues.includes("unsupported-directive"))
+  assert.equal(
+    inventory.warnings.some(
+      (entry) => entry.code === "unsupported-directive" && (entry.detail === "ProxyCommand" || entry.detail === "ProxyJump"),
+    ),
+    false,
+  )
+  assert.ok(inventory.warnings.some((entry) => entry.code === "unsupported-directive" && entry.detail === "LocalCommand"))
   assertImportError(
     () => importSshConfigIdentity({ homeDir: home, candidateId: real.id }),
     400,
-    "SSH_CONFIG_UNSUPPORTED",
+    "SSH_CONFIG_IDENTITY_INDEX_INVALID",
   )
 
   const localOnly = candidateByAlias(inventory, "local-only")
@@ -374,7 +382,7 @@ test("parses multiple hosts, aliases, quoting, key=value, comments and case-inse
   })
 })
 
-test("skips wildcard hosts, ignores Match blocks, and flags ProxyCommand/ProxyJump without executing commands", () => {
+test("skips wildcard hosts, ignores Match blocks, and parses ProxyCommand/ProxyJump without executing commands", () => {
   withHome((home) => {
     const markers = {
       proxy: path.join(home, "proxy-executed"),
@@ -384,6 +392,182 @@ test("skips wildcard hosts, ignores Match blocks, and flags ProxyCommand/ProxyJu
     writeWildcardHostsConfig(home, markers)
     assertWildcardHostsConfig(home, markers)
   })
+})
+
+test("parses ProxyJump-only hosts into jump proxies", () => {
+  const inventory = parseSshConfigText([
+    "Host jump-only",
+    "    HostName 10.0.0.10",
+    "    User root",
+    "    ProxyJump bastion",
+  ].join("\n"))
+  const candidate = candidateByAlias(inventory, "jump-only")
+  assert.equal(candidate.supported, true)
+  assert.deepEqual(candidate.proxy, { type: "jump", jump: "bastion" })
+  assert.deepEqual(candidate.unsupported, [])
+  assert.equal(candidate.issues.includes("proxy-invalid"), false)
+  assert.equal(candidate.issues.includes("unsupported-transport"), false)
+  assert.equal(
+    inventory.warnings.some(
+      (entry) => entry.code === "unsupported-directive" && (entry.detail === "ProxyCommand" || entry.detail === "ProxyJump"),
+    ),
+    false,
+  )
+})
+
+test("uses the first ProxyCommand or ProxyJump directive in OpenSSH order", () => {
+  const inventory = parseSshConfigText([
+    "Host command-first",
+    "    HostName 10.0.0.11",
+    "    User root",
+    "    ProxyCommand ssh -W %h:%p bastion",
+    "    ProxyJump jump.example",
+    "",
+    "Host jump-first",
+    "    HostName 10.0.0.12",
+    "    User root",
+    "    ProxyJump bastion",
+    "    ProxyCommand touch /tmp/never",
+  ].join("\n"))
+  const commandFirst = candidateByAlias(inventory, "command-first")
+  assert.equal(commandFirst.supported, true)
+  assert.deepEqual(commandFirst.proxy, { type: "command", command: "ssh -W %h:%p bastion" })
+  const jumpFirst = candidateByAlias(inventory, "jump-first")
+  assert.equal(jumpFirst.supported, true)
+  assert.deepEqual(jumpFirst.proxy, { type: "jump", jump: "bastion" })
+  assert.equal(
+    inventory.warnings.some(
+      (entry) => entry.code === "unsupported-directive" && (entry.detail === "ProxyCommand" || entry.detail === "ProxyJump"),
+    ),
+    false,
+  )
+})
+
+test("treats ProxyCommand none and ProxyJump none as disabled proxy slots", () => {
+  const inventory = parseSshConfigText([
+    "Host command-none",
+    "    HostName 10.0.0.13",
+    "    User root",
+    "    ProxyCommand none",
+    "",
+    "Host jump-none",
+    "    HostName 10.0.0.14",
+    "    User root",
+    "    ProxyJump none",
+    "",
+    "Host consumed-command",
+    "    HostName 10.0.0.15",
+    "    User root",
+    "    ProxyCommand none",
+    "    ProxyJump bastion",
+    "",
+    "Host consumed-jump",
+    "    HostName 10.0.0.16",
+    "    User root",
+    "    ProxyJump none",
+    "    ProxyCommand touch /tmp/never",
+  ].join("\n"))
+  for (const alias of ["command-none", "jump-none", "consumed-command", "consumed-jump"]) {
+    const candidate = candidateByAlias(inventory, alias)
+    assert.equal(candidate.supported, true)
+    assert.equal(candidate.proxy, undefined)
+    assert.deepEqual(candidate.unsupported, [])
+    assert.equal(candidate.issues.includes("proxy-invalid"), false)
+  }
+  assert.equal(existsSync("/tmp/never"), false)
+})
+
+test("ProxyUseFdpass yes blocks as unsupported transport while no is ignored", () => {
+  withHome((home) => {
+    writeConfig(home, [
+      "Host fdpass-yes",
+      "    HostName 10.0.0.17",
+      "    User root",
+      "    ProxyUseFdpass yes",
+      "",
+      "Host fdpass-no",
+      "    HostName 10.0.0.18",
+      "    User root",
+      "    ProxyUseFdpass no",
+      "",
+      "Host fdpass-on",
+      "    HostName 10.0.0.19",
+      "    User root",
+      "    ProxyUseFdpass on",
+    ])
+    const inventory = readSshConfig(home)
+    const yes = candidateByAlias(inventory, "fdpass-yes")
+    assert.equal(yes.supported, false)
+    assert.ok(yes.unsupported.includes("ProxyUseFdpass"))
+    assert.ok(yes.issues.includes("unsupported-transport"))
+    assert.ok(yes.issues.includes("unsupported-directive"))
+    assert.ok(inventory.warnings.some((entry) => entry.code === "unsupported-directive" && entry.detail === "ProxyUseFdpass"))
+    assertImportError(
+      () => importSshConfigIdentity({ homeDir: home, candidateId: yes.id }),
+      400,
+      "SSH_CONFIG_UNSUPPORTED",
+    )
+    const no = candidateByAlias(inventory, "fdpass-no")
+    assert.equal(no.supported, true)
+    assert.deepEqual(no.unsupported, [])
+    assert.equal(no.issues.includes("unsupported-transport"), false)
+    const on = candidateByAlias(inventory, "fdpass-on")
+    assert.equal(on.supported, false)
+    assert.ok(on.unsupported.includes("ProxyUseFdpass"))
+  })
+})
+
+test("parses quoted ProxyCommand values and commands with arguments intact", () => {
+  const inventory = parseSshConfigText([
+    "Host quoted-proxy",
+    "    HostName 10.0.0.20",
+    "    User root",
+    '    ProxyCommand "ssh -W %h:%p bastion.example"',
+    "",
+    "Host args-proxy",
+    "    HostName 10.0.0.21",
+    "    User root",
+    "    ProxyCommand ssh -o BatchMode=yes -W %h:%p jump@bastion.example",
+  ].join("\n"))
+  const quoted = candidateByAlias(inventory, "quoted-proxy")
+  assert.equal(quoted.supported, true)
+  assert.deepEqual(quoted.proxy, { type: "command", command: "ssh -W %h:%p bastion.example" })
+  const args = candidateByAlias(inventory, "args-proxy")
+  assert.equal(args.supported, true)
+  assert.deepEqual(args.proxy, { type: "command", command: "ssh -o BatchMode=yes -W %h:%p jump@bastion.example" })
+})
+
+test("marks invalid ProxyCommand and ProxyJump values with proxy-invalid and unsupported", () => {
+  const longCommand = `ssh ${"x".repeat(2050)}`
+  const longJump = `bastion-${"x".repeat(520)}`
+  const inventory = parseSshConfigText([
+    "Host bad-command",
+    "    HostName 10.0.0.22",
+    "    User root",
+    `    ProxyCommand ${longCommand}`,
+    "",
+    "Host bad-jump",
+    "    HostName 10.0.0.23",
+    "    User root",
+    "    ProxyJump bad host",
+    "",
+    "Host bad-hop",
+    "    HostName 10.0.0.24",
+    "    User root",
+    "    ProxyJump bastion:99999",
+    "",
+    "Host bad-long-jump",
+    "    HostName 10.0.0.25",
+    "    User root",
+    `    ProxyJump ${longJump}`,
+  ].join("\n"))
+  for (const alias of ["bad-command", "bad-jump", "bad-hop", "bad-long-jump"]) {
+    const candidate = candidateByAlias(inventory, alias)
+    assert.equal(candidate.supported, false)
+    assert.ok(candidate.issues.includes("proxy-invalid"))
+    assert.equal(candidate.proxy, undefined)
+    assert.deepEqual(candidate.unsupported, [])
+  }
 })
 
 test("supports relative, tilde, absolute and glob Includes inside ~/.ssh with nesting and missing warnings", () => {
@@ -783,15 +967,24 @@ test("parseSshConfigText parses submitted text with server-compatible fields, wa
   assert.deepEqual(alpha.identityFiles.map((entry) => entry.displayPath), ["~/.ssh/id_alpha", "C:\\keys\\id_win", "/Users/client/.ssh/id_abs"])
   assert.ok(alpha.identityFiles.every((entry) => entry.clientOnly === true && !entry.exists && !entry.regularFile && !entry.readable && !entry.modeOk))
   const proxy = candidateByAlias(inventory, "proxy-box")
-  assert.equal(proxy.supported, false)
-  assert.ok(proxy.unsupported.includes("ProxyCommand"))
-  assert.ok(proxy.unsupported.includes("ProxyJump"))
+  assert.equal(proxy.supported, true)
+  assert.deepEqual(proxy.proxy, { type: "command", command: "touch /tmp/should-not-run" })
+  assert.equal(proxy.unsupported.includes("ProxyCommand"), false)
+  assert.equal(proxy.unsupported.includes("ProxyJump"), false)
   assert.ok(proxy.unsupported.includes("LocalCommand"))
-  assert.ok(proxy.issues.includes("unsupported-transport"))
+  assert.equal(proxy.issues.includes("unsupported-transport"), false)
+  assert.ok(proxy.issues.includes("unsupported-directive"))
+  assert.equal(existsSync("/tmp/should-not-run"), false)
   assert.ok(inventory.warnings.some((entry) => entry.code === "match-ignored"))
   assert.ok(inventory.warnings.some((entry) => entry.code === "wildcard-host" && entry.detail === "web-*"))
   assert.ok(inventory.warnings.some((entry) => entry.code === "wildcard-host" && entry.detail === "!skip"))
-  assert.ok(inventory.warnings.some((entry) => entry.code === "unsupported-directive" && entry.detail === "ProxyCommand"))
+  assert.ok(inventory.warnings.some((entry) => entry.code === "unsupported-directive" && entry.detail === "LocalCommand"))
+  assert.equal(
+    inventory.warnings.some(
+      (entry) => entry.code === "unsupported-directive" && (entry.detail === "ProxyCommand" || entry.detail === "ProxyJump"),
+    ),
+    false,
+  )
   const serialized = JSON.stringify(inventory)
   assert.equal(serialized.includes("SECRET_CONFIG_COMMENT_MARKER"), false)
   assert.equal(serialized.includes("from_match"), false)

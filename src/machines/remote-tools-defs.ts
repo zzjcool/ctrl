@@ -204,7 +204,7 @@ function addFindOperations(
       })
       if (result.exitCode !== 0) {
         if (result.exitCode === 4) throw new Error(`Path not found: ${searchPath}`)
-        throw sshFailureFromResult(result, `cannot search ${searchPath}`)
+        throw sshFailureFromResult(result, `cannot search ${searchPath}`, auth.machine)
       }
       const ignoreCase = pattern === pattern.toLowerCase()
       const matches: string[] = []

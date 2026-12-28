@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { chmodSync, readFileSync, writeFileSync } from "node:fs"
 import type { DatabaseSync } from "node:sqlite"
-import type { Machine, MachineHealth, MachineHostKey, MachineState } from "../shared/machine-types.ts"
+import type { Machine, MachineHealth, MachineHostKey, MachineProxy, MachineState } from "../shared/machine-types.ts"
 import {
   LOCAL_MACHINE_ID,
   LOCAL_SSH_AUTH_REF,
@@ -15,6 +15,7 @@ import {
   knownHostsAlias,
   knownHostsFile,
   machineCredentialRef,
+  machineProxyPasswordRef,
   readMachineCredential,
   writeMachineCredential,
 } from "./secrets.ts"
@@ -26,11 +27,11 @@ import {
   knownHostsEntryName,
   probeSshMachine,
   readPinnedHostKey,
-  resolveLocalSshHostname,
-  scanHostKeys,
+  scanHostKeysForMachine,
   testSshConnection,
   writeKnownHostsEntry,
 } from "./ssh.ts"
+import { proxyEquals, proxySummaryForAudit } from "./proxy.ts"
 import {
   MachineError,
   activeFocusesOnMachine,
@@ -52,6 +53,7 @@ import {
   parseMachinePolicyInput,
   parseName,
   parsePort,
+  parseProxy,
   parseTags,
   parseUsername,
 } from "./service-parse.ts"
@@ -170,7 +172,7 @@ export class MachineService {
 
   create(input: unknown, actor = "human"): Record<string, unknown> {
     if (!isRecord(input)) throw new MachineError(400, "machine must be a JSON object")
-    rejectUnknown(input, ["name", "kind", "host", "port", "username", "auth", "tags", "policy"], "machine")
+    rejectUnknown(input, ["name", "kind", "host", "port", "username", "auth", "proxy", "tags", "policy"], "machine")
     const kind = input.kind === undefined ? "ssh" : input.kind
     if (kind !== "ssh") throw new MachineError(400, "kind must be ssh in P1 (relay is P3)")
     const name = parseName(input.name)
@@ -180,7 +182,10 @@ export class MachineService {
     const username = parseUsername(input.username)
     const tags = parseTags(input.tags)
     const policy = parseMachinePolicyInput(input.policy)
-    const auth = this.resolveCreateAuth(input.auth)
+    const resolvedAuth = this.resolveCreateAuth(input.auth)
+    const auth = resolvedAuth.auth
+    const parsedProxy = input.proxy === undefined ? { proxy: resolvedAuth.proxy } : parseProxy(input.proxy)
+    const proxy = parsedProxy.proxy
     const id = `mach-${randomUUID()}`
     const stamp = this.stamp()
     let credentialRef: string | null = null
@@ -192,11 +197,14 @@ export class MachineService {
     } else if (auth.type === "local") {
       credentialRef = LOCAL_SSH_AUTH_REF
     }
+    if (proxy?.type === "socks5" && parsedProxy.password !== undefined && parsedProxy.password !== "") {
+      writeMachineCredential(this.ctrlRoot, machineProxyPasswordRef(id), parsedProxy.password)
+    }
     try {
       this.db
         .prepare(
-          `INSERT INTO machines (id, name, kind, host, port, username, credential_ref, tags_json, policy_json, state, health_json, host_key_json, created_at, updated_at)
-           VALUES (?, ?, 'ssh', ?, ?, ?, ?, ?, ?, 'unknown', NULL, NULL, ?, ?)`,
+          `INSERT INTO machines (id, name, kind, host, port, username, credential_ref, proxy_json, tags_json, policy_json, state, health_json, host_key_json, created_at, updated_at)
+           VALUES (?, ?, 'ssh', ?, ?, ?, ?, ?, ?, ?, 'unknown', NULL, NULL, ?, ?)`,
         )
         .run(
           id,
@@ -205,6 +213,7 @@ export class MachineService {
           port,
           username,
           credentialRef,
+          JSON.stringify(proxy ?? {}),
           JSON.stringify(tags),
           JSON.stringify(policy),
           stamp,
@@ -213,13 +222,14 @@ export class MachineService {
     } catch (error) {
       if (isUniqueNameError(error)) throw new MachineError(409, `machine name already exists: ${name}`)
       if (credentialRef === machineCredentialRef(id)) deleteMachineCredential(this.ctrlRoot, credentialRef)
+      deleteMachineCredential(this.ctrlRoot, machineProxyPasswordRef(id))
       throw error
     }
-    recordMachineAudit(this.db, { machineId: id, actor, action: "create", detail: { name, host, port, username, authType: auth.type } })
+    recordMachineAudit(this.db, { machineId: id, actor, action: "create", detail: { name, host, port, username, authType: auth.type, ...(proxy === undefined ? {} : { proxyType: proxySummaryForAudit(proxy) }) } })
     return this.view(id, { detail: true })
   }
 
-  private resolveCreateAuth(raw: unknown): ParsedAuth {
+  private resolveCreateAuth(raw: unknown): { auth: ParsedAuth; proxy?: MachineProxy } {
     if (isRecord(raw) && raw.type === "ssh-config-key") {
       const candidateId = typeof raw.candidateId === "string" ? raw.candidateId.trim() : ""
       if (candidateId === "") throw new MachineError(400, "auth.candidateId is required for auth.type=ssh-config-key")
@@ -231,7 +241,7 @@ export class MachineService {
       try {
         const imported = importSshConfigIdentity({ homeDir: this.homeDir, candidateId, identityFileIndex })
         this.validatePrivateKey(raw, imported.privateKey, true)
-        return { type: "key", privateKey: imported.privateKey }
+        return { auth: { type: "key", privateKey: imported.privateKey }, ...(imported.proxy === undefined ? {} : { proxy: imported.proxy }) }
       } catch (error) {
         if (error instanceof SshConfigImportError) throw sshConfigError(error)
         throw error
@@ -239,7 +249,7 @@ export class MachineService {
     }
     const parsed = parseAuthInput(raw, true) ?? { type: "agent" }
     if (parsed.type === "key") this.validatePrivateKey(raw, parsed.privateKey as string)
-    return parsed
+    return { auth: parsed }
   }
 
   private validatePrivateKey(raw: unknown, privateKey: string, requireFormat = false): void {
@@ -331,7 +341,7 @@ export class MachineService {
     const existing = this.getOrThrow(ref)
     if (existing.kind === "local") throw new MachineError(400, "the built-in local machine cannot be modified")
     if (!isRecord(patch)) throw new MachineError(400, "machine patch must be a JSON object")
-    rejectUnknown(patch, ["name", "host", "port", "username", "tags", "policy", "disabled", "allowedRoleIds"], "machine patch")
+    rejectUnknown(patch, ["name", "host", "port", "username", "proxy", "tags", "policy", "disabled", "allowedRoleIds"], "machine patch")
     let nextName = existing.name
     if (patch.name !== undefined) {
       nextName = parseName(patch.name)
@@ -358,22 +368,28 @@ export class MachineService {
         }))],
       }
     }
+    const parsedProxy = patch.proxy === undefined ? undefined : parseProxy(patch.proxy)
+    const nextProxy = parsedProxy === undefined ? existing.proxy : parsedProxy.proxy
+    const proxySecretChanged = parsedProxy !== undefined && parsedProxy.proxy?.type === "socks5" && Object.keys(parsedProxy).some((key) => key !== "proxy")
+    const proxyChanged = !proxyEquals(nextProxy, existing.proxy) || proxySecretChanged
     const hostChanged = nextHost !== existing.host || nextPort !== existing.port
-    const state = nextPolicy.disabled ? "disabled" : hostChanged || existing.state === "disabled" ? "unknown" : existing.state
+    const endpointChanged = hostChanged || proxyChanged
+    const state = nextPolicy.disabled ? "disabled" : endpointChanged || existing.state === "disabled" ? "unknown" : existing.state
     const hostKeyJson: string | null = hostChanged ? null : existing.hostKey === undefined ? null : JSON.stringify(existing.hostKey) ?? null
-    const healthJson: string | null = hostChanged ? null : existing.health === undefined ? null : JSON.stringify(existing.health) ?? null
+    const healthJson: string | null = endpointChanged ? null : existing.health === undefined ? null : JSON.stringify(existing.health) ?? null
     if (hostChanged) this.removeKnownHostsEntry(existing)
     const stamp = this.stamp()
     try {
       this.db
         .prepare(
-          `UPDATE machines SET name = ?, host = ?, port = ?, username = ?, tags_json = ?, policy_json = ?, state = ?, health_json = ?, host_key_json = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE machines SET name = ?, host = ?, port = ?, username = ?, proxy_json = ?, tags_json = ?, policy_json = ?, state = ?, health_json = ?, host_key_json = ?, updated_at = ? WHERE id = ?`,
         )
         .run(
           nextName,
           nextHost,
           nextPort,
           nextUsername,
+          JSON.stringify(nextProxy ?? {}),
           JSON.stringify(nextTags),
           JSON.stringify(nextPolicy),
           state,
@@ -386,7 +402,14 @@ export class MachineService {
       if (isUniqueNameError(error)) throw new MachineError(409, `machine name already exists: ${nextName}`)
       throw error
     }
-    recordMachineAudit(this.db, { machineId: existing.id, actor, action: "update", detail: { fields: Object.keys(patch), hostChanged } })
+    if (parsedProxy !== undefined) {
+      if (nextProxy?.type !== "socks5" || parsedProxy.password === "") {
+        deleteMachineCredential(this.ctrlRoot, machineProxyPasswordRef(existing.id))
+      } else if (parsedProxy.password !== undefined) {
+        writeMachineCredential(this.ctrlRoot, machineProxyPasswordRef(existing.id), parsedProxy.password)
+      }
+    }
+    recordMachineAudit(this.db, { machineId: existing.id, actor, action: "update", detail: { fields: Object.keys(patch), hostChanged, ...(proxyChanged ? { proxyChanged: true } : {}) } })
     return this.view(existing.id, { detail: true })
   }
 
@@ -424,6 +447,7 @@ export class MachineService {
     }
     this.db.prepare("DELETE FROM machines WHERE id = ?").run(machine.id)
     deleteMachineCredential(this.ctrlRoot, machine.credentialRef)
+    deleteMachineCredential(this.ctrlRoot, machineProxyPasswordRef(machine.id))
     this.removeKnownHostsEntry(machine)
     recordMachineAudit(this.db, { machineId: machine.id, actor, action: "delete", detail: { name: machine.name } })
     return { deleted: true, id: machine.id, name: machine.name }
@@ -585,18 +609,13 @@ export class MachineService {
     if (fingerprint === "") throw new MachineError(400, "fingerprint is required and must exactly match the tested fingerprint")
     const replace = input.replace === true
     if (machine.host === undefined) throw new MachineError(400, "machine host is missing")
-    const scanHost = machine.credentialRef === LOCAL_SSH_AUTH_REF
-      ? await resolveLocalSshHostname(machine.host, { homeDir: this.homeDir })
-      : machine.host
-    let candidates
-    try {
-      candidates = await scanHostKeys(scanHost, machine.port ?? 22)
-    } catch (error) {
-      const failure = isMachineFailure(error) ? error : undefined
-      throw new MachineError(502, failure?.message ?? (error instanceof Error ? error.message : String(error)), {
-        errorCode: failure?.code ?? "MACHINE_OFFLINE",
+    const scan = await scanHostKeysForMachine(machine, this.ctrlRoot, { homeDir: this.homeDir })
+    if (!scan.ok) {
+      throw new MachineError(502, scan.error ?? "host key scan failed", {
+        errorCode: scan.errorCode ?? "MACHINE_OFFLINE",
       })
     }
+    const candidates = scan.candidates
     const candidate = candidates.find((entry) => entry.fingerprint === fingerprint)
     if (candidate === undefined) {
       throw new MachineError(409, "fingerprint does not match the host key currently presented by the machine", {

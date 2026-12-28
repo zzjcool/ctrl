@@ -1,4 +1,5 @@
 import { t, onLocaleChange } from "./i18n.js"
+import { normalizeProxy } from "./machines-proxy.js"
 const LOCAL_ID = "local"
 
 let STATE_LABELS = {
@@ -100,6 +101,7 @@ function normalizeMachine(raw) {
   const hostKey = normalizeHostKey(value.hostKey)
   const authType = textOf(value.authType) || (id === LOCAL_ID ? "local" : value.hasCredential === true ? "key" : "agent")
   const credentialHint = textOf(value.credentialHint) || (authType === "agent" ? "ssh-agent" : authType === "local" ? "local-ssh" : "••••")
+  const proxy = normalizeProxy(value.proxy)
   const state = textOf(value.state) || "unknown"
   return {
     id,
@@ -111,6 +113,7 @@ function normalizeMachine(raw) {
     authType,
     hasCredential: value.hasCredential === true,
     credentialHint,
+    ...(proxy === undefined ? {} : { proxy }),
     tags: normalizeTags(value.tags),
     policy: {
       disabled: policy.disabled === true,
@@ -186,6 +189,7 @@ export {
   LOCAL_ID,
   STATE_LABELS,
   normalizeMachine,
+  normalizeProxy,
   normalizeTags,
   normalizeRoleRefs,
   isRemoteMachine,

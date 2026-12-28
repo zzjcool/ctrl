@@ -23,6 +23,10 @@ export function machineCredentialRef(machineId: string): string {
   return `secret://machines/${encodeURIComponent(machineId)}/key`
 }
 
+export function machineProxyPasswordRef(machineId: string): string {
+  return `secret://machines/${encodeURIComponent(machineId)}/proxy`
+}
+
 export function ensureMachinesDirs(ctrlRoot: string): void {
   const secretsDir = path.join(ctrlRoot, "secrets")
   mkdirSync(secretsDir, { recursive: true, mode: 0o700 })
@@ -66,4 +70,9 @@ export function machineCredentialMask(ctrlRoot: string, ref: string | undefined)
     hasCredential: value !== undefined,
     credentialHint: maskSecretTail(value),
   }
+}
+
+export function hasMachineProxyPassword(ctrlRoot: string, machineId: string): boolean {
+  const value = readMachineCredential(ctrlRoot, machineProxyPasswordRef(machineId))
+  return value !== undefined && value !== ""
 }
