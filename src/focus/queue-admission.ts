@@ -165,7 +165,8 @@ export class FocusAdmission {
   }
 
   private async preparePromotedWorktree(candidate: ActorFocusRecord): Promise<PromotedWorktree | undefined> {
-    if ((candidate.dependsOn?.length ?? 0) === 0 || this.deps.prepareFocusWorktree === undefined) return undefined
+    const remote = candidate.machineId !== undefined && candidate.machineId !== "" && candidate.machineId !== "local"
+    if (remote || (candidate.dependsOn?.length ?? 0) === 0 || this.deps.prepareFocusWorktree === undefined) return undefined
     return await this.deps.prepareFocusWorktree({ focusId: candidate.id, cwd: candidate.cwd })
   }
 

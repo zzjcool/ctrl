@@ -1,9 +1,9 @@
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
-import { effectiveRoleMachinePolicy } from "../shared/machine-types.ts"
+import { roleMachineBindingPolicy } from "../shared/role-machines.ts"
 
 export function machinePromptBlock(record: ActorFocusRecord | undefined): string {
   if (record === undefined || record.machineId === undefined || record.machineId === "") return ""
-  const policy = effectiveRoleMachinePolicy(record.roleSnapshot)
+  const policy = roleMachineBindingPolicy(record.roleSnapshot)
   const access = policy.tools.write || policy.tools.edit ? "rw" : "ro"
   return [
     "[执行位置]",

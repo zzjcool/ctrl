@@ -3,11 +3,11 @@ import type { JsonSchema } from "../engine/types.ts"
 export const FOCUS_OPEN_MACHINE_PROPERTIES: Record<string, JsonSchema> = {
   machine: {
     type: "string",
-    description: "Optional machine id or exact name (or local). Remote focus requires a role with machinePolicy allowing the machine and a trusted host key; omitted uses the role default machine, then local.",
+    description: "Optional machine id or exact name (or local). With a role it must be one of the role's available machines; omitted defaults to local. Legacy machinePolicy-only roles keep their default machine. The chosen machine is fixed for the Focus lifecycle.",
   },
   cwd: {
     type: "string",
-    description: "Optional working directory (absolute on the bound machine). For remote machines it must exist inside the machine roots; omitted uses the role workdir or machine defaultRoot.",
+    description: "Optional working directory within the selected machine's allowed roots: absolute for local, remote roots for SSH machines. Omitted uses role workdir when inside allowed roots, then machine defaultRoot. Later lifecycle updates must stay inside the same machine roots.",
   },
 }
 

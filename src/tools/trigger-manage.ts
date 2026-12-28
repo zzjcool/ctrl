@@ -25,6 +25,7 @@ const TEMPLATE_KEYS = [
   "goal",
   "stages",
   "role",
+  "machine",
   "repo",
   "cwd",
   "checks",
@@ -74,7 +75,7 @@ const TRIGGER_MANAGE_DESCRIPTION =
   "Manage scheduled Focus triggers directly with action (no Focus or HTTP needed): list/get/preview/create/update/pause/resume/run/runs/delete. " +
   "list filters by query/enabled (limit 1–200); get resolves id, exact name or unique id prefix and returns the full template, policy, next time and recent runs; " +
   "preview returns the next runs for schedule {kind:\"cron\"|\"every\"|\"once\", expr} + timezone + count 1–10; " +
-  "create requires name, schedule, template {title, goal, stages 2–6 short names, optional role name/id, repo, cwd, checks, deployRequired, tokenBudget, maxSteps} and optional enabled/overlap/catchUp/graceMs/maxRunsPerDay/notifyFailures; " +
+  "create requires name, schedule, template {title, goal, stages 2–6 short names, optional role name/id, machine id/name, repo, cwd, checks, deployRequired, tokenBudget, maxSteps} and optional enabled/overlap/catchUp/graceMs/maxRunsPerDay/notifyFailures; " +
   "update patches only the provided fields (id plus at least one field) and recomputes nextRunAt; pause/resume change enabled state; " +
   "run immediately creates a real Focus, spends tokens and may notify (warning: only when the human asked or the task needs it now); " +
   "runs lists history with limit/status/cursor; delete removes the trigger and its run history, requires the exact full trg-… id, and is irreversible. " +
@@ -95,12 +96,13 @@ const SCHEDULE_SCHEMA = {
 const TEMPLATE_SCHEMA = {
   type: "object",
   description:
-    "Focus template. create requires title, goal and stages (2–6 unique short names, each ≤24 chars); optional role (existing role name or id), repo, cwd, checks, deployRequired, tokenBudget, maxSteps. update merges the provided fields into the existing template.",
+    "Focus template. create requires title, goal and stages (2–6 unique short names, each ≤24 chars); optional role (existing role name or id), machine (machine id/name or local, requires the role to allow it), repo, cwd, checks, deployRequired, tokenBudget, maxSteps. update merges the provided fields into the existing template.",
   properties: {
     title: { type: "string", description: "Focus title, required on create; keep short (≤60 target, validator accepts up to 120)" },
     goal: { type: "string", description: "Full goal for each Focus the trigger opens; required on create" },
     stages: { type: "array", items: { type: "string" }, description: "2–6 unique short stage names, each ≤24 Unicode chars (2–6 chars recommended); required on create" },
     role: { type: "string", description: "Existing role name or id (resolved via roles); optional" },
+    machine: { type: "string", description: "Optional machine id/name or local; omitted defaults to local for role-bound lists, remote requires a role allowed to use it, and local machine roots validate cwd" },
     repo: { type: "string", description: "Repository path or name for the opened Focus; optional" },
     cwd: { type: "string", description: "Working directory for the opened Focus; optional" },
     checks: { type: "array", items: { type: "object" }, description: "Focus checks array (same validation as focus_open); optional" },
@@ -322,7 +324,7 @@ function parseSchedule(
 function parseTemplate(raw: unknown, action: Action): { value?: Record<string, unknown>; failure?: ToolResult } {
   if (raw === undefined) return {}
   if (!isRecord(raw)) {
-    return { failure: failWithFix(action, "template must be an object", "pass template:{title, goal, stages:[…], role?, repo?, …}") }
+    return { failure: failWithFix(action, "template must be an object", "pass template:{title, goal, stages:[…], role?, machine?, repo?, …}") }
   }
   const extra = Object.keys(raw).filter((key) => !(TEMPLATE_KEYS as readonly string[]).includes(key) && raw[key] !== undefined)
   if (extra.length > 0) {
@@ -352,6 +354,7 @@ function compactTrigger(trigger: TriggerView & { timezoneInherited?: boolean; ef
     failureStreak: trigger.failureStreak,
     templateTitle: trigger.template.title,
     role: trigger.template.role ?? null,
+    machine: trigger.template.machine ?? null,
     stageCount: trigger.template.stages.length,
   }
 }
@@ -527,7 +530,7 @@ function listAction(service: TriggerService, args: Record<string, unknown>): Too
   const filtered = all.filter((item) => {
     if (enabled.value !== undefined && item.enabled !== enabled.value) return false
     if (keyword === "") return true
-    const haystack = [item.id, item.name, item.kind, item.expr, item.template.title, item.template.goal, item.template.role ?? ""].join(" ").toLowerCase()
+    const haystack = [item.id, item.name, item.kind, item.expr, item.template.title, item.template.goal, item.template.role ?? "", item.template.machine ?? ""].join(" ").toLowerCase()
     return haystack.includes(keyword)
   })
   const max = limit.value ?? LIST_DEFAULT_LIMIT

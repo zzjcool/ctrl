@@ -42,6 +42,10 @@ function addColumnIfMissing(db: MemoryDb, table: string, column: string, definit
   db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
 }
 
+export function migrateRoleMachines(db: MemoryDb): void {
+  addColumnIfMissing(db, "roles", "machines_json", "TEXT")
+}
+
 export function migrateMachines(db: MemoryDb): void {
   db.exec(MACHINES_DDL)
   db.exec(MACHINE_AUDIT_DDL)

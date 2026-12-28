@@ -261,7 +261,7 @@ test("migrations past schema 38 add deliverable and acked_by to focus and focus_
       if (item.version > 38) continue
       applied.run(item.version, item.name, stamp)
     }
-    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64])
+    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65])
     for (const table of ["focus", "focus_archive"]) {
       const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>).map((row) =>
         String(row.name ?? ""),
@@ -280,6 +280,8 @@ test("migrations past schema 38 add deliverable and acked_by to focus and focus_
     }
     const rolesPresent = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'roles'").get()
     assert.equal(rolesPresent?.name, "roles")
+    const roleColumns = (db.prepare("PRAGMA table_info(roles)").all() as Array<Record<string, unknown>>).map((row) => String(row.name ?? ""))
+    assert.ok(roleColumns.includes("machines_json"))
     const capabilitiesPresent = db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'capabilities'")
       .get()

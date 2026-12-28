@@ -13,11 +13,12 @@ import {
 import {
   authorizeRemote,
   checkPathWithinRoots,
-  loadRolePolicyRow,
   resolveRemotePath,
+  resolveRemoteRole,
   type AuthorizedRemote,
   type RemotePathResolution,
 } from "./remote-env.ts"
+import type { RoleSnapshot } from "../shared/role-types.ts"
 import { getRemoteMachineFromDb, recordMachineAudit } from "./service.ts"
 import { isMachineFailure, machineFailure } from "./ssh.ts"
 import { openDatabaseSync, type MemoryDb } from "../memory/store-sqlite.ts"
@@ -30,6 +31,7 @@ export type RemoteCodingTool = (typeof REMOTE_CODING_TOOLS)[number]
 export interface RemoteToolRuntime {
   machineId: string
   roleId?: string
+  roleSnapshot?: RoleSnapshot
   focusId?: string
   cwd: string
   ctrlRoot: string
@@ -74,16 +76,26 @@ export function withRuntimeDb<T>(runtime: RemoteToolRuntime, fn: (db: MemoryDb) 
 
 function readPolicy(runtime: RemoteToolRuntime): { roleFound: boolean; policy?: RoleMachinePolicy; machine?: Machine; machineAllowed: boolean } {
   const result = withRuntimeDb(runtime, (db) => {
-    const role = runtime.roleId === undefined ? undefined : loadRolePolicyRow(db, runtime.roleId)
+    const role = resolveRemoteRole(db, {
+      ...(runtime.roleId === undefined ? {} : { roleId: runtime.roleId }),
+      ...(runtime.roleSnapshot === undefined ? {} : { roleSnapshot: runtime.roleSnapshot }),
+      ...(runtime.focusId === undefined ? {} : { focusId: runtime.focusId }),
+      machineId: runtime.machineId,
+    })
     const machine = getRemoteMachineFromDb(db, runtime.machineId)
-    const policy = role?.policy
+    const policy = role.policy
+    const machineAllowedByBinding = role.machines === undefined || role.machines.includes(runtime.machineId)
     const allowed =
       machine !== undefined &&
-      role !== undefined &&
-      machineAllowedByRolePolicy(policy as RoleMachinePolicy, machine) &&
+      role.id !== undefined &&
+      role.machineMismatch !== true &&
+      policy !== undefined &&
+      machineAllowedByBinding &&
+      machineAllowedByRolePolicy(policy, machine) &&
       !machine.policy.disabled &&
       (machine.policy.allowedRoleIds.length === 0 || machine.policy.allowedRoleIds.includes(role.id))
-    return { roleFound: role !== undefined, ...(policy === undefined ? {} : { policy }), ...(machine === undefined ? {} : { machine }), machineAllowed: allowed }
+    const roleFound = role.id !== undefined && policy !== undefined
+    return { roleFound, ...(policy === undefined ? {} : { policy }), ...(machine === undefined ? {} : { machine }), machineAllowed: allowed }
   })
   return result ?? { roleFound: false, machineAllowed: false }
 }
@@ -167,6 +179,7 @@ export function authorizeState(runtime: RemoteToolRuntime, tool: RemoteCodingToo
       ctrlRoot: runtime.ctrlRoot,
       machineId: runtime.machineId,
       roleId: runtime.roleId,
+      ...(runtime.roleSnapshot === undefined ? {} : { roleSnapshot: runtime.roleSnapshot }),
       cwd: runtime.cwd,
       tool,
       ...(runtime.focusId === undefined ? {} : { focusId: runtime.focusId }),

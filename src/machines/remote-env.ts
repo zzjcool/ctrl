@@ -1,5 +1,8 @@
 import type { DatabaseSync } from "node:sqlite"
 import type { Machine, MachineRoot, RoleMachinePolicy } from "../shared/machine-types.ts"
+import type { RoleSnapshot } from "../shared/role-types.ts"
+import { parseRoleSnapshot } from "../shared/role-types.ts"
+import { explicitRoleMachines, parseStoredRoleMachines, roleMachineBindingPolicy } from "../shared/role-machines.ts"
 import {
   LOCAL_MACHINE_ID,
   cleanRemotePath,
@@ -28,23 +31,119 @@ export interface RoleMachinePolicyRow {
   id: string
   name: string
   policy: RoleMachinePolicy
+  machines?: string[]
   raw: RoleMachinePolicy | undefined
 }
 
-export function loadRolePolicyRow(db: DatabaseSync, roleId: string): RoleMachinePolicyRow | undefined {
-  let row: Record<string, unknown> | undefined
+function readRolePolicyRaw(db: DatabaseSync, roleId: string): Record<string, unknown> | undefined {
   try {
-    row = db.prepare("SELECT id, name, machine_policy_json FROM roles WHERE id = ?").get(roleId) as Record<string, unknown> | undefined
+    return db
+      .prepare("SELECT id, name, machine_policy_json, machines_json FROM roles WHERE id = ?")
+      .get(roleId) as Record<string, unknown> | undefined
   } catch {
-    return undefined
+    try {
+      return db.prepare("SELECT id, name, machine_policy_json FROM roles WHERE id = ?").get(roleId) as Record<string, unknown> | undefined
+    } catch {
+      return undefined
+    }
   }
+}
+
+export function loadRolePolicyRow(db: DatabaseSync, roleId: string): RoleMachinePolicyRow | undefined {
+  const row = readRolePolicyRaw(db, roleId)
   if (row === undefined) return undefined
   const rawPolicy = parsePolicyJson(row.machine_policy_json)
+  const machines = parseStoredRoleMachines(row.machines_json)
   return {
     id: String(row.id),
     name: String(row.name),
-    policy: rawPolicy ?? effectiveRoleMachinePolicy(undefined),
+    policy: roleMachineBindingPolicy({ machines, machinePolicy: rawPolicy }),
+    ...(machines === undefined ? {} : { machines }),
     raw: rawPolicy,
+  }
+}
+
+export interface ResolvedRemoteRole {
+  id?: string
+  name?: string
+  policy?: RoleMachinePolicy
+  machines?: string[]
+  machineMismatch?: boolean
+  fromSnapshot?: boolean
+}
+
+export interface ResolveRemoteRoleInput {
+  roleId?: string
+  roleSnapshot?: RoleSnapshot
+  focusId?: string
+  machineId: string
+}
+
+function roleFromSnapshot(snapshot: RoleSnapshot): ResolvedRemoteRole {
+  const machines = explicitRoleMachines(snapshot)
+  return {
+    id: snapshot.id,
+    name: snapshot.name,
+    policy: roleMachineBindingPolicy(snapshot),
+    ...(machines === undefined ? {} : { machines }),
+    fromSnapshot: true,
+  }
+}
+
+function readFocusMachineBinding(db: DatabaseSync, focusId: string): {
+  machineId?: string
+  snapshot?: RoleSnapshot
+} | undefined {
+  for (const table of ["focus", "focus_archive"]) {
+    try {
+      const row = db
+        .prepare(`SELECT machine_id, role_snapshot_json FROM ${table} WHERE id = ?`)
+        .get(focusId) as Record<string, unknown> | undefined
+      if (row === undefined) continue
+      const machineId = typeof row.machine_id === "string" && row.machine_id.trim() !== "" ? row.machine_id.trim() : undefined
+      let snapshot: RoleSnapshot | undefined
+      if (typeof row.role_snapshot_json === "string" && row.role_snapshot_json.trim() !== "") {
+        try {
+          snapshot = parseRoleSnapshot(JSON.parse(row.role_snapshot_json))
+        } catch {
+          snapshot = undefined
+        }
+      }
+      return { ...(machineId === undefined ? {} : { machineId }), ...(snapshot === undefined ? {} : { snapshot }) }
+    } catch {
+      continue
+    }
+  }
+  return undefined
+}
+
+export function resolveRemoteRole(
+  db: DatabaseSync,
+  input: ResolveRemoteRoleInput,
+): ResolvedRemoteRole {
+  if (input.roleSnapshot !== undefined) {
+    const resolved = roleFromSnapshot(input.roleSnapshot)
+    const focus = input.focusId === undefined ? undefined : readFocusMachineBinding(db, input.focusId)
+    if (focus?.machineId !== undefined && focus.machineId !== input.machineId) {
+      resolved.machineMismatch = true
+    }
+    return resolved
+  }
+  const focus = input.focusId === undefined ? undefined : readFocusMachineBinding(db, input.focusId)
+  if (focus !== undefined) {
+    if (focus.machineId !== undefined && focus.machineId !== input.machineId) {
+      return { ...(focus.snapshot === undefined ? {} : roleFromSnapshot(focus.snapshot)), machineMismatch: true }
+    }
+    if (focus.snapshot !== undefined) return roleFromSnapshot(focus.snapshot)
+  }
+  if (input.roleId === undefined || input.roleId === "") return {}
+  const row = loadRolePolicyRow(db, input.roleId)
+  if (row === undefined) return {}
+  return {
+    id: row.id,
+    name: row.name,
+    policy: row.policy,
+    ...(row.machines === undefined ? {} : { machines: row.machines }),
   }
 }
 
@@ -61,10 +160,37 @@ export interface AuthorizeRemoteInput {
   ctrlRoot: string
   machineId: string
   roleId: string | undefined
+  roleSnapshot?: RoleSnapshot
   cwd: string
   tool?: string
   focusId?: string
   actor?: string
+}
+
+function authorizeRoleForMachine(
+  input: AuthorizeRemoteInput,
+  machine: Machine,
+): { id: string; name: string; policy: RoleMachinePolicy } {
+  if ((input.roleId === undefined || input.roleId === "") && input.roleSnapshot === undefined) {
+    throw machineFailure("PERMISSION_DENIED", "remote focus requires a role with machinePolicy")
+  }
+  const resolved = resolveRemoteRole(input.db, {
+    ...(input.roleId === undefined ? {} : { roleId: input.roleId }),
+    ...(input.roleSnapshot === undefined ? {} : { roleSnapshot: input.roleSnapshot }),
+    ...(input.focusId === undefined ? {} : { focusId: input.focusId }),
+    machineId: input.machineId,
+  })
+  if (resolved.machineMismatch === true) {
+    throw machineFailure("PERMISSION_DENIED", `machine ${machine.name} is not the fixed machine for this focus`)
+  }
+  if (resolved.id === undefined || resolved.name === undefined || resolved.policy === undefined) {
+    throw machineFailure("PERMISSION_DENIED", "role no longer exists; reopen the Focus with a valid role")
+  }
+  const explicitAllows = resolved.machines === undefined || resolved.machines.includes(machine.id)
+  if (!explicitAllows || !machineAllowedByRolePolicy(resolved.policy, machine)) {
+    throw machineFailure("PERMISSION_DENIED", `role ${resolved.name} is not allowed to use machine ${machine.name}`)
+  }
+  return { id: resolved.id, name: resolved.name, policy: resolved.policy }
 }
 
 export function authorizeRemote(input: AuthorizeRemoteInput): AuthorizedRemote {
@@ -73,16 +199,7 @@ export function authorizeRemote(input: AuthorizeRemoteInput): AuthorizedRemote {
   if (machine.kind === "local" || machine.id === LOCAL_MACHINE_ID) {
     throw machineFailure("MACHINE_UNKNOWN", "remote execution requires an SSH machine")
   }
-  if (input.roleId === undefined || input.roleId === "") {
-    throw machineFailure("PERMISSION_DENIED", "remote focus requires a role with machinePolicy")
-  }
-  const role = loadRolePolicyRow(input.db, input.roleId)
-  if (role === undefined) {
-    throw machineFailure("PERMISSION_DENIED", "role no longer exists; reopen the Focus with a valid role")
-  }
-  if (!machineAllowedByRolePolicy(role.policy, machine)) {
-    throw machineFailure("PERMISSION_DENIED", `role ${role.name} is not allowed to use machine ${machine.name}`)
-  }
+  const role = authorizeRoleForMachine(input, machine)
   if (machine.policy.disabled) {
     throw machineFailure("MACHINE_DISABLED", `machine ${machine.name} is disabled`)
   }

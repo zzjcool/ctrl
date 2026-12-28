@@ -340,6 +340,7 @@ async function createPiBackend(options: FocusSessionCreateOptions): Promise<Focu
     : {
         machineId: spec.machineId,
         roleId: spec.role?.id,
+        ...(spec.role === undefined ? {} : { roleSnapshot: spec.role }),
         focusId: spec.focusId,
         cwd: spec.cwd,
         ctrlRoot: options.config.ctrlRoot,

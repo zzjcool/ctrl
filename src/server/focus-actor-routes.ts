@@ -86,7 +86,7 @@ function actorErrorStatus(message: string): number {
   if (/not found/u.test(message)) return 404
   if (/reopen|settled/u.test(message)) return 409
   if (/unavailable/u.test(message)) return 503
-  if (/must be|required|invalid/u.test(message)) return 400
+  if (/must be|must stay|required|invalid/u.test(message)) return 400
   return 409
 }
 
@@ -584,6 +584,9 @@ async function handleUpdate(
   }
   const actors = requireActors(ctx)
   const body = await readJson(request)
+  if (body.machine !== undefined || body.machineId !== undefined || body.machine_id !== undefined) {
+    throw new HttpError(400, "machine is fixed for the Focus lifecycle and cannot be changed; create a new Focus to use another machine")
+  }
   const title = updateText(body.title, "title")
   const goal = updateText(body.goal, "goal")
   const checks = openChecks(body.checks)
@@ -592,6 +595,7 @@ async function handleUpdate(
     throw new HttpError(400, "deploy_required must be a boolean")
   }
   const repo = updateRepo(body.repo)
+  const cwd = updateText(body.cwd, "cwd")
   const stages = openStages(body.stages)
   const tokenBudget = updateLimit(body.token_budget ?? body.tokenBudget, "token_budget")
   const maxSteps = updateLimit(body.max_steps ?? body.maxSteps, "max_steps")
@@ -610,6 +614,7 @@ async function handleUpdate(
       ...(checks === undefined ? {} : { checks }),
       ...(deploy === undefined ? {} : { deployRequired: deploy }),
       ...(repo === undefined ? {} : { repo }),
+      ...(cwd === undefined ? {} : { cwd }),
       ...(tokenBudget === undefined ? {} : { tokenBudget }),
       ...(maxSteps === undefined ? {} : { maxSteps }),
       ...(stages === undefined ? {} : { stages }),

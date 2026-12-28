@@ -3,6 +3,9 @@ import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { validateFocusStageList } from "../focus/stage.ts"
 import { focusTitleProblem } from "../focus/service-helpers.ts"
 import { resolveRoleRef } from "../focus/roles.ts"
+import { getRemoteMachineFromDb } from "../machines/service-store.ts"
+import { normalizeMachineId, roleAllowsMachine } from "../shared/role-machines.ts"
+import { cleanRemotePath, machinePathIsWithin, validateRemoteAbsolutePath } from "../shared/machine-types.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import type { TriggerRow, TriggerRunRow } from "../memory/store-triggers.ts"
 import { nextTriggerRunAt, parseOnceInstant, parseTriggerSchedule, isValidTimeZone, resolveTimeZone } from "./schedule.ts"
@@ -78,6 +81,35 @@ function normalizeChecks(value: unknown): FocusCheck[] {
   return normalizeFocusChecks(value) ?? []
 }
 
+function validateTriggerCwd(db: MemoryDb, machine: string | undefined, cwd: string | undefined): void {
+  if (cwd === undefined || machine === undefined || machine === "local") return
+  const remote = getRemoteMachineFromDb(db, machine)
+  if (remote === undefined) return
+  const problem = validateRemoteAbsolutePath(cwd)
+  if (problem !== undefined) throw new TriggerError(400, `template.cwd invalid: ${problem}`)
+  const cleaned = cleanRemotePath("/", cwd)
+  if (remote.roots.length === 0 || !remote.roots.some((root) => machinePathIsWithin(root.path, cleaned))) {
+    throw new TriggerError(400, `template.cwd must stay within machine roots (${remote.name})`)
+  }
+}
+
+function resolveTriggerMachine(
+  db: MemoryDb,
+  raw: string,
+  role: ReturnType<typeof resolveRoleRef>,
+): string {
+  const normalized = normalizeMachineId(raw)
+  if (normalized === undefined) throw new TriggerError(400, "template.machine must be a non-empty string")
+  if (normalized === "local") return normalized
+  const machine = getRemoteMachineFromDb(db, normalized)
+  if (machine === undefined) throw new TriggerError(400, `machine not found: ${raw}`)
+  if (role === undefined) throw new TriggerError(400, "template.machine requires template.role with machine access")
+  if (!roleAllowsMachine(role, machine)) {
+    throw new TriggerError(400, `role ${role.name} is not allowed to use machine ${machine.name}`)
+  }
+  return machine.id
+}
+
 export function normalizeTriggerTemplate(db: MemoryDb, raw: unknown): TriggerTemplate {
   const input = recordOf(raw)
   if (input === undefined) throw new TriggerError(400, "template must be an object")
@@ -90,9 +122,13 @@ export function normalizeTriggerTemplate(db: MemoryDb, raw: unknown): TriggerTem
   const stagesChecked = validateFocusStageList(stagesRaw)
   if (!stagesChecked.ok) throw new TriggerError(400, stagesChecked.error)
   const role = optionalText(input.role, "template.role")
-  if (role !== undefined && resolveRoleRef(db, role) === undefined) throw new TriggerError(400, `role not found: ${role}`)
+  const resolvedRole = role === undefined ? undefined : resolveRoleRef(db, role)
+  if (role !== undefined && resolvedRole === undefined) throw new TriggerError(400, `role not found: ${role}`)
+  const machineRaw = optionalText(field(input, "machine", "machine"), "template.machine")
+  const machine = machineRaw === undefined ? undefined : resolveTriggerMachine(db, machineRaw, resolvedRole)
   const repo = optionalText(field(input, "repo", "repo"), "template.repo")
   const cwd = optionalText(field(input, "cwd", "cwd"), "template.cwd")
+  validateTriggerCwd(db, machine, cwd)
   const checks = normalizeChecks(input.checks)
   const deployRaw = field(input, "deploy_required", "deployRequired")
   const deployRequired = boolField(deployRaw, false, "template.deploy_required")
@@ -103,6 +139,7 @@ export function normalizeTriggerTemplate(db: MemoryDb, raw: unknown): TriggerTem
     goal,
     stages: stagesChecked.values,
     ...(role === undefined ? {} : { role }),
+    ...(machine === undefined ? {} : { machine }),
     ...(repo === undefined ? {} : { repo }),
     ...(cwd === undefined ? {} : { cwd }),
     checks,
@@ -134,6 +171,7 @@ function normalizeStoredTemplate(input: Record<string, unknown>): TriggerTemplat
     goal: typeof input.goal === "string" ? input.goal : "",
     stages,
     ...(typeof input.role === "string" ? { role: input.role } : {}),
+    ...(typeof input.machine === "string" ? { machine: input.machine } : {}),
     ...(typeof input.repo === "string" ? { repo: input.repo } : {}),
     ...(typeof input.cwd === "string" ? { cwd: input.cwd } : {}),
     checks,
@@ -151,6 +189,7 @@ export function mergeTriggerTemplatePatch(db: MemoryDb, existing: TriggerTemplat
     goal: existing.goal,
     stages: existing.stages,
     ...(existing.role === undefined ? {} : { role: existing.role }),
+    ...(existing.machine === undefined ? {} : { machine: existing.machine }),
     ...(existing.repo === undefined ? {} : { repo: existing.repo }),
     ...(existing.cwd === undefined ? {} : { cwd: existing.cwd }),
     checks: existing.checks,
@@ -163,6 +202,7 @@ export function mergeTriggerTemplatePatch(db: MemoryDb, existing: TriggerTemplat
     goal: "goal",
     stages: "stages",
     role: "role",
+    machine: "machine",
     repo: "repo",
     cwd: "cwd",
     checks: "checks",

@@ -750,17 +750,25 @@ async function addFocus(text) {
     toast(t("focus.enter-what-to-do-and-when-to-wait-until-firs"))
     return
   }
-  const body = { text: parsed.text, title: focusTitleFor(parsed.text) }
-  if (parsed.state) body.state = parsed.state
-  if (parsed.blocked_by) body.blocked_by = parsed.blocked_by
+  const roleSelect = els.focusRole
+  const roleValue = roleSelect && typeof roleSelect.value === "string" ? roleSelect.value.trim() : ""
   const machineSelect = els.focusMachine
   const machineValue = machineSelect && typeof machineSelect.value === "string" ? machineSelect.value.trim() : ""
-  if (machineValue !== "" && machineValue !== "local") {
-    body.machine = machineValue
-    const cwdInput = els.focusCwd
-    const cwd = cwdInput && typeof cwdInput.value === "string" ? cwdInput.value.trim() : ""
-    if (cwd !== "") body.cwd = cwd
-  }
+  const cwdInput = els.focusCwd
+  const cwd = cwdInput && typeof cwdInput.value === "string" ? cwdInput.value.trim() : ""
+  const actorPath = roleValue !== "" || cwd !== "" || (machineValue !== "" && machineValue !== "local")
+  const body = actorPath
+    ? {
+        title: focusTitleFor(parsed.text),
+        goal: parsed.text,
+        stages: [t("focus.default-stage-0"), t("focus.default-stage-1")],
+        machine: machineValue === "" ? "local" : machineValue,
+        ...(roleValue === "" ? {} : { role: roleValue }),
+        ...(cwd === "" ? {} : { cwd }),
+      }
+    : { text: parsed.text, title: focusTitleFor(parsed.text) }
+  if (!actorPath && parsed.state) body.state = parsed.state
+  if (!actorPath && parsed.blocked_by) body.blocked_by = parsed.blocked_by
   try {
     await request(FOCUS_API, { method: "POST", body })
     els.focusInput.value = ""
@@ -768,6 +776,10 @@ async function addFocus(text) {
   } catch (error) {
     toast(t("focus.failed-to-create-focus-0", [messageOf(error)]))
   }
+}
+
+export function refreshFocusChoices() {
+  return loadFocusMachines(true)
 }
 
 export { FOCUS_TITLE_CHARS, focusTitleFor, focusLoadErrorText, wireFocusWorkerNotes, focusCardNotes, FOCUS_NEXT, FOCUS_CHAIN_DEPTH, FOCUS_FINISHED, FOCUS_STATE_LABEL, isFocusFinished, normalizeFocusState, readFocusJobs, readFocusParent, readFocusIds, readFocusBlocked, readFocus, expandedFocusJobs, focusJobsEl, focusItemEl, questionBusy, focusDrafts, keepFocusDraft, restoreFocusDraft, focusedDraftId, focusDraftInput, answerQuestion, withdrawQuestion, focusAnswerEl, focusWaitEl, focusChainMoreEl, focusChainRows, renderFocus, focusBusy, refreshFocus, readAnswered, answeredRowEl, toggleAnswered, renderAnswered, refreshAnswered, parseFocusInput, focusEnterHandled, focusComposedEnter, focusEnterKey, submitFocusForm, noteFocusComposition, focusFieldKey, addFocus }

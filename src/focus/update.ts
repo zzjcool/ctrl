@@ -1,8 +1,11 @@
+import path from "node:path"
+import { getRemoteMachineFromDb } from "../machines/service-store.ts"
+import { cleanRemotePath, machinePathIsWithin, validateRemoteAbsolutePath } from "../shared/machine-types.ts"
 import { isSettledActorFocusState } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState } from "../kernel/focus/actor-state.ts"
 import { REPORT_ONLY_CHECKS_SUMMARY, focusChecksRefusal, focusCheckText, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
-import { getActorFocus, updateActorFocusSpec } from "../memory/focus-actor-ledger.ts"
+import { getActorFocus, updateActorFocusCwd, updateActorFocusSpec } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord, UpdateActorFocusSpecPatch } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import type { FocusMessageSender } from "../ports/focus-actor.ts"
@@ -38,6 +41,7 @@ interface ParsedSpec {
   maxSteps?: number | null
   stages?: string[]
   dependsOn?: string[]
+  cwd?: string
 }
 
 interface ParsedUpdate {
@@ -120,6 +124,11 @@ function parseSpec(input: FocusUpdateInput): { ok: true; spec: ParsedSpec } | { 
   const dependsOn = parseDependsOn(input.dependsOn)
   if (!dependsOn.ok) return dependsOn
   if (dependsOn.value !== undefined) spec.dependsOn = dependsOn.value
+  if (input.cwd !== undefined) {
+    const cwd = parseTextOptional(input.cwd, "cwd")
+    if (!cwd.ok) return cwd
+    if (cwd.value !== undefined) spec.cwd = cwd.value
+  }
   if (
     spec.title === undefined &&
     spec.goal === undefined &&
@@ -130,6 +139,7 @@ function parseSpec(input: FocusUpdateInput): { ok: true; spec: ParsedSpec } | { 
     spec.maxSteps === undefined &&
     spec.stages === undefined &&
     spec.dependsOn === undefined &&
+    spec.cwd === undefined &&
     input.reopen !== true
   ) {
     return fail("at least one focus field must be provided")
@@ -190,6 +200,7 @@ function composeUpdateNote(record: ActorFocusRecord, spec: ParsedSpec, note?: st
   if (spec.dependsOn !== undefined) {
     parts.push(spec.dependsOn.length === 0 ? "前置依赖已清空" : `前置依赖更新为：${spec.dependsOn.join(", ")}`)
   }
+  if (spec.cwd !== undefined) parts.push(`工作目录更新为：${record.cwd}`)
   const prefix = parts.length === 0 ? "" : `需求已更新：${parts.join("；")}。`
   if (note === undefined || note === "") return prefix
   return prefix === "" ? note : `${prefix}\n${note}`
@@ -204,12 +215,42 @@ export function reopenSettledFocus(
   return applyTransition(record, "active", { actor, reason: null, why: null, blockedBy: null })
 }
 
+function validateUpdatedCwd(
+  db: MemoryDb,
+  record: ActorFocusRecord,
+  raw: string,
+): { ok: true; cwd: string } | { ok: false; error: string } {
+  const remote = record.machineId !== undefined && record.machineId !== "" && record.machineId !== "local"
+  if (!remote) {
+    if (!path.isAbsolute(raw)) return fail("cwd must be an absolute path")
+    return { ok: true, cwd: path.resolve(raw) }
+  }
+  const problem = validateRemoteAbsolutePath(raw)
+  if (problem !== undefined) return fail(`invalid remote cwd: ${problem}`)
+  const cleaned = cleanRemotePath("/", raw)
+  const machine = getRemoteMachineFromDb(db, record.machineId ?? "")
+  if (machine === undefined) return fail(`machine not found: ${record.machineId}`)
+  if (machine.roots.length === 0 || !machine.roots.some((root) => machinePathIsWithin(root.path, cleaned))) {
+    return fail(`cwd must stay within the fixed machine roots (${machine.name})`)
+  }
+  return { ok: true, cwd: cleaned }
+}
+
 export async function updateFocusWith(deps: UpdateFocusDeps, input: FocusUpdateInput): Promise<FocusActionResult> {
+  const raw = input as unknown as Record<string, unknown>
+  if (raw.machine !== undefined || raw.machineId !== undefined || raw.machine_id !== undefined) {
+    return fail("machine is fixed for the Focus lifecycle and cannot be changed; create a new Focus to use another machine")
+  }
   const validated = validateFocusUpdate(input)
   if (!validated.ok) return validated
   const parsed = validated.parsed
   const existing = getActorFocus(deps.db, parsed.focusId)
   if (existing === undefined) return fail(`focus ${parsed.focusId} not found`)
+  if (parsed.spec.cwd !== undefined) {
+    const checked = validateUpdatedCwd(deps.db, existing, parsed.spec.cwd)
+    if (!checked.ok) return checked
+    parsed.spec.cwd = checked.cwd
+  }
   if (parsed.spec.dependsOn !== undefined) {
     const resolved = resolveDependsOnRefs(deps.db, parsed.spec.dependsOn, parsed.focusId)
     if (!resolved.ok) return fail(resolved.error)
@@ -239,8 +280,13 @@ export async function updateFocusWith(deps: UpdateFocusDeps, input: FocusUpdateI
     patch.stages = outcome.stages
     patch.stageCurrent = outcome.current
   }
-  const updated = updateActorFocusSpec(deps.db, parsed.focusId, patch)
+  let updated = updateActorFocusSpec(deps.db, parsed.focusId, patch)
   if (updated === undefined) return fail(`focus ${parsed.focusId} disappeared`)
+  if (parsed.spec.cwd !== undefined) {
+    const moved = updateActorFocusCwd(deps.db, parsed.focusId, parsed.spec.cwd)
+    if (moved === undefined) return fail(`focus ${parsed.focusId} disappeared`)
+    updated = moved
+  }
   if (parsed.spec.dependsOn !== undefined) await deps.pump?.()
   deps.resetNudge(parsed.focusId)
   let current = updated

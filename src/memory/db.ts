@@ -19,7 +19,7 @@ import { ensureCapabilitiesTable } from "../capabilities/schema.ts"
 import { migrateMemoryPointersOnce } from "./pointers.ts"
 import { ensureSessionReadPositionTable, migrateReadingPositionSeenAnchor } from "./store-read-position.ts"
 import { ensureTriggerColumns, ensureTriggersTables, ensureUsageTriggerColumn } from "./store-triggers.ts"
-import { migrateMachines } from "./machines-schema.ts"
+import { migrateMachines, migrateRoleMachines } from "./machines-schema.ts"
 
 export {
   MEMORIES_ACTIVE_HASH_INDEX,
@@ -112,6 +112,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(62, "reading-position-ownership", ensureSessionReadPositionTable),
   migration(63, "reading-position-seen-anchor", migrateReadingPositionSeenAnchor),
   migration(64, "machines-and-locations", migrateMachines),
+  migration(65, "role-machines-binding", migrateRoleMachines),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0

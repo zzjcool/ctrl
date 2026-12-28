@@ -47,6 +47,7 @@ export function normalizeRole(raw) {
     skills: normalizeNames(value.skills),
     mcpServers: normalizeNames(value.mcpServers),
     extensions: normalizeNames(value.extensions),
+    ...(Array.isArray(value.machines) ? { machines: normalizeNames(value.machines) } : {}),
     machinePolicy: normalizePolicy(value.machinePolicy),
     legacyPolicy: value.machinePolicy === undefined || value.machinePolicy === null,
     createdAt: text("createdAt"),

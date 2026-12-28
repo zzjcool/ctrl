@@ -48,6 +48,7 @@ export interface TriggerTemplate {
   goal: string
   stages: string[]
   role?: string
+  machine?: string
   repo?: string
   cwd?: string
   checks: FocusCheck[]

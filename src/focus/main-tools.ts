@@ -34,6 +34,8 @@ export const FOCUS_INSPECT_BATCH_LIMIT = 20
 
 export const FOCUS_DROP_BATCH_LIMIT = 16
 
+const FOCUS_UPDATE_ARG_KEYS = ["focus_id", "title", "goal", "checks", "deploy_required", "repo", "cwd", "token_budget", "max_steps", "stages", "reopen", "note", "depends_on"]
+
 interface ParsedText {
   value?: string
   problem?: string
@@ -158,7 +160,7 @@ export const FOCUS_OPEN_ITEM_PROPERTIES: Record<string, JsonSchema> = {
   role: {
     type: "string",
     description:
-      "Optional role id or name; snapshots the role's system prompt, default workdir and optional skills/MCP/extensions into the new focus. When repo is omitted, a role workdir becomes repo and cwd.",
+      "Optional role id or name; snapshots the role's system prompt, default workdir, available machines and optional skills/MCP/extensions into the new focus. When repo is omitted, a role workdir becomes repo and cwd.",
   },
   ...FOCUS_OPEN_MACHINE_PROPERTIES,
   key: {
@@ -493,20 +495,7 @@ async function executeMessage(service: FocusActorService, args: Record<string, u
 }
 
 async function executeUpdate(service: FocusActorService, args: Record<string, unknown>): Promise<ToolResult> {
-  const extra = unknownKeys(args, [
-    "focus_id",
-    "title",
-    "goal",
-    "checks",
-    "deploy_required",
-    "repo",
-    "token_budget",
-    "max_steps",
-    "stages",
-    "reopen",
-    "note",
-    "depends_on",
-  ])
+  const extra = unknownKeys(args, FOCUS_UPDATE_ARG_KEYS)
   if (extra !== undefined) return fail(extra)
   const focusId = requiredText(args, "focus_id")
   if (focusId.problem !== undefined || focusId.value === undefined) {
@@ -542,6 +531,8 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
   if (stages.problem !== undefined) return fail(stages.problem)
   const dependsOn = parseDependsOn(args.depends_on, "depends_on")
   if (dependsOn.problem !== undefined) return fail(dependsOn.problem)
+  const cwd = readText(args, "cwd")
+  if (cwd.problem !== undefined) return fail(cwd.problem)
   const hasSpec =
     title.value !== undefined ||
     goal.value !== undefined ||
@@ -551,7 +542,8 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
     tokenBudget.provided ||
     maxSteps.provided ||
     stages.value !== undefined ||
-    dependsOn.provided
+    dependsOn.provided ||
+    cwd.value !== undefined
   if (!hasSpec && reopen.value !== true) return fail("at least one focus field must be provided")
   const result = await service.updateFocus({
     focusId: focusId.value,
@@ -565,6 +557,7 @@ async function executeUpdate(service: FocusActorService, args: Record<string, un
     ...(maxSteps.provided ? { maxSteps: maxSteps.value ?? null } : {}),
     ...(stages.value === undefined ? {} : { stages: stages.value }),
     ...(dependsOn.provided && dependsOn.value !== undefined ? { dependsOn: dependsOn.value } : {}),
+    ...(cwd.value === undefined ? {} : { cwd: cwd.value }),
     ...(reopen.value === undefined ? {} : { reopen: reopen.value }),
     ...(note.value === undefined ? {} : { note: note.value }),
   })
@@ -687,7 +680,7 @@ function updateTool(service: FocusActorService): ToolSpec {
   return {
     name: "focus_update",
     description:
-      "Update an existing Focus Agent in place (focus_id is required; optional title, goal, stages, checks, deploy flag, repo, budgets, depends_on) without losing its " +
+      "Update an existing Focus Agent in place (focus_id is required; optional title, goal, stages, checks, deploy flag, repo, budgets, depends_on, cwd) without losing its " +
       "session or hot context. Replacing stages keeps the current stage name or its index; when reopen=true, stages replace " +
       "the list and stage progress resets to the first stage (without stages, reopen resets to the first existing stage). " +
       "Pass depends_on to replace prerequisite focus ids or keys; an empty array clears dependencies and promotes a queued focus. " +
@@ -714,6 +707,7 @@ function updateTool(service: FocusActorService): ToolSpec {
         },
         deploy_required: { type: "boolean", description: "Whether a deploy check is required." },
         repo: { type: ["string", "null"], description: "Repository name or path; null clears it." },
+        cwd: { type: "string", description: "Adjusted working directory for the Focus lifecycle; local must be absolute, remote must remain inside the fixed machine roots; the machine binding cannot be switched." },
         token_budget: { type: ["number", "null"], description: "Token budget; null clears it." },
         max_steps: { type: ["number", "null"], description: "Step budget; null clears it." },
         depends_on: {

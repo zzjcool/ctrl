@@ -6,6 +6,7 @@ import { FOCUS_DEPENDS_ON_LIMIT, FOCUS_DEPENDS_ON_MAX, FOCUS_DEPENDS_ON_MAX_HARD
 import { FOCUS_KEY_LIMIT, FOCUS_KEY_MAX, FOCUS_KEY_MAX_HARD, focusKeySlugFull } from "../kernel/focus/rules.ts"
 import { FOCUS_TITLE_LIMIT, MAX_FOCUS_TITLE, MAX_FOCUS_TITLE_HARD } from "../kernel/focus/state.ts"
 import { limitExceededMessage } from "../shared/limits.ts"
+import { explicitRoleMachines, remoteMachineIds } from "../shared/role-machines.ts"
 import type { BlockedRef } from "../kernel/focus/types.ts"
 import { appendFocusMessage, getActorFocus, listFocusMessages, updateActorFocusProgress, updateActorFocusStage } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord, FocusMessageRecord } from "../memory/focus-actor-ledger.ts"
@@ -162,6 +163,7 @@ export interface FocusUpdateInput {
   maxSteps?: number | null
   stages?: readonly string[]
   dependsOn?: readonly string[]
+  cwd?: string
   reopen?: boolean
   note?: string
   sender?: FocusMessageSender
@@ -365,7 +367,10 @@ export function openWorkspace(
 ): { repo?: string; requestedCwd: string; fromRoleWorkdir: boolean } {
   const explicitRepo = optionalText(input.repo)
   const explicitCwd = optionalText(input.cwd)
-  const roleWorkdir = optionalText(roleSnapshot?.workdir)
+  const roleWorkdirRaw = optionalText(roleSnapshot?.workdir)
+  const explicitMachines = explicitRoleMachines(roleSnapshot)
+  const remoteBound = explicitMachines !== undefined && remoteMachineIds(explicitMachines).length > 0
+  const roleWorkdir = roleWorkdirRaw !== undefined && remoteBound && !existsSync(roleWorkdirRaw) ? undefined : roleWorkdirRaw
   const repo = explicitRepo ?? roleWorkdir
   const requestedCwd =
     explicitCwd ?? (explicitRepo === undefined ? roleWorkdir : undefined) ?? defaultWorkspace

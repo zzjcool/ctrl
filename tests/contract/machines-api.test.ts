@@ -217,6 +217,26 @@ async function verifyContractRoles(id: string): Promise<string> {
   const getRole = await send("GET", `/api/v1/roles/${role.json.id}`)
   assert.equal(getRole.status, 200)
   assert.equal(getRole.json.machinePolicy.machines.default, id)
+  const bound = await send("POST", "/api/v1/roles", {
+    name: "contract-bound-role",
+    workdir: "/srv/remote-only",
+    machines: [id, "local", id],
+  })
+  assert.equal(bound.status, 201, bound.text)
+  assert.deepEqual(bound.json.machines, ["local", id])
+  assert.equal(bound.json.machinePolicy.machines.mode, "selected")
+  assert.deepEqual(bound.json.machinePolicy.machines.ids, [id])
+  assert.equal(bound.json.machinePolicy.machines.default, "local")
+  const boundGet = await send("GET", `/api/v1/roles/${bound.json.id}`)
+  assert.deepEqual(boundGet.json.machines, ["local", id])
+  const boundInvalid = await send("PATCH", `/api/v1/roles/${bound.json.id}`, { machines: ["missing-machine"] })
+  assert.equal(boundInvalid.status, 400)
+  assert.match(boundInvalid.json.error, /unknown machine/u)
+  const boundCleared = await send("PATCH", `/api/v1/roles/${bound.json.id}`, { machines: ["local"] })
+  assert.equal(boundCleared.status, 200, boundCleared.text)
+  assert.deepEqual(boundCleared.json.machines, ["local"])
+  assert.equal(boundCleared.json.machinePolicy.machines.mode, "local-only")
+  await send("DELETE", `/api/v1/roles/${bound.json.id}`)
   const legacyRole = await send("POST", "/api/v1/roles", { name: "contract-legacy-role", workdir: workspace })
   assert.equal(legacyRole.status, 201, legacyRole.text)
   assert.equal(legacyRole.json.machinePolicy, undefined)
@@ -238,6 +258,7 @@ async function verifyContractRoles(id: string): Promise<string> {
   })
   assert.equal(updatedRole.status, 200, updatedRole.text)
   assert.equal(updatedRole.json.machinePolicy.machines.mode, "tagged")
+  assert.equal(updatedRole.json.machines, undefined)
   return String(role.json.id)
 }
 

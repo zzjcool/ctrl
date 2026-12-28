@@ -237,10 +237,15 @@
                 enterkeyhint="done"
               />
               <div class="focus-location" id="focus-location">
+                <select class="focus-role-select" id="focus-role" aria-label="角色">
+                  <option value="">不选角色（本机）</option>
+                </select>
                 <select class="focus-machine-select" id="focus-machine" aria-label="工作机器">
                   <option value="local">本机</option>
                 </select>
-                <input class="focus-cwd-input" id="focus-cwd" type="text" maxlength="4096" placeholder="工作目录（远程可选）" aria-label="工作目录" autocomplete="off" />
+                <input class="focus-cwd-input" id="focus-cwd" type="text" maxlength="4096" placeholder="工作目录（远程可选）" aria-label="工作目录" autocomplete="off" list="focus-cwd-options" />
+                <datalist id="focus-cwd-options"></datalist>
+                <span class="focus-role-summary" id="focus-role-summary" hidden aria-live="polite"></span>
                 <span class="focus-location-note" id="focus-location-note">远程机器需要角色允许；工作目录留空时使用角色 workdir 或机器默认目录</span>
               </div>
               <button class="focus-submit" type="submit">保存</button>

@@ -110,6 +110,7 @@ function buildTemplateInput(template: TriggerRecord["template"]): FocusOpenInput
     checks: template.checks,
     deployRequired: template.deployRequired,
     ...(template.role === undefined ? {} : { role: template.role }),
+    ...(template.machine === undefined ? {} : { machine: template.machine }),
     ...(template.repo === undefined ? {} : { repo: template.repo }),
     ...(template.cwd === undefined ? {} : { cwd: template.cwd }),
     ...(template.tokenBudget === undefined ? {} : { tokenBudget: template.tokenBudget }),

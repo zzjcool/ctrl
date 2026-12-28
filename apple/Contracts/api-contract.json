@@ -250,6 +250,9 @@
         "queuePosition?",
         "roleId?",
         "roleName?",
+        "cwd?",
+        "machineName?",
+        "machineId?",
         "triggerId?",
         "triggerName?",
         "stageSummary?",
@@ -294,7 +297,7 @@
         405,
         503
       ],
-      "notes": "Default list returns {items, unreadCount}. view=panel&finished=0 returns {items, unreadCount, finishedTotal, workQueueLimit} with trimmed panel items. view=finished returns {items, total, nextCursor}. archived=1 returns archived items. Item fields include live actor fields when present and stats {tokens, startedAt, endedAt, durationMs, tps}; usage is the FocusActorUsage object; jobs are [{id, state, task, startedAt, elapsedMs}]; proposals are [{id, status}]."
+      "notes": "Default list returns {items, unreadCount}. view=panel&finished=0 returns {items, unreadCount, finishedTotal, workQueueLimit} with trimmed panel items. view=finished returns {items, total, nextCursor}. archived=1 returns archived items. Item fields include live actor fields when present and stats {tokens, startedAt, endedAt, durationMs, tps}; usage is the FocusActorUsage object; jobs are [{id, state, task, startedAt, elapsedMs}]; proposals are [{id, status}]. Role/machine binding is snapshotted at creation; machineId is fixed for the lifecycle and cwd stays within that machine's roots."
     },
     {
       "id": "focusDetail",
@@ -321,6 +324,9 @@
         "queuePosition?",
         "roleId?",
         "roleName?",
+        "cwd?",
+        "machineName?",
+        "machineId?",
         "triggerId?",
         "triggerName?",
         "stageSummary?",

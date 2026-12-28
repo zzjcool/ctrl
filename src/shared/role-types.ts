@@ -1,5 +1,6 @@
 import type { CapabilityKind, CapabilitySource } from "./capability-types.ts"
 import { parseRoleMachinePolicy, type RoleMachinePolicy } from "./machine-types.ts"
+import { explicitRoleMachines } from "./role-machines.ts"
 
 export interface RoleCapabilitySnapshot {
   id: string
@@ -24,6 +25,7 @@ export interface Role {
   mcpServers: string[]
   extensions: string[]
   capabilities?: RoleCapabilitySnapshot[]
+  machines?: string[]
   machinePolicy?: RoleMachinePolicy
   createdAt: string
   updatedAt: string
@@ -140,6 +142,8 @@ export function parseRoleSnapshot(value: unknown): Role | undefined {
   }
   const capabilities = parseCapabilityList(record.capabilities)
   if (capabilities === null) return undefined
+  const machines = explicitRoleMachines(record)
+  if (record.machines !== undefined && machines === undefined) return undefined
   const machinePolicy = parseStoredMachinePolicy(record.machinePolicy)
   return {
     id,
@@ -151,6 +155,7 @@ export function parseRoleSnapshot(value: unknown): Role | undefined {
     mcpServers,
     extensions,
     ...(capabilities === undefined ? {} : { capabilities }),
+    ...(machines === undefined ? {} : { machines }),
     ...(machinePolicy === undefined ? {} : { machinePolicy }),
     createdAt,
     updatedAt,
@@ -168,6 +173,7 @@ export function cloneRole(role: Role): Role {
     mcpServers: [...role.mcpServers],
     extensions: [...role.extensions],
     ...(role.capabilities === undefined ? {} : { capabilities: structuredClone(role.capabilities) }),
+    ...(role.machines === undefined ? {} : { machines: [...role.machines] }),
     ...(role.machinePolicy === undefined ? {} : { machinePolicy: structuredClone(role.machinePolicy) }),
     createdAt: role.createdAt,
     updatedAt: role.updatedAt,
@@ -195,6 +201,7 @@ export function roleSnapshotKey(role: Role | undefined): string {
     mcpServers: role.mcpServers,
     extensions: role.extensions,
     ...(role.capabilities === undefined ? {} : { capabilities: role.capabilities }),
+    ...(role.machines === undefined ? {} : { machines: role.machines }),
     ...(role.machinePolicy === undefined ? {} : { machinePolicy: role.machinePolicy }),
   })
 }

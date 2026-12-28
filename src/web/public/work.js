@@ -1,5 +1,5 @@
 import { t, onLocaleChange } from "./i18n.js"
-import { refreshFocus } from "./focus.js"
+import { refreshFocus, refreshFocusChoices } from "./focus.js"
 import { phonePlacement } from "./layout.js"
 import { state } from "./store.js"
 import { formatHash } from "./route.js"
@@ -527,6 +527,11 @@ export function openWork(name, options) {
   markRows(name)
   if (name === "observe") startObserve()
   else stopObserve()
+  if (name === "roles" || name === "machines") state.focusChoicesDirty = true
+  if (name === "focus" && !stayed && (state.focusChoicesDirty || !state.focusLoaded || state.focusError)) {
+    state.focusChoicesDirty = false
+    void refreshFocusChoices()
+  }
   if (name === "focus" && !stayed && (!state.focusLoaded || state.focusError)) void refreshFocus()
   if (name === "memory") {
     renderMemories()

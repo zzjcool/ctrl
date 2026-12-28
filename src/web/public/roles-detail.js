@@ -7,9 +7,10 @@ import { clearLoading } from "./skeleton.js"
 import { paintRoleDetailSkeleton } from "./roles-skeleton.js"
 import { el, fill, retryButton } from "./web-utils.js"
 import { closeDetail, openDetail, setDetailTitle } from "./work.js"
-import { normalizeMachine } from "./machine-common.js"
+import { isRemoteMachine, normalizeMachine } from "./machine-common.js"
 import { defaultPolicy, normalizePolicy, payloadPolicy, validatePolicy } from "./roles-policy.js"
 import { buildPolicySections, syncPolicyInputs, updateDerived } from "./role-policy-section.js"
+import { selectedMachineIds, selectedMachinesFrom, syncExplicitPolicy } from "./role-machines-ui.js"
 
 let NEW_LABEL = t("roles.new-role")
 onLocaleChange(() => { NEW_LABEL = t("roles.new-role") })
@@ -84,6 +85,7 @@ function blankRole() {
     skills: [],
     mcpServers: [],
     extensions: [],
+    machines: ["local"],
     machinePolicy: defaultPolicy(),
     legacyPolicy: false,
     createdAt: "",
@@ -112,6 +114,8 @@ function createState(key, mode, role) {
     selected: selectedOf(base),
     policy: normalizePolicy(base.machinePolicy),
     legacyPolicy: base.legacyPolicy === true || !Object.hasOwn(base, "machinePolicy"),
+    explicitMachines: mode === "new" || Array.isArray(base.machines),
+    selectedMachines: new Set(mode === "new" ? ["local"] : Array.isArray(base.machines) ? base.machines : ["local"]),
     machines: [],
     machinesError: "",
     refs: { inputs: {}, groups: {} },
@@ -194,6 +198,9 @@ export async function openRoleDetail(id) {
   state.machinesError = machineResult.error
   state.policy = normalizePolicy(role.machinePolicy !== undefined ? role.machinePolicy : state.policy)
   state.legacyPolicy = role.legacyPolicy === true || role.machinePolicy === undefined || (role.machinePolicy === null && !isNew)
+  state.explicitMachines = isNew || Array.isArray(role.machines)
+  state.selectedMachines = new Set(selectedMachinesFrom(state, role))
+  if (state.explicitMachines) syncExplicitPolicy(state)
   state.form = { name: role.name, description: role.description, workdir: role.workdir, systemPrompt: role.systemPrompt }
   state.selected = selectedOf(role)
   clearLoading(host)
@@ -468,6 +475,7 @@ function savedRole(state, saved, payload) {
     skills: Array.isArray(raw.skills) ? raw.skills : payload.skills,
     mcpServers: Array.isArray(raw.mcpServers) ? raw.mcpServers : payload.mcpServers,
     extensions: Array.isArray(raw.extensions) ? raw.extensions : payload.extensions,
+    ...(raw.machines === undefined && Array.isArray(payload.machines) ? { machines: payload.machines } : {}),
     ...(raw.machinePolicy === undefined ? { machinePolicy: payload.machinePolicy } : {}),
   })
 }
@@ -491,6 +499,13 @@ async function submitForm(state) {
     setFormError(state, policyError)
     return
   }
+  if (state.explicitMachines) {
+    const unknown = selectedMachineIds(state).find((id) => id !== "local" && !state.machines.some((machine) => machine.id === id && isRemoteMachine(machine)))
+    if (unknown !== undefined) {
+      setFormError(state, t("roles.fixed-machine-references-a-nonexistent-machi", [unknown]))
+      return
+    }
+  }
   setFormError(state, "")
   state.saving = true
   paintBusy(state)
@@ -502,6 +517,7 @@ async function submitForm(state) {
     skills: orderedNames(state, "skills"),
     mcpServers: orderedNames(state, "mcpServers"),
     extensions: orderedNames(state, "extensions"),
+    ...(state.explicitMachines ? { machines: selectedMachineIds(state) } : {}),
     ...(state.legacyPolicy && state.policy.machines.mode === "local-only" ? {} : { machinePolicy: payloadPolicy(state.policy) }),
   }
   try {

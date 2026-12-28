@@ -655,6 +655,7 @@
   margin-top: var(--space-2);
 }
 
+.focus-role-select,
 .focus-machine-select,
 .focus-cwd-input {
   min-height: 44px;
@@ -671,6 +672,12 @@
   box-sizing: border-box;
 }
 
+.focus-role-select {
+  width: 180px;
+  max-width: 100%;
+  appearance: auto;
+}
+
 .focus-machine-select {
   width: 160px;
   max-width: 100%;
@@ -682,6 +689,7 @@
   width: auto;
 }
 
+.focus-role-select:focus-visible,
 .focus-machine-select:focus-visible,
 .focus-cwd-input:focus-visible {
   border-color: var(--accent);
@@ -689,6 +697,7 @@
   outline-offset: 2px;
 }
 
+.focus-role-summary,
 .focus-location-note {
   flex: 1 0 100%;
   font-size: var(--text-micro);
@@ -697,11 +706,16 @@
   overflow-wrap: anywhere;
 }
 
+.focus-role-summary {
+  color: var(--fg-muted);
+}
+
 @media (max-width: 620px) {
   .focus-location {
     align-items: stretch;
   }
 
+  .focus-role-select,
   .focus-machine-select,
   .focus-cwd-input {
     width: 100%;

@@ -43,14 +43,14 @@ function byId(id) {
 }
 
 export function blankForm() {
-  return { name: "", kind: "cron", expr: "", timezone: "", title: "", goal: "", stages: "", role: "", repo: "", cwd: "", token_budget: "", max_steps: "", overlap: "skip", catch_up: "skip", grace_ms: "3600000", max_runs_per_day: "", notify_failures: true }
+  return { name: "", kind: "cron", expr: "", timezone: "", title: "", goal: "", stages: "", role: "", machine: "", repo: "", cwd: "", token_budget: "", max_steps: "", overlap: "skip", catch_up: "skip", grace_ms: "3600000", max_runs_per_day: "", notify_failures: true }
 }
 
 export function formFromItem(item) {
   const template = item.template
   return {
     name: item.name, kind: item.kind, expr: item.expr, timezone: item.timezoneInherited ? "" : item.timezone,
-    title: template.title, goal: template.goal, stages: template.stages.join(", "), role: text(template.role), repo: text(template.repo), cwd: text(template.cwd),
+    title: template.title, goal: template.goal, stages: template.stages.join(", "), role: text(template.role), machine: text(template.machine), repo: text(template.repo), cwd: text(template.cwd),
     token_budget: typeof template.tokenBudget === "number" ? String(template.tokenBudget) : "", max_steps: typeof template.maxSteps === "number" ? String(template.maxSteps) : "",
     overlap: item.overlap, catch_up: item.catchUp, grace_ms: typeof item.graceMs === "number" ? String(item.graceMs) : "3600000",
     max_runs_per_day: typeof item.maxRunsPerDay === "number" ? String(item.maxRunsPerDay) : "", notify_failures: item.notifyFailures !== false,
@@ -244,6 +244,7 @@ function buildTemplateSection(state) {
     fieldShell(t("focus.goal"), [createInput(state, "goal", { multiline: true, rows: 4, placeholder: t("triggers.goal-and-acceptance-criteria-for-the-focus"), className: "trig-textarea" })]),
     fieldShell(t("focus.stage"), [createInput(state, "stages", { placeholder: t("triggers.check-summarize") })], t("triggers.2-6-stages-separated-by-commas")),
     fieldShell(t("focus.role"), [createInput(state, "role", { placeholder: t("triggers.optional-role-name-or-id") })]),
+    fieldShell(t("focus.machine"), [createInput(state, "machine", { placeholder: t("triggers.optional-machine-id-or-name") })], t("triggers.optional-machine-hint")),
     fieldShell(t("triggers.repository"), [createInput(state, "repo", { placeholder: t("triggers.optional-repository-path-or-url") })]),
     fieldShell(t("capabilities.working-directory"), [createInput(state, "cwd", { placeholder: t("triggers.optional-working-directory") })]),
     fieldShell("token_budget", [createInput(state, "token_budget", { type: "number", min: 1, placeholder: t("triggers.optional-positive-integer") })]),
@@ -673,12 +674,13 @@ export function validateForm(state) {
 export function buildPayload(state, values) {
   const form = state.form
   const template = { title: form.title.trim(), goal: form.goal.trim(), stages: values.stages, checks: state.checks, deployRequired: state.deployRequired === true }
-  const role = form.role.trim()
-  const repo = form.repo.trim()
-  const cwd = form.cwd.trim()
+  const role = form.role.trim(), machine = form.machine.trim()
+  const repo = form.repo.trim(), cwd = form.cwd.trim()
+  const previousMachine = state.item && state.item.template && typeof state.item.template.machine === "string" ? state.item.template.machine : ""
   if (role !== "") template.role = role
-  if (repo !== "") template.repo = repo
-  if (cwd !== "") template.cwd = cwd
+  if (machine !== "") template.machine = machine
+  else if (previousMachine !== "") template.machine = ""
+  if (repo !== "") template.repo = repo; if (cwd !== "") template.cwd = cwd
   if (values.tokenBudget !== null) template.tokenBudget = values.tokenBudget
   if (values.maxSteps !== null) template.maxSteps = values.maxSteps
   const payload = {

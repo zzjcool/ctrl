@@ -289,6 +289,7 @@
   "重试": "boot.retry",
   "重试保存": "shell.retry-save",
   "队列与磁盘": "shell.queues-disk",
-  "默认角色 main 已就绪，进入主界面后就可以开始派发任务。": "shell.the-default-role-main-is-ready-enter-the-mai"
+  "默认角色 main 已就绪，进入主界面后就可以开始派发任务。": "shell.the-default-role-main-is-ready-enter-the-mai",
+  "不选角色（本机）": "focus.role-none"
  }
 }
