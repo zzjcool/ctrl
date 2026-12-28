@@ -185,7 +185,6 @@ function followMotionAvailable() {
 }
 
 function smoothStreaming() {
-  if (wallNow() < smoothUntil) return true
   if (state.sending === true) return true
   if (state.turn && state.turn.running === true) return true
   if (state.partialEl && state.partialEl.row) return true
@@ -199,7 +198,7 @@ function smoothEligible() {
   if (booting || !state.stickToBottom) return false
   if (typeof document !== "undefined" && document && document.hidden === true) return false
   if (!followMotionAvailable()) return false
-  return smoothStreaming()
+  return smoothStreaming() || wallNow() < smoothUntil
 }
 
 function clearFollowStyle() {
