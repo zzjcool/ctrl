@@ -12,7 +12,6 @@ import {
 } from "../shared/machine-types.ts"
 import {
   authorizeRemote,
-  checkPathWithinRoots,
   resolveRemotePath,
   resolveRemoteRole,
   type AuthorizedRemote,
@@ -130,7 +129,7 @@ export interface CallState {
   tool: RemoteCodingTool
   signal?: AbortSignal
   auth?: AuthorizedRemote
-  paths: Map<string, Promise<{ resolution: RemotePathResolution; root: { input: string; resolved?: string; access: "ro" | "rw" } }>>
+  paths: Map<string, Promise<{ resolution: RemotePathResolution }>>
 }
 
 const callContext = new AsyncLocalStorage<CallState>()
@@ -198,7 +197,7 @@ export async function pathInfo(
   tool: RemoteCodingTool,
   absolutePath: string,
   mode: "read" | "write",
-): Promise<{ resolution: RemotePathResolution; root: { input: string; resolved?: string; access: "ro" | "rw" }; auth: AuthorizedRemote }> {
+): Promise<{ resolution: RemotePathResolution; auth: AuthorizedRemote }> {
   const auth = authorizeState(runtime, tool)
   const state = currentState()
   const key = `${mode}:${absolutePath}`
@@ -212,11 +211,10 @@ export async function pathInfo(
     const problem = validateRemoteAbsolutePath(target)
     if (problem !== undefined) throw machineFailure("PATH_DENIED", problem)
     const normalized = cleanRemotePath("/", target)
-    const resolution = await resolveRemotePath(auth.machine, runtime.ctrlRoot, normalized, auth.machine.roots, {
+    const resolution = await resolveRemotePath(auth.machine, runtime.ctrlRoot, normalized, {
       ...(currentSignal() === undefined ? {} : { signal: currentSignal() }),
     })
-    const { root } = checkPathWithinRoots(resolution, mode)
-    return { resolution, root }
+    return { resolution }
   })()
   if (state !== undefined) state.paths.set(key, pending)
   const value = await pending

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { spawnSync } from "node:child_process"
@@ -27,9 +27,6 @@ function skipWithoutSshd(t: TestContext): SshdFixture | undefined {
 
 interface DraftEnv {
   root: string
-  workDir: string
-  readonlyDir: string
-  filePath: string
   db: ReturnType<typeof openMemoryDb>
   service: MachineService
 }
@@ -41,47 +38,31 @@ interface StorageSnapshot {
   secrets: string | null
 }
 
-interface RootsStepView {
-  ok: boolean
-  items: Array<{ path?: string; access?: string; ok?: boolean; code?: string }>
-  defaultRoot?: { path?: string; ok?: boolean; code?: string }
-}
-
 interface DraftStepsView {
   reach?: { ok?: boolean }
   hostKey?: { ok?: boolean; state?: string }
   auth?: { ok?: boolean }
   probe?: { ok?: boolean }
-  roots?: { ok?: boolean; items?: Array<{ ok?: boolean }>; defaultRoot?: { ok?: boolean } }
 }
 
 function createDraftEnv(t: TestContext, label: string): DraftEnv {
   const root = mkdtempSync(path.join(tmpdir(), `ctrl-draft-${label}-`))
   chmodSync(root, 0o700)
-  const workDir = path.join(root, "work")
-  const readonlyDir = path.join(root, "readonly")
-  mkdirSync(workDir, { recursive: true })
-  mkdirSync(readonlyDir, { recursive: true })
-  const filePath = path.join(workDir, "root-file.txt")
-  writeFileSync(filePath, "not a directory\n")
-  writeFileSync(path.join(workDir, "hello.txt"), "draft-hello\n")
   const db = openMemoryDb(":memory:")
   const service = new MachineService({ db, ctrlRoot: root })
   t.after(() => {
     db.close()
     rmTreeSync(root)
   })
-  return { root, workDir, readonlyDir, filePath, db, service }
+  return { root, db, service }
 }
 
-function draftBody(fixture: SshdFixture, env: DraftEnv, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function draftBody(fixture: SshdFixture, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     host: "127.0.0.1",
     port: fixture.port,
     username: "root",
     auth: { type: "key", privateKey: fixture.clientKey },
-    roots: [{ path: env.workDir, access: "rw" }, { path: env.readonlyDir, access: "ro" }],
-    defaultRoot: env.workDir,
     ...overrides,
   }
 }
@@ -91,8 +72,6 @@ function keyBody(auth: unknown): Record<string, unknown> {
     host: "127.0.0.1",
     port: 1,
     username: "root",
-    roots: [{ path: "/tmp", access: "rw" }],
-    defaultRoot: "/tmp",
     auth,
   }
 }
@@ -141,11 +120,6 @@ function assertNoSecret(payload: unknown, secret: string): void {
   assertTextExcludes(JSON.stringify(payload), secret)
 }
 
-function rootsStep(result: Record<string, unknown>): RootsStepView {
-  const steps = result.steps as { roots?: RootsStepView } | undefined
-  return steps?.roots ?? { ok: false, items: [] }
-}
-
 function assertDraftSuccess(result: Record<string, unknown>): void {
   assert.equal(result.ok, true)
   assert.equal(result.state, "online")
@@ -155,10 +129,8 @@ function assertDraftSuccess(result: Record<string, unknown>): void {
   assert.equal(steps.hostKey?.ok, true)
   assert.equal(steps.auth?.ok, true)
   assert.equal(steps.probe?.ok, true)
-  assert.equal(steps.roots?.ok, true)
-  assert.ok((steps.roots?.items?.length ?? 0) > 0)
-  assert.equal(steps.roots?.items?.every((item) => item.ok === true), true)
-  assert.equal(steps.roots?.defaultRoot?.ok, true)
+  assert.deepEqual(Object.keys(steps).sort(), ["auth", "hostKey", "probe", "reach"])
+  assert.equal(typeof (result.health as { checkedAt?: unknown } | undefined)?.checkedAt, "string")
 }
 
 async function setupSavedDraft(fixture: SshdFixture, t: TestContext, label: string): Promise<{ env: DraftEnv; id: string; fingerprint: string }> {
@@ -170,8 +142,6 @@ async function setupSavedDraft(fixture: SshdFixture, t: TestContext, label: stri
     username: "root",
     auth: { type: "key", privateKey: fixture.clientKey },
     tags: ["dev"],
-    roots: [{ path: env.workDir, access: "rw" }, { path: env.readonlyDir, access: "ro" }],
-    defaultRoot: env.workDir,
   })
   const id = String(created.id)
   const first = await env.service.test(id)
@@ -209,7 +179,7 @@ test("new draft test requires trust then succeeds without writing machine state 
   if (fixture === undefined) return
   const env = createDraftEnv(t, "new")
   const before = storageSnapshot(env)
-  const body = draftBody(fixture, env)
+  const body = draftBody(fixture)
   const first = await env.service.testDraft(body)
   assert.equal(first.ok, false)
   assert.equal(first.needsTrust, true)
@@ -231,7 +201,7 @@ test("draft test rejects a mismatched confirmed fingerprint as host_key_changed"
   if (fixture === undefined) return
   const env = createDraftEnv(t, "wrong-fingerprint")
   const before = storageSnapshot(env)
-  const result = await env.service.testDraft({ ...draftBody(fixture, env), hostKeyFingerprint: "SHA256:not-the-scanned-fingerprint" })
+  const result = await env.service.testDraft({ ...draftBody(fixture), hostKeyFingerprint: "SHA256:not-the-scanned-fingerprint" })
   assert.equal(result.ok, false)
   assert.equal(result.state, "host_key_changed")
   assert.equal(result.errorCode, "HOST_KEY_CHANGED")
@@ -259,7 +229,7 @@ test("draft test reports auth_failed for a valid unauthorized key and scrubs the
   if (fixture === undefined) return
   const env = createDraftEnv(t, "unauthorized")
   const unauthorizedKey = readFileSync(fixture.hostKeyPath, "utf8")
-  const body = draftBody(fixture, env, { auth: { type: "key", privateKey: unauthorizedKey } })
+  const body = draftBody(fixture, { auth: { type: "key", privateKey: unauthorizedKey } })
   const before = storageSnapshot(env)
   const scan = await env.service.testDraft(body)
   assert.equal(scan.needsTrust, true)
@@ -277,67 +247,39 @@ test("draft test reports auth_failed for a valid unauthorized key and scrubs the
   assert.deepEqual(storageSnapshot(env), before)
 })
 
-test("saved machine draft tests explain missing and non-directory roots and reject out-of-bounds defaultRoot", async (t: TestContext) => {
+test("saved machine draft test rejects legacy roots fields without changing machine record", async (t: TestContext) => {
   const fixture = skipWithoutSshd(t)
   if (fixture === undefined) return
-  const { env, id } = await setupSavedDraft(fixture, t, "roots")
+  const { env, id } = await setupSavedDraft(fixture, t, "legacy-roots")
   const before = machineSnapshot(env, id)
-  const missing = path.join(env.root, "missing-draft-dir")
-  const missingResult = await env.service.testDraft({ machineId: id, roots: [{ path: missing, access: "rw" }], defaultRoot: missing })
-  assert.equal(missingResult.ok, false)
-  assert.equal(missingResult.errorCode, "ROOT_NOT_FOUND")
-  const missingRoots = rootsStep(missingResult)
-  assert.equal(missingRoots.ok, false)
-  assert.equal(missingRoots.items[0]?.path, missing)
-  assert.equal(missingRoots.items[0]?.ok, false)
-  assert.equal(missingRoots.items[0]?.code, "missing")
-  assert.equal(missingRoots.defaultRoot?.code, "missing")
-  const notDirResult = await env.service.testDraft({
-    machineId: id,
-    roots: [{ path: env.workDir, access: "rw" }, { path: env.filePath, access: "rw" }],
-    defaultRoot: env.workDir,
-  })
-  assert.equal(notDirResult.ok, false)
-  assert.equal(notDirResult.errorCode, "ROOT_NOT_FOUND")
-  const notDirRoots = rootsStep(notDirResult)
-  assert.equal(notDirRoots.items[1]?.path, env.filePath)
-  assert.equal(notDirRoots.items[1]?.ok, false)
-  assert.equal(notDirRoots.items[1]?.code, "not_dir")
-  const fileDefaultResult = await env.service.testDraft({
-    machineId: id,
-    roots: [{ path: env.workDir, access: "rw" }],
-    defaultRoot: env.filePath,
-  })
-  assert.equal(fileDefaultResult.ok, false)
-  assert.equal(fileDefaultResult.errorCode, "ROOT_NOT_FOUND")
-  assert.equal(rootsStep(fileDefaultResult).defaultRoot?.ok, false)
-  assert.equal(rootsStep(fileDefaultResult).defaultRoot?.code, "not_dir")
-  await assert.rejects(
-    () => env.service.testDraft({ machineId: id, defaultRoot: "/etc" }),
-    (error: unknown) => {
-      assert.equal((error as { status?: number }).status, 400)
-      return true
-    },
-  )
+  const inputs: Array<Record<string, unknown>> = [
+    { machineId: id, roots: [{ path: env.root, access: "rw" }] },
+    { machineId: id, defaultRoot: "/tmp" },
+    { ...draftBody(fixture), roots: [{ path: env.root, access: "rw" }] },
+    { ...draftBody(fixture), defaultRoot: "/tmp" },
+  ]
+  for (const input of inputs) {
+    await assert.rejects(
+      () => env.service.testDraft(input),
+      (error: unknown) => {
+        assert.ok(error instanceof MachineError)
+        assert.equal(error.status, 400)
+        assert.match(error.message, /unexpected field/u)
+        return true
+      },
+    )
+  }
   assert.deepEqual(machineSnapshot(env, id), before)
 })
 
-test("saved machine draft test uses draft roots and leaves stored machine, audit, known_hosts and secrets unchanged", async (t: TestContext) => {
+test("saved machine draft test succeeds and leaves stored machine, audit, known_hosts and secrets unchanged", async (t: TestContext) => {
   const fixture = skipWithoutSshd(t)
   if (fixture === undefined) return
   const { env, id } = await setupSavedDraft(fixture, t, "unchanged")
   const before = machineSnapshot(env, id)
-  const result = await env.service.testDraft({
-    machineId: id,
-    roots: [{ path: env.readonlyDir, access: "ro" }],
-    defaultRoot: env.readonlyDir,
-  })
+  const result = await env.service.testDraft({ machineId: id })
   assertDraftSuccess(result)
-  const roots = rootsStep(result)
-  assert.equal(roots.ok, true)
-  assert.equal(roots.items.length, 1)
-  assert.equal(roots.items[0]?.path, env.readonlyDir)
-  assert.equal(roots.items[0]?.ok, true)
+  assert.equal((result.steps as Record<string, unknown>).roots, undefined)
   assert.deepEqual(machineSnapshot(env, id), before)
 })
 
@@ -398,8 +340,6 @@ test("draft test returns CANCELLED when the caller signal is already aborted", a
       port: 1,
       username: "root",
       auth: { type: "key", privateKey: `${["-----BEGIN", "OPENSSH", "PRIVATE", "KEY-----"].join(" ")}\ndraft-aborted-key-7c3e\n${["-----END", "OPENSSH", "PRIVATE", "KEY-----"].join(" ")}\n` },
-      roots: [{ path: "/tmp", access: "rw" }],
-      defaultRoot: "/tmp",
     },
     { signal: controller.signal },
   )

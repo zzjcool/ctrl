@@ -387,9 +387,9 @@ async function assertNoOverflow(page: PageContext, label: string): Promise<void>
   assert.equal(facts.wizard <= 1, true, `${label}: #machines-wizard overflows horizontally by ${facts.wizard}px`)
 }
 async function assertStepOneLabels(page: PageContext, label: string): Promise<void> {
-  const facts = await page.evaluate<{ total: number; missing: string[]; buttons: string[]; radios: number; selects: number; fileLabels: Record<string, string> }>(`(() => {
+  const facts = await page.evaluate<{ total: number; missing: string[]; buttons: string[]; radios: number; selects: number; rootFields: number; fileLabels: Record<string, string> }>(`(() => {
     const form = document.querySelector('#machine-wizard-form')
-    if (!form) return { total: 0, missing: ['#machine-wizard-form'], buttons: ['#machine-wizard-form'], radios: 0, selects: 0, fileLabels: {} }
+    if (!form) return { total: 0, missing: ['#machine-wizard-form'], buttons: ['#machine-wizard-form'], radios: 0, selects: 0, rootFields: 0, fileLabels: {} }
     const controls = Array.from(form.querySelectorAll('input, select, textarea'))
     const missing = []
     for (const node of controls) {
@@ -418,6 +418,7 @@ async function assertStepOneLabels(page: PageContext, label: string): Promise<vo
       buttons,
       radios: form.querySelectorAll('input[type="radio"]').length,
       selects: form.querySelectorAll('select').length,
+      rootFields: form.querySelectorAll('.machine-root-path, .machine-root-editor, #machine-default-root').length,
       fileLabels,
     }
   })()`)
@@ -425,7 +426,8 @@ async function assertStepOneLabels(page: PageContext, label: string): Promise<vo
   assert.deepEqual(facts.missing, [], `${label}: controls without a label: ${facts.missing.join(', ')}`)
   assert.deepEqual(facts.buttons, [], `${label}: buttons without accessible text: ${facts.buttons.join(', ')}`)
   assert.equal(facts.radios, 2, `${label}: local key/agent radios exist (${facts.radios})`)
-  assert.ok(facts.selects >= 1, `${label}: root access select exists (${facts.selects})`)
+  assert.equal(facts.selects, 0, `${label}: wizard has no root access select (${facts.selects})`)
+  assert.equal(facts.rootFields, 0, `${label}: wizard has no directory fields`)
   assert.ok(facts.fileLabels["machine-ssh-local-file"] !== "", `${label}: local config file input has a label`)
   assert.ok(facts.fileLabels["machine-private-key-file"] !== "", `${label}: private key file input has a label`)
 }
@@ -657,9 +659,8 @@ async function verifyLocalSelection(page: PageContext, copy: Copy): Promise<void
 }
 async function verifyLocalKeyUpload(page: PageContext, copy: Copy): Promise<void> {
   await setField(page, "#machine-name", "import-local-ui")
-  await setField(page, ".machine-root-path", fixture.workDir)
-  await setField(page, "#machine-default-root", fixture.workDir)
   assert.equal(await page.evaluate<string>(`document.getElementById('machine-name')?.value || ''`), "import-local-ui")
+  assert.equal(await page.evaluate<number>(`document.querySelectorAll('#machine-wizard-form .machine-root-path, #machine-wizard-form .machine-root-editor, #machine-wizard-form #machine-default-root').length`), 0, "wizard has no directory fields")
   await setInputFiles(fixture.devtools, page, "#machine-private-key-file", [fixture.clientKeyFile])
   await page.waitFor(`document.getElementById('machine-private-key')?.value.length === ${fixture.sshd.clientKey.length} && (document.getElementById('machine-private-key-file-name')?.innerText || '').includes('client_key')`, 10_000)
   const facts = await page.evaluate<Record<string, any>>(`(() => {
@@ -704,6 +705,8 @@ async function verifyLocalCreate(page: PageContext): Promise<void> {
   assert.equal(create.createHasPrivateKey, true)
   assert.equal(create.createPrivateKeyLength, fixture.sshd.clientKey.length)
   assert.equal((create.createKeys || []).includes("privateKey"), false)
+  assert.equal((create.createKeys || []).includes("roots"), false)
+  assert.equal((create.createKeys || []).includes("defaultRoot"), false)
   assert.match(await textOf(page, ".machine-fingerprint"), /^SHA256:/u)
   assert.equal(await page.evaluate<string>(`document.querySelector('.machine-steps [aria-current="step"]')?.dataset.step || ''`), "2")
   await assertNoSecret(page, "wizard step 2")
@@ -739,14 +742,12 @@ async function verifyLocalTrust(page: PageContext, copy: Copy): Promise<void> {
   assert.equal(beforeTrust.json?.hostKey, undefined)
   assert.equal(await page.evaluate<boolean>(`Boolean(document.querySelector('.machine-wizard-trust')) && !document.getElementById('machines-wizard').hidden`), true)
   await click(page, ".machine-wizard-trust")
-  await page.waitFor(`Boolean(document.querySelector('.machine-wizard-facts')) && Boolean(document.querySelector('.machine-wizard-next'))`, 25_000)
+  await page.waitFor(`Boolean(document.querySelector('.machine-wizard-facts')) && Boolean(document.querySelector('.machine-wizard-finish'))`, 25_000)
   const probeText = await textOf(page, ".machine-wizard-facts")
   assert.match(probeText, /系统|架构|延迟|System|Architecture|Latency/u)
   assert.equal(await page.evaluate<string>(`document.querySelector('.machine-steps [aria-current="step"]')?.dataset.step || ''`), "3")
-  await click(page, ".machine-wizard-next")
-  await page.waitFor(`Boolean(document.querySelector('.machine-wizard-finish'))`, 10_000)
-  assert.equal(await page.evaluate<string>(`document.querySelector('.machine-root-path')?.value || ''`), fixture.workDir)
-  assert.equal(await page.evaluate<string>(`document.getElementById('machine-default-root')?.value || ''`), fixture.workDir)
+  assert.equal(await page.evaluate<number>(`document.querySelectorAll('.machine-root-path, .machine-root-editor, #machine-default-root').length`), 0, "finish step has no directory fields")
+  await page.waitFor(`document.querySelector('.machine-wizard-finish')?.disabled === false`, 10_000)
   await click(page, ".machine-wizard-finish")
   await page.waitFor(`(() => {
     const rows = Array.from(document.querySelectorAll('#machines-list .machine-row'))

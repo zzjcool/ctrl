@@ -283,13 +283,11 @@ export function remoteCodingExcludedTools(profile: RemoteToolProfile): string[] 
 
 export function remoteLocationBlock(input: { machine: Machine; cwd: string; policy?: RoleMachinePolicy }): string {
   const access = input.policy?.tools.write || input.policy?.tools.edit ? "rw" : "ro"
-  const roots = input.machine.roots.map((root) => `${root.path}(${root.access})`).join(", ")
   return [
     "[执行位置]",
     `machine: ${input.machine.name} (${input.machine.id}, ssh)`,
     `workdir: ${input.cwd}`,
     `access: ${access}`,
-    ...(roots === "" ? [] : [`roots: ${roots}`]),
     "connection: online",
     "所有 read/write/edit/bash/grep/find/ls 都在该机器执行；远端失败不会回落本机。切机器请新开 Focus。",
   ].join("\n")

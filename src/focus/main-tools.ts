@@ -707,7 +707,7 @@ function updateTool(service: FocusActorService): ToolSpec {
         },
         deploy_required: { type: "boolean", description: "Whether a deploy check is required." },
         repo: { type: ["string", "null"], description: "Repository name or path; null clears it." },
-        cwd: { type: "string", description: "Adjusted working directory for the Focus lifecycle; local must be absolute, remote must remain inside the fixed machine roots; the machine binding cannot be switched." },
+        cwd: { type: "string", description: "Adjusted working directory for the Focus lifecycle; local must be absolute, remote must be an absolute path that exists and is a directory on the bound SSH machine (validated over SSH); the machine binding cannot be switched." },
         token_budget: { type: ["number", "null"], description: "Token budget; null clears it." },
         max_steps: { type: ["number", "null"], description: "Step budget; null clears it." },
         depends_on: {

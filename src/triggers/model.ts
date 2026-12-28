@@ -4,8 +4,8 @@ import { validateFocusStageList } from "../focus/stage.ts"
 import { focusTitleProblem } from "../focus/service-helpers.ts"
 import { resolveRoleRef } from "../focus/roles.ts"
 import { getRemoteMachineFromDb } from "../machines/service-store.ts"
-import { normalizeMachineId, roleAllowsMachine } from "../shared/role-machines.ts"
-import { cleanRemotePath, machinePathIsWithin, validateRemoteAbsolutePath } from "../shared/machine-types.ts"
+import { explicitRoleMachines, normalizeMachineId, roleAllowsMachine, roleMachineBindingPolicy } from "../shared/role-machines.ts"
+import { validateRemoteAbsolutePath } from "../shared/machine-types.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import type { TriggerRow, TriggerRunRow } from "../memory/store-triggers.ts"
 import { nextTriggerRunAt, parseOnceInstant, parseTriggerSchedule, isValidTimeZone, resolveTimeZone } from "./schedule.ts"
@@ -81,16 +81,23 @@ function normalizeChecks(value: unknown): FocusCheck[] {
   return normalizeFocusChecks(value) ?? []
 }
 
-function validateTriggerCwd(db: MemoryDb, machine: string | undefined, cwd: string | undefined): void {
-  if (cwd === undefined || machine === undefined || machine === "local") return
-  const remote = getRemoteMachineFromDb(db, machine)
-  if (remote === undefined) return
+function templateRemoteMachineReference(
+  machine: string | undefined,
+  role: ReturnType<typeof resolveRoleRef>,
+): string | undefined {
+  if (machine !== undefined) return machine === "local" || machine === "本机" ? undefined : machine
+  if (role === undefined) return undefined
+  if (explicitRoleMachines(role) !== undefined) return undefined
+  const policy = roleMachineBindingPolicy(role)
+  const roleDefault = policy.machines.mode !== "local-only" ? policy.machines.default : ""
+  return roleDefault === "" || roleDefault === "local" || roleDefault === "本机" ? undefined : roleDefault
+}
+
+function validateTriggerCwd(machine: string | undefined, cwd: string | undefined, role: ReturnType<typeof resolveRoleRef>): void {
+  if (cwd === undefined) return
+  if (templateRemoteMachineReference(machine, role) === undefined) return
   const problem = validateRemoteAbsolutePath(cwd)
   if (problem !== undefined) throw new TriggerError(400, `template.cwd invalid: ${problem}`)
-  const cleaned = cleanRemotePath("/", cwd)
-  if (remote.roots.length === 0 || !remote.roots.some((root) => machinePathIsWithin(root.path, cleaned))) {
-    throw new TriggerError(400, `template.cwd must stay within machine roots (${remote.name})`)
-  }
 }
 
 function resolveTriggerMachine(
@@ -128,7 +135,7 @@ export function normalizeTriggerTemplate(db: MemoryDb, raw: unknown): TriggerTem
   const machine = machineRaw === undefined ? undefined : resolveTriggerMachine(db, machineRaw, resolvedRole)
   const repo = optionalText(field(input, "repo", "repo"), "template.repo")
   const cwd = optionalText(field(input, "cwd", "cwd"), "template.cwd")
-  validateTriggerCwd(db, machine, cwd)
+  validateTriggerCwd(machine, cwd, resolvedRole)
   const checks = normalizeChecks(input.checks)
   const deployRaw = field(input, "deploy_required", "deployRequired")
   const deployRequired = boolField(deployRaw, false, "template.deploy_required")

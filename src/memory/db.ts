@@ -38,6 +38,12 @@ export function ensureMemoryOriginColumn(db: MemoryDb): void {
   db.exec("ALTER TABLE memories ADD COLUMN origin TEXT")
 }
 
+function migrateMachinesDropRootsConfig(db: MemoryDb): void {
+  const names = new Set((db.prepare("PRAGMA table_info(machines)").all() as Array<Record<string, unknown>>).map((row) => String(row.name ?? "")))
+  const assignments = [names.has("roots_json") ? "roots_json = '[]'" : "", names.has("default_root") ? "default_root = ''" : ""].filter(Boolean)
+  if (assignments.length > 0) db.exec(`UPDATE machines SET ${assignments.join(", ")}`)
+}
+
 function migration(
   version: number,
   name: string,
@@ -113,6 +119,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(63, "reading-position-seen-anchor", migrateReadingPositionSeenAnchor),
   migration(64, "machines-and-locations", migrateMachines),
   migration(65, "role-machines-binding", migrateRoleMachines),
+  migration(66, "machines-drop-roots-config", migrateMachinesDropRootsConfig),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0

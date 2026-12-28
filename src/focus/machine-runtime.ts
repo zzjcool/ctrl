@@ -9,6 +9,7 @@ import type { CheckOutcome, ChecksGateVerdict, FocusCheck } from "../kernel/focu
 import { dataRootOfAgentHome } from "../shared/data-dirs.ts"
 import type { CtrlPiLocation } from "../shared/ctrl-pi.ts"
 import { MachineService } from "../machines/service.ts"
+import { getRemoteMachineFromDb } from "../machines/service-store.ts"
 import { readPinnedHostKey } from "../machines/ssh.ts"
 import { isMachineFailure } from "../machines/ssh.ts"
 import { remoteLocationBlock } from "../machines/remote-tools.ts"
@@ -80,9 +81,9 @@ export async function resolveFocusMachine(
     throw new Error(`HOST_KEY_UNKNOWN: machine ${machine.name} host key is not trusted; confirm it in the Machines page`)
   }
   const explicitCwd = optionalText(input.cwd)
-  const candidate = explicitCwd ?? roleMachineCwdCandidate(machine, optionalText(role.workdir), optionalText(input.repo))
+  const candidate = explicitCwd ?? roleMachineCwdCandidate(optionalText(role.workdir), optionalText(input.repo))
   if (candidate === undefined || candidate === "") {
-    throw new Error("ROOT_NOT_FOUND: remote cwd is required (pass cwd or set machine roots/defaultRoot)")
+    throw new Error(`ROOT_NOT_FOUND: remote cwd is required for machine ${machine.name}; enter an absolute working directory`)
   }
   let resolvedCwd: string
   try {
@@ -154,3 +155,21 @@ export function dispatchWorkerLocation(record: ActorFocusRecord): { machineId?: 
 }
 
 export type { CheckOutcome }
+
+export async function validateRemoteWorkerCwd(
+  db: MemoryDb,
+  ctrlRoot: string,
+  record: ActorFocusRecord,
+  cwd: string,
+): Promise<string | undefined> {
+  const remote = record.machineId !== undefined && record.machineId !== "" && record.machineId !== "local"
+  if (!remote || cwd === record.cwd) return undefined
+  const machine = getRemoteMachineFromDb(db, record.machineId ?? "")
+  if (machine === undefined) return `MACHINE_UNKNOWN: machine not found: ${record.machineId}`
+  try {
+    await validateRemoteDirectory(machine, ctrlRoot, cwd)
+    return undefined
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}

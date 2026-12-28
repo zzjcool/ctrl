@@ -17,8 +17,6 @@ const ALLOWED_KEYS = [
   "username",
   "auth",
   "tags",
-  "roots",
-  "defaultRoot",
   "fingerprint",
   "confirm",
 ] as const
@@ -49,21 +47,6 @@ const PARAMETERS = {
       additionalProperties: false,
     },
     tags: { type: "array", items: { type: "string" }, maxItems: 12, description: "Reserved (human-only add/update): machine tags" },
-    roots: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          path: { type: "string" },
-          label: { type: "string" },
-          access: { type: "string", enum: ["ro", "rw"] },
-        },
-        required: ["path"],
-        additionalProperties: false,
-      },
-      description: "Reserved (human-only add/update): file-tool root directories",
-    },
-    defaultRoot: { type: "string", description: "Reserved (human-only add/update): default remote working directory inside roots" },
     fingerprint: { type: "string", description: "Reserved (human-only trust_host): must exactly match the fingerprint returned by test; model tools cannot trust host keys in MVP" },
     confirm: { type: "boolean", description: "Reserved (human-only destructive actions); model tools refuse write actions in MVP" },
   },

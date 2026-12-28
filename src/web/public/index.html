@@ -244,10 +244,10 @@
                 <select class="focus-machine-select" id="focus-machine" aria-label="工作机器">
                   <option value="local">本机</option>
                 </select>
-                <input class="focus-cwd-input" id="focus-cwd" type="text" maxlength="4096" placeholder="工作目录（远程可选）" aria-label="工作目录" autocomplete="off" list="focus-cwd-options" />
-                <datalist id="focus-cwd-options"></datalist>
+                <input class="focus-cwd-input" id="focus-cwd" type="text" maxlength="4096" placeholder="远程绝对路径，例如 /home/user/project" aria-label="远程工作目录（绝对路径）" autocomplete="off" />
+                <span class="focus-cwd-hint" id="focus-cwd-hint" hidden>通过 SSH 校验存在且为目录</span>
                 <span class="focus-role-summary" id="focus-role-summary" hidden aria-live="polite"></span>
-                <span class="focus-location-note" id="focus-location-note">远程机器需要角色允许；工作目录留空时使用角色 workdir 或机器默认目录</span>
+                <span class="focus-location-note" id="focus-location-note">远程机器需要角色允许；远程工作目录需手填绝对路径</span>
               </div>
               <button class="focus-submit" type="submit">保存</button>
             </form>

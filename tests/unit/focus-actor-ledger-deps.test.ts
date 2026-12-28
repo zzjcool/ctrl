@@ -54,7 +54,7 @@ test("migration 51 keeps depends_on on focus and focus_archive through the curre
     legacy.close()
     const db = openMemoryDb(file)
     try {
-      assert.equal(SCHEMA_VERSION, 65)
+      assert.equal(SCHEMA_VERSION, 66)
       for (const table of ["focus", "focus_archive"]) {
         assert.ok(columnNames(db, table).includes("depends_on"), `${table} has depends_on`)
       }
@@ -69,7 +69,7 @@ test("migration 51 keeps depends_on on focus and focus_archive through the curre
 test("a fresh database has depends_on on focus at the current schema", () => {
   const db = openTestDb()
   try {
-    assert.equal(SCHEMA_VERSION, 65)
+    assert.equal(SCHEMA_VERSION, 66)
     assert.ok(columnNames(db, "focus").includes("depends_on"), "focus has depends_on")
   } finally {
     db.close()

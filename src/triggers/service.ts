@@ -20,6 +20,8 @@ import type { TriggerRow, TriggerRunRow } from "../memory/store-triggers.ts"
 import { withMemorySavepoint } from "../memory/store-sqlite.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import type { FocusOpenInput } from "../focus/service-helpers.ts"
+import { resolveFocusMachine } from "../focus/machine-runtime.ts"
+import { resolveRoleRef } from "../focus/roles.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import { parseOnceInstant, nextTriggerRunAt, nextTriggerRuns, parseTriggerSchedule, resolveTimeZone } from "./schedule.ts"
 import type { TriggerCatchUp, TriggerKind, TriggerOverlap, TriggerRecord, TriggerRunRecord, TriggerRunStatus } from "./types.ts"
@@ -188,8 +190,27 @@ class TriggerServiceImpl implements TriggerService {
     return row
   }
 
+  private async validateRemoteTemplate(template: TriggerRecord["template"]): Promise<void> {
+    const role = template.role === undefined ? undefined : resolveRoleRef(this.db, template.role)
+    try {
+      await resolveFocusMachine(
+        {
+          ...(template.machine === undefined ? {} : { machine: template.machine }),
+          ...(template.cwd === undefined ? {} : { cwd: template.cwd }),
+          ...(template.repo === undefined ? {} : { repo: template.repo }),
+        },
+        role,
+        this.deps.ctrlRoot,
+        this.db,
+      )
+    } catch (error) {
+      if (error instanceof TriggerError) throw error
+      throw new TriggerError(400, error instanceof Error ? error.message : String(error))
+    }
+  }
+
   async createTrigger(raw: unknown, createdBy: string): Promise<TriggerViewWithTimezone> {
-    return await this.locked(() => {
+    return await this.locked(async () => {
       const input = inputRecord(raw)
       const nowMs = this.nowMs()
       const nowIso = nowIsoOf(nowMs)
@@ -199,6 +220,7 @@ class TriggerServiceImpl implements TriggerService {
       const effective = effectiveTzFor(timezone, this.deps)
       const expr = validateExprForInput(kind, input.expr, effective)
       const template = normalizeTriggerTemplate(this.db, input.template)
+      await this.validateRemoteTemplate(template)
       const overlap = parseOverlap(input.overlap ?? input.overlapMode ?? "skip")
       const catchUp = parseCatchUp(input.catch_up ?? input.catchUp ?? "skip")
       const graceMs = parseGraceMs(input.grace_ms ?? input.graceMs, catchUp)
@@ -280,7 +302,7 @@ class TriggerServiceImpl implements TriggerService {
   }
 
   async updateTrigger(id: string, raw: unknown): Promise<TriggerViewWithTimezone> {
-    return await this.locked(() => {
+    return await this.locked(async () => {
       const existing = this.requireRow(id)
       const record = tableRecordFromRow(existing, globalTimeZoneOf(this.deps), this.db)
       const input = inputRecord(raw)
@@ -293,6 +315,7 @@ class TriggerServiceImpl implements TriggerService {
       const exprRaw = input.expr !== undefined ? input.expr : existing.expr
       const expr = validateExprForInput(kind, exprRaw, effective)
       const template = input.template === undefined ? record.template : mergeTriggerTemplatePatch(this.db, record.template, input.template)
+      await this.validateRemoteTemplate(template)
       const overlap = input.overlap !== undefined ? parseOverlap(input.overlap) : record.overlap
       const catchUp = input.catch_up !== undefined || input.catchUp !== undefined
         ? parseCatchUp(input.catch_up ?? input.catchUp)

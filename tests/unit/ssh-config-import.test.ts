@@ -175,7 +175,7 @@ function assertMachineError(run: () => unknown, status: number, code: string): {
   assert.fail("expected MachineError")
 }
 
-function createInput(name: string, auth: unknown, workDir: string): Record<string, unknown> {
+function createInput(name: string, auth: unknown): Record<string, unknown> {
   return {
     name,
     host: "10.20.30.60",
@@ -183,8 +183,6 @@ function createInput(name: string, auth: unknown, workDir: string): Record<strin
     username: "root",
     auth,
     tags: ["dev"],
-    roots: [{ path: workDir, access: "rw" }],
-    defaultRoot: workDir,
   }
 }
 
@@ -254,8 +252,6 @@ function createExistingCandidateMachines(env: ImportEnv, fixture: SshdFixture): 
     username: "root",
     auth: { type: "agent" },
     tags: ["dev"],
-    roots: [{ path: env.workDir, access: "rw" }],
-    defaultRoot: env.workDir,
   })
   env.service.create({
     name: "fresh-box",
@@ -343,8 +339,6 @@ async function createSshConfigMachine(
     username: candidate.user,
     auth: { type: "ssh-config-key", candidateId: candidate.id, identityFileIndex: 0 },
     tags: ["dev"],
-    roots: [{ path: env.workDir, access: "rw" }],
-    defaultRoot: env.workDir,
   })
   const id = String(created.id)
   assert.equal(created.name, "dev-box")
@@ -489,8 +483,8 @@ test("sshConfigCandidatesFromText annotates duplicates, unique names, warnings a
   const env = setupTextEnv("ctrl-ssh-import-text-candidates-")
   try {
     writePrivate(path.join(env.homeDir, ".ssh", "included.conf"), "Host included-box\n    HostName 10.20.30.41\n    User root\n")
-    const existingDev = env.service.create(createInput("dev-box", { type: "agent" }, env.workDir))
-    env.service.create(createInput("fresh-box", { type: "agent" }, env.workDir))
+    const existingDev = env.service.create(createInput("dev-box", { type: "agent" }))
+    env.service.create(createInput("fresh-box", { type: "agent" }))
     const text = [
       "# SECRET_UPLOAD_MARKER",
       "Include ~/.ssh/included.conf",
@@ -591,7 +585,7 @@ test("local-file key upload validation rejects bad keys without writes and store
     ] as const
     for (const [index, [auth, code, marker]] of cases.entries()) {
       const failure = assertMachineError(
-        () => env.service.create(createInput(`rejected-${index}`, auth, env.workDir)),
+        () => env.service.create(createInput(`rejected-${index}`, auth)),
         400,
         code,
       )
@@ -600,7 +594,7 @@ test("local-file key upload validation rejects bad keys without writes and store
       assert.equal(env.service.list().length, 1)
       assert.equal(existsSync(secretsPath), false)
     }
-    const created = env.service.create(createInput("local-key-box", { type: "key", privateKey: validKey, source: "local-file" }, env.workDir))
+    const created = env.service.create(createInput("local-key-box", { type: "key", privateKey: validKey, source: "local-file" }))
     assert.equal(created.authType, "key")
     assert.equal(created.hasCredential, true)
     assert.equal(Object.hasOwn(created, "privateKey"), false)
@@ -611,7 +605,7 @@ test("local-file key upload validation rejects bad keys without writes and store
     const view = env.service.view(String(created.id), { detail: true })
     assert.equal(JSON.stringify(view).includes("VALID_LOCAL_KEY_BODY"), false)
     assert.equal(JSON.stringify(view).includes("privateKey"), false)
-    const legacy = env.service.create(createInput("legacy-key-box", { type: "key", privateKey: "fake-key-string" }, env.workDir))
+    const legacy = env.service.create(createInput("legacy-key-box", { type: "key", privateKey: "fake-key-string" }))
     assert.equal(legacy.authType, "key")
     assert.equal(legacy.hasCredential, true)
     assert.equal(statSync(secretsPath).mode & 0o777, 0o600)
@@ -654,8 +648,6 @@ test("encrypted key import returns a 4xx error code and leaves the database and 
         username: candidate.user,
         auth: { type: "ssh-config-key", candidateId: candidate.id, identityFileIndex: 0 },
         tags: ["dev"],
-        roots: [{ path: env.workDir, access: "rw" }],
-        defaultRoot: env.workDir,
       }),
       (error: unknown) => {
         const failure = error as { status?: number; body?: { code?: string }; message?: string }

@@ -2,21 +2,17 @@ import { randomUUID } from "node:crypto"
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import type { Machine, MachineErrorCode, MachineHealth, MachineRoot } from "../shared/machine-types.ts"
+import type { Machine, MachineHealth } from "../shared/machine-types.ts"
 import { readMachineCredential } from "./secrets.ts"
 import { MachineError, isRecord, rejectUnknown } from "./service-store.ts"
-import { parseAuthInput, parseDefaultRoot, parseHost, parsePort, parseRoots, parseUsername } from "./service-parse.ts"
+import { parseAuthInput, parseHost, parsePort, parseUsername } from "./service-parse.ts"
 import {
-  base64Text,
-  classifySshStderr,
-  execSsh,
   formatKnownHostsLine,
   isMachineFailure,
   machineFailure,
   probeSshMachine,
   readPinnedHostKey,
   scanHostKeys,
-  shellQuote,
   tcpReach,
   type ConnectionTestSteps,
   type HostKeyCandidate,
@@ -28,7 +24,6 @@ import { encryptedPrivateKey, importSshConfigIdentity, looksLikePrivateKey, SshC
 const MAX_DRAFT_KEY_BYTES = 128 * 1024
 const DRAFT_TCP_TIMEOUT_MS = 5_000
 const DRAFT_PROBE_TIMEOUT_MS = 15_000
-const DRAFT_ROOTS_TIMEOUT_MS = 10_000
 
 type DraftAuth = { kind: "agent" } | { kind: "key"; privateKey: string } | { kind: "vault"; ref: string }
 
@@ -36,33 +31,11 @@ interface DraftSpec {
   host: string
   port: number
   username: string
-  roots: MachineRoot[]
-  defaultRoot: string
   auth: DraftAuth
   hostKeyFingerprint: string
 }
 
-export interface DraftRootItem {
-  path: string
-  access: "ro" | "rw"
-  ok: boolean
-  code?: string
-}
-
-export interface DraftDefaultRoot {
-  path: string
-  ok: boolean
-  code?: string
-}
-
-export interface DraftRootsStep {
-  ok: boolean
-  items: DraftRootItem[]
-  defaultRoot?: DraftDefaultRoot
-  error?: string
-}
-
-export type DraftTestSteps = ConnectionTestSteps & { roots?: DraftRootsStep }
+export type DraftTestSteps = ConnectionTestSteps
 
 export interface DraftTestOptions {
   ctrlRoot: string
@@ -73,15 +46,6 @@ export interface DraftTestOptions {
 type HostKeyEvaluation =
   | { ok: true; candidate: HostKeyCandidate; id: string }
   | { ok: false; result: Record<string, unknown> }
-
-interface RootCheckOutcome {
-  ok: boolean
-  items: DraftRootItem[]
-  defaultRoot?: DraftDefaultRoot
-  errorCode?: MachineErrorCode
-  error?: string
-  transport?: boolean
-}
 
 function validateDraftKey(privateKey: string): void {
   if (Buffer.byteLength(privateKey, "utf8") > MAX_DRAFT_KEY_BYTES) {
@@ -136,25 +100,17 @@ function resolveDraftAuth(raw: unknown, existing: Machine | undefined, options: 
   return { kind: "key", privateKey }
 }
 
-function draftDefaultRoot(value: unknown, roots: MachineRoot[], existing: Machine | undefined): string {
-  if (value !== undefined) return parseDefaultRoot(value, roots)
-  if (existing !== undefined && roots.some((root) => root.path === existing.defaultRoot)) return existing.defaultRoot
-  return parseDefaultRoot(undefined, roots)
-}
-
 function parseDraftSpec(input: Record<string, unknown>, existing: Machine | undefined, options: DraftTestOptions): DraftSpec {
   const host = parseHost(input.host === undefined ? existing?.host ?? "" : input.host)
   const port = parsePort(input.port === undefined ? existing?.port ?? 22 : input.port)
   const username = parseUsername(input.username === undefined ? existing?.username ?? "" : input.username)
-  const roots = input.roots === undefined ? existing?.roots ?? [] : parseRoots(input.roots)
-  const defaultRoot = draftDefaultRoot(input.defaultRoot, roots, existing)
   const rawFingerprint = input.hostKeyFingerprint
   if (rawFingerprint !== undefined && (typeof rawFingerprint !== "string" || rawFingerprint.trim() === "")) {
     throw new MachineError(400, "hostKeyFingerprint must be a non-empty string")
   }
   const hostKeyFingerprint = typeof rawFingerprint === "string" ? rawFingerprint.trim() : ""
   const auth = resolveDraftAuth(input.auth, existing, options)
-  return { host, port, username, roots, defaultRoot, auth, hostKeyFingerprint }
+  return { host, port, username, auth, hostKeyFingerprint }
 }
 
 function baseSteps(): DraftTestSteps {
@@ -283,8 +239,6 @@ function draftMachineOf(spec: DraftSpec, existing: Machine | undefined, id: stri
     host: spec.host,
     port: spec.port,
     username: spec.username,
-    roots: spec.roots,
-    defaultRoot: spec.defaultRoot,
     tags: [],
     policy: existing?.policy ?? { disabled: false, allowedRoleIds: [] },
     state: "unknown",
@@ -318,92 +272,6 @@ function probeFailureResult(probe: SshProbeOutcome, steps: DraftTestSteps): Reco
   steps.auth = { ok: false, error }
   steps.probe = { ok: false, error }
   return withHostKeyMeta({ ok: false, state: "offline", needsTrust: false, errorCode: code, error, steps }, steps)
-}
-
-const ROOT_CHECK_SCRIPT = [
-  "b64d() { printf '%s' \"$1\" | base64 -d 2>/dev/null || printf '%s' \"$1\" | base64 -D 2>/dev/null; }",
-  "i=0",
-  "while [ \"$#\" -gt 0 ]; do",
-  "  p=$(b64d \"$1\") || { printf 'R%d=bad\\n' \"$i\"; i=$((i+1)); shift 2; continue; }",
-  "  a=$2",
-  "  if [ ! -d \"$p\" ]; then",
-  "    if [ -e \"$p\" ] || [ -L \"$p\" ]; then s=not_dir; else s=missing; fi",
-  "  elif [ ! -r \"$p\" ] || [ ! -x \"$p\" ]; then s=unreadable",
-  "  elif [ \"$a\" = rw ] && { [ ! -w \"$p\" ] || [ ! -x \"$p\" ]; }; then s=not_writable",
-  "  else s=ok; fi",
-  "  printf 'R%d=%s\\n' \"$i\" \"$s\"",
-  "  i=$((i+1)); shift 2",
-  "done",
-].join("\n")
-
-function parseRootStatuses(stdout: string): Map<number, string> {
-  const statuses = new Map<number, string>()
-  for (const line of stdout.split(/\r?\n/u)) {
-    const match = /^R(\d+)=(ok|missing|not_dir|unreadable|not_writable|bad)$/u.exec(line.trim())
-    if (match === null) continue
-    statuses.set(Number(match[1]), match[2] as string)
-  }
-  return statuses
-}
-
-function rootFailureCode(failedRoots: DraftRootItem[], defaultRoot: DraftDefaultRoot | undefined): MachineErrorCode {
-  const missing = failedRoots.some((item) => item.code === "missing" || item.code === "not_dir")
-  const defaultMissing = defaultRoot !== undefined && !defaultRoot.ok && (defaultRoot.code === "missing" || defaultRoot.code === "not_dir")
-  return missing || defaultMissing ? "ROOT_NOT_FOUND" : "PATH_DENIED"
-}
-
-function rootFailureText(failedRoots: DraftRootItem[], defaultRoot: DraftDefaultRoot | undefined, code: MachineErrorCode): string {
-  const parts = failedRoots.map((item) => `root ${item.path}: ${item.code ?? "bad"}`)
-  if (defaultRoot !== undefined && !defaultRoot.ok) parts.push(`defaultRoot ${defaultRoot.path}: ${defaultRoot.code ?? "bad"}`)
-  return `${code}: ${parts.join("; ")}`
-}
-
-async function checkDraftRoots(
-  machine: Machine,
-  tempRoot: string,
-  credential: string | undefined,
-  defaultRoot: string,
-  signal: AbortSignal | undefined,
-): Promise<RootCheckOutcome> {
-  const args = machine.roots.flatMap((root) => [shellQuote(base64Text(root.path)), shellQuote(root.access)])
-  if (defaultRoot !== "") args.push(shellQuote(base64Text(defaultRoot)), shellQuote("default"))
-  const command = `sh -c ${shellQuote(ROOT_CHECK_SCRIPT)} _ ${args.join(" ")}`
-  const result = await execSsh(machine, tempRoot, command, {
-    ...(credential === undefined ? {} : { credential }),
-    ...(signal === undefined ? {} : { signal }),
-    timeoutMs: DRAFT_ROOTS_TIMEOUT_MS,
-    maxOutputBytes: 64 * 1024,
-  })
-  if (result.aborted) return { ok: false, items: [], errorCode: "CANCELLED", error: "CANCELLED: root check aborted", transport: true }
-  if (result.timedOut) return { ok: false, items: [], errorCode: "TIMEOUT", error: "TIMEOUT: root check timed out", transport: true }
-  if (result.exitCode !== 0) {
-    const stderr = result.stderr.toString("utf8")
-    const code = classifySshStderr(stderr, true)
-    const detail = stderr.trim().split(/\r?\n/u).filter((line) => line.trim() !== "").slice(-2).join(" ")
-    return { ok: false, items: [], errorCode: code, error: `${code}: ${detail || "root check failed"}`, transport: true }
-  }
-  const statuses = parseRootStatuses(result.stdout.toString("utf8"))
-  const items: DraftRootItem[] = machine.roots.map((root, index) => {
-    const status = statuses.get(index) ?? "bad"
-    return { path: root.path, access: root.access, ok: status === "ok", ...(status === "ok" ? {} : { code: status }) }
-  })
-  let defaultCheck: DraftDefaultRoot | undefined
-  if (defaultRoot !== "") {
-    const status = statuses.get(machine.roots.length) ?? "bad"
-    defaultCheck = { path: defaultRoot, ok: status === "ok", ...(status === "ok" ? {} : { code: status }) }
-  }
-  const failedRoots = items.filter((item) => !item.ok)
-  if (failedRoots.length === 0 && (defaultCheck === undefined || defaultCheck.ok)) {
-    return { ok: true, items, ...(defaultCheck === undefined ? {} : { defaultRoot: defaultCheck }) }
-  }
-  const errorCode = rootFailureCode(failedRoots, defaultCheck)
-  return {
-    ok: false,
-    items,
-    ...(defaultCheck === undefined ? {} : { defaultRoot: defaultCheck }),
-    errorCode,
-    error: rootFailureText(failedRoots, defaultCheck, errorCode),
-  }
 }
 
 function scrubText(text: string, secrets: readonly string[]): string {
@@ -459,28 +327,6 @@ async function runDraftTest(spec: DraftSpec, existing: Machine | undefined, opti
     if (!probe.ok) return probeFailureResult(probe, steps)
     steps.auth = { ok: true }
     steps.probe = { ok: true, latencyMs: probe.latencyMs, ...probe.probe }
-    if (spec.roots.length > 0 || spec.defaultRoot !== "") {
-      const roots = await checkDraftRoots(machine, tempRoot, credential.credential, spec.defaultRoot, options.signal)
-      const rootsStep: DraftRootsStep = {
-        ok: roots.ok,
-        items: roots.items,
-        ...(roots.defaultRoot === undefined ? {} : { defaultRoot: roots.defaultRoot }),
-        ...(roots.error === undefined ? {} : { error: roots.error }),
-      }
-      steps.roots = rootsStep
-      if (!roots.ok) {
-        if (roots.transport === true) {
-          return withHostKeyMeta(
-            { ok: false, state: "offline", needsTrust: false, errorCode: roots.errorCode ?? "CONNECTION_LOST", error: roots.error ?? "CONNECTION_LOST: root check failed", steps },
-            steps,
-          )
-        }
-        return withHostKeyMeta(
-          { ok: false, state: "online", needsTrust: false, errorCode: roots.errorCode ?? "ROOT_NOT_FOUND", error: roots.error ?? "ROOT_NOT_FOUND: directory check failed", steps },
-          steps,
-        )
-      }
-    }
     const health: MachineHealth = {
       checkedAt: new Date().toISOString(),
       latencyMs: probe.latencyMs,
@@ -502,7 +348,7 @@ export async function testMachineDraft(
   options: DraftTestOptions,
 ): Promise<Record<string, unknown>> {
   if (!isRecord(input)) throw new MachineError(400, "draft test must be a JSON object")
-  rejectUnknown(input, ["machineId", "host", "port", "username", "auth", "roots", "defaultRoot", "hostKeyFingerprint"], "draft test")
+  rejectUnknown(input, ["machineId", "host", "port", "username", "auth", "hostKeyFingerprint"], "draft test")
   const spec = parseDraftSpec(input, existing, options)
   const result = await runDraftTest(spec, existing, options)
   const secrets = spec.auth.kind === "key" ? [spec.auth.privateKey] : []

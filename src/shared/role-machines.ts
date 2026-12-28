@@ -2,7 +2,6 @@ import {
   LOCAL_MACHINE_ID,
   effectiveRoleMachinePolicy,
   machineAllowedByRolePolicy,
-  machinePathIsWithin,
   parseRoleMachinePolicy,
 } from "./machine-types.ts"
 import type { Machine, RoleMachinePolicy } from "./machine-types.ts"
@@ -121,17 +120,12 @@ export function machineAllowedByRole(
 }
 
 export function roleMachineCwdCandidate(
-  machine: Machine,
   roleWorkdir: string | undefined,
   repo: string | undefined,
 ): string | undefined {
-  const rootPaths = machine.roots.map((root) => root.path)
-  const withinConfiguredRoot = (candidate: string): boolean =>
-    rootPaths.some((root) => machinePathIsWithin(root, candidate))
-  if (roleWorkdir !== undefined && roleWorkdir.startsWith("/") && withinConfiguredRoot(roleWorkdir)) return roleWorkdir
-  if (repo !== undefined && repo.startsWith("/") && withinConfiguredRoot(repo)) return repo
-  if (machine.defaultRoot !== "") return machine.defaultRoot
-  return rootPaths[0]
+  if (roleWorkdir !== undefined && roleWorkdir.trim() !== "") return roleWorkdir.trim()
+  if (repo !== undefined && repo.trim() !== "") return repo.trim()
+  return undefined
 }
 
 export function parseRolePolicyWithMachines(

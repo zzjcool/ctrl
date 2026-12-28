@@ -86,7 +86,7 @@ function actorErrorStatus(message: string): number {
   if (/not found/u.test(message)) return 404
   if (/reopen|settled/u.test(message)) return 409
   if (/unavailable/u.test(message)) return 503
-  if (/must be|must stay|required|invalid/u.test(message)) return 400
+  if (/must be|must stay|required|invalid|remote working directory|^ROOT_NOT_FOUND:|^PATH_DENIED:|^AUTH_FAILED:|^HOST_KEY_UNKNOWN:|^MACHINE_OFFLINE:|^CONNECTION_LOST:|^TIMEOUT:/u.test(message)) return 400
   return 409
 }
 

@@ -88,14 +88,11 @@ async function seedMachine(): Promise<string> {
     port: 1,
     username: "root",
     auth: { type: "key", privateKey: "test-private-key-scroll-audit\n" },
-    tags: ["audit", "dev", "staging"],
-    roots: Array.from({ length: 6 }, (_, index) => ({
-      path: `/srv/app/root-${index}`,
-      access: index % 2 === 0 ? "rw" : "ro",
-      label: `目录 ${index}`,
-    })),
-    defaultRoot: "/srv/app/root-0",
+    tags: Array.from({ length: 12 }, (_, index) => `audit-tag-${index}-long-label`),
   })
+  for (let index = 0; index < 8; index += 1) {
+    await api("PATCH", `/api/v1/machines/${machine.id}`, { tags: Array.from({ length: 12 }, (_, tag) => `audit-tag-${tag}-long-label`) })
+  }
   await api("POST", `/api/v1/machines/${machine.id}/test`, {})
   return String(machine.id)
 }
@@ -416,8 +413,38 @@ async function checkMachineDetail(page: PageContext, variant: Variant): Promise<
   await page.waitFor(`Boolean(document.querySelector('#machines-list .machine-row[data-machine-id="${fixture.machineId}"]'))`, 15_000)
   await click(page, `#machines-list .machine-row[data-machine-id="${fixture.machineId}"] .machine-card-main`)
   await page.waitFor(`Boolean(document.querySelector('#machines-detail .machine-detail'))`, 15_000)
+  const detailFacts = await page.evaluate<Record<string, any>>(`(() => {
+    const detail = document.getElementById('machines-detail')
+    const text = detail ? detail.innerText : ''
+    return {
+      sections: detail ? detail.querySelectorAll('.machine-detail-section').length : 0,
+      hasConnection: text.includes('连接'),
+      hasTags: text.includes('标签'),
+      hasRoles: text.includes('关联角色'),
+      hasAudit: text.includes('审计'),
+      hasDirectoryCopy: text.includes('目录与权限') || text.includes('默认目录') || text.includes('roots'),
+    }
+  })()`)
+  assert.equal(detailFacts.hasConnection, true, `${variant.name} machine detail shows connection`)
+  assert.equal(detailFacts.hasTags, true, `${variant.name} machine detail shows tags`)
+  assert.equal(detailFacts.hasRoles, true, `${variant.name} machine detail shows roles`)
+  assert.equal(detailFacts.hasAudit, true, `${variant.name} machine detail shows audit`)
+  assert.equal(detailFacts.hasDirectoryCopy, false, `${variant.name} machine detail keeps no directory copy`)
+  assert.ok(detailFacts.sections >= 3, `${variant.name} machine detail keeps connection, roles and audit sections`)
   await click(page, ".machine-detail-edit")
   await page.waitFor(`Boolean(document.querySelector('.machine-edit-form'))`, 10_000)
+  const editFacts = await page.evaluate<Record<string, any>>(`(() => {
+    const form = document.querySelector('.machine-edit-form')
+    const picks = form ? form.querySelectorAll('.machine-edit-name, .machine-edit-host, .machine-edit-port, .machine-edit-username, .machine-edit-tags') : []
+    return {
+      fields: picks.length,
+      rootFields: form ? form.querySelectorAll('.machine-root-path, .machine-root-editor, .machine-edit-default-root, #machine-default-root').length : 0,
+      text: form ? form.innerText : '',
+    }
+  })()`)
+  assert.equal(editFacts.fields, 5, `${variant.name} machine edit keeps connection fields`)
+  assert.equal(editFacts.rootFields, 0, `${variant.name} machine edit has no directory fields`)
+  assert.equal(editFacts.text.includes('目录与权限') || editFacts.text.includes('默认目录'), false, `${variant.name} machine edit keeps no directory copy`)
   await sleep(250)
   await assertDetailScrolls(page, "#machines-detail", variant, "machine-detail")
   const bottom = await measure(page, "#machines-detail")
@@ -510,6 +537,20 @@ async function checkSettingsAndOverlays(page: PageContext, variant: Variant): Pr
   await click(page, "#machines-add")
   await page.waitFor(`Boolean(document.querySelector('#machine-wizard-form'))`, 10_000)
   await sleep(200)
+  const wizardFacts = await page.evaluate<Record<string, any>>(`(() => {
+    const form = document.getElementById('machine-wizard-form')
+    const host = document.getElementById('machines-wizard')
+    return {
+      stepTabs: form ? form.querySelectorAll('.machine-step-tab').length : 0,
+      currentStep: form ? (form.querySelector('.machine-steps [aria-current="step"]')?.dataset.step || '') : '',
+      rootFields: form ? form.querySelectorAll('.machine-root-path, .machine-root-editor, #machine-default-root').length : 0,
+      text: host ? host.innerText : '',
+    }
+  })()`)
+  assert.equal(wizardFacts.stepTabs, 3, `${variant.name} wizard has three steps`)
+  assert.equal(wizardFacts.currentStep, "1", `${variant.name} wizard starts on connection`)
+  assert.equal(wizardFacts.rootFields, 0, `${variant.name} wizard has no directory fields`)
+  assert.equal(wizardFacts.text.includes('目录与权限') || wizardFacts.text.includes('默认目录'), false, `${variant.name} wizard keeps no directory copy`)
   const wizard = await measure(page, "#machines-wizard")
   assert.ok(wizard && wizard.root.scrollHeight >= wizard.root.clientHeight, `${variant.name} wizard missing`)
   await gesture(page, "#machines-wizard", variant.viewport.mobile, 1)

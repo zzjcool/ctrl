@@ -115,6 +115,46 @@ async function setChecked(page: PageContext, selector: string, checked: boolean)
   })()`)
 }
 
+async function resetToast(page: PageContext): Promise<void> {
+  await page.evaluate(`(() => {
+    const toast = document.getElementById('toast')
+    if (!toast) return true
+    toast.hidden = true
+    toast.textContent = ''
+    return true
+  })()`)
+}
+
+async function waitToastContains(page: PageContext, needle: string, label: string): Promise<void> {
+  await page.waitFor(`(() => {
+    const toast = document.getElementById('toast')
+    return Boolean(toast && !toast.hidden && (toast.innerText || '').includes(${JSON.stringify(needle)}))
+  })()`, 20_000)
+}
+
+async function submitRemoteFocusExpectError(page: PageContext, title: string, cwd: string, needle: string): Promise<void> {
+  await resetToast(page)
+  await setField(page, "#focus-input", title)
+  await setField(page, "#focus-cwd", cwd)
+  await page.evaluate(`(() => {
+    const form = document.getElementById('focus-add')
+    if (!form) throw new Error('missing focus form')
+    form.requestSubmit()
+    return true
+  })()`)
+  await waitToastContains(page, needle, title)
+  const kept = await page.evaluate<Record<string, string>>(`(() => ({
+    input: document.getElementById('focus-input')?.value || '',
+    role: document.getElementById('focus-role')?.value || '',
+    machine: document.getElementById('focus-machine')?.value || '',
+    cwd: document.getElementById('focus-cwd')?.value || '',
+  }))()`)
+  assert.equal(kept.input, title, `${title}: focus title stays in the form`)
+  assert.equal(kept.role, roleId, `${title}: role stays selected`)
+  assert.equal(kept.machine, machineId, `${title}: machine stays selected`)
+  assert.equal(kept.cwd, cwd, `${title}: cwd stays in the form`)
+}
+
 async function openWork(page: PageContext, name: string): Promise<void> {
   await page.evaluate(`(() => {
     const node = document.querySelector('[data-work-open="${name}"]')
@@ -234,8 +274,27 @@ async function createFocusInUi(page: PageContext): Promise<void> {
   const options = await page.evaluate<string[]>(`Array.from(document.querySelectorAll('#focus-machine option')).map((option) => option.value)`)
   assert.deepEqual(options, ["local", machineId])
   await setField(page, "#focus-machine", machineId)
-  const roots = await page.evaluate<string[]>(`Array.from(document.querySelectorAll('#focus-cwd-options option')).map((option) => option.value)`)
-  assert.ok(roots.includes(fixture.workDir), `cwd datalist includes machine root: ${roots.join(',')}`)
+  const remoteCwdFacts = await page.evaluate<Record<string, any>>(`(() => {
+    const cwd = document.getElementById('focus-cwd')
+    const hint = document.getElementById('focus-cwd-hint')
+    return {
+      datalist: Boolean(document.getElementById('focus-cwd-options')),
+      list: cwd ? cwd.getAttribute('list') : 'missing',
+      placeholder: cwd ? cwd.getAttribute('placeholder') || '' : '',
+      ariaLabel: cwd ? cwd.getAttribute('aria-label') || '' : '',
+      hintHidden: hint ? Boolean(hint.hidden) : true,
+      hint: hint ? (hint.textContent || '') : '',
+    }
+  })()`)
+  assert.equal(remoteCwdFacts.datalist, false, "machine roots datalist is gone")
+  assert.equal(remoteCwdFacts.list, null, "cwd input has no datalist binding")
+  assert.equal(remoteCwdFacts.placeholder.includes("/home/user/project"), true, `remote cwd placeholder has an example: ${remoteCwdFacts.placeholder}`)
+  assert.ok(remoteCwdFacts.ariaLabel.length > 0, "remote cwd input has a label")
+  assert.equal(remoteCwdFacts.hintHidden, false, "remote cwd hint is visible")
+  assert.equal(remoteCwdFacts.hint.includes("通过 SSH 校验存在且为目录"), true, `remote cwd hint: ${remoteCwdFacts.hint}`)
+  await submitRemoteFocusExpectError(page, "缺 cwd 测试", "", "remote cwd is required")
+  await submitRemoteFocusExpectError(page, "不存在目录测试", path.join(fixture.root, "missing-remote-dir"), "remote working directory does not exist")
+  await submitRemoteFocusExpectError(page, "文件路径测试", path.join(fixture.workDir, "not-a-directory.txt"), "not a directory")
   await setField(page, "#focus-cwd", fixture.workDir)
   await setField(page, "#focus-input", "UI 远端焦点")
   await page.evaluate(`(() => {
@@ -302,14 +361,24 @@ async function verifyFocusLifecycleCwd(): Promise<void> {
   const moved = await api("POST", `/api/v1/focus/${focusId}/update`, { cwd: inside })
   assert.equal(moved.status, 200, moved.text)
   assert.equal(moved.json.item.cwd, inside)
-  const denied = await api("POST", `/api/v1/focus/${focusId}/update`, { cwd: fixture.root })
-  assert.equal(denied.status, 400, denied.text)
-  assert.match(denied.text, /roots|within|fixed machine/u)
+  const outside = path.join(fixture.root, "legacy-roots-outside")
+  mkdirSync(outside, { recursive: true })
+  const movedOutside = await api("POST", `/api/v1/focus/${focusId}/update`, { cwd: outside })
+  assert.equal(movedOutside.status, 200, movedOutside.text)
+  assert.equal(movedOutside.json.item.cwd, outside, "cwd outside any legacy roots is accepted after SSH validation")
+  const missing = await api("POST", `/api/v1/focus/${focusId}/update`, { cwd: path.join(fixture.root, "missing-cwd") })
+  assert.equal(missing.status, 400, missing.text)
+  assert.match(missing.text, /remote working directory does not exist/u)
+  assert.doesNotMatch(missing.text, /roots|within/iu)
+  const file = await api("POST", `/api/v1/focus/${focusId}/update`, { cwd: path.join(fixture.workDir, "hello.txt") })
+  assert.equal(file.status, 400, file.text)
+  assert.match(file.text, /not a directory/u)
+  assert.doesNotMatch(file.text, /roots|within/iu)
   const frozen = await api("POST", `/api/v1/focus/${focusId}/update`, { machine: machineId })
   assert.equal(frozen.status, 400, frozen.text)
   assert.match(frozen.text, /machine is fixed/u)
   const detail = await api("GET", `/api/v1/focus/${focusId}`)
-  assert.equal(detail.json.item.cwd, inside)
+  assert.equal(detail.json.item.cwd, outside)
   assert.equal(detail.json.item.machineId, machineId)
 }
 
@@ -353,8 +422,24 @@ async function verifyVariant(variant: { name: string; viewport: Viewport; scheme
     const focusOptions = await page.evaluate<string[]>(`Array.from(document.querySelectorAll('#focus-machine option')).map((option) => option.value)`)
     assert.deepEqual(focusOptions, ["local", machineId])
     await setField(page, "#focus-machine", machineId)
-    const roots = await page.evaluate<string[]>(`Array.from(document.querySelectorAll('#focus-cwd-options option')).map((option) => option.value)`)
-    assert.equal(roots.includes(fixture.workDir), true, `${variant.name}: cwd roots populated`)
+    const cwdUi = await page.evaluate<Record<string, any>>(`(() => {
+      const cwd = document.getElementById('focus-cwd')
+      const hint = document.getElementById('focus-cwd-hint')
+      const expectedHint = ${JSON.stringify(variant.locale === "zh-CN" ? "通过 SSH 校验存在且为目录" : "Verified via SSH to exist and be a directory")}
+      return {
+        datalist: Boolean(document.getElementById('focus-cwd-options')),
+        list: cwd ? cwd.getAttribute('list') : 'missing',
+        placeholder: cwd ? cwd.getAttribute('placeholder') || '' : '',
+        hintHidden: hint ? Boolean(hint.hidden) : true,
+        hint: hint ? (hint.textContent || '').trim() : '',
+        hintMatches: hint ? (hint.textContent || '').includes(expectedHint) : false,
+      }
+    })()`)
+    assert.equal(cwdUi.datalist, false, `${variant.name}: roots datalist removed`)
+    assert.equal(cwdUi.list, null, `${variant.name}: cwd has no list attribute`)
+    assert.equal(cwdUi.placeholder.includes("/home/user/project"), true, `${variant.name}: cwd example placeholder ${cwdUi.placeholder}`)
+    assert.equal(cwdUi.hintHidden, false, `${variant.name}: remote cwd hint visible`)
+    assert.equal(cwdUi.hintMatches, true, `${variant.name}: remote cwd hint localized: ${cwdUi.hint}`)
     assert.ok((await textOf(page, "#focus-role-summary")).length > 0, `${variant.name}: role capability summary`)
     await assertNoOverflow(page, `${variant.name} focus creation`)
     if (variant.viewport.mobile) {
@@ -378,6 +463,7 @@ before(async () => {
   const workDir = path.join(root, "remote-project")
   mkdirSync(workDir, { recursive: true })
   writeFileSync(path.join(workDir, "hello.txt"), "ui-role-hello\n")
+  writeFileSync(path.join(workDir, "not-a-directory.txt"), "not a directory\n")
   mkdirSync(SHOTS, { recursive: true })
   seedFakePiAuth(root, llm.url)
   const running = await startServer({
@@ -401,8 +487,6 @@ before(async () => {
     username: "root",
     auth: { type: "key", privateKey: sshd.clientKey },
     tags: ["dev"],
-    roots: [{ path: workDir, access: "rw" }],
-    defaultRoot: workDir,
   })
   machineId = String(machine.id)
   const tested = await machineService.test(machineId)
@@ -425,7 +509,7 @@ after(async () => {
   if (process.env.CTRL_KEEP_SHOTS !== "1") rmSync(SHOTS, { recursive: true, force: true })
 })
 
-test("role editor binds machines and focus creation applies role machine and cwd roots", { timeout: 90_000 }, async () => {
+test("role editor binds machines and focus creation applies role machine and hand-filled remote cwd", { timeout: 90_000 }, async () => {
   const eventsFrom = fixture.devtools.events.length
   const page = await openPage(fixture.devtools, fixture.url, DESKTOP, "light")
   try {

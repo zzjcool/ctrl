@@ -22,7 +22,6 @@
    "展开侧栏": "app.expand-sidebar",
    "展开编辑区": "composer.expand-editor",
    "工作机器": "roles.working-machine",
-   "工作目录": "capabilities.working-directory",
    "按状态过滤记忆": "shell.filter-memories-by-state",
    "搜索 Focus": "shell.search-focus",
    "搜索历史": "shell.search-history",
@@ -65,7 +64,8 @@
    "调整界面列宽度": "shell.resize-interface-column",
    "调整预览宽度": "shell.resize-preview",
    "返回": "shell.back",
-   "连接中": "shell.connecting"
+   "连接中": "shell.connecting",
+   "远程工作目录（绝对路径）": "focus.remote-cwd-label"
   },
   "data-label": {
    "机器": "focus.machine",
@@ -88,7 +88,6 @@
    "加一条 Focus，Enter 保存": "shell.add-a-focus-press-enter-to-save",
    "可稍后在编辑区填写": "shell.you-can-fill-this-in-later-in-the-editor",
    "对这个 Focus 的 agent 说…": "shell.message-the-agent-for-this-focus",
-   "工作目录（远程可选）": "shell.working-directory-optional-for-remote",
    "描述你想让 ctrl 做的事…": "shell.describe-what-you-want-ctrl-to-do",
    "搜 Focus：标题、ID、角色、阶段、状态…（/）": "shell.search-focus-title-id-role-stage-status",
    "搜历史对话…（Enter 搜索）": "shell.search-past-chats-enter-to-search",
@@ -98,7 +97,8 @@
    "粘贴 API Key": "shell.paste-api-key",
    "粘贴 token": "shell.paste-token",
    "要它接着做什么": "shell.what-should-it-do-next",
-   "输入消息…": "shell.type-a-message"
+   "输入消息…": "shell.type-a-message",
+   "远程绝对路径，例如 /home/user/project": "shell.working-directory-optional-for-remote"
   },
   "title": {
    "停止": "focus.stop",
@@ -278,7 +278,6 @@
   "还没有配置模型，暂时无法发送消息。你可以先返回配置模型，或先进入主界面，稍后在设置里配置。": "shell.no-model-configured-yet-so-you-can-t-send-me",
   "这台 ctrl 不在 loopback 上，先输入 token 才能继续。": "shell.this-ctrl-is-not-on-loopback-enter-a-token-t",
   "进入主界面": "shell.enter-main-view",
-  "远程机器需要角色允许；工作目录留空时使用角色 workdir 或机器默认目录": "shell.remote-machines-require-role-permission-leav",
   "连接一个模型接入点，ctrl 才能开始工作。密钥只会提交给本地 provider API。": "shell.connect-a-model-endpoint-so-ctrl-can-start-w",
   "连接中": "shell.connecting",
   "选一个示例任务，或直接写下你想让 ctrl 做的事。": "shell.pick-an-example-task-or-just-write-down-what",
@@ -290,6 +289,8 @@
   "重试保存": "shell.retry-save",
   "队列与磁盘": "shell.queues-disk",
   "默认角色 main 已就绪，进入主界面后就可以开始派发任务。": "shell.the-default-role-main-is-ready-enter-the-mai",
-  "不选角色（本机）": "focus.role-none"
+  "不选角色（本机）": "focus.role-none",
+  "远程机器需要角色允许；远程工作目录需手填绝对路径": "shell.remote-machines-require-role-permission-leav",
+  "通过 SSH 校验存在且为目录": "focus.cwd-hint-remote"
  }
 }

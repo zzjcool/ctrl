@@ -1,11 +1,8 @@
-import type { MachinePolicy, MachineRoot } from "../shared/machine-types.ts"
+import type { MachinePolicy } from "../shared/machine-types.ts"
 import {
   LOCAL_MACHINE_ID,
   MACHINE_NAME_MAX,
-  MACHINE_ROOT_MAX,
   MACHINE_TAGS_MAX,
-  machinePathIsWithin,
-  validateRemoteAbsolutePath,
 } from "../shared/machine-types.ts"
 import { MachineError, isRecord, rejectUnknown } from "./service-store.ts"
 
@@ -60,49 +57,6 @@ export function parseTags(value: unknown): string[] {
     tags.push(tag)
   }
   return tags
-}
-
-export function parseRoots(value: unknown): MachineRoot[] {
-  if (value === undefined) return []
-  if (!Array.isArray(value)) throw new MachineError(400, "roots must be an array")
-  if (value.length > MACHINE_ROOT_MAX) throw new MachineError(400, `roots allows at most ${MACHINE_ROOT_MAX} items`)
-  const seen = new Set<string>()
-  const roots: MachineRoot[] = []
-  for (const entry of value) {
-    if (!isRecord(entry)) throw new MachineError(400, "roots items must be objects")
-    rejectUnknown(entry, ["path", "label", "access"], "roots item")
-    if (typeof entry.path !== "string") throw new MachineError(400, "roots[].path must be a string")
-    const pathProblem = validateRemoteAbsolutePath(entry.path.trim())
-    if (pathProblem !== undefined) throw new MachineError(400, `roots[].path: ${pathProblem}`)
-    const path = entry.path.trim().replace(/\/+$/u, "") || "/"
-    if (seen.has(path)) continue
-    seen.add(path)
-    const access = entry.access === undefined ? "rw" : entry.access
-    if (access !== "ro" && access !== "rw") throw new MachineError(400, "roots[].access must be ro or rw")
-    if (entry.label !== undefined && typeof entry.label !== "string") throw new MachineError(400, "roots[].label must be a string")
-    const label = typeof entry.label === "string" ? entry.label.trim() : ""
-    if (label.length > 80) throw new MachineError(400, "roots[].label must be ≤80 characters")
-    roots.push({ path, ...(label === "" ? {} : { label }), access })
-  }
-  return roots
-}
-
-export function parseDefaultRoot(value: unknown, roots: readonly MachineRoot[], existing?: string): string {
-  if (value === undefined) {
-    if (existing !== undefined && roots.some((root) => root.path === existing)) return existing
-    if (roots.length === 0) return ""
-    return (roots.find((root) => root.access === "rw") ?? roots[0])?.path ?? ""
-  }
-  if (typeof value !== "string") throw new MachineError(400, "defaultRoot must be a string")
-  const raw = value.trim()
-  if (raw === "") return ""
-  const problem = validateRemoteAbsolutePath(raw)
-  if (problem !== undefined) throw new MachineError(400, `defaultRoot: ${problem}`)
-  const pathValue = raw.replace(/\/+$/u, "") || "/"
-  if (!roots.some((root) => machinePathIsWithin(root.path, pathValue))) {
-    throw new MachineError(400, "defaultRoot must be inside one of the machine roots")
-  }
-  return pathValue
 }
 
 export function parseMachinePolicyInput(value: unknown): MachinePolicy {

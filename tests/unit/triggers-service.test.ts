@@ -103,6 +103,7 @@ function makeHarness(options: HarnessOptions = {}) {
   }
   const deps: TriggerServiceDeps = {
     db,
+    ctrlRoot: "/tmp",
     openFocus,
     notify: (notice) => {
       notices.push(notice)

@@ -32,11 +32,6 @@ function credentialText(machine) {
   return t("machines.use-local-ssh-agent")
 }
 
-function rootsText(machine) {
-  if (machine.roots.length === 0) return t("machines.no-directories-configured")
-  return machine.roots.map((root) => t("format.parenthetical", [root.path, `${root.access}${root.label ? ` · ${root.label}` : ""}`])).join(" · ")
-}
-
 function healthSummary(machine) {
   const health = machine.health
   if (!health) return t("machines.not-probed-yet")
@@ -87,4 +82,4 @@ function stepTone(step) {
   return step.ok ? "ok" : "fail"
 }
 
-export { actionLabel, credentialText, rootsText, healthSummary, hostKeyText, auditDetailText, conflictReasons, stepWord, stepTone }
+export { actionLabel, credentialText, healthSummary, hostKeyText, auditDetailText, conflictReasons, stepWord, stepTone }

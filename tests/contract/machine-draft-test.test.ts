@@ -26,16 +26,9 @@ interface RootSnapshot {
   audit: number
 }
 
-interface RootsStepView {
-  ok: boolean
-  items: Array<{ path?: string; ok?: boolean; code?: string }>
-  defaultRoot?: { path?: string; ok?: boolean; code?: string }
-}
-
 let running: RunningServer
 let root = ""
 let workspace = ""
-let workDir = ""
 let cookie = ""
 let sshd: SshdFixture | undefined
 
@@ -132,10 +125,6 @@ function assertNoSecretText(text: string, secret: string): void {
   }
 }
 
-function rootsStep(json: any): RootsStepView {
-  return (json?.steps?.roots ?? { ok: false, items: [] }) as RootsStepView
-}
-
 function assertDraftSuccess(json: any): void {
   assert.equal(json.ok, true)
   assert.equal(json.state, "online")
@@ -144,10 +133,9 @@ function assertDraftSuccess(json: any): void {
   assert.equal(json.steps?.hostKey?.ok, true)
   assert.equal(json.steps?.auth?.ok, true)
   assert.equal(json.steps?.probe?.ok, true)
-  assert.equal(json.steps?.roots?.ok, true)
-  assert.ok((json.steps?.roots?.items?.length ?? 0) > 0)
-  assert.equal(json.steps?.roots?.items?.every((item: { ok?: boolean }) => item.ok === true), true)
-  assert.equal(json.steps?.roots?.defaultRoot?.ok, true)
+  assert.equal(json.steps?.roots, undefined)
+  assert.deepEqual(Object.keys(json.steps ?? {}).sort(), ["auth", "hostKey", "probe", "reach"])
+  assert.equal(typeof json.health?.checkedAt, "string")
 }
 
 async function createApiMachine(fixture: SshdFixture): Promise<{ id: string; fingerprint: string }> {
@@ -158,10 +146,10 @@ async function createApiMachine(fixture: SshdFixture): Promise<{ id: string; fin
     username: "root",
     auth: { type: "key", privateKey: fixture.clientKey },
     tags: ["draft"],
-    roots: [{ path: workDir, access: "rw" }],
-    defaultRoot: workDir,
   })
   assert.equal(created.status, 201, created.text)
+  assert.equal(created.json.roots, undefined)
+  assert.equal(created.json.defaultRoot, undefined)
   const id = String(created.json.id)
   const scan = await send("POST", `/api/v1/machines/${id}/test`)
   assert.equal(scan.status, 200, scan.text)
@@ -179,7 +167,6 @@ async function createApiMachine(fixture: SshdFixture): Promise<{ id: string; fin
 before(async () => {
   root = mkdtempSync(path.join(tmpdir(), "ctrl-draft-contract-root-"))
   workspace = mkdtempSync(path.join(tmpdir(), "ctrl-draft-contract-work-"))
-  workDir = mkdtempSync(path.join(tmpdir(), "ctrl-draft-contract-ssh-"))
   running = await startServer({
     root,
     agent: "draft-contract",
@@ -204,7 +191,6 @@ after(async () => {
   await running.close()
   await rmTree(root)
   await rmTree(workspace)
-  await rmTree(workDir)
 })
 
 test("machines draft test endpoint is authenticated, method-restricted and origin-protected", async () => {
@@ -226,8 +212,6 @@ test("draft test scans trust and succeeds over HTTP without persisting machines,
     port: fixture.port,
     username: "root",
     auth: { type: "key", privateKey: fixture.clientKey },
-    roots: [{ path: workDir, access: "rw" }],
-    defaultRoot: workDir,
   }
   const first = await send("POST", "/api/v1/machines/test", body)
   assert.equal(first.status, 200, first.text)
@@ -256,8 +240,8 @@ test("machines draft test rejects invalid inputs with 400 and creates no machine
   const cases: Array<{ body: Record<string, unknown>; code?: string }> = [
     { body: { port: 1, username: "root" } },
     { body: { host: "127.0.0.1", port: 70000, username: "root" } },
-    { body: { host: "127.0.0.1", port: 1, username: "root", roots: [{ path: "relative", access: "rw" }] } },
-    { body: { host: "127.0.0.1", port: 1, username: "root", roots: [{ path: "/tmp", access: "rw" }], defaultRoot: "/etc" } },
+    { body: { host: "127.0.0.1", port: 1, username: "root", roots: [{ path: "/tmp", access: "rw" }] } },
+    { body: { host: "127.0.0.1", port: 1, username: "root", defaultRoot: "/tmp" } },
     { body: { host: "127.0.0.1", port: 1, username: "root", auth: { type: "key", privateKey: invalidKey } }, code: "machines.error-ssh-config-identity-not-key" },
   ]
   for (const entry of cases) {
@@ -272,7 +256,7 @@ test("machines draft test rejects invalid inputs with 400 and creates no machine
   assert.deepEqual(rootSnapshot(), before)
 })
 
-test("saved machine draft test reports ROOT_NOT_FOUND without changing machine record or audit", async (t: TestContext) => {
+test("saved machine draft test rejects legacy roots fields and succeeds without changing machine record or audit", async (t: TestContext) => {
   const fixture = skipWithoutSshd(t)
   if (fixture === undefined) return
   const { id } = await createApiMachine(fixture)
@@ -281,16 +265,17 @@ test("saved machine draft test reports ROOT_NOT_FOUND without changing machine r
   const auditBefore = await send("GET", `/api/v1/machines/${id}/audit`)
   assert.equal(auditBefore.status, 200, auditBefore.text)
   const before = rootSnapshot()
-  const missing = path.join(workDir, "missing-draft-contract-dir")
-  const result = await send("POST", "/api/v1/machines/test", { machineId: id, roots: [{ path: missing, access: "rw" }], defaultRoot: missing })
+  for (const body of [
+    { machineId: id, roots: [{ path: "/tmp", access: "rw" }] },
+    { machineId: id, defaultRoot: "/tmp" },
+  ]) {
+    const rejected = await send("POST", "/api/v1/machines/test", body)
+    assert.equal(rejected.status, 400, rejected.text)
+    assert.match(String(rejected.json.error), /unexpected field/u)
+  }
+  const result = await send("POST", "/api/v1/machines/test", { machineId: id })
   assert.equal(result.status, 200, result.text)
-  assert.equal(result.json.ok, false)
-  assert.equal(result.json.errorCode, "ROOT_NOT_FOUND")
-  const roots = rootsStep(result.json)
-  assert.equal(roots.ok, false)
-  assert.equal(roots.items[0]?.path, missing)
-  assert.equal(roots.items[0]?.ok, false)
-  assert.equal(roots.items[0]?.code, "missing")
+  assertDraftSuccess(result.json)
   assertNoSecretText(result.text, fixture.clientKey)
   const detailAfter = await send("GET", `/api/v1/machines/${id}`)
   assert.equal(detailAfter.status, 200, detailAfter.text)

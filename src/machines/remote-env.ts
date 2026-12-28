@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite"
-import type { Machine, MachineRoot, RoleMachinePolicy } from "../shared/machine-types.ts"
+import type { Machine, RoleMachinePolicy } from "../shared/machine-types.ts"
 import type { RoleSnapshot } from "../shared/role-types.ts"
 import { parseRoleSnapshot } from "../shared/role-types.ts"
 import { explicitRoleMachines, parseStoredRoleMachines, roleMachineBindingPolicy } from "../shared/role-machines.ts"
@@ -8,7 +8,6 @@ import {
   cleanRemotePath,
   effectiveRoleMachinePolicy,
   machineAllowedByRolePolicy,
-  machinePathIsWithin,
   remoteRoleApprovalAllows,
   remoteRoleToolAllowed,
   validateRemoteAbsolutePath,
@@ -227,8 +226,6 @@ export interface RemotePathResolution {
   inputPath: string
   resolvedPath: string
   kind: "dir" | "file" | "other" | "missing"
-  roots: Array<{ input: string; resolved?: string; access: "ro" | "rw" }>
-  matchedRoot?: { input: string; resolved?: string; access: "ro" | "rw" }
 }
 
 const RESOLVE_SCRIPT = [
@@ -258,12 +255,6 @@ const RESOLVE_SCRIPT = [
   "printf 'TARGET=%s\\n' \"$rp\"",
   "if [ -d \"$rp\" ]; then k=D; elif [ -f \"$rp\" ]; then k=F; elif [ -e \"$rp\" ]; then k=O; elif [ -L \"$rp\" ]; then k=L; else k=M; fi",
   "printf 'KIND=%s\\n' \"$k\"",
-  "shift",
-  "for r in \"$@\"; do",
-  "  rr=$(b64d \"$r\") || { printf 'ROOT=-\\n'; continue; }",
-  "  rp=$(resolve_path \"$rr\") || { printf 'ROOT=-\\n'; continue; }",
-  "  if [ -d \"$rp\" ]; then printf 'ROOT=%s\\n' \"$rp\"; else printf 'ROOT=-\\n'; fi",
-  "done",
 ].join("\n")
 
 export function scriptCommand(script: string, args: readonly string[]): string {
@@ -271,29 +262,26 @@ export function scriptCommand(script: string, args: readonly string[]): string {
   return `sh -c ${shellQuote(script)} _ ${encoded}`
 }
 
-export function parseResolveOutput(stdout: string): { target: string; kind: string; roots: string[] } {
+export function parseResolveOutput(stdout: string): { target: string; kind: string } {
   let target = ""
   let kind = ""
-  const roots: string[] = []
   for (const line of stdout.split(/\r?\n/u)) {
     if (line.startsWith("TARGET=")) target = line.slice("TARGET=".length)
     else if (line.startsWith("KIND=")) kind = line.slice("KIND=".length)
-    else if (line.startsWith("ROOT=")) roots.push(line.slice("ROOT=".length))
   }
-  return { target, kind, roots }
+  return { target, kind }
 }
 
 export async function resolveRemotePath(
   machine: Machine,
   ctrlRoot: string,
   rawPath: string,
-  roots: readonly MachineRoot[],
   options: { signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<RemotePathResolution> {
   const problem = validateRemoteAbsolutePath(rawPath)
   if (problem !== undefined) throw machineFailure("PATH_DENIED", problem)
   const cleaned = cleanRemotePath("/", rawPath)
-  const result = await execSsh(machine, ctrlRoot, scriptCommand(RESOLVE_SCRIPT, [cleaned, ...roots.map((root) => root.path)]), {
+  const result = await execSsh(machine, ctrlRoot, scriptCommand(RESOLVE_SCRIPT, [cleaned]), {
     timeoutMs: options.timeoutMs ?? 15_000,
     maxOutputBytes: 64 * 1024,
     ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -302,50 +290,17 @@ export async function resolveRemotePath(
   if (result.timedOut) throw machineFailure("TIMEOUT", "remote path resolution timed out")
   if (result.exitCode !== 0) {
     const stderr = result.stderr.toString("utf8")
-    if (result.exitCode === 255 || stderr.trim() !== "") {
-      const code = classifySshStderr(stderr, true)
-      if (result.exitCode === 255) {
-        throw machineFailure(code, stderr.trim() || "SSH connection failed")
-      }
+    if (result.exitCode === 255 || /Host key verification failed|REMOTE HOST IDENTIFICATION|Permission denied|Authentication failed|Could not resolve hostname|Connection refused|Connection timed out|Operation timed out|No route to host|Network is unreachable/iu.test(stderr)) {
+      const code = classifySshStderr(stderr, readPinnedHostKey(ctrlRoot, machine) !== undefined)
+      throw machineFailure(code, stderr.trim() || "SSH connection failed")
     }
-    throw machineFailure("ROOT_NOT_FOUND", `path does not exist or is not reachable: ${cleaned}`)
+    throw machineFailure("ROOT_NOT_FOUND", `could not resolve remote path: ${cleaned}`)
   }
   const parsed = parseResolveOutput(result.stdout.toString("utf8"))
   if (parsed.target === "") throw machineFailure("ROOT_NOT_FOUND", `could not resolve remote path: ${cleaned}`)
   const kind: RemotePathResolution["kind"] =
     parsed.kind === "D" ? "dir" : parsed.kind === "F" ? "file" : parsed.kind === "M" ? "missing" : "other"
-  const rootEntries = roots.map((root, index) => {
-    const resolved = parsed.roots[index]
-    return {
-      input: root.path,
-      ...(resolved === undefined || resolved === "-" ? {} : { resolved }),
-      access: root.access,
-    }
-  })
-  return { inputPath: cleaned, resolvedPath: parsed.target, kind, roots: rootEntries }
-}
-
-export function checkPathWithinRoots(
-  resolution: RemotePathResolution,
-  mode: "read" | "write" | "cwd",
-): { root: { input: string; resolved?: string; access: "ro" | "rw" } } {
-  const matched = resolution.roots.find((root) => {
-    if (root.resolved === undefined) return false
-    return machinePathIsWithin(root.resolved, resolution.resolvedPath)
-  })
-  if (matched === undefined) {
-    throw machineFailure("PATH_DENIED", `${resolution.inputPath} is outside the machine roots`)
-  }
-  if (matched.resolved === undefined) {
-    throw machineFailure("ROOT_NOT_FOUND", `machine root does not exist on the remote host: ${matched.input}`)
-  }
-  if (mode === "write" && matched.access !== "rw") {
-    throw machineFailure("PATH_DENIED", `${matched.input} is read-only`)
-  }
-  if (mode === "cwd" && resolution.kind !== "dir") {
-    throw machineFailure("ROOT_NOT_FOUND", `remote working directory does not exist or is not a directory: ${resolution.inputPath}`)
-  }
-  return { root: matched }
+  return { inputPath: cleaned, resolvedPath: parsed.target, kind }
 }
 
 export async function validateRemoteDirectory(
@@ -354,26 +309,14 @@ export async function validateRemoteDirectory(
   cwd: string,
   options: { signal?: AbortSignal } = {},
 ): Promise<string> {
-  const resolution = await resolveRemotePath(machine, ctrlRoot, cwd, machine.roots, options)
-  checkPathWithinRoots(resolution, "cwd")
-  return resolution.resolvedPath
-}
-
-export async function checkedRemotePath(
-  machine: Machine,
-  ctrlRoot: string,
-  cwd: string,
-  inputPath: string,
-  mode: "read" | "write",
-  options: { signal?: AbortSignal } = {},
-): Promise<{ inputPath: string; resolvedPath: string; kind: RemotePathResolution["kind"]; root: { input: string; resolved?: string; access: "ro" | "rw" } }> {
-  const normalized = inputPath.startsWith("/") ? inputPath : cleanRemotePath(cwd, inputPath)
-  const resolution = await resolveRemotePath(machine, ctrlRoot, normalized, machine.roots, options)
-  const { root } = checkPathWithinRoots(resolution, mode)
-  if (mode === "read" && resolution.kind === "missing") {
-    throw machineFailure("PATH_DENIED", `path not found: ${normalized}`)
+  const resolution = await resolveRemotePath(machine, ctrlRoot, cwd, options)
+  if (resolution.kind === "missing") {
+    throw machineFailure("ROOT_NOT_FOUND", `remote working directory does not exist: ${resolution.inputPath}`)
   }
-  return { inputPath: normalized, resolvedPath: resolution.resolvedPath, kind: resolution.kind, root }
+  if (resolution.kind !== "dir") {
+    throw machineFailure("ROOT_NOT_FOUND", `remote working directory is not a directory: ${resolution.inputPath}`)
+  }
+  return resolution.resolvedPath
 }
 
 export function remoteExecAudit(input: {

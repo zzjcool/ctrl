@@ -1,7 +1,7 @@
 import { t } from "./i18n.js"
 import { messageOf } from "./api.js"
 import { el } from "./web-utils.js"
-import { draftRootsPayload, draftRootsProblem, draftTestPanel, matchesConfirmed, requestDraftTest } from "./machines-draft-test.js"
+import { draftTestPanel, matchesConfirmed, requestDraftTest } from "./machines-draft-test.js"
 
 function focusDraftControl(selector) {
   if (typeof document === "undefined") return
@@ -13,7 +13,6 @@ function editInput(className, value, ariaLabel, maxLength) {
   const input = el("input", `machines-input ${className}`)
   input.type = "text"
   input.value = value
-  input.placeholder = className === "machine-edit-default-root" ? "/srv/app" : ""
   input.autocomplete = "off"
   input.spellcheck = false
   if (ariaLabel) input.setAttribute("aria-label", ariaLabel)
@@ -28,7 +27,7 @@ export function editDraftProblem(draft) {
   if (host === "") return t("machines.enter-a-host-address")
   if (username === "") return t("machines.enter-a-username")
   if (!Number.isInteger(port) || port < 1 || port > 65535) return t("machines.port-must-be-an-integer-from-1-to-65535")
-  return draftRootsProblem(draft.roots, draft.defaultRoot)
+  return ""
 }
 
 function editPayloadOf(state) {
@@ -38,8 +37,6 @@ function editPayloadOf(state) {
     host: String(draft.host || "").trim(),
     port: Number.parseInt(String(draft.port || "").trim(), 10),
     username: String(draft.username || "").trim(),
-    roots: draftRootsPayload(draft.roots),
-    defaultRoot: String(draft.defaultRoot || "").trim(),
   }
 }
 
@@ -49,82 +46,12 @@ function bindEditInput(input, draft, key) {
   })
 }
 
-function editRootRow(root, draft, index, onRemove, syncRows) {
-  const row = el("div", "machine-root-row")
-  const pathInput = editInput("machine-root-path", root.path, t("machines.remote-directory"))
-  pathInput.placeholder = "/srv/app"
-  const access = el("select", "machines-input machines-select machine-root-access")
-  access.setAttribute("aria-label", t("machines.access-permissions"))
-  for (const value of ["rw", "ro"]) {
-    const option = el("option", null, value)
-    option.value = value
-    access.append(option)
-  }
-  access.value = root.access === "ro" ? "ro" : "rw"
-  const label = editInput("machine-root-label", root.label || "", t("machines.directory-labels"), 80)
-  label.placeholder = t("machines.tags-optional")
-  pathInput.addEventListener("input", () => {
-    draft.roots[index].path = pathInput.value
-  })
-  access.addEventListener("change", () => {
-    draft.roots[index].access = access.value === "ro" ? "ro" : "rw"
-  })
-  label.addEventListener("input", () => {
-    draft.roots[index].label = label.value
-  })
-  const remove = el("button", "machine-btn machine-root-remove", t("machines.remove"))
-  remove.type = "button"
-  remove.addEventListener("click", () => {
-    syncRows()
-    draft.roots.splice(index, 1)
-    if (draft.roots.length === 0) draft.roots.push({ path: "", access: "rw", label: "" })
-    onRemove()
-  })
-  row.append(pathInput, access, label, remove)
-  return { row, pathInput, access, label }
-}
-
-function buildRootEditor(draft, rerender, rootRefs) {
-  const wrap = el("div", "machine-root-editor")
-  const syncRows = () => {
-    rootRefs.forEach((built, at) => {
-      const root = draft.roots[at]
-      if (!root) return
-      root.path = built.pathInput.value
-      root.access = built.access.value === "ro" ? "ro" : "rw"
-      root.label = built.label.value
-    })
-  }
-  draft.roots.forEach((root, index) => {
-    const built = editRootRow(root, draft, index, rerender, syncRows)
-    rootRefs.push(built)
-    wrap.append(built.row)
-  })
-  const add = el("button", "machine-btn machine-root-add", t("machines.add-directory"))
-  add.type = "button"
-  add.addEventListener("click", () => {
-    syncRows()
-    draft.roots.push({ path: "", access: "rw", label: "" })
-    rerender()
-  })
-  wrap.append(add)
-  return wrap
-}
-
-function syncEditDraft(draft, fields, rootRefs) {
+function syncEditDraft(draft, fields) {
   draft.name = fields.name.value
   draft.host = fields.host.value
   draft.port = fields.port.value
   draft.username = fields.username.value
   draft.tags = fields.tags.value
-  draft.defaultRoot = fields.defaultInput.value
-  rootRefs.forEach((built, index) => {
-    const root = draft.roots[index]
-    if (!root) return
-    root.path = built.pathInput.value
-    root.access = built.access.value === "ro" ? "ro" : "rw"
-    root.label = built.label.value
-  })
   return draft
 }
 
@@ -178,18 +105,13 @@ export function machineEditForm(state, actions) {
     port: editInput("machine-edit-port", String(draft.port || 22), t("machines.port"), 5),
     username: editInput("machine-edit-username", draft.username || "", t("machines.username"), 64),
     tags: editInput("machine-edit-tags", draft.tags, t("machines.tags")),
-    defaultInput: editInput("machine-edit-default-root", draft.defaultRoot, t("machines.default-directory"), 4096),
   }
-  fields.defaultInput.placeholder = "/srv/app"
   fields.tags.placeholder = "dev, staging"
   bindEditInput(fields.name, draft, "name")
   bindEditInput(fields.host, draft, "host")
   bindEditInput(fields.port, draft, "port")
   bindEditInput(fields.username, draft, "username")
   bindEditInput(fields.tags, draft, "tags")
-  bindEditInput(fields.defaultInput, draft, "defaultRoot")
-  const rootRefs = []
-  const rootEditor = buildRootEditor(draft, () => actions.render(state), rootRefs)
   const pairs = [
     [t("capabilities.name"), fields.name],
     [t("machines.host-address"), fields.host],
@@ -198,8 +120,6 @@ export function machineEditForm(state, actions) {
     [t("machines.tags-comma-separated"), fields.tags],
   ]
   for (const [label, input] of pairs) form.append(el("label", "machine-edit-field", label), input)
-  form.append(el("span", "machine-edit-field", t("machines.directories-permissions")), rootEditor)
-  form.append(el("label", "machine-edit-field", t("machines.default-directory")), fields.defaultInput)
   const error = el("p", "panel-note is-fail machine-edit-error")
   error.setAttribute("role", "alert")
   error.hidden = draft.error === ""
@@ -215,7 +135,7 @@ export function machineEditForm(state, actions) {
   test.type = "button"
   test.disabled = state.busy !== ""
   test.addEventListener("click", () => {
-    syncEditDraft(draft, fields, rootRefs)
+    syncEditDraft(draft, fields)
     void runEditDraftTest(state, actions)
   })
   const save = el("button", "machine-btn machine-btn-primary", t("capabilities.save"))
@@ -224,7 +144,7 @@ export function machineEditForm(state, actions) {
   const cancel = el("button", "machine-btn", t("capabilities.cancel"))
   cancel.type = "button"
   cancel.addEventListener("click", () => {
-    syncEditDraft(draft, fields, rootRefs)
+    syncEditDraft(draft, fields)
     actions.closeEdit(state)
   })
   const actionsRow = el("div", "machine-detail-actions")
@@ -232,7 +152,7 @@ export function machineEditForm(state, actions) {
   form.append(error, actionsRow)
   form.addEventListener("submit", (event) => {
     event.preventDefault()
-    syncEditDraft(draft, fields, rootRefs)
+    syncEditDraft(draft, fields)
     void actions.saveEdit(state)
   })
   return form

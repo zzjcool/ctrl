@@ -79,6 +79,7 @@ function harness(): Harness {
   }
   const service = createTriggerService({
     db,
+    ctrlRoot: config.ctrlRoot,
     openFocus,
     notify: () => {},
     getGlobalTimeZone: () => "Asia/Shanghai",

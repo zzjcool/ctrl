@@ -72,8 +72,6 @@ async function remoteFixture(fixture: SshdFixture) {
     username: "root",
     auth: { type: "key", privateKey: fixture.clientKey },
     tags: ["dev", "inspect"],
-    roots: [{ path: workDir, access: "rw" }],
-    defaultRoot: workDir,
   })
   const machineId = String(created.id)
   const tested = await machineService.test(machineId)

@@ -48,23 +48,6 @@ function normalizeTags(raw) {
   return tags
 }
 
-function normalizeRoots(raw) {
-  if (!Array.isArray(raw)) return []
-  const roots = []
-  for (const entry of raw) {
-    const item = objectOf(entry)
-    const path = textOf(item.path)
-    if (path === "") continue
-    const label = textOf(item.label)
-    roots.push({
-      path,
-      ...(label === "" ? {} : { label }),
-      access: item.access === "ro" ? "ro" : "rw",
-    })
-  }
-  return roots
-}
-
 function normalizeHealth(raw) {
   const value = objectOf(raw)
   if (Object.keys(value).length === 0) return undefined
@@ -129,8 +112,6 @@ function normalizeMachine(raw) {
     hasCredential: value.hasCredential === true,
     credentialHint,
     tags: normalizeTags(value.tags),
-    roots: normalizeRoots(value.roots),
-    defaultRoot: textOf(value.defaultRoot),
     policy: {
       disabled: policy.disabled === true,
       allowedRoleIds: Array.isArray(policy.allowedRoleIds) ? policy.allowedRoleIds.map(textOf).filter((item) => item !== "") : [],
@@ -195,13 +176,6 @@ function findDuplicateMachine(machines, host, port, username) {
   })
 }
 
-function validRemotePath(value) {
-  const path = textOf(value)
-  if (path === "") return t("capabilities.path-cannot-be-empty")
-  if (!path.startsWith("/")) return t("machines.path-must-be-an-absolute-remote-path-startin")
-  return ""
-}
-
 function shortFingerprint(value) {
   const raw = textOf(value)
   if (raw === "") return ""
@@ -213,7 +187,6 @@ export {
   STATE_LABELS,
   normalizeMachine,
   normalizeTags,
-  normalizeRoots,
   normalizeRoleRefs,
   isRemoteMachine,
   machineStateLabel,
@@ -221,7 +194,6 @@ export {
   machineNameOf,
   parseTagInput,
   findDuplicateMachine,
-  validRemotePath,
   shortFingerprint,
   textOf,
   objectOf,

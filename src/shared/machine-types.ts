@@ -4,8 +4,6 @@ export const MACHINE_NAME_MAX = 80
 
 export const MACHINE_TAGS_MAX = 12
 
-export const MACHINE_ROOT_MAX = 12
-
 export const MACHINE_POLICY_VERSION = 1
 
 export const MACHINE_ERROR_CODES = [
@@ -30,14 +28,6 @@ export type MachineErrorCode = (typeof MACHINE_ERROR_CODES)[number]
 export type MachineKind = "local" | "ssh"
 
 export type MachineState = "unknown" | "online" | "offline" | "auth_failed" | "host_key_changed" | "disabled"
-
-export type MachineRootAccess = "ro" | "rw"
-
-export interface MachineRoot {
-  path: string
-  label?: string
-  access: MachineRootAccess
-}
 
 export interface MachineAuth {
   type: "agent" | "key" | "secret-ref"
@@ -77,8 +67,6 @@ export interface Machine {
   hasCredential?: boolean
   credentialHint?: string
   tags: string[]
-  roots: MachineRoot[]
-  defaultRoot: string
   policy: MachinePolicy
   state: MachineState
   health?: MachineHealth
@@ -398,8 +386,6 @@ export function localMachine(now: string = new Date(0).toISOString()): Machine {
     name: "本机",
     kind: "local",
     tags: [],
-    roots: [],
-    defaultRoot: "",
     policy: { disabled: false, allowedRoleIds: [] },
     state: "online",
     createdAt: now,
@@ -424,13 +410,6 @@ export function maskSecretTail(secret: string | undefined): string {
   const trimmed = secret.trimEnd()
   if (trimmed.length <= 4) return "••••"
   return `••••${trimmed.slice(-4)}`
-}
-
-export function machinePathIsWithin(rootPath: string, targetPath: string): boolean {
-  const root = rootPath === "/" ? "/" : rootPath.replace(/\/+$/u, "")
-  const target = targetPath === "/" ? "/" : targetPath.replace(/\/+$/u, "")
-  if (root === "/") return target.startsWith("/")
-  return target === root || target.startsWith(`${root}/`)
 }
 
 export function validateRemoteAbsolutePath(value: string): string | undefined {
@@ -458,7 +437,7 @@ export function cleanRemotePath(base: string, input: string): string {
 
 export const REMOTE_DEVELOPER_PROMPT = [
   "你在远端开发机上工作：所有 read/write/edit/bash/grep/find/ls 都在绑定的机器工作目录执行，失败不会回落本机。",
-  "先探查环境与代码再修改；文件工具限制在机器 roots 内，bash 以远端登录用户的 OS 权限运行。",
+  "先探查环境与代码再修改；远端读写与命令均以 SSH 登录用户的 OS 权限运行。",
   "不要读取 ctrl 本机的数据、密钥或 .ctrl 目录；不要切换机器或回本机执行；不要尝试管理机器或信任主机密钥。",
   "改完在远端运行测试并在交付中附机器、cwd、测试数字与证据；交付默认纯文本。",
 ].join("\n")

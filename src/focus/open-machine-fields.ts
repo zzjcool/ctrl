@@ -7,7 +7,7 @@ export const FOCUS_OPEN_MACHINE_PROPERTIES: Record<string, JsonSchema> = {
   },
   cwd: {
     type: "string",
-    description: "Optional working directory within the selected machine's allowed roots: absolute for local, remote roots for SSH machines. Omitted uses role workdir when inside allowed roots, then machine defaultRoot. Later lifecycle updates must stay inside the same machine roots.",
+    description: "Optional working directory: absolute for local; for SSH machines enter an absolute remote path by hand (validated over SSH to exist and be a directory). Omitted uses role workdir, then repo; if neither yields a directory the open fails. Later lifecycle updates are validated over SSH the same way.",
   },
 }
 

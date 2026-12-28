@@ -88,7 +88,6 @@ const TEXT = {
     prefilledDuplicate: "已填入 import-box；注意：已有机器 import-box-ui 使用相同连接",
     duplicateFlag: "已有机器 import-box-ui 使用相同连接",
     duplicateBlocked: "已有机器 import-box-ui 使用相同的 host / port / user",
-    directoryError: "路径必须是远端绝对路径（以 / 开头）",
     authLabel: "使用 SSH 配置中的密钥：client_key",
     identityHint: "密钥文件：~/.ssh/client_key",
   },
@@ -111,7 +110,6 @@ const TEXT = {
     prefilledDuplicate: "Prefilled import-box; note: machine import-box-ui already uses the same connection",
     duplicateFlag: "Machine import-box-ui already uses the same connection",
     duplicateBlocked: "Machine import-box-ui already uses the same host / port / user",
-    directoryError: "Path must be an absolute remote path (starting with /)",
     authLabel: "Use key from SSH config: client_key",
     identityHint: "Key file: ~/.ssh/client_key",
   },
@@ -322,9 +320,9 @@ async function assertNoOverflow(page: PageContext, label: string): Promise<void>
 }
 
 async function assertStepOneLabels(page: PageContext, label: string): Promise<void> {
-  const facts = await page.evaluate<{ total: number; missing: string[]; buttons: string[]; radios: number; selects: number }>(`(() => {
+  const facts = await page.evaluate<{ total: number; missing: string[]; buttons: string[]; radios: number; selects: number; rootFields: number }>(`(() => {
     const form = document.querySelector('#machine-wizard-form')
-    if (!form) return { total: 0, missing: ['#machine-wizard-form'], buttons: ['#machine-wizard-form'], radios: 0, selects: 0 }
+    if (!form) return { total: 0, missing: ['#machine-wizard-form'], buttons: ['#machine-wizard-form'], radios: 0, selects: 0, rootFields: 0 }
     const controls = Array.from(form.querySelectorAll('input, select, textarea'))
     const missing = []
     for (const node of controls) {
@@ -348,13 +346,15 @@ async function assertStepOneLabels(page: PageContext, label: string): Promise<vo
       buttons,
       radios: form.querySelectorAll('input[type="radio"]').length,
       selects: form.querySelectorAll('select').length,
+      rootFields: form.querySelectorAll('.machine-root-path, .machine-root-editor, #machine-default-root').length,
     }
   })()`)
   assert.ok(facts.total > 0, `${label}: wizard form has controls`)
   assert.deepEqual(facts.missing, [], `${label}: controls without a label: ${facts.missing.join(', ')}`)
   assert.deepEqual(facts.buttons, [], `${label}: buttons without accessible text: ${facts.buttons.join(', ')}`)
   assert.ok(facts.radios >= 3, `${label}: key/agent/ssh-config radios exist (${facts.radios})`)
-  assert.ok(facts.selects >= 2, `${label}: identity and access selects exist (${facts.selects})`)
+  assert.ok(facts.selects >= 1, `${label}: identity select exists (${facts.selects})`)
+  assert.equal(facts.rootFields, 0, `${label}: wizard has no directory fields`)
 }
 
 async function assertTouchTargets(page: PageContext, label: string): Promise<void> {
@@ -605,13 +605,14 @@ async function verifyMainEmptyState(page: PageContext): Promise<void> {
   await assertNoOverflow(page, "empty ssh config desktop")
   await page.screenshot(path.join(SHOTS, "machines-ssh-import-empty-desktop-light.png"))
 
-  for (const id of ["machine-name", "machine-host", "machine-port", "machine-username", "machine-tags", "machine-default-root"]) {
+  for (const id of ["machine-name", "machine-host", "machine-port", "machine-username", "machine-tags"]) {
     const editable = await page.evaluate<boolean>(`(() => {
       const node = document.getElementById(${JSON.stringify(id)})
       return Boolean(node && !node.disabled && !node.readOnly)
     })()`)
     assert.equal(editable, true, `manual field #${id} remains editable`)
   }
+  assert.equal(await page.evaluate<number>(`document.querySelectorAll('#machine-wizard-form .machine-root-path, #machine-wizard-form .machine-root-editor, #machine-wizard-form #machine-default-root').length`), 0, "wizard has no directory fields")
   await setField(page, "#machine-name", "manual-draft")
   await setField(page, "#machine-host", "192.0.2.10")
   assert.equal(await page.evaluate<string>(`document.getElementById('machine-name').value`), "manual-draft")
@@ -727,8 +728,6 @@ async function verifyMainSelection(page: PageContext): Promise<void> {
 
   await setField(page, "#machine-name", "import-box-ui")
   await setField(page, "#machine-tags", "imported, ssh")
-  await setField(page, ".machine-root-path", fixture.workDir)
-  await setField(page, "#machine-default-root", fixture.workDir)
   await page.screenshot(path.join(SHOTS, "machines-ssh-import-selected-desktop-light.png"))
 }
 
@@ -756,17 +755,15 @@ async function verifyMainTrust(page: PageContext): Promise<void> {
   })()`)
   assert.equal(await page.evaluate<boolean>(`document.activeElement?.classList.contains('machine-wizard-trust') === true`), true)
   await pressEnter(page)
-  await page.waitFor(`Boolean(document.querySelector('.machine-wizard-facts')) && Boolean(document.querySelector('.machine-wizard-next'))`, 25_000)
+  await page.waitFor(`Boolean(document.querySelector('.machine-wizard-facts')) && Boolean(document.querySelector('.machine-wizard-finish'))`, 25_000)
   const probeText = await textOf(page, ".machine-wizard-facts")
   assert.match(probeText, /系统|架构|延迟/u)
   assert.equal(await page.evaluate<string>(`document.querySelector('.machine-steps [aria-current="step"]')?.dataset.step || ''`), "3")
 }
 
 async function verifyMainSave(page: PageContext): Promise<void> {
-  await click(page, ".machine-wizard-next")
   await page.waitFor(`Boolean(document.querySelector('.machine-wizard-finish'))`, 10_000)
-  assert.equal(await page.evaluate<string>(`document.querySelector('.machine-root-path')?.value || ''`), fixture.workDir)
-  assert.equal(await page.evaluate<string>(`document.getElementById('machine-default-root')?.value || ''`), fixture.workDir)
+  assert.equal(await page.evaluate<number>(`document.querySelectorAll('.machine-root-path, .machine-root-editor, #machine-default-root').length`), 0, "finish step has no directory fields")
   await click(page, ".machine-wizard-finish")
   await page.waitFor(`(() => {
     const rows = Array.from(document.querySelectorAll('#machines-list .machine-row'))
@@ -834,14 +831,6 @@ async function verifyMainEditedAndManual(page: PageContext): Promise<void> {
   await setField(page, "#machine-host", "127.0.0.2")
   await setField(page, "#machine-port", "2222")
   await setField(page, "#machine-username", "root2")
-  await setField(page, ".machine-root-path", "relative-root")
-  await click(page, "#machine-wizard-next")
-  await page.waitFor(`Boolean(document.querySelector('.machine-wizard-error')) && document.querySelector('.machine-wizard-error').innerText.includes('绝对路径')`, 10_000)
-  const editedError = await textOf(page, ".machine-wizard-error")
-  assert.ok(editedError.includes(TEXT["zh-CN"].directoryError), `edited fields move past duplicate check: ${editedError}`)
-  assert.equal(editedError.includes("import-box-ui"), false)
-  assert.equal(await remoteMachineCount(), 1)
-
   await click(page, "#machine-ssh-import-manual")
   await page.waitFor(`Boolean(document.getElementById('machine-ssh-import-toggle')) && !document.getElementById('machine-ssh-import-panel')`, 10_000)
   assert.equal(await page.evaluate<string>(`document.getElementById('machine-ssh-import-toggle').getAttribute('aria-expanded')`), "false")
@@ -850,16 +839,15 @@ async function verifyMainEditedAndManual(page: PageContext): Promise<void> {
     host: document.getElementById('machine-host').value,
     port: document.getElementById('machine-port').value,
     username: document.getElementById('machine-username').value,
-    root: document.querySelector('.machine-root-path')?.value || '',
   }))()`)
   assert.equal(editedFields.name, "import-box")
   assert.equal(editedFields.host, "127.0.0.2")
   assert.equal(editedFields.port, "2222")
   assert.equal(editedFields.username, "root2")
-  assert.equal(editedFields.root, "relative-root")
   for (const id of ["machine-name", "machine-host", "machine-port", "machine-username"]) {
     assert.equal(await page.evaluate<boolean>(`(() => { const node = document.getElementById(${JSON.stringify(id)}); return Boolean(node && !node.disabled && !node.readOnly) })()`), true)
   }
+  assert.equal(await page.evaluate<number>(`document.querySelectorAll('#machine-wizard-form .machine-root-path, #machine-wizard-form .machine-root-editor, #machine-wizard-form #machine-default-root').length`), 0, "manual wizard has no directory fields")
   await click(page, "#machine-wizard-form .machine-wizard-actions > .machine-btn")
   await page.waitFor(`document.getElementById('machines-wizard').hidden`, 10_000)
   await page.waitFor(`(() => {

@@ -1,24 +1,21 @@
 import { t, onLocaleChange } from "./i18n.js"
 import { messageOf, request, toast } from "./api.js"
 import { MACHINES_API } from "./constants.js"
-import { findDuplicateMachine, normalizeMachine, parseTagInput, validRemotePath } from "./machine-common.js"
+import { findDuplicateMachine, normalizeMachine, parseTagInput } from "./machine-common.js"
 import { blankSshImport, blankSshImportFields, clearSensitiveSshImport, privateKeyFilePicker, sshConfigIdentityPicker, sshConfigKeyLabel, sshImportSection, syncPrivateKeyFileVisibility } from "./machines-ssh-import.js"
 import { stepTone, stepWord } from "./machines-format.js"
 import { el, fill } from "./web-utils.js"
-import { rootEditor } from "./machines-roots.js"
-import { draftDefaultRootInside, draftPayload, draftTestPanel, matchesConfirmed, requestDraftTest } from "./machines-draft-test.js"
+import { draftPayload, draftTestPanel, matchesConfirmed, requestDraftTest } from "./machines-draft-test.js"
 
 let STEP_LABELS = [
   ["1", t("machines.connection")],
   ["2", t("machines.test-host-key")],
   ["3", t("machines.probe")],
-  ["4", t("focus.directory")],
 ]
 onLocaleChange(() => { STEP_LABELS = [
   ["1", t("machines.connection")],
   ["2", t("machines.test-host-key")],
   ["3", t("machines.probe")],
-  ["4", t("focus.directory")],
 ] })
 
 function blankState() {
@@ -33,8 +30,6 @@ function blankState() {
       authChoice: "",
       privateKey: "",
       tags: "",
-      roots: [{ path: "", access: "rw", label: "" }],
-      defaultRoot: "",
       ...blankSshImportFields(),
     },
     sshImport: blankSshImport(),
@@ -174,14 +169,13 @@ function statusBlock(state) {
   return wrap
 }
 
-function syncStepOne(state, includeRoots = true) {
+function syncStepOne(state) {
   const refs = state.refs
   state.form.name = refs.name ? refs.name.value : state.form.name
   state.form.host = refs.host ? refs.host.value : state.form.host
   state.form.port = refs.port ? refs.port.value : state.form.port
   state.form.username = refs.username ? refs.username.value : state.form.username
   state.form.tags = refs.tags ? refs.tags.value : state.form.tags
-  state.form.defaultRoot = refs.defaultRoot ? refs.defaultRoot.value : state.form.defaultRoot
   const agentChecked = Boolean(refs.authAgent && refs.authAgent.checked)
   const keyChecked = Boolean(refs.authKey && refs.authKey.checked)
   const configChecked = Boolean(refs.authConfig && refs.authConfig.checked)
@@ -196,7 +190,6 @@ function syncStepOne(state, includeRoots = true) {
   else if (configChecked) state.form.authType = "ssh-config"
   else if (state.form.privateKey.trim() !== "") state.form.authType = "key"
   else if (agentChecked) state.form.authType = "agent"
-  if (includeRoots) syncRoots(state)
 }
 
 function stepOneBody(state, rerender) {
@@ -213,15 +206,13 @@ function stepOneBody(state, rerender) {
   state.refs.username.id = "machine-username"
   state.refs.tags = textInput("tags", state.form.tags, "dev, staging", "machine-tags", 400)
   state.refs.tags.id = "machine-tags"
-  state.refs.defaultRoot = textInput("defaultRoot", state.form.defaultRoot, t("machines.srv-app-optional"), "machine-default-root", 4096)
-  state.refs.defaultRoot.id = "machine-default-root"
   const usernameRow = el("div", "machine-wizard-grid")
   usernameRow.append(fieldShell(t("machines.username"), state.refs.username))
   const portRow = fieldShell(t("machines.port"), state.refs.port)
   const hostRow = el("div", "machine-wizard-grid")
   hostRow.append(fieldShell(t("machines.host-address"), state.refs.host), portRow)
   const auth = authSection(state)
-  state.syncDraft = () => syncStepOne(state, false)
+  state.syncDraft = () => syncStepOne(state)
   form.append(
     wizardHeader(state, t("machines.connect-machine"), t("machines.direct-ssh-connection-no-inbound-port-requir")),
     sshImportSection(state, rerender),
@@ -230,12 +221,6 @@ function stepOneBody(state, rerender) {
     usernameRow,
     auth,
     fieldShell(t("machines.tags-comma-separated"), state.refs.tags),
-    el("span", "machine-wizard-label", t("machines.directories-permissions")),
-    rootEditor(state, () => {
-      syncStepOne(state, false)
-      rerender()
-    }),
-    fieldShell(t("machines.default-directory"), state.refs.defaultRoot, t("machines.default-directory-must-be-a-path-within-one")),
   )
   const draftNode = draftTestPanel({
     result: state.draftTest.result,
@@ -286,29 +271,10 @@ function validateStepOne(state, forDraft = false) {
     const duplicate = findDuplicateMachine(state.existingMachines, host, port, username)
     if (duplicate) return t("machines.ssh-config-duplicate-blocked-0", [duplicate.name])
   }
-  for (const root of state.form.roots) {
-    const raw = root.path.trim()
-    if (raw === "" && (root.label || "").trim() === "") continue
-    const problem = validRemotePath(raw)
-    if (problem !== "") return t("machines.directory-0", [problem])
-  }
-  const def = state.form.defaultRoot.trim()
-  if (def !== "") {
-    const problem = validRemotePath(def)
-    if (problem !== "") return t("machines.default-directory-0", [problem])
-    if (!draftDefaultRootInside(def, state.form.roots)) return t("machines.default-directory-outside-roots")
-  }
   return ""
 }
 
 function createPayload(state) {
-  const roots = []
-  for (const root of state.form.roots) {
-    const raw = root.path.trim()
-    const label = (root.label || "").trim()
-    if (raw === "" && label === "") continue
-    roots.push({ path: raw.replace(/\/+$/u, "") || "/", access: root.access === "ro" ? "ro" : "rw", ...(label === "" ? {} : { label }) })
-  }
   const authType = authTypeOf(state)
   const auth =
     authType === "key"
@@ -316,7 +282,7 @@ function createPayload(state) {
       : authType === "ssh-config"
         ? { type: "ssh-config-key", candidateId: state.form.sshConfigCandidateId, identityFileIndex: state.form.sshConfigIdentityIndex }
         : { type: "agent" }
-  const body = {
+  return {
     name: state.form.name.trim(),
     kind: "ssh",
     host: state.form.host.trim(),
@@ -324,11 +290,7 @@ function createPayload(state) {
     username: state.form.username.trim(),
     auth,
     tags: parseTagInput(state.form.tags),
-    roots,
   }
-  const def = state.form.defaultRoot.trim()
-  if (def !== "") body.defaultRoot = def
-  return body
 }
 
 async function runDraftTest(state, confirmFingerprint = "") {
@@ -411,18 +373,6 @@ async function submitStepOne(state) {
     state.error = t("machines.creation-failed-0", [messageOf(error)])
     renderWizard(state)
   }
-}
-
-function syncRoots(state) {
-  const refs = state.refs
-  if (!refs.roots) return
-  refs.roots.forEach((row, index) => {
-    const root = state.form.roots[index]
-    if (!root) return
-    root.path = row.path.value
-    root.access = row.access.value === "ro" ? "ro" : "rw"
-    root.label = row.label.value
-  })
 }
 
 function stepTwoBody(state, rerender) {
@@ -512,9 +462,6 @@ function stepThreeBody(state, rerender) {
   else panel.append(el("p", "machine-wizard-note", t("machines.not-probed-yet-2")))
   wrap.append(panel, statusBlock(state))
   const buttons = el("div", "machine-wizard-actions")
-  const cancel = el("button", "machine-btn", t("capabilities.cancel"))
-  cancel.type = "button"
-  cancel.addEventListener("click", () => void cancelWizard(state))
   const back = el("button", "machine-btn machine-wizard-back", t("machines.back"))
   back.type = "button"
   back.disabled = state.busy !== ""
@@ -527,15 +474,11 @@ function stepThreeBody(state, rerender) {
   reprobe.type = "button"
   reprobe.disabled = state.busy !== ""
   reprobe.addEventListener("click", () => void runProbe(state, true))
-  const next = el("button", "machine-btn machine-btn-primary machine-wizard-next", t("machines.next-directory"))
-  next.type = "button"
-  next.disabled = state.busy !== ""
-  next.addEventListener("click", () => {
-    state.step = 4
-    state.error = ""
-    renderWizard(state)
-  })
-  buttons.append(cancel, back, reprobe, next)
+  const finish = el("button", "machine-btn machine-btn-primary machine-wizard-finish", state.busy === "probe" ? t("machines.probing") : t("machines.finish"))
+  finish.type = "button"
+  finish.disabled = state.busy !== ""
+  finish.addEventListener("click", () => void finishWizard(state))
+  buttons.append(back, reprobe, finish)
   wrap.append(buttons)
   return wrap
 }
@@ -568,49 +511,6 @@ function probeResult(probe) {
   return healthRows(probe)
 }
 
-function stepFourBody(state, rerender) {
-  const wrap = el("form", "machine-wizard-form")
-  wrap.setAttribute("novalidate", "")
-  wrap.append(wizardHeader(state, t("machines.confirm-directories-and-default-directory"), t("machines.roots-limits-file-tools-bash-runs-with-ssh-u")))
-  const panel = el("div", "machine-wizard-panel")
-  const roots = rootEditor(state, () => {
-    syncRoots(state)
-    if (state.refs.defaultRoot) state.form.defaultRoot = state.refs.defaultRoot.value
-    rerender()
-  })
-  panel.append(el("span", "machine-wizard-label", t("machines.directories-permissions")), roots)
-  const defaultRoot = textInput("defaultRoot", state.form.defaultRoot, t("machines.srv-app-optional"), "machine-default-root", 4096)
-  defaultRoot.id = "machine-default-root"
-  defaultRoot.addEventListener("input", () => {
-    state.form.defaultRoot = defaultRoot.value
-  })
-  state.refs.defaultRoot = defaultRoot
-  panel.append(fieldShell(t("machines.default-directory"), defaultRoot), el("p", "machine-detail-note", t("machines.roots-only-constrain-file-tools-bash-runs-wi")))
-  wrap.append(panel, statusBlock(state))
-  const buttons = el("div", "machine-wizard-actions")
-  const cancel = el("button", "machine-btn", t("capabilities.cancel"))
-  cancel.type = "button"
-  cancel.addEventListener("click", () => void cancelWizard(state))
-  const back = el("button", "machine-btn machine-wizard-back", t("machines.back"))
-  back.type = "button"
-  back.disabled = state.busy !== ""
-  back.addEventListener("click", () => {
-    state.step = 3
-    state.error = ""
-    renderWizard(state)
-  })
-  const finish = el("button", "machine-btn machine-btn-primary machine-wizard-finish", state.busy === "save" ? t("capabilities.saving") : t("machines.save-and-finish"))
-  finish.type = "submit"
-  finish.disabled = state.busy !== ""
-  buttons.append(cancel, back, finish)
-  wrap.append(buttons)
-  wrap.addEventListener("submit", (event) => {
-    event.preventDefault()
-    void finishWizard(state)
-  })
-  return wrap
-}
-
 function renderWizard(state) {
   const host = byId("machines-wizard")
   if (!host || state.closed) return
@@ -618,8 +518,7 @@ function renderWizard(state) {
   let view = null
   if (state.step === 1) view = stepOneBody(state, () => renderWizard(state))
   else if (state.step === 2) view = stepTwoBody(state, () => renderWizard(state))
-  else if (state.step === 3) view = stepThreeBody(state, () => renderWizard(state))
-  else view = stepFourBody(state, () => renderWizard(state))
+  else view = stepThreeBody(state, () => renderWizard(state))
   fill(host, [view])
   host.hidden = false
 }
@@ -715,49 +614,15 @@ async function runProbe(state, force) {
 
 async function finishWizard(state) {
   if (!state.machine || state.busy !== "") return
-  if (state.step === 4) {
-    syncRoots(state)
-    if (state.refs.defaultRoot) state.form.defaultRoot = state.refs.defaultRoot.value
-  }
-  const def = state.form.defaultRoot.trim()
-  if (def !== "") {
-    const problem = validRemotePath(def)
-    if (problem !== "") {
-      state.error = t("machines.default-directory-0", [problem])
-      renderWizard(state)
-      return
-    }
-  }
-  const roots = []
-  for (const root of state.form.roots) {
-    const raw = root.path.trim()
-    const label = (root.label || "").trim()
-    if (raw === "" && label === "") continue
-    const problem = validRemotePath(raw)
-    if (problem !== "") {
-      state.error = t("machines.directory-0", [problem])
-      renderWizard(state)
-      return
-    }
-    roots.push({ path: raw.replace(/\/+$/u, "") || "/", access: root.access === "ro" ? "ro" : "rw", ...(label === "" ? {} : { label }) })
-  }
-  state.busy = "save"
-  state.error = ""
-  renderWizard(state)
-  try {
-    const raw = await request(machinePath(state.machine.id), { method: "PATCH", body: { roots, defaultRoot: def } })
-    const machine = normalizeMachine(raw)
-    const done = state.onDone
-    state.busy = ""
-    state.closed = true
-    if (state.draftAbort) state.draftAbort.abort()
-    toast(t("machines.machine-saved"))
-    if (typeof done === "function") done(machine)
-  } catch (error) {
-    state.busy = ""
-    state.error = t("machines.failed-to-save-directory-0", [messageOf(error)])
-    renderWizard(state)
-  }
+  const done = state.onDone
+  const machine = normalizeMachine(state.machine)
+  state.closed = true
+  state.draftTest.seq += 1
+  if (state.draftAbort) state.draftAbort.abort()
+  state.form.privateKey = ""
+  clearSensitiveSshImport(state)
+  toast(t("machines.machine-saved"))
+  if (typeof done === "function") done(machine)
 }
 
 async function cancelWizard(state) {

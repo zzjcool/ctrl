@@ -108,25 +108,17 @@ function currentMachine() {
 
 function updateCwdOptions() {
   const cwd = byId("focus-cwd")
-  const list = byId("focus-cwd-options")
+  const hint = byId("focus-cwd-hint")
   const machine = currentMachine()
   const remote = machine !== undefined
-  if (list !== null) {
-    const options = []
-    if (remote) {
-      for (const root of Array.isArray(machine.roots) ? machine.roots : []) {
-        const path = root && typeof root.path === "string" ? root.path.trim() : ""
-        if (path === "") continue
-        const option = el("option", null, root.label ? `${root.label} · ${path}` : path)
-        option.value = path
-        options.push(option)
-      }
-    }
-    replaceOptions(list, options)
-  }
   if (cwd !== null) {
     cwd.placeholder = remote ? t("focus.cwd-placeholder-remote") : t("focus.cwd-placeholder-local")
+    cwd.setAttribute("aria-label", remote ? t("focus.remote-cwd-label") : t("capabilities.working-directory"))
     cwd.setAttribute("aria-valuetext", remote ? t("focus.remote-working-directory") : t("focus.local-mode-ignores-the-working-directory"))
+  }
+  if (hint !== null) {
+    hint.hidden = !remote
+    hint.textContent = remote ? t("focus.cwd-hint-remote") : ""
   }
   updateLocationNote()
 }

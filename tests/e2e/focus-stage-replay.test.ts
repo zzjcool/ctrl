@@ -43,6 +43,7 @@ interface ReplayAudit {
 
 function installAudit(page: PageContext): Promise<boolean> {
   return page.evaluate<boolean>(`(() => {
+    performance.setResourceTimingBufferSize(2000)
     const detail = document.getElementById("focus-detail")
     const stage = detail.querySelector(".focus-stage")
     const countFeed = () => performance.getEntriesByType("resource").filter((entry) => entry.name.includes("/api/v1/focus/${FOCUS_ID}/events?limit=1")).length
@@ -65,6 +66,7 @@ function installAudit(page: PageContext): Promise<boolean> {
 
 function resetAudit(page: PageContext): Promise<boolean> {
   return page.evaluate<boolean>(`(() => {
+    performance.setResourceTimingBufferSize(2000)
     const detail = document.getElementById("focus-detail")
     const audit = window.__replayAudit
     audit.animations.length = 0

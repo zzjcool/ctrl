@@ -54,7 +54,7 @@ function rawJson(policy) {
 
 function policyWorkdirText(state) {
   const workdir = typeof state.form.workdir === "string" ? state.form.workdir.trim() : ""
-  return workdir === "" ? t("roles.working-directory-not-set-uses-machine-direc") : t("roles.working-directory-0", [workdir])
+  return workdir === "" ? t("roles.working-directory-not-set-focus-cwd") : t("roles.working-directory-0", [workdir])
 }
 
 function updateDerived(state) {
@@ -144,7 +144,7 @@ function machineChecks(state, rerender) {
     })
     const text = el("span", "role-policy-check-text")
     text.append(el("span", "role-policy-check-name", machineOptionLabel(machine)))
-    const status = el("span", "role-policy-check-meta", `${machine.state || "unknown"}${machine.defaultRoot ? ` · ${machine.defaultRoot}` : ""}`)
+    const status = el("span", "role-policy-check-meta", `${machine.state || "unknown"}`)
     text.append(status)
     label.append(input, text)
     wrap.append(label)
@@ -273,7 +273,7 @@ function availableCheckboxes(state, rerender) {
     })
     const text = el("span", "role-policy-check-text")
     text.append(el("span", "role-policy-check-name", machineOptionLabel(machine)))
-    text.append(el("span", "role-policy-check-meta", `${machine.state || "unknown"}${machine.defaultRoot ? ` · ${machine.defaultRoot}` : ""}`))
+    text.append(el("span", "role-policy-check-meta", `${machine.state || "unknown"}`))
     label.append(input, text)
     wrap.append(label)
   }

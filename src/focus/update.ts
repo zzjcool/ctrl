@@ -1,6 +1,7 @@
 import path from "node:path"
+import { validateRemoteDirectory } from "../machines/remote-env.ts"
 import { getRemoteMachineFromDb } from "../machines/service-store.ts"
-import { cleanRemotePath, machinePathIsWithin, validateRemoteAbsolutePath } from "../shared/machine-types.ts"
+import { validateRemoteAbsolutePath } from "../shared/machine-types.ts"
 import { isSettledActorFocusState } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState } from "../kernel/focus/actor-state.ts"
 import { REPORT_ONLY_CHECKS_SUMMARY, focusChecksRefusal, focusCheckText, normalizeFocusChecks } from "../kernel/focus/checks.ts"
@@ -24,6 +25,7 @@ type TransitionResult = { ok: true; focus: ActorFocusRecord } | { ok: false; err
 
 interface UpdateFocusDeps {
   db: MemoryDb
+  ctrlRoot: string
   applyTransition: (record: ActorFocusRecord, to: ActorFocusState, options: TransitionOptions) => TransitionResult
   deliverMessage: (input: FocusSendInput, emitHumanNotice: boolean) => Promise<FocusActionResult>
   resetNudge: (focusId: string) => void
@@ -215,11 +217,11 @@ export function reopenSettledFocus(
   return applyTransition(record, "active", { actor, reason: null, why: null, blockedBy: null })
 }
 
-function validateUpdatedCwd(
-  db: MemoryDb,
+async function validateUpdatedCwd(
+  deps: UpdateFocusDeps,
   record: ActorFocusRecord,
   raw: string,
-): { ok: true; cwd: string } | { ok: false; error: string } {
+): Promise<{ ok: true; cwd: string } | { ok: false; error: string }> {
   const remote = record.machineId !== undefined && record.machineId !== "" && record.machineId !== "local"
   if (!remote) {
     if (!path.isAbsolute(raw)) return fail("cwd must be an absolute path")
@@ -227,13 +229,14 @@ function validateUpdatedCwd(
   }
   const problem = validateRemoteAbsolutePath(raw)
   if (problem !== undefined) return fail(`invalid remote cwd: ${problem}`)
-  const cleaned = cleanRemotePath("/", raw)
-  const machine = getRemoteMachineFromDb(db, record.machineId ?? "")
+  const machine = getRemoteMachineFromDb(deps.db, record.machineId ?? "")
   if (machine === undefined) return fail(`machine not found: ${record.machineId}`)
-  if (machine.roots.length === 0 || !machine.roots.some((root) => machinePathIsWithin(root.path, cleaned))) {
-    return fail(`cwd must stay within the fixed machine roots (${machine.name})`)
+  try {
+    const resolved = await validateRemoteDirectory(machine, deps.ctrlRoot, raw)
+    return { ok: true, cwd: resolved }
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error))
   }
-  return { ok: true, cwd: cleaned }
 }
 
 export async function updateFocusWith(deps: UpdateFocusDeps, input: FocusUpdateInput): Promise<FocusActionResult> {
@@ -247,7 +250,7 @@ export async function updateFocusWith(deps: UpdateFocusDeps, input: FocusUpdateI
   const existing = getActorFocus(deps.db, parsed.focusId)
   if (existing === undefined) return fail(`focus ${parsed.focusId} not found`)
   if (parsed.spec.cwd !== undefined) {
-    const checked = validateUpdatedCwd(deps.db, existing, parsed.spec.cwd)
+    const checked = await validateUpdatedCwd(deps, existing, parsed.spec.cwd)
     if (!checked.ok) return checked
     parsed.spec.cwd = checked.cwd
   }

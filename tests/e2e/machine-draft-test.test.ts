@@ -70,7 +70,6 @@ interface DraftFacts {
   confirm: boolean
   fingerprint: string
   steps: Array<{ step: string; tone: string; text: string }>
-  rootFail: string
   detail: string
   hint: string
   testing: boolean
@@ -90,8 +89,6 @@ const COPY = {
     pending: "主机密钥待确认",
     passed: "测试通过",
     offline: "主机不可达或连接被拒绝",
-    rootsFailed: "目录检查未通过",
-    missingRoot: "目录不存在",
     authFailed: "SSH 认证失败",
     trustHint: "仅用于本次测试，不会保存信任",
   },
@@ -103,8 +100,6 @@ const COPY = {
     pending: "Host key pending confirmation",
     passed: "Test passed",
     offline: "Host is unreachable or refused the connection",
-    rootsFailed: "Directory check failed",
-    missingRoot: "Directory does not exist",
     authFailed: "SSH authentication failed",
     trustHint: "Used for this test only and not saved",
   },
@@ -347,7 +342,7 @@ function assertResponsesClean(entries: FetchEntry[], secret: string, label: stri
 async function draftFacts(page: PageContext, resultSelector: string): Promise<DraftFacts> {
   return await page.evaluate<DraftFacts>(`(() => {
     const root = document.querySelector(${JSON.stringify(resultSelector)})
-    if (!root) return { result: '', live: '', summary: '', summaryRole: '', summaryFail: false, confirm: false, fingerprint: '', steps: [], rootFail: '', detail: '', hint: '', testing: false }
+    if (!root) return { result: '', live: '', summary: '', summaryRole: '', summaryFail: false, confirm: false, fingerprint: '', steps: [], detail: '', hint: '', testing: false }
     const summary = root.querySelector('.machine-draft-summary')
     const fingerprint = root.querySelector('.machine-fingerprint')
     const hint = root.querySelector('.machine-trust-box .machine-wizard-hint')
@@ -364,7 +359,6 @@ async function draftFacts(page: PageContext, resultSelector: string): Promise<Dr
         tone: node.dataset.tone || '',
         text: (node.textContent || '').trim(),
       })),
-      rootFail: Array.from(root.querySelectorAll('.machine-draft-root-fail')).map((node) => (node.textContent || '').trim()).join(' | '),
       detail: (root.querySelector('.machine-draft-detail')?.textContent || '').trim(),
       hint: hint ? (hint.textContent || '').trim() : '',
       testing: Boolean(root.querySelector('.machine-draft-testing')),
@@ -374,11 +368,13 @@ async function draftFacts(page: PageContext, resultSelector: string): Promise<Dr
 function assertAllStepsOk(facts: DraftFacts, label: string): void {
   const tones: Record<string, string> = {}
   for (const step of facts.steps) tones[step.step] = step.tone
-  for (const step of ["reach", "hostKey", "auth", "probe", "roots"]) {
+  for (const step of ["reach", "hostKey", "auth", "probe"]) {
     assert.equal(tones[step], "ok", `${label}: step ${step} is ok`)
   }
+  assert.equal(facts.steps.length, 4, `${label}: connection draft shows four steps`)
+  assert.equal(facts.steps.some((step) => step.step === "roots"), false, `${label}: no roots step`)
 }
-async function fillWizard(page: PageContext, name: string, host: string, port: string, username: string, key: string, rootPath: string, defaultRoot: string): Promise<void> {
+async function fillWizard(page: PageContext, name: string, host: string, port: string, username: string, key: string): Promise<void> {
   await setField(page, "#machine-name", name)
   await setField(page, "#machine-host", host)
   await setField(page, "#machine-port", port)
@@ -386,8 +382,6 @@ async function fillWizard(page: PageContext, name: string, host: string, port: s
   await click(page, 'input.machine-auth-radio[value="key"]')
   await page.waitFor(`Boolean(document.getElementById('machine-private-key')) && !document.getElementById('machine-private-key').hidden`, 5_000)
   await setField(page, "#machine-private-key", key)
-  await setField(page, ".machine-root-path", rootPath)
-  await setField(page, "#machine-default-root", defaultRoot)
 }
 async function openMachinesList(page: PageContext): Promise<void> {
   await installFetchProbe(page)
@@ -500,8 +494,8 @@ async function verifyWizardFailure(page: PageContext): Promise<void> {
   assert.equal(request.body?.port, 1)
   assert.equal(request.body?.host, "127.0.0.1")
   assert.equal(request.body?.username, "root")
-  assert.equal(request.body?.roots?.[0]?.path, fixture.workDir)
-  assert.equal(request.body?.defaultRoot, fixture.workDir)
+  assert.equal(request.body?.roots, undefined, "draft test never sends roots")
+  assert.equal(request.body?.defaultRoot, undefined, "draft test never sends defaultRoot")
   assert.equal(request.body?.name, undefined)
   assert.equal(request.body?.auth?.privateKey, "[redacted]")
   assert.equal(log.some((entry) => entry.method === "POST" && entry.url.endsWith("/api/v1/machines")), false, "no machine create request")
@@ -516,15 +510,15 @@ async function verifyWizardFailure(page: PageContext): Promise<void> {
     port: document.getElementById('machine-port')?.value || '',
     username: document.getElementById('machine-username')?.value || '',
     keyMatches: document.getElementById('machine-private-key')?.value === ${JSON.stringify(key)},
-    rootPath: document.querySelector('.machine-root-path')?.value || '',
-    defaultRoot: document.getElementById('machine-default-root')?.value || '',
+    rootFields: document.querySelectorAll('#machine-wizard-form .machine-root-path, #machine-wizard-form .machine-root-editor, #machine-wizard-form #machine-default-root').length,
+    stepTabs: document.querySelectorAll('#machine-wizard-form .machine-steps .machine-step-tab').length,
   }))()`)
   assert.equal(kept.host, "127.0.0.1")
   assert.equal(kept.port, "1")
   assert.equal(kept.username, "root")
   assert.equal(kept.keyMatches, true)
-  assert.equal(kept.rootPath, fixture.workDir)
-  assert.equal(kept.defaultRoot, fixture.workDir)
+  assert.equal(kept.rootFields, 0, "wizard has no directory fields")
+  assert.equal(kept.stepTabs, 3, "wizard has three steps")
 }
 async function verifyWizardNeedsTrust(page: PageContext): Promise<string> {
   const key = fixture.sshd.clientKey
@@ -543,6 +537,8 @@ async function verifyWizardNeedsTrust(page: PageContext): Promise<string> {
   const request = lastTestRequest(log, "wizard needs trust")
   assert.equal(request.body?.port, fixture.sshd.port)
   assert.equal(request.body?.hostKeyFingerprint, undefined)
+  assert.equal(request.body?.roots, undefined)
+  assert.equal(request.body?.defaultRoot, undefined)
   assert.equal(request.body?.auth?.privateKey, "[redacted]")
   assert.equal(log.some((entry) => entry.method === "POST" && entry.url.endsWith("/api/v1/machines")), false, "no create on needs trust")
   assertLogNoSecret(log, key, "wizard needs trust")
@@ -569,6 +565,8 @@ async function verifyWizardConfirm(page: PageContext, fingerprint: string): Prom
   const log = await fetchLogOf(page)
   const request = lastTestRequest(log, "wizard confirm")
   assert.equal(request.body?.hostKeyFingerprint, fingerprint)
+  assert.equal(request.body?.roots, undefined)
+  assert.equal(request.body?.defaultRoot, undefined)
   assert.equal(request.body?.auth?.privateKey, "[redacted]")
   assert.equal(log.some((entry) => entry.method === "POST" && entry.url.endsWith("/api/v1/machines")), false, "no create on confirm")
   assertLogNoSecret(log, key, "wizard confirm")
@@ -624,17 +622,16 @@ async function verifyWizardCancelAndCreate(page: PageContext): Promise<void> {
   assert.equal(await pageHasText(page, key), false, "wizard cancel clears the hidden private key")
   await assertOnlyLocalMachines("wizard cancel")
   await openWizard(page)
-  await fillWizard(page, "draft-created", "127.0.0.1", String(fixture.sshd.port), "root", key, fixture.workDir, fixture.workDir)
+  await fillWizard(page, "draft-created", "127.0.0.1", String(fixture.sshd.port), "root", key)
   await click(page, "#machine-wizard-next")
   await page.waitFor(`Boolean(document.querySelector('.machine-wizard-trust')) && Boolean(document.querySelector('.machine-fingerprint'))`, 25_000)
   assert.match(await textOf(page, ".machine-fingerprint"), /^SHA256:/u)
   await page.evaluate(`(() => { const button = document.querySelector('.machine-wizard-trust'); button.focus(); return true })()`)
   await pressEnter(page)
-  await page.waitFor(`Boolean(document.querySelector('.machine-wizard-facts')) && Boolean(document.querySelector('.machine-wizard-next'))`, 25_000)
-  await page.waitFor(`document.querySelector('.machine-wizard-next')?.disabled === false`, 10_000)
+  await page.waitFor(`Boolean(document.querySelector('.machine-wizard-facts')) && Boolean(document.querySelector('.machine-wizard-finish'))`, 25_000)
+  await page.waitFor(`document.querySelector('.machine-wizard-finish')?.disabled === false`, 10_000)
   assert.equal(await page.evaluate<string>(`document.querySelector('.machine-steps [aria-current="step"]')?.dataset.step || ''`), "3")
-  await click(page, ".machine-wizard-next")
-  await page.waitFor(`Boolean(document.querySelector('.machine-wizard-finish')) && Boolean(document.querySelector('.machine-wizard-finish'))`, 10_000)
+  assert.equal(await page.evaluate<number>(`document.querySelectorAll('.machine-root-path, .machine-root-editor, #machine-default-root').length`), 0, "wizard finish step has no directory blocks")
   await click(page, ".machine-wizard-finish")
   await page.waitFor(`document.getElementById('machines-wizard').hidden && Boolean(document.querySelector('#machines-list .machine-row[data-machine-id^="mach-"]'))`, 20_000)
   const row = await page.evaluate<{ id: string; text: string }>(`(() => {
@@ -650,7 +647,11 @@ async function verifyWizardCancelAndCreate(page: PageContext): Promise<void> {
   assert.equal(await pageHasText(page, key), false, "created page does not contain private key")
   assert.equal(await pageHasText(page, "BEGIN OPENSSH PRIVATE KEY"), false, "created page has no key marker")
   const log = await fetchLogOf(page)
-  assert.equal(log.some((entry) => entry.method === "POST" && entry.url.endsWith("/api/v1/machines") && entry.status === 201), true, "machine create response captured")
+  const createEntry = log.find((entry) => entry.method === "POST" && entry.url.endsWith("/api/v1/machines") && entry.status === 201)
+  assert.ok(createEntry, "machine create response captured")
+  assert.equal(createEntry.body?.roots, undefined, "machine create sends no roots")
+  assert.equal(createEntry.body?.defaultRoot, undefined, "machine create sends no defaultRoot")
+  assert.equal(log.some((entry) => entry.method === "PATCH" && entry.url.includes(`/api/v1/machines/${machineId}`)), false, "finishing wizard does not patch directory fields")
   assertLogNoSecret(log, key, "wizard create flow")
   assertResponsesClean(log, key, "wizard create flow")
 }
@@ -661,7 +662,7 @@ test("machine draft wizard tests failures, trusts host key, guards busy state an
   try {
     await openMachinesList(page)
     await openWizard(page)
-    await fillWizard(page, "draft-flow", "127.0.0.1", String(fixture.sshd.port), "root", fixture.sshd.clientKey, fixture.workDir, fixture.workDir)
+    await fillWizard(page, "draft-flow", "127.0.0.1", String(fixture.sshd.port), "root", fixture.sshd.clientKey)
     await verifyWizardFailure(page)
     const fingerprint = await verifyWizardNeedsTrust(page)
     await verifyWizardConfirm(page, fingerprint)
@@ -683,16 +684,14 @@ async function verifyEditPrefillAndOffline(page: PageContext, before: { detail: 
     username: document.querySelector('.machine-edit-username')?.value || '',
     name: document.querySelector('.machine-edit-name')?.value || '',
     tagsExists: Boolean(document.querySelector('.machine-edit-tags')),
-    defaultRoot: document.querySelector('.machine-edit-default-root')?.value || '',
-    rootPath: document.querySelector('.machine-edit-form .machine-root-path')?.value || '',
+    rootFields: document.querySelectorAll('.machine-edit-form .machine-root-path, .machine-edit-form .machine-root-editor, .machine-edit-form .machine-edit-default-root, .machine-edit-form #machine-default-root').length,
   }))()`)
   assert.equal(prefill.host, "127.0.0.1")
   assert.equal(prefill.port, String(fixture.sshd.port))
   assert.equal(prefill.username, "root")
   assert.equal(prefill.name, "draft-created")
   assert.equal(prefill.tagsExists, true)
-  assert.equal(prefill.defaultRoot, fixture.workDir)
-  assert.equal(prefill.rootPath, fixture.workDir)
+  assert.equal(prefill.rootFields, 0, "edit form has no directory fields")
   await setField(page, ".machine-edit-port", "1")
   await resetFetchLog(page)
   await click(page, ".machine-edit-test")
@@ -741,47 +740,41 @@ async function verifyEditPortChangeNeedsTrust(page: PageContext): Promise<void> 
   assert.equal(okRequest.body?.port, fixture.proxy.port)
   assert.equal(okLog.some((entry) => entry.method === "PATCH"), false, "confirming draft port does not save")
 }
-async function verifyEditRootChecks(page: PageContext): Promise<void> {
+async function verifyEditDraftNoRoots(page: PageContext): Promise<void> {
   await setField(page, ".machine-edit-port", String(fixture.sshd.port))
-  await setField(page, ".machine-edit-form .machine-root-path", fixture.missingDir)
-  await setField(page, ".machine-edit-default-root", fixture.missingDir)
-  await resetFetchLog(page)
-  await click(page, ".machine-edit-test")
-  await page.waitFor(`Boolean(document.querySelector('.machine-edit-form .machine-draft-result[data-draft-result="fail"]'))`, 25_000)
-  const failFacts = await draftFacts(page, ".machine-edit-form .machine-draft-result")
-  assert.match(failFacts.summary, /目录检查未通过/u)
-  assert.equal(failFacts.summaryRole, "alert")
-  assert.ok(failFacts.rootFail.includes(fixture.missingDir), `root fail includes path: ${failFacts.rootFail}`)
-  assert.ok(failFacts.rootFail.includes("目录不存在"), `root fail includes missing text: ${failFacts.rootFail}`)
-  assert.ok(failFacts.detail.includes("ROOT_NOT_FOUND"), `root failure detail includes error code: ${failFacts.detail}`)
-  const failLog = await fetchLogOf(page)
-  const failRequest = lastTestRequest(failLog, "edit missing root")
-  assert.equal(failRequest.body?.machineId, machineId)
-  assert.equal(failRequest.body?.roots?.[0]?.path, fixture.missingDir)
-  assert.equal(failRequest.body?.hostKeyFingerprint, undefined)
-  await setField(page, ".machine-edit-form .machine-root-path", fixture.workDir)
-  await setField(page, ".machine-edit-default-root", fixture.workDir)
+  const editText = await textOf(page, ".machine-edit-form")
+  assert.equal(editText.includes("目录与权限"), false, "edit form has no directory section")
+  assert.equal(editText.includes("默认目录"), false, "edit form has no default directory field")
   await resetFetchLog(page)
   await click(page, ".machine-edit-test")
   await page.waitFor(`Boolean(document.querySelector('.machine-edit-form .machine-draft-result[data-draft-result="ok"]'))`, 25_000)
-  const okFacts = await draftFacts(page, ".machine-edit-form .machine-draft-result")
-  assert.equal(okFacts.result, "ok")
-  assert.equal(okFacts.summary, "测试通过")
-  assert.equal(okFacts.summaryRole, "status")
-  assert.equal(okFacts.confirm, false, "saved pinned host key needs no draft confirmation")
-  assertAllStepsOk(okFacts, "edit valid root")
-  const okLog = await fetchLogOf(page)
-  const okRequest = lastTestRequest(okLog, "edit valid root")
-  assert.equal(okRequest.body?.machineId, machineId)
-  assert.equal(okRequest.body?.roots?.[0]?.path, fixture.workDir)
-  assert.equal(okRequest.body?.hostKeyFingerprint, undefined, "saved pin is reused without fingerprint")
-  assert.equal(okLog.some((entry) => entry.method === "PATCH"), false, "draft test does not save edits")
+  const facts = await draftFacts(page, ".machine-edit-form .machine-draft-result")
+  assert.equal(facts.result, "ok")
+  assert.equal(facts.summary, "测试通过")
+  assert.equal(facts.summaryRole, "status")
+  assert.equal(facts.confirm, false, "saved pinned host key needs no draft confirmation")
+  assertAllStepsOk(facts, "edit connection draft")
+  const log = await fetchLogOf(page)
+  const request = lastTestRequest(log, "edit connection draft")
+  assert.equal(request.body?.machineId, machineId)
+  assert.equal(request.body?.roots, undefined, "edit draft never sends roots")
+  assert.equal(request.body?.defaultRoot, undefined, "edit draft never sends defaultRoot")
+  assert.equal(request.body?.hostKeyFingerprint, undefined, "saved pin is reused without fingerprint")
+  assert.equal(log.some((entry) => entry.method === "PATCH"), false, "draft test does not save edits")
 }
 async function verifyEditSave(page: PageContext, beforeAuditLength: number): Promise<void> {
+  await setField(page, ".machine-edit-tags", "dev, edited")
+  await resetFetchLog(page)
   await click(page, '.machine-edit-form button[type="submit"]')
   await page.waitFor(`!document.querySelector('.machine-edit-form') && Boolean(document.querySelector('#machines-detail .machine-detail-name'))`, 15_000)
   await page.waitFor(`document.querySelector('#machines-detail .machine-detail-name')?.textContent === 'draft-created'`, 10_000)
   await page.waitFor(`document.querySelector('#machines-detail .machine-state')?.textContent.includes('在线')`, 15_000)
+  const patchLog = await fetchLogOf(page)
+  const patch = patchLog.find((entry) => entry.method === "PATCH" && entry.url.endsWith(`/api/v1/machines/${machineId}`))
+  assert.ok(patch, "edit save sends PATCH")
+  assert.equal(patch.body?.roots, undefined, "edit save never sends roots")
+  assert.equal(patch.body?.defaultRoot, undefined, "edit save never sends defaultRoot")
+  assert.deepEqual(patch.body?.tags, ["dev", "edited"])
   const detail = await api("GET", `/api/v1/machines/${encodeURIComponent(machineId)}`)
   assert.equal(detail.status, 200)
   assert.equal(detail.json.name, "draft-created")
@@ -789,14 +782,15 @@ async function verifyEditSave(page: PageContext, beforeAuditLength: number): Pro
   assert.equal(detail.json.port, fixture.sshd.port)
   assert.equal(detail.json.username, "root")
   assert.equal(detail.json.state, "online")
-  assert.equal(detail.json.roots[0].path, fixture.workDir)
-  assert.equal(detail.json.defaultRoot, fixture.workDir)
+  assert.equal(Object.hasOwn(detail.json, "roots"), false, "machine detail omits roots")
+  assert.equal(Object.hasOwn(detail.json, "defaultRoot"), false, "machine detail omits defaultRoot")
+  assert.deepEqual(detail.json.tags, ["dev", "edited"])
   assert.ok(detail.json.hostKey && detail.json.hostKey.fingerprint, "pinned host key remains")
   const audit = await api("GET", `/api/v1/machines/${encodeURIComponent(machineId)}/audit`)
   assert.equal(audit.status, 200)
   assert.ok(audit.json.items.length > beforeAuditLength, "save edit adds an audit entry")
 }
-test("machine edit draft test uses current values, checks roots and saves without changing saved state on failures", async () => {
+test("machine edit draft test uses current connection values and saves without changing saved state on failures", async () => {
   await setLanguage("zh-CN")
   const eventsFrom = fixture.devtools.events.length
   const page = await openPage(fixture.devtools, fixture.url, DESKTOP, "light")
@@ -808,7 +802,7 @@ test("machine edit draft test uses current values, checks roots and saves withou
     assert.ok(before.audit.json.items.length > 0, "audit has entries before edit")
     await verifyEditPrefillAndOffline(page, before)
     await verifyEditPortChangeNeedsTrust(page)
-    await verifyEditRootChecks(page)
+    await verifyEditDraftNoRoots(page)
     await verifyEditSave(page, before.audit.json.items.length)
   } finally {
     await page.close()
@@ -955,33 +949,36 @@ async function verifyEditLatestResult(page: PageContext): Promise<void> {
   assert.equal(firstLog.length, 1, "busy edit test sends one request")
   const firstBody = firstLog[0].body
   assert.equal(firstBody?.machineId, machineId)
-  assert.equal(firstBody?.roots?.[0]?.path, fixture.workDir)
+  assert.equal(firstBody?.port, fixture.sshd.port)
+  assert.equal(firstBody?.roots, undefined)
   await clearFetchDelay(page)
-  await setField(page, ".machine-edit-form .machine-root-path", fixture.workDirAlt)
-  await setField(page, ".machine-edit-default-root", fixture.workDirAlt)
+  await setField(page, ".machine-edit-port", String(fixture.proxy.port))
+  await resetFetchLog(page)
   await click(page, ".machine-edit-test")
+  await page.waitFor(`Boolean(document.querySelector('.machine-edit-form .machine-draft-confirm'))`, 25_000)
+  await click(page, ".machine-edit-form .machine-draft-confirm")
   await page.waitFor(`(() => {
     const button = document.querySelector('.machine-edit-test')
     return Boolean(button && !button.disabled && document.querySelector('.machine-edit-form .machine-draft-result[data-draft-result="ok"]'))
   })()`, 25_000)
   const secondLog = testRequests(await fetchLogOf(page))
-  assert.equal(secondLog.length, 2, "second edit test sends another request")
-  const secondBody = secondLog[1].body
+  const secondBody = secondLog[secondLog.length - 1]?.body
   assert.equal(secondBody?.machineId, machineId)
-  assert.equal(secondBody?.roots?.[0]?.path, fixture.workDirAlt)
-  assert.notEqual(secondBody?.roots?.[0]?.path, firstBody?.roots?.[0]?.path, "payload root changes between tests")
+  assert.equal(secondBody?.port, fixture.proxy.port)
+  assert.notEqual(secondBody?.port, firstBody?.port, "payload port changes between tests")
+  assert.equal(secondBody?.roots, undefined)
   const resultCount = await page.evaluate<number>(`document.querySelectorAll('.machine-edit-form .machine-draft-result').length`)
   assert.equal(resultCount, 1, "only one draft result panel is shown")
   const facts = await draftFacts(page, ".machine-edit-form .machine-draft-result")
   assert.equal(facts.result, "ok")
   assert.equal(facts.summary, "测试通过")
-  assertAllStepsOk(facts, "edit second root")
+  assertAllStepsOk(facts, "edit second port")
   const log = await fetchLogOf(page)
   assert.equal(log.some((entry) => entry.method === "PATCH"), false, "edit draft tests do not save")
   await click(page, ".machine-edit-form .machine-detail-actions > .machine-btn")
   await page.waitFor(`!document.querySelector('.machine-edit-form')`, 10_000)
 }
-test("edit draft test disables the button while busy and shows only the latest root result", async () => {
+test("edit draft test disables the button while busy and shows only the latest draft result", async () => {
   await setLanguage("zh-CN")
   const eventsFrom = fixture.devtools.events.length
   const page = await openPage(fixture.devtools, fixture.url, DESKTOP, "light")
@@ -995,9 +992,9 @@ test("edit draft test disables the button while busy and shows only the latest r
 })
 
 async function assertWizardLabels(page: PageContext, label: string): Promise<void> {
-  const facts = await page.evaluate<{ total: number; missing: string[]; buttons: string[]; radios: number; selects: number }>(`(() => {
+  const facts = await page.evaluate<{ total: number; missing: string[]; buttons: string[]; radios: number; selects: number; rootFields: number }>(`(() => {
     const form = document.querySelector('#machine-wizard-form')
-    if (!form) return { total: 0, missing: ['#machine-wizard-form'], buttons: ['#machine-wizard-form'], radios: 0, selects: 0 }
+    if (!form) return { total: 0, missing: ['#machine-wizard-form'], buttons: ['#machine-wizard-form'], radios: 0, selects: 0, rootFields: 0 }
     const controls = Array.from(form.querySelectorAll('input, select, textarea'))
     const missing = []
     for (const node of controls) {
@@ -1021,13 +1018,14 @@ async function assertWizardLabels(page: PageContext, label: string): Promise<voi
       buttons,
       radios: form.querySelectorAll('input[type="radio"]').length,
       selects: form.querySelectorAll('select').length,
+      rootFields: form.querySelectorAll('.machine-root-path, .machine-root-editor, #machine-default-root').length,
     }
   })()`)
   assert.ok(facts.total > 0, `${label}: wizard form has controls`)
   assert.deepEqual(facts.missing, [], `${label}: controls without a label: ${facts.missing.join(', ')}`)
   assert.deepEqual(facts.buttons, [], `${label}: buttons without accessible text: ${facts.buttons.join(', ')}`)
   assert.ok(facts.radios >= 2, `${label}: key and agent radios exist`)
-  assert.ok(facts.selects >= 1, `${label}: root access select exists`)
+  assert.equal(facts.rootFields, 0, `${label}: wizard has no directory fields`)
 }
 async function assertWizardActions(page: PageContext, copy: (typeof COPY)[Variant["locale"]]): Promise<void> {
   const facts = await page.evaluate<Record<string, any>>(`(() => {
@@ -1115,7 +1113,7 @@ async function verifyVariantStepOne(page: PageContext, variant: Variant, copy: (
 }
 async function verifyVariantNeedsTrust(page: PageContext, variant: Variant, copy: (typeof COPY)[Variant["locale"]]): Promise<void> {
   const key = fixture.sshd.clientKey
-  await fillWizard(page, `variant-${variant.name}`, "127.0.0.1", String(fixture.sshd.port), "root", key, fixture.workDir, fixture.workDir)
+  await fillWizard(page, `variant-${variant.name}`, "127.0.0.1", String(fixture.sshd.port), "root", key)
   await click(page, "#machine-wizard-draft-test")
   await page.waitFor(`Boolean(document.querySelector('#machine-wizard-form .machine-draft-confirm'))`, 30_000)
   const facts = await draftFacts(page, "#machine-wizard-form .machine-draft-result")

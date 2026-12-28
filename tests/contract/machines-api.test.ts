@@ -123,17 +123,24 @@ async function createContractMachine(): Promise<{ id: string; privateKey: string
   assert.deepEqual(initial.json.machines.map((machine: { id: string }) => machine.id), ["local"])
   assert.equal(initial.json.machines[0].builtin, true)
   const privateKey = "-----BEGIN OPENSSH PRIVATE KEY-----\ncontract-secret-body-6c1f\n-----END OPENSSH PRIVATE KEY-----"
-  const created = await send("POST", "/api/v1/machines", {
+  const baseInput = {
     name: "contract-dev",
     host: "127.0.0.1",
     port: 1,
     username: "root",
     auth: { type: "key", privateKey },
     tags: ["dev", "staging"],
-    roots: [{ path: "/srv/app", access: "rw" }, { path: "/var/log/app", access: "ro", label: "logs" }],
-    defaultRoot: "/srv/app",
-  })
+  }
+  const withRoots = await send("POST", "/api/v1/machines", { ...baseInput, roots: [{ path: "/srv/app", access: "rw" }] })
+  assert.equal(withRoots.status, 400, withRoots.text)
+  assert.match(String(withRoots.json.error), /unexpected field/u)
+  const withDefaultRoot = await send("POST", "/api/v1/machines", { ...baseInput, defaultRoot: "/srv/app" })
+  assert.equal(withDefaultRoot.status, 400, withDefaultRoot.text)
+  assert.match(String(withDefaultRoot.json.error), /unexpected field/u)
+  const created = await send("POST", "/api/v1/machines", baseInput)
   assert.equal(created.status, 201, created.text)
+  assert.equal(created.json.roots, undefined)
+  assert.equal(created.json.defaultRoot, undefined)
   assert.equal(created.json.hasCredential, true)
   assert.equal(created.json.authType, "key")
   assert.equal(created.text.includes("contract-secret-body-6c1f"), false)
@@ -149,7 +156,8 @@ async function createContractMachine(): Promise<{ id: string; privateKey: string
   assert.equal(detail.status, 200)
   assert.equal(detail.text.includes("contract-secret-body-6c1f"), false)
   assert.deepEqual(detail.json.associatedRoles, [])
-  assert.equal(detail.json.defaultRoot, "/srv/app")
+  assert.equal(detail.json.roots, undefined)
+  assert.equal(detail.json.defaultRoot, undefined)
   return { id, privateKey }
 }
 
@@ -165,15 +173,18 @@ async function verifyContractMachineLifecycle(id: string, privateKey: string): P
   assert.equal(probed.json.errorCode, "HOST_KEY_UNKNOWN")
   const wrongTrust = await send("POST", `/api/v1/machines/${id}/trust`, { fingerprint: "SHA256:not-the-host-key" })
   assert.ok(wrongTrust.status >= 400)
-  const badPatch = await send("PATCH", `/api/v1/machines/${id}`, { roots: [{ path: "relative", access: "rw" }] })
-  assert.equal(badPatch.status, 400)
-  const patched = await send("PATCH", `/api/v1/machines/${id}`, { name: "contract-dev-2", tags: ["dev"], roots: [{ path: "/srv/app", access: "rw" }, { path: "/srv/app/logs", access: "ro" }] })
+  const badPatchRoots = await send("PATCH", `/api/v1/machines/${id}`, { roots: [{ path: "relative", access: "rw" }] })
+  assert.equal(badPatchRoots.status, 400)
+  assert.match(String(badPatchRoots.json.error), /unexpected field/u)
+  const badPatchDefaultRoot = await send("PATCH", `/api/v1/machines/${id}`, { defaultRoot: "/srv/app/logs" })
+  assert.equal(badPatchDefaultRoot.status, 400)
+  assert.match(String(badPatchDefaultRoot.json.error), /unexpected field/u)
+  const patched = await send("PATCH", `/api/v1/machines/${id}`, { name: "contract-dev-2", tags: ["dev"] })
   assert.equal(patched.status, 200, patched.text)
   assert.equal(patched.json.name, "contract-dev-2")
   assert.equal(patched.json.tags.includes("staging"), false)
-  const patchedDefault = await send("PATCH", `/api/v1/machines/${id}`, { defaultRoot: "/srv/app/logs" })
-  assert.equal(patchedDefault.status, 200)
-  assert.equal(patchedDefault.json.defaultRoot, "/srv/app/logs")
+  assert.equal(patched.json.roots, undefined)
+  assert.equal(patched.json.defaultRoot, undefined)
 
   const agentCred = await send("POST", `/api/v1/machines/${id}/credential`, { type: "agent" })
   assert.equal(agentCred.status, 200)
@@ -279,6 +290,46 @@ test("machines CRUD, credential masking, trust flow and delete conflicts over HT
   await verifyContractMachineLifecycle(id, privateKey)
   const roleId = await verifyContractRoles(id)
   await verifyContractDelete(id, roleId)
+})
+
+test("legacy machine rows with roots_json and default_root remain readable, editable and testable", async () => {
+  const db = running.ctx.memory.handle()
+  if (db === undefined) throw new Error("memory database is unavailable")
+  const legacyRoots = JSON.stringify([{ path: "/srv/legacy", access: "rw" }])
+  const id = "mach-legacy-roots-contract"
+  const stamp = new Date().toISOString()
+  db.prepare(
+    `INSERT INTO machines (id, name, kind, host, port, username, credential_ref, tags_json, roots_json, default_root, policy_json, state, health_json, host_key_json, created_at, updated_at)
+     VALUES (?, ?, 'ssh', ?, ?, ?, NULL, '[]', ?, ?, '{}', 'unknown', NULL, NULL, ?, ?)`,
+  ).run(id, "legacy-roots-box", "127.0.0.1", 1, "root", legacyRoots, "/srv/legacy", stamp, stamp)
+  try {
+    const detail = await send("GET", `/api/v1/machines/${id}`)
+    assert.equal(detail.status, 200, detail.text)
+    assert.equal(detail.json.roots, undefined)
+    assert.equal(detail.json.defaultRoot, undefined)
+    const patched = await send("PATCH", `/api/v1/machines/${id}`, { name: "legacy-roots-box-2", tags: ["legacy"] })
+    assert.equal(patched.status, 200, patched.text)
+    assert.equal(patched.json.name, "legacy-roots-box-2")
+    assert.equal(patched.json.roots, undefined)
+    assert.equal(patched.json.defaultRoot, undefined)
+    const row = db.prepare("SELECT roots_json, default_root FROM machines WHERE id = ?").get(id) as { roots_json?: string; default_root?: string }
+    assert.equal(row.roots_json, legacyRoots)
+    assert.equal(row.default_root, "/srv/legacy")
+    const tested = await send("POST", `/api/v1/machines/${id}/test`)
+    assert.equal(tested.status, 200, tested.text)
+    assert.equal(tested.json.ok, false)
+    assert.equal(tested.json.machine.roots, undefined)
+    assert.equal(tested.json.machine.defaultRoot, undefined)
+    const columns = db.prepare("PRAGMA table_info(machines)").all() as Array<{ name?: string; dflt_value?: string; notnull?: number }>
+    const rootsColumn = columns.find((column) => column.name === "roots_json")
+    const defaultRootColumn = columns.find((column) => column.name === "default_root")
+    assert.equal(rootsColumn?.notnull, 1)
+    assert.equal(rootsColumn?.dflt_value, "'[]'")
+    assert.equal(defaultRootColumn?.notnull, 1)
+    assert.equal(defaultRootColumn?.dflt_value, "''")
+  } finally {
+    db.prepare("DELETE FROM machines WHERE id = ?").run(id)
+  }
 })
 
 test("machine_manage is registered in the main control plane", () => {

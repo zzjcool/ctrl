@@ -32,7 +32,7 @@ function sortMachines(list) {
 
 function ensureLocal(list) {
   if (list.some((item) => item.id === "local")) return list
-  return [normalizeMachine({ id: "local", name: t("focus.local-machine"), kind: "local", builtin: true, state: "online", tags: [], roots: [], defaultRoot: "", policy: { disabled: false, allowedRoleIds: [] } }), ...list]
+  return [normalizeMachine({ id: "local", name: t("focus.local-machine"), kind: "local", builtin: true, state: "online", tags: [], policy: { disabled: false, allowedRoleIds: [] } }), ...list]
 }
 
 function descriptorOf(machine) {
@@ -41,7 +41,6 @@ function descriptorOf(machine) {
   const parts = []
   if (health && health.os) parts.push(health.os)
   if (health && health.arch) parts.push(health.arch)
-  if (machine.defaultRoot) parts.push(machine.defaultRoot)
   if (parts.length > 0) return parts.join(" · ")
   if (machine.host) return `${machine.username}@${machine.host}:${machine.port}`
   return t("machines.ssh-machine")

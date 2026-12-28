@@ -698,6 +698,7 @@
 }
 
 .focus-role-summary,
+.focus-cwd-hint,
 .focus-location-note {
   flex: 1 0 100%;
   font-size: var(--text-micro);

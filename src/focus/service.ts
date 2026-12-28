@@ -12,7 +12,7 @@ import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import type { Role } from "../shared/role-types.ts"
 import { resolveRoleRef } from "./roles.ts"
 import { settleFocusAnswer } from "./answer-settle.ts"
-import { dispatchWorkerLocation, focusCtrlRoot, remoteFocusWorkspace, resolveFocusMachine, verifyRemoteFocusChecks } from "./machine-runtime.ts"
+import { dispatchWorkerLocation, focusCtrlRoot, remoteFocusWorkspace, resolveFocusMachine, validateRemoteWorkerCwd, verifyRemoteFocusChecks } from "./machine-runtime.ts"
 import { snapshotRoleForFocus } from "./capability-snapshot.ts"
 import type { CtrlPiLocation } from "../shared/ctrl-pi.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
@@ -566,7 +566,7 @@ class FocusActorServiceImpl implements FocusActorService {
   async updateFocus(input: FocusUpdateInput): Promise<FocusActionResult> {
     return await updateFocusWith(
       {
-        db: this.deps.db,
+        db: this.deps.db, ctrlRoot: focusCtrlRoot(this.deps),
         applyTransition: (record, to, options) => this.applyTransition(record, to, options),
         deliverMessage: async (message, emitHumanNotice) => await this.deliverMessage(message, emitHumanNotice),
         resetNudge: (focusId) => this.settler.reset(focusId),
@@ -761,6 +761,8 @@ class FocusActorServiceImpl implements FocusActorService {
       usage: () => this.toolUsage(record.id),
       limits: focusLimitsOf(record),
       dispatchSubagent: async (input) => {
+        const cwdProblem = await validateRemoteWorkerCwd(this.deps.db, focusCtrlRoot(this.deps), record, input.cwd)
+        if (cwdProblem !== undefined) return { ok: false, error: cwdProblem, output: cwdProblem }
         const task = annotateAttachmentMentions(input.task, this.deps.agentHome)
         const reply = await this.deps.dispatchSubagent({ ...input, task, focusId: record.id, ...dispatchWorkerLocation(record) })
         if (reply.ok) this.admission.recordWorkerDispatch(record.id, reply.jobId ?? reply.id ?? "", reply.state)

@@ -112,8 +112,6 @@ async function setupDaemonFlow(
     username: "root",
     auth: { type: "key", privateKey: fixture.clientKey },
     tags: ["dev"],
-    roots: [{ path: workDir, access: "rw" }],
-    defaultRoot: workDir,
   })
   const machineId = String(machine.id)
   const tested = await machineService.test(machineId)

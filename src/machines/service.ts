@@ -47,12 +47,10 @@ import {
   isUniqueNameError,
   parseAuthInput,
   parseBoolean,
-  parseDefaultRoot,
   parseHost,
   parseMachinePolicyInput,
   parseName,
   parsePort,
-  parseRoots,
   parseTags,
   parseUsername,
 } from "./service-parse.ts"
@@ -175,7 +173,7 @@ export class MachineService {
 
   create(input: unknown, actor = "human"): Record<string, unknown> {
     if (!isRecord(input)) throw new MachineError(400, "machine must be a JSON object")
-    rejectUnknown(input, ["name", "kind", "host", "port", "username", "auth", "tags", "roots", "defaultRoot", "policy"], "machine")
+    rejectUnknown(input, ["name", "kind", "host", "port", "username", "auth", "tags", "policy"], "machine")
     const kind = input.kind === undefined ? "ssh" : input.kind
     if (kind !== "ssh") throw new MachineError(400, "kind must be ssh in P1 (relay is P3)")
     const name = parseName(input.name)
@@ -184,8 +182,6 @@ export class MachineService {
     const port = parsePort(input.port)
     const username = parseUsername(input.username)
     const tags = parseTags(input.tags)
-    const roots = parseRoots(input.roots)
-    const defaultRoot = parseDefaultRoot(input.defaultRoot, roots)
     const policy = parseMachinePolicyInput(input.policy)
     const auth = this.resolveCreateAuth(input.auth)
     const id = `mach-${randomUUID()}`
@@ -200,8 +196,8 @@ export class MachineService {
     try {
       this.db
         .prepare(
-          `INSERT INTO machines (id, name, kind, host, port, username, credential_ref, tags_json, roots_json, default_root, policy_json, state, health_json, host_key_json, created_at, updated_at)
-           VALUES (?, ?, 'ssh', ?, ?, ?, ?, ?, ?, ?, ?, 'unknown', NULL, NULL, ?, ?)`,
+          `INSERT INTO machines (id, name, kind, host, port, username, credential_ref, tags_json, policy_json, state, health_json, host_key_json, created_at, updated_at)
+           VALUES (?, ?, 'ssh', ?, ?, ?, ?, ?, ?, 'unknown', NULL, NULL, ?, ?)`,
         )
         .run(
           id,
@@ -211,8 +207,6 @@ export class MachineService {
           username,
           credentialRef,
           JSON.stringify(tags),
-          JSON.stringify(roots),
-          defaultRoot,
           JSON.stringify(policy),
           stamp,
           stamp,
@@ -335,7 +329,7 @@ export class MachineService {
     const existing = this.getOrThrow(ref)
     if (existing.kind === "local") throw new MachineError(400, "the built-in local machine cannot be modified")
     if (!isRecord(patch)) throw new MachineError(400, "machine patch must be a JSON object")
-    rejectUnknown(patch, ["name", "host", "port", "username", "tags", "roots", "defaultRoot", "policy", "disabled", "allowedRoleIds"], "machine patch")
+    rejectUnknown(patch, ["name", "host", "port", "username", "tags", "policy", "disabled", "allowedRoleIds"], "machine patch")
     let nextName = existing.name
     if (patch.name !== undefined) {
       nextName = parseName(patch.name)
@@ -347,13 +341,6 @@ export class MachineService {
     const nextPort = patch.port === undefined ? existing.port ?? 22 : parsePort(patch.port)
     const nextUsername = parseUsername(patch.username === undefined ? existing.username ?? "" : patch.username)
     const nextTags = patch.tags === undefined ? existing.tags : parseTags(patch.tags)
-    const nextRoots = patch.roots === undefined ? existing.roots : parseRoots(patch.roots)
-    const nextDefaultRoot: string =
-      patch.defaultRoot === undefined
-        ? nextRoots.some((root) => root.path === existing.defaultRoot)
-          ? existing.defaultRoot ?? nextRoots[0]?.path ?? ""
-          : nextRoots[0]?.path ?? ""
-        : parseDefaultRoot(patch.defaultRoot, nextRoots)
     let nextPolicy = existing.policy
     if (patch.policy !== undefined) nextPolicy = parseMachinePolicyInput(patch.policy)
     if (patch.disabled !== undefined) {
@@ -378,7 +365,7 @@ export class MachineService {
     try {
       this.db
         .prepare(
-          `UPDATE machines SET name = ?, host = ?, port = ?, username = ?, tags_json = ?, roots_json = ?, default_root = ?, policy_json = ?, state = ?, health_json = ?, host_key_json = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE machines SET name = ?, host = ?, port = ?, username = ?, tags_json = ?, policy_json = ?, state = ?, health_json = ?, host_key_json = ?, updated_at = ? WHERE id = ?`,
         )
         .run(
           nextName,
@@ -386,8 +373,6 @@ export class MachineService {
           nextPort,
           nextUsername,
           JSON.stringify(nextTags),
-          JSON.stringify(nextRoots),
-          nextDefaultRoot,
           JSON.stringify(nextPolicy),
           state,
           healthJson,

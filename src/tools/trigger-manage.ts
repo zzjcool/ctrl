@@ -75,7 +75,7 @@ const TRIGGER_MANAGE_DESCRIPTION =
   "Manage scheduled Focus triggers directly with action (no Focus or HTTP needed): list/get/preview/create/update/pause/resume/run/runs/delete. " +
   "list filters by query/enabled (limit 1–200); get resolves id, exact name or unique id prefix and returns the full template, policy, next time and recent runs; " +
   "preview returns the next runs for schedule {kind:\"cron\"|\"every\"|\"once\", expr} + timezone + count 1–10; " +
-  "create requires name, schedule, template {title, goal, stages 2–6 short names, optional role name/id, machine id/name, repo, cwd, checks, deployRequired, tokenBudget, maxSteps} and optional enabled/overlap/catchUp/graceMs/maxRunsPerDay/notifyFailures; " +
+  "create requires name, schedule, template {title, goal, stages 2–6 short names, optional role name/id, machine id/name, repo, cwd, checks, deployRequired, tokenBudget, maxSteps} and optional enabled/overlap/catchUp/graceMs/maxRunsPerDay/notifyFailures; remote templates validate cwd over SSH (explicit cwd, else role workdir, else repo) to exist and be a directory; " +
   "update patches only the provided fields (id plus at least one field) and recomputes nextRunAt; pause/resume change enabled state; " +
   "run immediately creates a real Focus, spends tokens and may notify (warning: only when the human asked or the task needs it now); " +
   "runs lists history with limit/status/cursor; delete removes the trigger and its run history, requires the exact full trg-… id, and is irreversible. " +
@@ -102,9 +102,9 @@ const TEMPLATE_SCHEMA = {
     goal: { type: "string", description: "Full goal for each Focus the trigger opens; required on create" },
     stages: { type: "array", items: { type: "string" }, description: "2–6 unique short stage names, each ≤24 Unicode chars (2–6 chars recommended); required on create" },
     role: { type: "string", description: "Existing role name or id (resolved via roles); optional" },
-    machine: { type: "string", description: "Optional machine id/name or local; omitted defaults to local for role-bound lists, remote requires a role allowed to use it, and local machine roots validate cwd" },
+    machine: { type: "string", description: "Optional machine id/name or local; omitted defaults to local for role-bound lists, remote requires a role allowed to use it; remote cwd is validated over SSH to exist and be a directory" },
     repo: { type: "string", description: "Repository path or name for the opened Focus; optional" },
-    cwd: { type: "string", description: "Working directory for the opened Focus; optional" },
+    cwd: { type: "string", description: "Working directory for the opened Focus; optional. For remote machines enter an absolute path; omitted falls back to role workdir, then repo, and is validated over SSH to exist and be a directory" },
     checks: { type: "array", items: { type: "object" }, description: "Focus checks array (same validation as focus_open); optional" },
     deployRequired: { type: "boolean", description: "Whether completed work must be deployed; default false" },
     tokenBudget: { type: "integer", minimum: 1, description: "Positive token budget for each Focus; optional" },

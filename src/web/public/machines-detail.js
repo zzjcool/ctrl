@@ -8,9 +8,8 @@ import { closeDetail, openDetail, setDetailTitle } from "./work.js"
 import { isRemoteMachine, machineNameOf, machineStateLabel, machineStateTone, normalizeMachine, parseTagInput } from "./machine-common.js"
 import { formatHash } from "./route.js"
 import { absoluteTime } from "./time-format.js"
-import { actionLabel, auditDetailText, conflictReasons, credentialText, healthSummary, hostKeyText, rootsText, stepTone, stepWord } from "./machines-format.js"
+import { actionLabel, auditDetailText, conflictReasons, credentialText, healthSummary, hostKeyText, stepTone, stepWord } from "./machines-format.js"
 import { machineCredentialForm, machineEditForm, editDraftProblem } from "./machines-edit-ui.js"
-import { draftRootsPayload } from "./machines-draft-test.js"
 
 let detail = null
 const hooks = {
@@ -139,6 +138,7 @@ function connectionSection(state) {
     children.push(infoRow(t("machines.last-probe"), healthSummary(machine)))
     children.push(el("p", "machine-detail-note", t("machines.bash-runs-with-the-os-permissions-of-remote", [machine.username])))
   }
+  children.push(infoRow(t("machines.tags"), machine.tags.length > 0 ? machine.tags.join(t("format.listSeparator")) : t("machines.none")))
   if (isRemoteMachine(machine)) {
     children.push(testNode(state))
     const editCred = el("button", "machine-btn machine-credential-open", state.credentialOpen ? t("machines.hide-credentials") : t("machines.update-credentials"))
@@ -171,17 +171,6 @@ function connectionSection(state) {
     }
   }
   return sectionNode(t("machines.connection"), children)
-}
-
-function rootsSection(state) {
-  const machine = state.machine
-  const children = [
-    infoRow(t("machines.directories-permissions"), rootsText(machine)),
-    infoRow(t("machines.default-directory"), machine.defaultRoot || t("machines.not-set")),
-    infoRow(t("machines.tags"), machine.tags.length > 0 ? machine.tags.join(t("format.listSeparator")) : t("machines.none")),
-    el("p", "machine-detail-note", t("machines.roots-restricts-file-tools-such-as-read-writ")),
-  ]
-  return sectionNode(t("machines.directories-permissions"), children)
 }
 
 function rolesSection(state) {
@@ -319,7 +308,6 @@ function renderDetail(state) {
     }))
   }
   wrap.append(connectionSection(state))
-  wrap.append(rootsSection(state))
   wrap.append(rolesSection(state))
   wrap.append(auditSection(state))
   fill(host, [wrap])
@@ -539,8 +527,6 @@ function openEdit(state) {
     port: String(machine.port || 22),
     username: machine.username || "",
     tags: machine.tags.join(", "),
-    defaultRoot: machine.defaultRoot,
-    roots: machine.roots.map((root) => ({ path: root.path, access: root.access, label: root.label || "" })),
     error: "",
   }
   renderDetail(state)
@@ -555,8 +541,6 @@ async function saveEdit(state) {
     renderDetail(state)
     return
   }
-  const roots = draftRootsPayload(draft.roots)
-  const defaultRoot = String(draft.defaultRoot || "").trim()
   state.busy = "save"
   draft.error = ""
   renderDetail(state)
@@ -569,8 +553,6 @@ async function saveEdit(state) {
         port: Number.parseInt(String(draft.port || "").trim(), 10),
         username: String(draft.username || "").trim(),
         tags: parseTagInput(draft.tags),
-        roots,
-        defaultRoot,
       },
     })
     if (detail !== state) return

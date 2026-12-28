@@ -4,7 +4,6 @@ import type {
   MachineHealth,
   MachineHostKey,
   MachineKind,
-  MachineRoot,
   MachineState,
 } from "../shared/machine-types.ts"
 import {
@@ -58,8 +57,6 @@ interface MachineRow {
   username: string
   credential_ref: string | null
   tags_json: string
-  roots_json: string
-  default_root: string
   policy_json: string
   state: string
   health_json: string | null
@@ -79,20 +76,10 @@ export function parseJson<T>(raw: unknown, fallback: T): T {
 
 function rowToMachine(row: MachineRow): Machine {
   const tags = parseJson<unknown>(row.tags_json, [])
-  const rootsRaw = parseJson<unknown>(row.roots_json, [])
   const policyRaw = parseJson<Record<string, unknown>>(row.policy_json, {})
   const health = parseJson<MachineHealth | null>(row.health_json, null)
   const hostKey = parseJson<MachineHostKey | null>(row.host_key_json, null)
   const kind: MachineKind = row.kind === "ssh" ? "ssh" : "ssh"
-  const roots: MachineRoot[] = Array.isArray(rootsRaw)
-    ? rootsRaw
-        .filter((entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null && !Array.isArray(entry))
-        .map((entry) => ({
-          path: String(entry.path ?? ""),
-          ...(typeof entry.label === "string" && entry.label !== "" ? { label: entry.label } : {}),
-          access: entry.access === "ro" ? "ro" : "rw",
-        }))
-    : []
   return {
     id: String(row.id),
     name: String(row.name),
@@ -102,8 +89,6 @@ function rowToMachine(row: MachineRow): Machine {
     username: String(row.username),
     ...(row.credential_ref === null || row.credential_ref === "" ? {} : { credentialRef: String(row.credential_ref) }),
     tags: Array.isArray(tags) ? tags.filter((tag): tag is string => typeof tag === "string") : [],
-    roots,
-    defaultRoot: String(row.default_root ?? ""),
     policy: {
       disabled: policyRaw.disabled === true,
       allowedRoleIds: Array.isArray(policyRaw.allowedRoleIds)
@@ -250,8 +235,6 @@ export function machineView(machine: Machine, ctrlRoot: string, options: { detai
     hasCredential: credential.hasCredential,
     credentialHint: credential.hasCredential ? credential.credentialHint : authType === "agent" ? "ssh-agent" : "••••",
     tags: machine.tags,
-    roots: machine.roots,
-    defaultRoot: machine.defaultRoot,
     policy: machine.policy,
     state: machine.policy.disabled ? "disabled" : machine.state,
     ...(machine.health === undefined ? {} : { health: machine.health }),

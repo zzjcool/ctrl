@@ -13,6 +13,7 @@ export interface TriggerNotice {
 
 export interface TriggerServiceDeps {
   db: MemoryDb
+  ctrlRoot: string
   openFocus: (input: FocusOpenInput) => Promise<ActorFocusRecord>
   notify?: (notice: TriggerNotice) => void
   getGlobalTimeZone: () => string

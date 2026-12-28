@@ -1,7 +1,6 @@
 import { t } from "./i18n.js"
 import { request } from "./api.js"
 import { MACHINES_API } from "./constants.js"
-import { validRemotePath } from "./machine-common.js"
 import { el } from "./web-utils.js"
 import { stepTone, stepWord } from "./machines-format.js"
 
@@ -31,59 +30,16 @@ export function matchesConfirmed(confirmed, payload) {
   return confirmed.host === payload.host && Number(confirmed.port) === Number(payload.port)
 }
 
-export function draftRootsPayload(roots) {
-  const out = []
-  for (const root of roots || []) {
-    const raw = String(root.path || "").trim()
-    const label = String(root.label || "").trim()
-    if (raw === "" && label === "") continue
-    out.push({ path: raw.replace(/\/+$/u, "") || "/", access: root.access === "ro" ? "ro" : "rw", ...(label === "" ? {} : { label }) })
-  }
-  return out
-}
-
-export function draftDefaultRootInside(defaultRoot, roots) {
-  const def = String(defaultRoot || "").trim().replace(/\/+$/u, "") || "/"
-  return (roots || []).some((root) => {
-    const raw = String(root.path || "").trim()
-    if (raw === "") return false
-    const pathValue = raw.replace(/\/+$/u, "") || "/"
-    return def === pathValue || (pathValue === "/" ? def.startsWith("/") : def.startsWith(`${pathValue}/`))
-  })
-}
-
-export function draftRootsProblem(roots, defaultRoot) {
-  for (const root of roots || []) {
-    const raw = String(root.path || "").trim()
-    if (raw === "" && String(root.label || "").trim() === "") continue
-    const problem = validRemotePath(raw)
-    if (problem !== "") return t("machines.directory-0", [problem])
-  }
-  const def = String(defaultRoot || "").trim()
-  if (def === "") return ""
-  const problem = validRemotePath(def)
-  if (problem !== "") return t("machines.default-directory-0", [problem])
-  return draftDefaultRootInside(def, roots) ? "" : t("machines.default-directory-outside-roots")
-}
-
 function draftSummaryText(result) {
   if (result.ok) return t("machines.test-passed")
   const code = typeof result.errorCode === "string" ? result.errorCode : ""
   if (result.needsTrust || code === "HOST_KEY_UNKNOWN") return t("machines.host-key-pending-confirmation")
   if (result.state === "host_key_changed" || code === "HOST_KEY_CHANGED") return t("machines.host-key-changed-connection-blocked")
-  const roots = result.steps && typeof result.steps === "object" ? result.steps.roots : null
-  if (roots && !roots.ok && (code === "ROOT_NOT_FOUND" || code === "PATH_DENIED")) return t("machines.draft-test-roots-failed")
   if (code === "AUTH_FAILED") return t("machines.draft-test-auth-failed")
   if (code === "MACHINE_OFFLINE") return t("machines.draft-test-offline")
   if (code === "TIMEOUT") return t("machines.draft-test-timeout")
   if (code === "CANCELLED") return t("machines.draft-test-cancelled")
   return t("machines.connection-test-failed")
-}
-
-function rootCodeText(code) {
-  const key = `machines.draft-root-${String(code || "bad")}`
-  const text = t(key)
-  return text === key ? String(code || "") : text
 }
 
 function draftStepsNode(result) {
@@ -95,7 +51,6 @@ function draftStepsNode(result) {
     ["auth", t("machines.sign-in"), stepWord(steps.auth), stepTone(steps.auth)],
     ["probe", t("machines.probe"), stepWord(steps.probe), stepTone(steps.probe)],
   ]
-  if (steps.roots) specs.push(["roots", t("machines.directories-permissions"), stepWord(steps.roots), stepTone(steps.roots)])
   for (const [key, label, word, tone] of specs) {
     const row = el("div", "machine-step")
     row.dataset.step = key
@@ -104,21 +59,6 @@ function draftStepsNode(result) {
     wrap.append(row)
   }
   return wrap
-}
-
-function draftRootFailures(result) {
-  const roots = result.steps && typeof result.steps === "object" ? result.steps.roots : null
-  if (!roots || roots.ok) return []
-  const lines = []
-  if (Array.isArray(roots.items)) {
-    for (const item of roots.items) {
-      if (item && item.ok === false) lines.push(`${item.path}: ${rootCodeText(item.code)}`)
-    }
-  }
-  if (roots.defaultRoot && roots.defaultRoot.ok === false) {
-    lines.push(`${roots.defaultRoot.path}: ${rootCodeText(roots.defaultRoot.code)}`)
-  }
-  return lines
 }
 
 function draftTrustBox(result, onConfirm, busy) {
@@ -168,10 +108,6 @@ export function draftTestPanel(input) {
   head.setAttribute("role", result.ok ? "status" : "alert")
   wrap.append(head)
   wrap.append(draftStepsNode(result))
-  for (const line of draftRootFailures(result)) {
-    const item = el("p", "panel-note is-fail machine-draft-root-fail", line)
-    wrap.append(item)
-  }
   if (typeof result.error === "string" && result.error !== "" && result.error !== summary) {
     wrap.append(el("p", "machine-wizard-note machine-draft-detail", result.error))
   }

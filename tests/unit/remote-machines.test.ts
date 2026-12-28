@@ -7,6 +7,7 @@ import { after, before, test } from "node:test"
 import { createFocusActorService } from "../../src/focus/service.ts"
 import { createRoleService } from "../../src/focus/roles.ts"
 import { createRemoteCodingToolDefinitions, remoteToolProfile, type RemoteToolRuntime } from "../../src/machines/remote-tools.ts"
+import { validateRemoteDirectory } from "../../src/machines/remote-env.ts"
 import { verifyRemoteChecks } from "../../src/machines/remote-verify.ts"
 import { MachineService } from "../../src/machines/service.ts"
 import { knownHostsFile, machinesSecretsFile } from "../../src/machines/secrets.ts"
@@ -63,8 +64,9 @@ async function setupRemote(fixture: SshdFixture, name = "dev-box", tags: string[
   const readonlyDir = path.join(root, "readonly")
   mkdirSync(workDir, { recursive: true })
   mkdirSync(readonlyDir, { recursive: true })
+  writeFileSync(path.join(root, "outside.txt"), "outside-sibling\n")
   writeFileSync(path.join(workDir, "hello.txt"), "remote-hello\n")
-  symlinkSync("/etc/hostname", path.join(workDir, "escape"))
+  symlinkSync(path.join(root, "outside.txt"), path.join(workDir, "escape"))
   const db = openMemoryDb(":memory:")
   const service = new MachineService({ db, ctrlRoot: root })
   const created = service.create({
@@ -74,8 +76,6 @@ async function setupRemote(fixture: SshdFixture, name = "dev-box", tags: string[
     username: "root",
     auth: { type: "key", privateKey: fixture.clientKey },
     tags,
-    roots: [{ path: workDir, access: "rw" }, { path: readonlyDir, access: "ro" }],
-    defaultRoot: workDir,
   })
   const machineId = String(created.id)
   const tested = await service.test(machineId)
@@ -154,8 +154,6 @@ test("machine_manage is a single read-only control-plane tool in P1", async () =
     host: "10.0.0.5",
     username: "dev",
     tags: ["dev"],
-    roots: [{ path: "/srv/app", access: "rw" }],
-    defaultRoot: "/srv/app",
   })
   const tool = createMachineManageTool({ db, ctrlRoot: root })
   const list = await tool.execute({ action: "list" }, TOOL_CTX)
@@ -297,20 +295,25 @@ async function checkRemoteToolBasics(
   assert.equal(cancelled.isError, true)
   assert.match(`${cancelled.thrown ?? cancelled.text}`, /CANCELLED|aborted/u)
   const escape = await runTool(fixture, tools, "read", { path: "escape" }, setup.workDir)
-  assert.equal(escape.isError, true)
-  assert.match(escape.thrown ?? escape.text, /PATH_DENIED/u)
-  const dotdot = await runTool(fixture, tools, "read", { path: "../../etc/passwd" }, setup.workDir)
-  assert.match(dotdot.thrown ?? dotdot.text, /PATH_DENIED/u)
-  const roWrite = await runTool(fixture, tools, "write", { path: `${setup.readonlyDir}/no.txt`, content: "x" }, setup.workDir)
-  assert.match(roWrite.thrown ?? roWrite.text, /PATH_DENIED/u)
-  assert.equal(existsSync(path.join(setup.readonlyDir, "no.txt")), false)
+  assert.equal(escape.isError, false, escape.thrown ?? escape.text)
+  assert.equal(escape.text.trim(), "outside-sibling")
+  const dotdot = await runTool(fixture, tools, "read", { path: "../outside.txt" }, setup.workDir)
+  assert.equal(dotdot.isError, false, dotdot.thrown ?? dotdot.text)
+  assert.equal(dotdot.text.trim(), "outside-sibling")
+  const outsideWrite = await runTool(fixture, tools, "write", { path: `${setup.readonlyDir}/no.txt`, content: "x" }, setup.workDir)
+  assert.equal(outsideWrite.isError, false, outsideWrite.thrown ?? outsideWrite.text)
+  assert.equal(readFileSync(path.join(setup.readonlyDir, "no.txt"), "utf8"), "x")
+  const absoluteWrite = await runTool(fixture, tools, "write", { path: path.join(setup.root, "outside-write.txt"), content: "y" }, setup.workDir)
+  assert.equal(absoluteWrite.isError, false, absoluteWrite.thrown ?? absoluteWrite.text)
+  assert.equal(readFileSync(path.join(setup.root, "outside-write.txt"), "utf8"), "y")
   const missing = await runTool(fixture, tools, "read", { path: "missing.txt" }, setup.workDir)
   assert.equal(missing.isError, true)
+  assert.match(missing.thrown ?? missing.text, /PATH_DENIED|not found/u)
   const leak = JSON.stringify([read, write, edit, bash, failed, listed])
   assert.equal(leak.includes(fixture.clientKey.slice(0, 40)), false)
 }
 
-test("real sshd remote tools cover read/write/edit/bash, failures, timeout, cancel, escapes, policy and reconnect", async (t) => {
+test("real sshd remote tools cover read/write/edit/bash, failures, timeout, cancel, OS permissions, policy and reconnect", async (t) => {
   const fixture = skipWithoutSshd(t)
   if (fixture === undefined) return
   const setup = await setupRemote(fixture, "tools-box")
@@ -362,7 +365,7 @@ test("real sshd remote tools cover read/write/edit/bash, failures, timeout, canc
 
 function remoteFocusService(setup: RemoteSetup, runtime: FakeFocusActorRuntime) {
   const openedSpecs: FocusActorSpec[] = []
-  const dispatches: Array<{ machineId?: string; machineName?: string; roleId?: string; focusId: string }> = []
+  const dispatches: Array<{ cwd?: string; machineId?: string; machineName?: string; roleId?: string; focusId: string }> = []
   const originalOpen = runtime.open.bind(runtime)
   runtime.open = async (spec) => {
     openedSpecs.push(spec)
@@ -386,76 +389,169 @@ function remoteFocusService(setup: RemoteSetup, runtime: FakeFocusActorRuntime) 
   return { service, openedSpecs, dispatches }
 }
 
+test("validateRemoteDirectory distinguishes invalid path, missing, non-directory and SSH failures", async (t) => {
+  const fixture = skipWithoutSshd(t)
+  if (fixture === undefined) return
+  const setup = await setupRemote(fixture, "errors-box")
+  try {
+    const machine = setup.service.get(setup.machineId)
+    assert.ok(machine)
+    await assert.rejects(
+      () => validateRemoteDirectory(machine, setup.root, "relative/path"),
+      /PATH_DENIED: path must be an absolute remote path/u,
+    )
+    await assert.rejects(
+      () => validateRemoteDirectory(machine, setup.root, `${setup.workDir}/missing`),
+      /ROOT_NOT_FOUND: remote working directory does not exist/u,
+    )
+    await assert.rejects(
+      () => validateRemoteDirectory(machine, setup.root, `${setup.workDir}/hello.txt`),
+      /ROOT_NOT_FOUND: remote working directory is not a directory/u,
+    )
+    assert.equal(await validateRemoteDirectory(machine, setup.root, setup.readonlyDir), setup.readonlyDir)
+    setup.service.update(setup.machineId, { username: "ctrl-no-such-user" })
+    const badAuth = setup.service.get(setup.machineId)
+    assert.ok(badAuth)
+    await assert.rejects(
+      () => validateRemoteDirectory(badAuth, setup.root, setup.workDir),
+      /AUTH_FAILED/u,
+    )
+    setup.service.update(setup.machineId, { username: "root" })
+    const online = setup.service.get(setup.machineId)
+    assert.ok(online)
+    fixture.stop()
+    try {
+      await assert.rejects(
+        () => validateRemoteDirectory(online, setup.root, setup.workDir),
+        /MACHINE_OFFLINE|CONNECTION_LOST/u,
+      )
+    } finally {
+      await fixture.restart()
+    }
+    const untrusted = setup.service.create({
+      name: "untrusted-validate",
+      host: "127.0.0.1",
+      port: fixture.port,
+      username: "root",
+      auth: { type: "key", privateKey: fixture.clientKey },
+      tags: ["dev"],
+    })
+    const untrustedMachine = setup.service.get(String(untrusted.id))
+    assert.ok(untrustedMachine)
+    await assert.rejects(
+      () => validateRemoteDirectory(untrustedMachine, setup.root, setup.workDir),
+      /HOST_KEY_UNKNOWN/u,
+    )
+  } finally {
+    setup.db.close()
+    rmTreeSync(setup.root)
+  }
+})
+
 test("Focus open binds remote machine plus cwd, validates policy and propagates location to workers", async (t) => {
   const fixture = skipWithoutSshd(t)
   if (fixture === undefined) return
   const setup = await setupRemote(fixture, "focus-box")
   const runtime = new FakeFocusActorRuntime()
   const { service, openedSpecs, dispatches } = remoteFocusService(setup, runtime)
-  const focus = await service.openFocus({
-    title: "remote focus",
-    goal: "work on remote",
-    stages: ["开始", "结束"],
-    role: setup.roleId,
-    machine: setup.machineId,
-    cwd: setup.workDir,
-  })
-  assert.equal(focus.machineId, setup.machineId)
-  assert.equal(focus.machineName, "focus-box")
-  assert.equal(focus.cwd, setup.workDir)
-  assert.ok(openedSpecs[0]?.machineId === setup.machineId)
-  assert.ok(openedSpecs[0]?.systemPrompt?.includes("[执行位置]"))
-  assert.ok(openedSpecs[0]?.systemPrompt?.includes("focus-box"))
-  const messageText = runtime.messagesOf(focus.id)[0]?.text ?? ""
-  assert.match(messageText, /\[执行位置\]/u)
-  assert.match(messageText, new RegExp(setup.workDir.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"))
-  const inspect = service.inspectFocus(focus.id) as { machineId?: string; machineName?: string; cwd: string }
-  assert.equal(inspect.machineId, setup.machineId)
-  assert.equal(inspect.machineName, "focus-box")
-  assert.equal(inspect.cwd, setup.workDir)
-  const dispatchTool = service.createToolsForFocus(focus.id).find((tool) => tool.name === "dispatch_subagent")
-  assert.ok(dispatchTool)
-  const dispatched = await dispatchTool.execute({ task: "do remote work" }, TOOL_CTX)
-  assert.equal(dispatched.ok, true)
-  assert.equal(dispatches[0]?.machineId, setup.machineId)
-  assert.equal(dispatches[0]?.machineName, "focus-box")
-  assert.equal(dispatches[0]?.roleId, setup.roleId)
-  assert.equal(dispatches[0]?.focusId, focus.id)
-  const localRole = await setup.roleService.createRole({ name: "local-only-focus", workdir: setup.root })
-  const localFocus = await service.openFocus({ title: "local focus", goal: "local", stages: ["开始", "结束"], role: localRole.id })
-  assert.equal(localFocus.machineId, undefined)
-  assert.equal(localFocus.cwd, setup.root)
-  await assert.rejects(
-    () => service.openFocus({ title: "no role", goal: "x", stages: ["开始", "结束"], machine: setup.machineId, cwd: setup.workDir }),
-    /PERMISSION_DENIED/u,
-  )
-  const untrusted = setup.service.create({
-    name: "untrusted-box",
-    host: "127.0.0.1",
-    port: fixture.port,
-    username: "root",
-    tags: ["dev"],
-    roots: [{ path: setup.workDir, access: "rw" }],
-    defaultRoot: setup.workDir,
-  })
-  const untrustedPolicy = { ...setup.policy, machines: { ...setup.policy.machines, mode: "any" as const, default: "local" } }
-  await setup.roleService.updateRole(setup.roleId, { machinePolicy: untrustedPolicy })
-  await assert.rejects(
-    () => service.openFocus({ title: "untrusted", goal: "x", stages: ["开始", "结束"], role: setup.roleId, machine: String(untrusted.id), cwd: setup.workDir }),
-    /HOST_KEY_UNKNOWN/u,
-  )
-  await setup.roleService.updateRole(setup.roleId, { machinePolicy: setup.policy })
-  await assert.rejects(
-    () => service.openFocus({ title: "outside", goal: "x", stages: ["开始", "结束"], role: setup.roleId, machine: setup.machineId, cwd: "/etc" }),
-    /PATH_DENIED/u,
-  )
-  await assert.rejects(
-    () => service.openFocus({ title: "missing cwd", goal: "x", stages: ["开始", "结束"], role: setup.roleId, machine: setup.machineId, cwd: `${setup.workDir}/missing` }),
-    /ROOT_NOT_FOUND/u,
-  )
-  runtime.close()
-  setup.db.close()
-  rmTreeSync(setup.root)
+  try {
+    const focus = await service.openFocus({
+      title: "remote focus",
+      goal: "work on remote",
+      stages: ["开始", "结束"],
+      role: setup.roleId,
+      machine: setup.machineId,
+      cwd: setup.workDir,
+    })
+    assert.equal(focus.machineId, setup.machineId)
+    assert.equal(focus.machineName, "focus-box")
+    assert.equal(focus.cwd, setup.workDir)
+    assert.ok(openedSpecs[0]?.machineId === setup.machineId)
+    assert.ok(openedSpecs[0]?.systemPrompt?.includes("[执行位置]"))
+    assert.ok(openedSpecs[0]?.systemPrompt?.includes("focus-box"))
+    const messageText = runtime.messagesOf(focus.id)[0]?.text ?? ""
+    assert.match(messageText, /\[执行位置\]/u)
+    assert.match(messageText, new RegExp(setup.workDir.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"))
+    const inspect = service.inspectFocus(focus.id) as { machineId?: string; machineName?: string; cwd: string }
+    assert.equal(inspect.machineId, setup.machineId)
+    assert.equal(inspect.machineName, "focus-box")
+    assert.equal(inspect.cwd, setup.workDir)
+    const dispatchTool = service.createToolsForFocus(focus.id).find((tool) => tool.name === "dispatch_subagent")
+    assert.ok(dispatchTool)
+    const dispatched = await dispatchTool.execute({ task: "do remote work" }, TOOL_CTX)
+    assert.equal(dispatched.ok, true)
+    assert.equal(dispatches[0]?.machineId, setup.machineId)
+    assert.equal(dispatches[0]?.machineName, "focus-box")
+    assert.equal(dispatches[0]?.roleId, setup.roleId)
+    assert.equal(dispatches[0]?.focusId, focus.id)
+    const overridden = await dispatchTool.execute({ task: "override cwd", cwd: setup.readonlyDir }, TOOL_CTX)
+    assert.equal(overridden.ok, true, overridden.output)
+    assert.equal(dispatches.length, 2)
+    assert.equal(dispatches[1]?.cwd, setup.readonlyDir)
+    const badOverride = await dispatchTool.execute({ task: "bad override", cwd: `${setup.workDir}/missing-worker` }, TOOL_CTX)
+    assert.equal(badOverride.ok, false)
+    assert.match(badOverride.output, /ROOT_NOT_FOUND.*remote working directory does not exist/u)
+    assert.equal(dispatches.length, 2)
+    const sameCwd = await dispatchTool.execute({ task: "same cwd", cwd: focus.cwd }, TOOL_CTX)
+    assert.equal(sameCwd.ok, true)
+    assert.equal(dispatches.length, 3)
+  } finally {
+    runtime.close()
+    setup.db.close()
+    rmTreeSync(setup.root)
+  }
+})
+
+test("remote focus cwd validation uses SSH and update checks the same rules", async (t) => {
+  const fixture = skipWithoutSshd(t)
+  if (fixture === undefined) return
+  const setup = await setupRemote(fixture, "focus-cwd-box")
+  const runtime = new FakeFocusActorRuntime()
+  const { service } = remoteFocusService(setup, runtime)
+  try {
+    const base = { title: "remote focus", goal: "work on remote", stages: ["开始", "结束"], role: setup.roleId, machine: setup.machineId }
+    const focus = await service.openFocus({ ...base, cwd: setup.workDir })
+    const roleWorkdirFocus = await service.openFocus({ ...base, title: "role workdir" })
+    assert.equal(roleWorkdirFocus.cwd, setup.workDir)
+    const noCwdRole = await setup.roleService.createRole({ name: "no-cwd-role", machinePolicy: setup.policy })
+    await assert.rejects(
+      () => service.openFocus({ ...base, role: noCwdRole.id }),
+      /ROOT_NOT_FOUND: remote cwd is required for machine focus-cwd-box; enter an absolute working directory/u,
+    )
+    const localRole = await setup.roleService.createRole({ name: "local-only-focus", workdir: setup.root })
+    const localFocus = await service.openFocus({ title: "local focus", goal: "local", stages: ["开始", "结束"], role: localRole.id })
+    assert.equal(localFocus.machineId, undefined)
+    assert.equal(localFocus.cwd, setup.root)
+    await assert.rejects(
+      () => service.openFocus({ title: "no role", goal: "x", stages: ["开始", "结束"], machine: setup.machineId, cwd: setup.workDir }),
+      /PERMISSION_DENIED/u,
+    )
+    const untrusted = setup.service.create({ name: "untrusted-box", host: "127.0.0.1", port: fixture.port, username: "root", tags: ["dev"] })
+    const anyPolicy = { ...setup.policy, machines: { ...setup.policy.machines, mode: "any" as const, default: "local" } }
+    await setup.roleService.updateRole(setup.roleId, { machinePolicy: anyPolicy })
+    await assert.rejects(
+      () => service.openFocus({ ...base, title: "untrusted", machine: String(untrusted.id) }),
+      /HOST_KEY_UNKNOWN/u,
+    )
+    await setup.roleService.updateRole(setup.roleId, { machinePolicy: setup.policy })
+    const outsideFocus = await service.openFocus({ ...base, title: "outside", cwd: "/etc" })
+    assert.equal(outsideFocus.cwd, "/etc")
+    await assert.rejects(() => service.openFocus({ ...base, title: "missing", cwd: `${setup.workDir}/missing` }), /ROOT_NOT_FOUND: remote working directory does not exist/u)
+    await assert.rejects(() => service.openFocus({ ...base, title: "file", cwd: `${setup.workDir}/hello.txt` }), /ROOT_NOT_FOUND: remote working directory is not a directory/u)
+    const moved = await service.updateFocus({ focusId: focus.id, cwd: setup.readonlyDir })
+    assert.equal(moved.ok, true)
+    assert.equal(moved.ok && moved.focus.cwd, setup.readonlyDir)
+    const badMove = await service.updateFocus({ focusId: focus.id, cwd: `${setup.workDir}/missing-update` })
+    assert.equal(badMove.ok, false)
+    assert.match(!badMove.ok ? badMove.error : "", /ROOT_NOT_FOUND.*remote working directory does not exist/u)
+    const fileMove = await service.updateFocus({ focusId: focus.id, cwd: `${setup.workDir}/hello.txt` })
+    assert.equal(fileMove.ok, false)
+    assert.match(!fileMove.ok ? fileMove.error : "", /ROOT_NOT_FOUND.*remote working directory is not a directory/u)
+  } finally {
+    runtime.close()
+    setup.db.close()
+    rmTreeSync(setup.root)
+  }
 })
 
 test("remote acceptance checks run command, file and git on the workspace while deploy/url stay local", async (t) => {

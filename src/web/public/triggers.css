@@ -1563,30 +1563,6 @@
   display: none;
 }
 
-.machine-root-editor {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.machine-root-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
-  min-width: 0;
-  padding: var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-}
-
-@media (min-width: 621px) {
-  .machine-root-row {
-    grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1fr) auto;
-    align-items: center;
-  }
-}
-
 .machine-wizard-actions {
   display: flex;
   align-items: center;
@@ -1933,10 +1909,6 @@
   }
   .machine-card:hover {
     background: var(--card-bg-hover);
-  }
-  .machine-root-remove:hover:not(:disabled) {
-    border-color: var(--line-strong);
-    color: var(--fg);
   }
 }
 

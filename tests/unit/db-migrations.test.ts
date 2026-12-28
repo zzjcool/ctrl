@@ -261,7 +261,7 @@ test("migrations past schema 38 add deliverable and acked_by to focus and focus_
       if (item.version > 38) continue
       applied.run(item.version, item.name, stamp)
     }
-    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65])
+    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66])
     for (const table of ["focus", "focus_archive"]) {
       const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>).map((row) =>
         String(row.name ?? ""),
@@ -317,3 +317,42 @@ function schemaVersionOf(db: DatabaseSync): number {
   const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()
   return Number.parseInt(String(row?.value ?? ""), 10)
 }
+
+test("migration 66 clears stored roots and default_root while preserving machine rows", () => {
+  const file = tempDbFile()
+  try {
+    const legacy = new DatabaseSync(file)
+    legacy.exec("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)")
+    legacy.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    legacy.exec(
+      "CREATE TABLE machines (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL DEFAULT 22, " +
+        "username TEXT NOT NULL, credential_ref TEXT, tags_json TEXT NOT NULL DEFAULT '[]', roots_json TEXT NOT NULL DEFAULT '[]', " +
+        "default_root TEXT NOT NULL DEFAULT '', policy_json TEXT NOT NULL DEFAULT '{}', state TEXT NOT NULL DEFAULT 'unknown', " +
+        "health_json TEXT, host_key_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)",
+    )
+    const stamp = "2026-01-01T00:00:00.000Z"
+    const applied = legacy.prepare("INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)")
+    for (const item of MEMORY_MIGRATIONS) {
+      if (item.version < 66) applied.run(item.version, item.name, stamp)
+    }
+    legacy.prepare("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '65')").run()
+    legacy.prepare(
+      "INSERT INTO machines(id, name, kind, host, port, username, tags_json, roots_json, default_root, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run("mach-old", "old-box", "ssh", "127.0.0.1", 22, "root", '["dev"]', '[{"path":"/srv/app","access":"rw"}]', "/srv/app", stamp, stamp)
+    legacy.close()
+    const db = openMemoryDb(file)
+    try {
+      assert.equal(SCHEMA_VERSION, 66)
+      assert.equal(Number(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value), 66)
+      const row = db.prepare("SELECT name, tags_json, roots_json, default_root FROM machines WHERE id = 'mach-old'").get() as Record<string, unknown>
+      assert.equal(row.name, "old-box")
+      assert.equal(row.tags_json, '["dev"]')
+      assert.equal(row.roots_json, "[]")
+      assert.equal(row.default_root, "")
+    } finally {
+      db.close()
+    }
+  } finally {
+    cleanup(file)
+  }
+})

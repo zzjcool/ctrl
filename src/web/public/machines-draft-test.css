@@ -13,8 +13,7 @@
   overflow-wrap: anywhere;
 }
 
-.machine-draft-error,
-.machine-draft-root-fail {
+.machine-draft-error {
   margin: 0;
 }
 
