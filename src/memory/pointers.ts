@@ -73,6 +73,22 @@ export interface ListMemoryPointersOptions {
   includeLegacy?: boolean
 }
 
+export interface MemoryTimelineStamp {
+  id: string
+  createdAt: string
+  updatedAt: string
+}
+
+export function compareMemoryTimeline(left: MemoryTimelineStamp, right: MemoryTimelineStamp): number {
+  const leftTime = left.updatedAt > left.createdAt ? left.updatedAt : left.createdAt
+  const rightTime = right.updatedAt > right.createdAt ? right.updatedAt : right.createdAt
+  if (leftTime !== rightTime) return leftTime < rightTime ? 1 : -1
+  if (left.updatedAt !== right.updatedAt) return left.updatedAt < right.updatedAt ? 1 : -1
+  if (left.createdAt !== right.createdAt) return left.createdAt < right.createdAt ? 1 : -1
+  if (left.id === right.id) return 0
+  return left.id < right.id ? -1 : 1
+}
+
 export interface UpdateMemoryPointerInput {
   pinned?: boolean
   note?: string

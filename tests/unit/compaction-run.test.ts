@@ -636,11 +636,18 @@ test("a run whose ops are all withdrawn by rollback leaves the library exactly a
   }
 })
 
-test("the contract text names every proposal tool and the guard phrasings", () => {
+test("the contract text names every memory tool, direct writes and the guard phrasings", () => {
   const contract = { COMPACTION_CONTRACT }
   for (const phrase of ["memory_keep", "memory_merge", "memory_supersede", "memory_retire", "memory_edge", "memory_promote"]) {
     assert.match(contract.COMPACTION_CONTRACT, new RegExp(phrase))
   }
   assert.match(contract.COMPACTION_CONTRACT, /Invented ids are rejected/)
   assert.match(contract.COMPACTION_CONTRACT, /keep every number, every path and every command line/)
+  assert.match(contract.COMPACTION_CONTRACT, /target=agents_md writes directly into AGENTS\.md/)
+  assert.match(contract.COMPACTION_CONTRACT, /Pinned, high-importance and keeper rows can be retired/)
+  assert.match(contract.COMPACTION_CONTRACT, /Decisions are never retired/)
+  assert.match(contract.COMPACTION_CONTRACT, /Use those ids directly with memory_keep/)
+  assert.match(contract.COMPACTION_CONTRACT, /Do not call recall\(mode=ls\) to find or list the batch/)
+  assert.doesNotMatch(contract.COMPACTION_CONTRACT, /only files a proposal/i)
+  assert.doesNotMatch(contract.COMPACTION_CONTRACT, /human must approve/i)
 })

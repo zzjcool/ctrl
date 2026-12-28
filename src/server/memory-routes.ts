@@ -11,8 +11,8 @@ import { wakeActorQuestion } from "./question-actor-wake.ts"
 import { getArchivedFocus, listArchivedFocus } from "../memory/focus-archive.ts"
 import { focusIdsBlockedOnQuestion } from "../memory/focus-lookup.ts"
 import { clampLimit } from "../memory/index.ts"
-import { MEMORY_STATES, addMemory, deleteMemory, isMemoryKind, isMemoryState, listMemories, updateMemory } from "../memory/memories.ts"
-import { addMemoryPointer, deleteMemoryPointer, getMemoryPointer, getMemoryPointerByLegacyId, listMemoryPointers, memoryPointerLegacyIds, updateMemoryPointer, type MemoryPointer } from "../memory/pointers.ts"
+import { MAX_MEMORY_LIMIT_HARD, MEMORY_STATES, addMemory, deleteMemory, isMemoryKind, isMemoryState, listMemories, updateMemory } from "../memory/memories.ts"
+import { addMemoryPointer, compareMemoryTimeline, deleteMemoryPointer, getMemoryPointer, getMemoryPointerByLegacyId, listMemoryPointers, memoryPointerLegacyIds, updateMemoryPointer, type MemoryPointer } from "../memory/pointers.ts"
 import { purgeMemory } from "../memory/memory-tombstone.ts"
 import type { MemoryRow, MemoryState } from "../memory/memories.ts"
 import { QUESTION_ANSWERED, QUESTION_NOTE_MAX, QUESTION_OPEN, WITHDRAWN_QUESTION_FOCUS_REASON, answerQuestion, formatAnswerMessage, formatClosedMessage, getQuestion, listQuestions, openQuestionCount, withdrawQuestion } from "../memory/questions.ts"
@@ -553,25 +553,47 @@ function pointerView(pointer: MemoryPointer): Record<string, unknown> {
 function pointerStateIncluded(states: readonly MemoryState[] | undefined): boolean {
   return states === undefined || states.length === 0 || states.includes("live")
 }
-function pointerListOptions(url: URL, query: string, limit: number | undefined) {
+function pointerListOptions(url: URL, query: string) {
   const tag = (url.searchParams.get("tag") ?? "").trim()
   const pinnedRaw = (url.searchParams.get("pinned") ?? "").trim().toLowerCase()
   const pinned = pinnedRaw === "1" || pinnedRaw === "true" ? true : pinnedRaw === "0" || pinnedRaw === "false" ? false : undefined
-  return { ...(query === "" ? {} : { query }), ...(tag === "" ? {} : { tag }), ...(pinned === undefined ? {} : { pinned }), ...(limit === undefined ? {} : { limit }) }
+  return { ...(query === "" ? {} : { query }), ...(tag === "" ? {} : { tag }), ...(pinned === undefined ? {} : { pinned }) }
 }
 function listMemoriesPayload(db: DatabaseSync, url: URL) {
   const query = (url.searchParams.get("query") ?? "").trim()
   const kind = (url.searchParams.get("kind") ?? "").trim()
   if (kind !== "" && kind !== "pointer" && !isMemoryKind(kind)) throw new HttpError(400, "kind must be one of fact, preference, decision, event, skill, lesson")
   const state = memoryStateParam(url)
-  const limit = intParam(url.searchParams.get("limit"))
-  const pointers = pointerStateIncluded(state) && (kind === "" || kind === "pointer") ? listMemoryPointers(db, pointerListOptions(url, query, limit)) : []
-  const covered = memoryPointerLegacyIds(db)
-  const oldLimit = limit !== undefined ? Math.min(100, Math.max(1, limit) + covered.size) : covered.size > 0 ? Math.min(100, 20 + covered.size) : undefined
-  const rows = listMemories(db, { ...(query !== "" ? { query } : {}), ...(kind !== "" && kind !== "pointer" ? { kind } : {}), ...(state !== undefined ? { states: state } : {}), ...(oldLimit !== undefined ? { limit: oldLimit } : {}) }).filter((row) => !covered.has(row.id))
-  const pointerViews = pointers.map(pointerView)
-  const memories = [...pointerViews, ...rows.map(memoryView)].slice(0, limit === undefined ? 20 : Math.max(1, Math.min(limit, 100)))
-  return { memories, count: memories.length, ...(pointerViews.length > 0 ? { pointers: pointerViews } : {}) }
+  const rawLimit = intParam(url.searchParams.get("limit"))
+  const limit = rawLimit === undefined ? 20 : Math.max(1, Math.min(Math.trunc(rawLimit), 100))
+  const pointersAllowed = pointerStateIncluded(state) && (kind === "" || kind === "pointer")
+  const pointers = pointersAllowed ? listMemoryPointers(db, pointerListOptions(url, query)) : []
+  const pointerIds = new Set(pointers.map((pointer) => pointer.id))
+  const covered = pointersAllowed ? memoryPointerLegacyIds(db) : new Set<string>()
+  const rows = kind === "pointer" ? [] : listMemories(db, {
+    ...(query !== "" ? { query } : {}),
+    ...(kind !== "" ? { kind } : {}),
+    ...(state !== undefined ? { states: state } : {}),
+    limit: Math.min(MAX_MEMORY_LIMIT_HARD, limit + covered.size),
+  }).filter((row) => !covered.has(row.id) && !pointerIds.has(row.id))
+  const entries = [
+    ...pointers.map((pointer) => timelineEntry(pointerView(pointer), true)),
+    ...rows.map((row) => timelineEntry(memoryView(row), false)),
+  ].sort(compareMemoryTimeline)
+  const memories: Array<Record<string, unknown>> = []
+  const selectedPointers: Array<Record<string, unknown>> = []
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    if (seen.has(entry.id)) continue
+    seen.add(entry.id)
+    memories.push(entry.view)
+    if (entry.pointer) selectedPointers.push(entry.view)
+    if (memories.length >= limit) break
+  }
+  return { memories, count: memories.length, ...(selectedPointers.length > 0 ? { pointers: selectedPointers } : {}) }
+}
+function timelineEntry(view: Record<string, unknown>, pointer: boolean) {
+  return { id: String(view.id ?? ""), createdAt: String(view.createdAt ?? ""), updatedAt: String(view.updatedAt ?? ""), pointer, view }
 }
 async function updatePointerRoute(db: DatabaseSync, pointer: MemoryPointer, body: Record<string, unknown>) {
   if (body.pinned !== undefined && typeof body.pinned !== "boolean") throw new HttpError(400, "pinned must be a boolean")

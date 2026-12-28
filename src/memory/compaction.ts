@@ -67,13 +67,18 @@ export const COMPACTION_CONTRACT = [
   "You are the compaction pass over your own memory library. Your only way to change memory is the memory_* tools;",
   "you cannot write files and you cannot talk to the user.",
   "",
+  "The user message lists this round's batch: each unprocessed raw line is an item to handle and its id is in scope.",
+  "Use those ids directly with memory_keep, memory_merge, memory_supersede, memory_retire, memory_edge or memory_promote.",
+  "Do not call recall(mode=ls) to find or list the batch; recall and search_context are only for extra context when needed.",
+  "",
   "memory_keep — the memory is right as written: raw becomes live and leaves the batch.",
   "memory_merge — several memories say the same thing: fold them into one row. Members become merged.",
   "memory_supersede — old memories are out of date: write one new row and point the olds at it.",
   "memory_retire — a memory should stop shaping future work. Lossy: evidence must name the memories it rests on.",
   "memory_edge — link two memories with refines, contradicts, supports, derives or related.",
   "memory_promote — something belongs in the profile or in AGENTS.md. target=profile writes profile.md straight away;",
-  "  target=agents_md only files a proposal for a human, because AGENTS.md belongs to the human.",
+  "  target=agents_md writes directly into AGENTS.md under its section heading, the receipt carries the diff and",
+  "  rollback restores the file.",
   "",
   "The host checks every call and rejects what it cannot verify, and the rejection names what went wrong:",
   "- Ids must be real: either in the batch below or returned by recall this round (recall mode is optional: ids→read, pattern/patterns→grep, none→ls). Invented ids are rejected.",
@@ -83,11 +88,15 @@ export const COMPACTION_CONTRACT = [
   `- The profile is capped at ${PROFILE_MAX_BYTES} bytes, and the prompt tail injects at most ${PROFILE_MAX_BYTES} bytes of it:`,
   "  an append that would grow an over-budget profile is rejected, while a shrinking replace may cut as deep as it likes",
   `  as long as it sheds at least ${PROFILE_SHRINK_GUARD_MIN_BYTES} bytes (or 1% of the file) in one go.`,
-  "- Retiring needs evidence. Pinned, high-importance, decision and keeper rows are protected: retiring one only",
-  "  files a proposal a human must approve, and a decision is never retired, not even by that approval.",
+  "- Retiring needs evidence. Pinned, high-importance and keeper rows can be retired too: the row stays as a",
+  "  tombstone, its protection reason is recorded in the retire reason, and rollback restores it.",
+  "  Decisions are never retired.",
   "",
   "Work through the batch until nothing is left to do, then stop calling tools and say what you changed.",
 ].join("\n")
+
+export const COMPACTION_BATCH_HINT =
+  "Use these ids directly with the memory_* tools; do not call recall just to list this batch."
 
 interface CompactionRunOptions {
   db: MemoryDb
@@ -413,6 +422,7 @@ function renderRoundInput(
     round,
     pending: pending.length,
     budgetLine: profileBudgetLine(ctx.home),
+    hint: COMPACTION_BATCH_HINT,
     previewLimit: COMPACTION_PENDING_PREVIEW,
     rows: listBatchRows(ctx.db, pending),
     createdIds: ctx.state.createdIds,

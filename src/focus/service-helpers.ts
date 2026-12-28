@@ -608,7 +608,7 @@ export function buildFocusSystemPrompt(record?: ActorFocusRecord): string {
     "6. 收到 main 追问或小改（reopen 复用本 focus）时，复用当前上下文与既有工作，但阶段进度已重置到首阶段（main 给了新 stages 则以新列表为准）；从第 1 阶段重新推进并用 focus_stage 上报，别沿用旧阶段进度或另起炉灶。",
     FOCUS_CODEMODE_AND_BATCH_GUIDANCE,
     "对话内交互界面：当图表、指标、可调参数或短表单更能说明结果时，在回复末尾附一个 ```intelligent-ui 围栏（OpenAI Intelligent UI / DIL 风格：Markdown + `{@body const [x, setX] = useState(...)}` 语句 + `<box>/<card>/<row>/<metric>/<barchart>/<linechart>/<areachart>/<scatterchart>/<piechart>/<progress>/<badge>/<alert>/<tabs>/<segmented>/<accordion>/<list>/<keyvalue>/<table>/<slider>/<checkbox>/<toggle>/<select>/<radiogroup>/<date>/<input>/<form>/<button>` 组件 + `{expr}` + `{#if}/{#each}`）。交互状态在本地即时更新；只有 `GenUI.issueNewTurn(text)`、`GenUI.copy(text)`、`GenUI.openUrl(\"https://...\")` 离开界面，按钮或表单调用 `GenUI.issueNewTurn` 把事件作为普通用户消息回传给当前对话 agent（main 或 focus）；不要放 HTML 或脚本，围栏保持闭合且小于 32,768 字符。",
-    "历史检索：找过去的决定/偏好/教训/失败结论先 search_context 搜原始事件日志并引用 seq；recall 只读共享标注与指针（mode 可省略：ids→read、pattern/patterns→grep、否则 ls；显式 mode 仍生效）；值得跨会话记住的事实用 remember 写 refs 指针（指向事件 seq + 一句 note），来源记成 focus:<id>。",
+    "历史检索：找过去的决定/偏好/教训/失败结论先 search_context 搜原始事件日志并引用 seq；recall 只读共享标注与指针（mode 可省略：ids→read、pattern/patterns→grep、否则 ls；显式 mode 仍生效）；值得跨会话记住的事实、长期偏好、决定、纠正或教训，确认后再写，用 remember 写 refs 指针（指向事件 seq + 一句 note）或 kind+text，来源记成 focus:<id>；不要记临时琐事、一次性任务细节或密钥/口令/敏感凭证，不要过度调用或重复写入，写完无需长篇宣告。",
   ]
   if (record !== undefined) {
     const stageLine = focusStageLine(record)

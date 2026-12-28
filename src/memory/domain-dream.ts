@@ -173,6 +173,7 @@ interface CompactionRoundInput {
   round: number
   pending: number
   budgetLine: string
+  hint?: string
   previewLimit: number
   rows: readonly string[]
   createdIds: readonly string[]
@@ -183,6 +184,7 @@ interface CompactionRoundInput {
 export function renderCompactionRoundInput(input: CompactionRoundInput): string {
   const lines = [
     `round ${input.round}: ${input.pending} unprocessed raw memories are left in this batch.`,
+    ...(input.hint === undefined || input.hint === "" ? [] : [input.hint]),
     input.budgetLine,
     `unprocessed raw (${input.previewLimit} at most):`,
   ]
