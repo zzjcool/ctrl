@@ -26,6 +26,10 @@
   color: var(--fg-faint);
 }
 
+.machine-metrics[data-metrics-stale="true"] .machine-metric-value {
+  color: var(--fg-muted);
+}
+
 .machine-metric-value {
   display: inline-flex;
   align-items: flex-start;

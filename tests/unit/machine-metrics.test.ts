@@ -7,6 +7,9 @@ import { openMemoryDb } from "../../src/memory/db.ts"
 import { MachineService } from "../../src/machines/service.ts"
 import {
   MACHINE_METRICS_CACHE_TTL_MS,
+  MACHINE_METRICS_FAILURE_MAX_MS,
+  MACHINE_METRICS_FAILURE_TTL_MS,
+  MACHINE_METRICS_MAX_CONCURRENT,
   MACHINE_METRICS_SSH_TIMEOUT_MS,
   computeCpuPercent,
   computeNetRates,
@@ -221,8 +224,11 @@ test("collector caches samples per machine for the ttl and deduplicates concurre
   assert.equal(a.cpuPercent, 7)
   assert.equal(b.cpuPercent, 7)
   assert.equal(collector.ttlMs, 100)
-  assert.equal(MACHINE_METRICS_CACHE_TTL_MS, 4000)
-  assert.equal(MACHINE_METRICS_SSH_TIMEOUT_MS, 6000)
+  assert.equal(MACHINE_METRICS_CACHE_TTL_MS, 800)
+  assert.equal(MACHINE_METRICS_FAILURE_TTL_MS, 1500)
+  assert.equal(MACHINE_METRICS_FAILURE_MAX_MS, 8000)
+  assert.equal(MACHINE_METRICS_SSH_TIMEOUT_MS, 5000)
+  assert.equal(MACHINE_METRICS_MAX_CONCURRENT, 4)
 })
 
 test("collector bounds ssh concurrency, times out slow samples and normalizes failures", async () => {
@@ -290,6 +296,60 @@ test("offline and disabled machines skip ssh sampling", async () => {
   assert.equal(calls, 0)
 })
 
+test("collector negatively caches failures with exponential backoff and resets after success", async () => {
+  let now = 10_000
+  let calls = 0
+  let mode: "fail" | "ok" = "fail"
+  const collector = createMachineMetricsCollector({
+    ctrlRoot: "/tmp/none",
+    now: () => now,
+    cacheTtlMs: 800,
+    sampleRemote: async () => {
+      calls += 1
+      if (mode === "fail") throw machineFailure("MACHINE_OFFLINE", "hidden failure detail")
+      return sampleOf(calls)
+    },
+  })
+  const machine = remoteMachine("mach-backoff")
+  const first = await collector.sample(machine)
+  assert.equal(first.available, false)
+  assert.equal(first.error, "OFFLINE")
+  assert.equal(calls, 1)
+  now += 1_400
+  const cachedFirst = await collector.sample(machine)
+  assert.equal(cachedFirst.error, "OFFLINE")
+  assert.equal(calls, 1, "failure is cached inside the retry window")
+  now += 200
+  const second = await collector.sample(machine)
+  assert.equal(second.error, "OFFLINE")
+  assert.equal(calls, 2)
+  now += 2_900
+  const cachedSecond = await collector.sample(machine)
+  assert.equal(cachedSecond.error, "OFFLINE")
+  assert.equal(calls, 2, "second failure backs off longer")
+  now += 200
+  mode = "ok"
+  const recovered = await collector.sample(machine)
+  assert.equal(recovered.available, true)
+  assert.equal(calls, 3)
+  now += 500
+  const cachedGood = await collector.sample(machine)
+  assert.equal(cachedGood, recovered)
+  assert.equal(calls, 3)
+  now += 400
+  const fresh = await collector.sample(machine)
+  assert.equal(fresh.available, true)
+  assert.equal(calls, 4)
+  now += 900
+  mode = "fail"
+  const afterReset = await collector.sample(machine)
+  assert.equal(afterReset.available, false)
+  assert.equal(calls, 5)
+  now += 1_400
+  await collector.sample(machine)
+  assert.equal(calls, 5, "success resets the failure backoff to the first step")
+})
+
 test("service audit paginates with total and metrics uses the injected collector", async (t: TestContext) => {
   const root = mkdtempSync(path.join(tmpdir(), "ctrl-machine-metrics-unit-"))
   chmodSync(root, 0o700)
@@ -327,7 +387,7 @@ test("service audit paginates with total and metrics uses the injected collector
   assert.equal(metrics.machineId, "local")
   assert.equal(metrics.available, true)
   assert.equal(metrics.cpuPercent, 42)
-  assert.equal(metrics.ttlMs, 4000)
+  assert.equal(metrics.ttlMs, 800)
   await assert.rejects(() => service.metrics("missing"), /machine not found/u)
 })
 

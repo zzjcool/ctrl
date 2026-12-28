@@ -2,8 +2,10 @@ import type { Machine } from "../shared/machine-types.ts"
 import { LOCAL_MACHINE_ID, LOCAL_SSH_AUTH_REF } from "../shared/machine-types.ts"
 import { classifySshStderr, execSsh, isMachineFailure, readPinnedHostKey } from "./ssh.ts"
 
-export const MACHINE_METRICS_CACHE_TTL_MS = 4_000
-export const MACHINE_METRICS_SSH_TIMEOUT_MS = 6_000
+export const MACHINE_METRICS_CACHE_TTL_MS = 800
+export const MACHINE_METRICS_FAILURE_TTL_MS = 1_500
+export const MACHINE_METRICS_FAILURE_MAX_MS = 8_000
+export const MACHINE_METRICS_SSH_TIMEOUT_MS = 5_000
 export const MACHINE_METRICS_MAX_CONCURRENT = 4
 export const MACHINE_METRICS_LOCAL_MAX_AGE_MS = 15_000
 export const MACHINE_METRICS_SCRIPT_DELAY_MS = 1_000
@@ -351,12 +353,53 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Pr
   })
 }
 
+interface MetricCacheEntry {
+  cache: MachineMetricsSample | null
+  cachedAt: number
+  inflight: Promise<MachineMetricsSample> | null
+  failures: number
+}
+
+function metricFailureTtl(failures: number): number {
+  const step = Math.max(0, Math.min(failures - 1, 3))
+  return Math.min(MACHINE_METRICS_FAILURE_MAX_MS, MACHINE_METRICS_FAILURE_TTL_MS * 2 ** step)
+}
+
+function createMetricSampler(
+  sampleOne: (machine: Machine) => Promise<MachineMetricsSample>,
+  now: () => number,
+  ttlMs: number,
+): (machine: Machine) => Promise<MachineMetricsSample> {
+  const entries = new Map<string, MetricCacheEntry>()
+  return async (machine) => {
+    const existing = entries.get(machine.id)
+    const entry = existing ?? { cache: null, cachedAt: 0, inflight: null, failures: 0 }
+    if (existing === undefined) entries.set(machine.id, entry)
+    if (entry.inflight !== null) return entry.inflight
+    if (entry.cache !== null) {
+      const age = now() - entry.cachedAt
+      if (entry.cache.available && age < ttlMs) return entry.cache
+      if (!entry.cache.available && age < metricFailureTtl(entry.failures)) return entry.cache
+    }
+    const pending = sampleOne(machine)
+    entry.inflight = pending
+    try {
+      const result = await pending
+      entry.cache = result
+      entry.cachedAt = now()
+      entry.failures = result.available ? 0 : Math.min(entry.failures + 1, 4)
+      return result
+    } finally {
+      if (entry.inflight === pending) entry.inflight = null
+    }
+  }
+}
+
 export function createMachineMetricsCollector(options: MachineMetricsCollectorOptions): MachineMetricsCollector {
   const now = options.now ?? Date.now
   const ttlMs = Math.max(0, Math.floor(options.cacheTtlMs ?? MACHINE_METRICS_CACHE_TTL_MS))
   const timeoutMs = Math.max(1, Math.floor(options.sshTimeoutMs ?? MACHINE_METRICS_SSH_TIMEOUT_MS))
   const maxConcurrent = Math.max(1, Math.floor(options.maxConcurrent ?? MACHINE_METRICS_MAX_CONCURRENT))
-  const entries = new Map<string, { cache: MachineMetricsSample | null; cachedAt: number; inflight: Promise<MachineMetricsSample> | null }>()
   const queue: Array<() => void> = []
   let active = 0
   const remoteConfig: RemoteExecConfig = {
@@ -368,7 +411,6 @@ export function createMachineMetricsCollector(options: MachineMetricsCollectorOp
   }
   const sampleLocal = options.sampleLocal ?? (() => defaultLocalSample(now()))
   const sampleRemote = options.sampleRemote ?? ((machine: Machine) => defaultRemoteSample(machine, remoteConfig))
-
   const acquire = (): Promise<void> => {
     if (active < maxConcurrent) {
       active += 1
@@ -386,7 +428,6 @@ export function createMachineMetricsCollector(options: MachineMetricsCollectorOp
     const next = queue.shift()
     if (next !== undefined) next()
   }
-
   const sampleOne = async (machine: Machine): Promise<MachineMetricsSample> => {
     if (machine.kind === "local" || machine.id === LOCAL_MACHINE_ID) {
       try {
@@ -410,24 +451,6 @@ export function createMachineMetricsCollector(options: MachineMetricsCollectorOp
       release()
     }
   }
-
-  const sample = async (machine: Machine): Promise<MachineMetricsSample> => {
-    const existing = entries.get(machine.id)
-    const entry = existing ?? { cache: null, cachedAt: 0, inflight: null }
-    if (existing === undefined) entries.set(machine.id, entry)
-    if (entry.inflight !== null) return entry.inflight
-    if (entry.cache !== null && now() - entry.cachedAt < ttlMs) return entry.cache
-    const pending = sampleOne(machine)
-    entry.inflight = pending
-    try {
-      const result = await pending
-      entry.cache = result
-      entry.cachedAt = now()
-      return result
-    } finally {
-      if (entry.inflight === pending) entry.inflight = null
-    }
-  }
-
+  const sample = createMetricSampler(sampleOne, now, ttlMs)
   return { sample, ttlMs, timeoutMs }
 }

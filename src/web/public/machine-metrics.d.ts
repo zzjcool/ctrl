@@ -1,5 +1,7 @@
 export const MACHINE_METRICS_POLL_MS: number
 
+export const MACHINE_METRICS_BACKOFF_MAX_MS: number
+
 export const MACHINE_METRICS_UNAVAILABLE: string
 
 export interface MachineMetrics {
@@ -27,6 +29,8 @@ export interface RollingMetricValue {
   update: (text: string, ariaLabel?: string) => void
   disconnect: () => void
 }
+
+export function metricBackoffMs(failures: unknown): number
 
 export function normalizeMachineMetrics(raw: unknown): MachineMetrics
 

@@ -1,7 +1,14 @@
 import { attachNumeric } from "./status-digits.js"
 
-export const MACHINE_METRICS_POLL_MS = 4000
+export const MACHINE_METRICS_POLL_MS = 1000
+export const MACHINE_METRICS_BACKOFF_MAX_MS = 8000
 export const MACHINE_METRICS_UNAVAILABLE = "—"
+
+export function metricBackoffMs(failures) {
+  const count = Number.isFinite(failures) ? Math.floor(failures) : 0
+  if (count <= 0) return 0
+  return Math.min(MACHINE_METRICS_BACKOFF_MAX_MS, MACHINE_METRICS_POLL_MS * 2 ** Math.min(count, 3))
+}
 
 function finiteNumber(value) {
   return typeof value === "number" && Number.isFinite(value)

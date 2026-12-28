@@ -7,7 +7,7 @@ import { el, fill, retryButton } from "./web-utils.js"
 import { isRemoteMachine, machineNameOf, machineStateLabel, machineStateTone, normalizeMachine } from "./machine-common.js"
 import { configureMachineDetail, openMachineDetail } from "./machines-detail.js"
 import { mountMachineWizard } from "./machines-wizard.js"
-import { MACHINE_METRICS_POLL_MS, createRollingMetricValue, machineMetricTexts, normalizeMachineMetrics, unavailableMachineMetrics } from "./machine-metrics.js"
+import { MACHINE_METRICS_POLL_MS, createRollingMetricValue, machineMetricTexts, metricBackoffMs, normalizeMachineMetrics, unavailableMachineMetrics } from "./machine-metrics.js"
 
 const machinesState = { items: [], loaded: false, loading: false, error: "", status: "", testing: new Set(), wizard: false, metrics: new Map() }
 
@@ -18,6 +18,8 @@ let metricsRun = 0
 let metricsActive = false
 let activeMetricControllers = []
 let metricCards = new Map()
+const metricInflight = new Set()
+const metricHealth = new Map()
 
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
@@ -168,47 +170,71 @@ function stopMetrics() {
 }
 
 async function fetchMachineMetric(machine, run) {
-  let sample
+  if (metricInflight.has(machine.id)) return
+  const health = metricHealth.get(machine.id)
+  if (health && health.retryAt > Date.now()) return
+  metricInflight.add(machine.id)
+  let sample = null
+  let failed = false
   try {
     const data = await request(`${MACHINES_API}/${encodeURIComponent(machine.id)}/metrics`)
     sample = normalizeMachineMetrics(data)
+    failed = sample.available !== true
   } catch {
+    failed = true
     sample = unavailableMachineMetrics("FETCH_FAILED")
+  } finally {
+    metricInflight.delete(machine.id)
   }
   if (run !== metricsRun) return
-  machinesState.metrics.set(machine.id, sample)
+  if (!failed) {
+    metricHealth.delete(machine.id)
+    machinesState.metrics.set(machine.id, sample)
+    const card = metricCards.get(machine.id)
+    if (card) {
+      delete card.metricsRow.dataset.metricsStale
+      applyMetricCard(card, sample)
+    }
+    return
+  }
+  const failures = (metricHealth.get(machine.id)?.failures ?? 0) + 1
+  metricHealth.set(machine.id, { failures, retryAt: Date.now() + metricBackoffMs(failures) })
+  const previous = machinesState.metrics.get(machine.id)
   const card = metricCards.get(machine.id)
+  if (previous && previous.available) {
+    if (card) {
+      card.metricsRow.dataset.metricsStale = "true"
+      applyMetricCard(card, previous)
+    }
+    return
+  }
+  machinesState.metrics.set(machine.id, sample)
   if (card) applyMetricCard(card, sample)
 }
 
-async function fetchAllMetrics(run) {
+function fetchAllMetrics(run) {
   const items = machinesState.items.slice()
-  await Promise.all(items.map((machine) => fetchMachineMetric(machine, run)))
-  if (run !== metricsRun) return
+  for (const machine of items) void fetchMachineMetric(machine, run)
+  const ids = new Set(items.map((machine) => machine.id))
   for (const id of Array.from(machinesState.metrics.keys())) {
-    if (!items.some((machine) => machine.id === id)) machinesState.metrics.delete(id)
+    if (!ids.has(id)) machinesState.metrics.delete(id)
+  }
+  for (const id of Array.from(metricHealth.keys())) {
+    if (!ids.has(id)) metricHealth.delete(id)
   }
 }
 
-async function tickMetrics(run) {
+function tickMetrics(run) {
   metricsTimer = null
   if (run !== metricsRun) return
   if (!machinesPanelVisible()) {
     metricsActive = false
     return
   }
-  try {
-    await fetchAllMetrics(run)
-  } finally {
-    if (run !== metricsRun) return
-    if (!machinesPanelVisible()) {
-      metricsActive = false
-      return
-    }
-    metricsTimer = window.setTimeout(() => {
-      void tickMetrics(run)
-    }, MACHINE_METRICS_POLL_MS)
-  }
+  fetchAllMetrics(run)
+  metricsTimer = window.setTimeout(() => {
+    tickMetrics(run)
+  }, MACHINE_METRICS_POLL_MS)
 }
 
 function startMetrics(delay = 0) {
@@ -216,7 +242,7 @@ function startMetrics(delay = 0) {
   const run = metricsRun
   metricsActive = true
   metricsTimer = window.setTimeout(() => {
-    void tickMetrics(run)
+    tickMetrics(run)
   }, delay)
 }
 

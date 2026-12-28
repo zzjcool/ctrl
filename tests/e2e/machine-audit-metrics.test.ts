@@ -189,7 +189,7 @@ async function installMetricsMock(page: PageContext): Promise<void> {
       return {
         machineId: local ? 'local' : machineId,
         generatedAt: new Date().toISOString(),
-        ttlMs: 4000,
+        ttlMs: 800,
         available: true,
         sampledAt: new Date().toISOString(),
         cpuPercent: local ? 11.4 : 33.2,
@@ -540,6 +540,148 @@ test("expanded long audit lists virtualize rows while keeping the newest and old
       const list = detail.querySelector('#machine-audit-list')
       return !list.classList.contains('is-virtualized') && list.querySelectorAll('.machine-audit-row').length === 3
     })()`, 10_000)
+    assert.deepEqual(consoleErrors(fixture.devtools.events, from), [])
+  } finally {
+    await page.close()
+  }
+})
+
+async function installPollProbe(page: PageContext): Promise<void> {
+  await page.evaluate(`(() => {
+    window.__pollProbe = { localMode: 'ok', log: [], active: {}, maxActive: {}, seq: 0 }
+    const original = window.fetch.bind(window)
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    const handle = (url) => {
+      const local = url.includes('/machines/local/metrics')
+      const remote = url.includes('/machines/${machineId}/metrics')
+      if (!local && !remote) return null
+      const key = local ? 'local' : 'remote'
+      const probe = window.__pollProbe
+      const entry = { key, started: performance.now(), ended: 0, outcome: 'pending' }
+      probe.log.push(entry)
+      probe.active[key] = (probe.active[key] || 0) + 1
+      probe.maxActive[key] = Math.max(probe.maxActive[key] || 0, probe.active[key])
+      return (async () => {
+        await wait(remote ? 1400 : 20)
+        probe.active[key] -= 1
+        entry.ended = performance.now()
+        if (local && probe.localMode === 'fail') {
+          entry.outcome = 'fail'
+          return new Response(JSON.stringify({ machineId: 'local', generatedAt: new Date().toISOString(), ttlMs: 800, available: false, sampledAt: null, cpuPercent: null, memUsedBytes: null, memTotalBytes: null, memPercent: null, netRxBps: null, netTxBps: null, error: 'OFFLINE' }), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        entry.outcome = 'ok'
+        probe.seq += 1
+        return new Response(JSON.stringify({ machineId: local ? 'local' : '${machineId}', generatedAt: new Date().toISOString(), ttlMs: 800, available: true, sampledAt: new Date().toISOString(), cpuPercent: local ? 20 + (probe.seq % 30) : 55, memUsedBytes: 1024, memTotalBytes: 2048, memPercent: 50, netRxBps: 1024, netTxBps: 2048, error: null }), { status: 200, headers: { 'content-type': 'application/json' } })
+      })()
+    }
+    window.fetch = async (...args) => {
+      const input = args[0]
+      const url = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : '')
+      if (url.includes('/api/v1/machines/') && url.includes('/metrics')) {
+        const reply = handle(url)
+        if (reply) return reply
+      }
+      return original(...args)
+    }
+    return true
+  })()`)
+}
+
+async function pollProbe(page: PageContext): Promise<any> {
+  return await page.evaluate<any>(`JSON.parse(JSON.stringify(window.__pollProbe))`)
+}
+
+async function verifyMetricCadence(page: PageContext): Promise<void> {
+  await page.waitFor(`(() => { const p = window.__pollProbe; return p && p.log.filter((e) => e.key === 'local' && e.outcome === 'ok').length >= 4 })()`, 7000)
+  await page.waitFor(`(() => { const p = window.__pollProbe; return p && p.log.filter((e) => e.key === 'remote').length >= 2 })()`, 7000)
+  const probe = await pollProbe(page)
+  const local = probe.log.filter((entry: any) => entry.key === "local").slice(0, 4)
+  const gaps = local.slice(1).map((entry: any, index: number) => entry.started - local[index].started)
+  const average = gaps.reduce((total: number, gap: number) => total + gap, 0) / gaps.length
+  assert.ok(average >= 800 && average <= 1500, `local metrics average gap ${average}ms stays near one second`)
+  assert.equal(probe.maxActive.local, 1, "local requests never overlap")
+  assert.equal(probe.maxActive.remote, 1, "remote requests never stack while ssh is sampling")
+  const remote = probe.log.filter((entry: any) => entry.key === "remote")
+  assert.ok(remote.length >= 2)
+  assert.ok(remote[1].started >= remote[0].ended - 20, "a slow remote sample is never overlapped by the next one")
+}
+
+async function verifyFailureBackoff(page: PageContext): Promise<void> {
+  const before = await page.evaluate<any>(`(() => {
+    const row = document.querySelector('.machine-row[data-machine-id="local"]')
+    return {
+      value: row.querySelector('.machine-metric[data-metric="cpu"] .machine-metric-value').getAttribute('aria-label') || '',
+      count: window.__pollProbe.log.filter((e) => e.key === 'local').length,
+    }
+  })()`)
+  await page.evaluate(`(() => { window.__pollProbe.localMode = 'fail'; return true })()`)
+  await page.waitFor(`(() => {
+    const probe = window.__pollProbe
+    const entries = probe.log.filter((e) => e.key === 'local')
+    const row = document.querySelector('.machine-row[data-machine-id="local"]')
+    return entries.length > ${before.count} && entries[entries.length - 1].outcome === 'fail' && row.querySelector('.machine-metrics').dataset.metricsStale === 'true'
+  })()`, 4000)
+  const failed = await page.evaluate<any>(`(() => {
+    const entries = window.__pollProbe.log.filter((e) => e.key === 'local')
+    const row = document.querySelector('.machine-row[data-machine-id="local"]')
+    return {
+      value: row.querySelector('.machine-metric[data-metric="cpu"] .machine-metric-value').getAttribute('aria-label') || '',
+      started: entries[entries.length - 1].started,
+      count: entries.length,
+      state: row.querySelector('.machine-metrics').dataset.metricsState || '',
+    }
+  })()`)
+  assert.equal(failed.value, before.value, "a failed refresh keeps the last good metric value")
+  assert.equal(failed.state, "ready")
+  await new Promise((resolve) => setTimeout(resolve, 1300))
+  const held = await page.evaluate<any>(`window.__pollProbe.log.filter((e) => e.key === 'local').length`)
+  assert.equal(held, failed.count, "failure backoff skips the next one-second poll")
+  await page.evaluate(`(() => { window.__pollProbe.localMode = 'ok'; return true })()`)
+  await page.waitFor(`!document.querySelector('.machine-row[data-machine-id="local"] .machine-metrics').dataset.metricsStale`, 5000)
+  const recovered = await page.evaluate<any>(`(() => {
+    const entries = window.__pollProbe.log.filter((e) => e.key === 'local')
+    const last = entries[entries.length - 1]
+    return { started: last.started, outcome: last.outcome, count: entries.length }
+  })()`)
+  assert.equal(recovered.outcome, "ok")
+  assert.ok(recovered.count > failed.count, "the backed-off item retries after the window")
+  const gap = recovered.started - failed.started
+  assert.ok(gap >= 1700 && gap <= 5000, `retry gap ${gap}ms follows the two-second backoff`)
+}
+
+async function verifyVisibilityPause(page: PageContext): Promise<void> {
+  const before = await page.evaluate<any>(`(() => {
+    window.__visibilityProbe = 'hidden'
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => window.__visibilityProbe })
+    document.dispatchEvent(new Event('visibilitychange'))
+    return window.__pollProbe.log.length
+  })()`)
+  await new Promise((resolve) => setTimeout(resolve, 2200))
+  const hidden = await page.evaluate<any>(`({ count: window.__pollProbe.log.length, visibility: document.visibilityState })`)
+  assert.equal(hidden.visibility, "hidden")
+  assert.equal(hidden.count, before, "a hidden tab stops issuing metric requests")
+  const resumed = await page.evaluate<any>(`(() => {
+    window.__visibilityProbe = 'visible'
+    document.dispatchEvent(new Event('visibilitychange'))
+    return window.__pollProbe.log.length
+  })()`)
+  await page.waitFor(`window.__pollProbe.log.length > ${resumed}`, 3000)
+  const after = await pollProbe(page)
+  assert.equal(after.maxActive.local, 1)
+  assert.equal(after.maxActive.remote, 1)
+}
+
+test("machine metrics poll near one second without request stacking, pause hidden and preserve old values through backoff", { timeout: 45_000 }, async () => {
+  const from = fixture.devtools.events.length
+  const page = await openPage(fixture.devtools, fixture.url, DESKTOP, "light")
+  try {
+    await page.waitFor(`Boolean(document.querySelector('[data-work-open="machines"]'))`, 15_000)
+    await installPollProbe(page)
+    await openMachines(page)
+    await page.waitFor(`Boolean(document.querySelector('.machine-row[data-machine-id="local"]')) && Boolean(document.querySelector('.machine-row[data-machine-id="${machineId}"]'))`, 20_000)
+    await verifyMetricCadence(page)
+    await verifyFailureBackoff(page)
+    await verifyVisibilityPause(page)
     assert.deepEqual(consoleErrors(fixture.devtools.events, from), [])
   } finally {
     await page.close()

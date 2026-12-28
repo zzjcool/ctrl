@@ -4,11 +4,13 @@ import path from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import {
+  MACHINE_METRICS_BACKOFF_MAX_MS,
   MACHINE_METRICS_POLL_MS,
   formatMetricBytes,
   formatMetricPercent,
   formatMetricRate,
   machineMetricTexts,
+  metricBackoffMs,
   normalizeMachineMetrics,
   unavailableMachineMetrics,
 } from "../../src/web/public/machine-metrics.js"
@@ -17,6 +19,18 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../
 function publicText(name: string): string {
   return readFileSync(path.join(repoRoot, "src/web/public", name), "utf8")
 }
+
+test("metric polling is one second and failure backoff grows to a bounded ceiling", () => {
+  assert.equal(MACHINE_METRICS_POLL_MS, 1000)
+  assert.equal(MACHINE_METRICS_BACKOFF_MAX_MS, 8000)
+  assert.equal(metricBackoffMs(0), 0)
+  assert.equal(metricBackoffMs(-2), 0)
+  assert.equal(metricBackoffMs(1), 2000)
+  assert.equal(metricBackoffMs(2), 4000)
+  assert.equal(metricBackoffMs(3), 8000)
+  assert.equal(metricBackoffMs(9), 8000)
+  assert.equal(metricBackoffMs(Number.NaN), 0)
+})
 
 test("metric percent formatting stays bounded and unavailable values use an em dash", () => {
   assert.equal(formatMetricPercent(0), "0%")
@@ -96,13 +110,17 @@ test("machine cards reuse the status numeric rolling effect with fixed widths an
   const css = publicText("machine-metrics.css")
   const status = publicText("status-digits.js")
   assert.match(metrics, /import \{ attachNumeric \} from "\.\/status-digits\.js"/)
-  assert.match(metrics, /export const MACHINE_METRICS_POLL_MS = 4000/)
-  assert.equal(MACHINE_METRICS_POLL_MS, 4000)
+  assert.match(metrics, /export const MACHINE_METRICS_POLL_MS = 1000/)
+  assert.match(metrics, /export function metricBackoffMs\(failures\)/)
   assert.match(cards, /metricGroup\("cpu", "machines\.cpu", "percent"\)/)
   assert.match(cards, /metricGroup\("down", "machines\.net-down", "rate"\)/)
   assert.match(cards, /machinesPanelVisible/)
   assert.match(cards, /visibilitychange/)
   assert.match(cards, /MACHINE_METRICS_POLL_MS/)
+  assert.match(cards, /metricInflight\.has\(machine\.id\)/)
+  assert.match(cards, /metricBackoffMs\(failures\)/)
+  assert.match(cards, /dataset\.metricsStale = "true"/)
+  assert.match(css, /data-metrics-stale="true"/)
   assert.match(css, /\.machine-metric-value\[data-metric="percent"\]\s*\{[^}]*width:\s*calc\(4ch\)/)
   assert.match(css, /\.machine-metric-value\[data-metric="rate"\]\s*\{[^}]*width:\s*calc\(8ch \+ 4px\)/)
   assert.match(css, /\.machine-metric-value \.num-part \.num-cell\.is-rolling\s*\{[^}]*mask-image:\s*linear-gradient\(to bottom, transparent 0%, currentColor 30%, currentColor 70%, transparent 100%\)/)

@@ -220,7 +220,7 @@ async function verifyContractMachineLifecycle(id: string, privateKey: string): P
   assert.equal(localMetrics.status, 200)
   assert.equal(localMetrics.json.machineId, "local")
   assert.equal(typeof localMetrics.json.available, "boolean")
-  assert.equal(localMetrics.json.ttlMs, 4000)
+  assert.equal(localMetrics.json.ttlMs, 800)
   assert.equal(typeof localMetrics.json.generatedAt, "string")
   for (const key of ["cpuPercent", "memPercent", "netRxBps", "netTxBps"]) assert.ok(key in localMetrics.json)
   const remoteMetrics = await send("GET", `/api/v1/machines/${id}/metrics`)
