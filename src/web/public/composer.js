@@ -2,10 +2,10 @@ import { t, onLocaleChange } from "./i18n.js"
 import { api, apiRoot, messageOf, toast } from "./api.js"
 import { MAX_INPUT_HEIGHT, POLL_RUNNING_MS } from "./constants.js"
 import { addAttachment, attachmentList, composeMessage, composeMessageExact, putAttachments, setAttachChange, setAttachNotify, setPasteFormatter, takeAttachments } from "./composer-attach.js"
-import { attachmentMaxBytes, attachmentRejectReason, fileKind, rememberAttachment } from "./images.js"
+import { rememberAttachment, uploadPrecheckBytes } from "./images.js"
 import { state, els } from "./store.js"
 import { syncedNow } from "./time-sync.js"
-import { createProgress, uploadAttachment, uploadErrorMessage } from "./upload.js"
+import { collectTransferFiles, createProgress, isPreparedUpload, prepareUpload, uploadAttachment, uploadErrorMessage, uploadTooLargeError } from "./upload.js"
 import { setBusy, isComposingEnter } from "./web-utils.js"
 import { captureQuoteComposer, clearQuoteComposer, mountQuoteComposer, restoreQuoteComposer, syncQuoteComposerFromValue } from "./quote-composer.js"
 import { createComposerPaste } from "./composer-paste.js"
@@ -246,63 +246,159 @@ function attachProgress() {
   return createProgress({ box: els.composerProgress, bar: els.composerProgressBar, text: els.composerProgressText })
 }
 
+const uploadFailures = []
+
+let uploadFailureCounter = 0
+
+let attachBusy = false
+
+function uploadFailureName(file) {
+  return String(file && file.name ? file.name : t("composer.file"))
+}
+
+function uploadFailureRow(entry) {
+  const row = document.createElement("div")
+  row.className = "composer-upload-failure"
+  row.dataset.uploadFailure = entry.id
+  const text = document.createElement("span")
+  text.className = "composer-upload-failure-text"
+  text.textContent = t("composer.upload-failed-file-0-1", [entry.name, uploadErrorMessage(entry.error)])
+  text.title = text.textContent
+  const retry = document.createElement("button")
+  retry.type = "button"
+  retry.className = "composer-upload-failure-action"
+  retry.textContent = entry.busy ? t("composer.uploading") : t("composer.retry")
+  retry.disabled = entry.busy || attachBusy
+  retry.setAttribute("aria-label", t("composer.retry-upload-0", [entry.name]))
+  retry.addEventListener("click", () => { void retryUploadFailure(entry.id) })
+  const dismiss = document.createElement("button")
+  dismiss.type = "button"
+  dismiss.className = "composer-upload-failure-action"
+  dismiss.textContent = t("composer.dismiss")
+  dismiss.disabled = entry.busy
+  dismiss.setAttribute("aria-label", t("composer.dismiss-upload-error-for-0", [entry.name]))
+  dismiss.addEventListener("click", () => dismissUploadFailure(entry.id))
+  row.appendChild(text)
+  row.appendChild(retry)
+  row.appendChild(dismiss)
+  return row
+}
+
+function renderUploadFailures() {
+  const box = els.composerUploadFailures
+  if (!box) return
+  const rows = uploadFailures.map((entry) => uploadFailureRow(entry))
+  if (typeof box.replaceChildren === "function") box.replaceChildren(...rows)
+  else {
+    while (box.firstChild) box.removeChild(box.firstChild)
+    for (const row of rows) box.appendChild(row)
+  }
+  box.hidden = uploadFailures.length === 0
+  if (els.composer && els.composer.classList) els.composer.classList.toggle("has-upload-failures", uploadFailures.length > 0)
+}
+
+onLocaleChange(() => renderUploadFailures())
+
+function rememberUploadFailure(file, error, prepared) {
+  const entry = {
+    id: `upload-failure-${(uploadFailureCounter += 1)}`,
+    file,
+    prepared: prepared || null,
+    error,
+    name: uploadFailureName(file),
+    busy: false,
+  }
+  uploadFailures.push(entry)
+  renderUploadFailures()
+  return entry
+}
+
+function dismissUploadFailure(id) {
+  const at = uploadFailures.findIndex((entry) => entry.id === id)
+  if (at < 0) return
+  uploadFailures.splice(at, 1)
+  renderUploadFailures()
+  if (els.input && typeof els.input.focus === "function") els.input.focus()
+}
+
+async function retryUploadFailure(id) {
+  const entry = uploadFailures.find((item) => item.id === id)
+  if (!entry || entry.busy || attachBusy) return
+  entry.busy = true
+  attachBusy = true
+  els.composer.classList.add("is-attaching")
+  renderUploadFailures()
+  const progress = attachProgress()
+  try {
+    let file = entry.prepared || entry.file
+    progress.begin(entry.name)
+    if (!isPreparedUpload(file)) {
+      file = await prepareUpload(entry.file)
+      entry.prepared = file
+    }
+    progress.begin(file.name || entry.name)
+    const saved = await uploadAttachment(file, progress.feed)
+    rememberAttachment(saved.path, saved.bytes)
+    const kind = saved.kind === "image" ? "image" : saved.kind === "video" ? "video" : "file"
+    addAttachment({ path: saved.path, kind, bytes: saved.bytes })
+    const at = uploadFailures.indexOf(entry)
+    if (at >= 0) uploadFailures.splice(at, 1)
+  } catch (error) {
+    entry.error = error
+    toast(t("composer.upload-failed-0", [uploadErrorMessage(error)]))
+  } finally {
+    progress.end()
+    entry.busy = false
+    attachBusy = false
+    els.composer.classList.remove("is-attaching")
+    renderUploadFailures()
+  }
+}
+
 async function attachFiles(list) {
   const files = Array.from(list || []).filter((file) => file && typeof file === "object")
   if (files.length === 0) return
+  attachBusy = true
   els.composer.classList.add("is-attaching")
+  renderUploadFailures()
   const progress = attachProgress()
-  for (const file of files) {
-    const rejected = attachmentRejectReason(file)
-    if (rejected !== "") {
-      toast(rejected)
-      continue
+  try {
+    for (const raw of files) {
+      let file = raw
+      const limit = uploadPrecheckBytes(file)
+      if (Number(file.size) > limit) {
+        rememberUploadFailure(raw, uploadTooLargeError(limit), null)
+        toast(t("composer.0-exceeds-1-mb-and-was-not-uploaded", [file.name || t("composer.file"), Math.round(limit / (1024 * 1024))]))
+        continue
+      }
+      progress.begin(file.name)
+      try {
+        if (!isPreparedUpload(file)) file = await prepareUpload(raw)
+        progress.begin(file.name)
+        const saved = await uploadAttachment(file, progress.feed)
+        rememberAttachment(saved.path, saved.bytes)
+        const kind = saved.kind === "image" ? "image" : saved.kind === "video" ? "video" : "file"
+        addAttachment({ path: saved.path, kind, bytes: saved.bytes })
+      } catch (error) {
+        rememberUploadFailure(raw, error, isPreparedUpload(file) ? file : null)
+        toast(t("composer.upload-failed-0", [uploadErrorMessage(error)]))
+      } finally {
+        progress.end()
+      }
     }
-    const limit = attachmentMaxBytes(fileKind(file))
-    if (Number(file.size) > limit) {
-      toast(t("composer.0-exceeds-1-mb-and-was-not-uploaded", [file.name || t("composer.file"), Math.round(limit / (1024 * 1024))]))
-      continue
-    }
-    progress.begin(file.name)
-    try {
-      const saved = await uploadAttachment(file, progress.feed)
-      rememberAttachment(saved.path, saved.bytes)
-      const kind = saved.kind === "image" ? "image" : saved.kind === "video" ? "video" : "file"
-      addAttachment({ path: saved.path, kind, bytes: saved.bytes })
-    } catch (error) {
-      toast(t("composer.upload-failed-0", [uploadErrorMessage(error)]))
-    } finally {
-      progress.end()
-    }
+  } finally {
+    attachBusy = false
+    els.composer.classList.remove("is-attaching")
+    renderUploadFailures()
   }
-  els.composer.classList.remove("is-attaching")
 }
 
 function pastedImages(data) {
-  const files = []
-  if (!data) return files
-  if (data.files && data.files.length) {
-    for (const file of data.files) files.push(file)
-    return files
-  }
-  if (data.items) {
-    for (const item of data.items) {
-      if (item && item.kind === "file") {
-        const file = item.getAsFile ? item.getAsFile() : null
-        if (file) files.push(file)
-      }
-    }
-  }
-  return files
+  return collectTransferFiles(data)
 }
 
 function droppedImages(event) {
-  const data = event.dataTransfer
-  const files = []
-  if (!data || !data.files) return files
-  for (const file of data.files) {
-    if (file) files.push(file)
-  }
-  return files
+  return collectTransferFiles(event && event.dataTransfer)
 }
 
 let retrySend = { key: "", text: "" }

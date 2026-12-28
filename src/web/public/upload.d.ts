@@ -11,9 +11,21 @@ interface SavedAttachment {
   kind: "image" | "video" | "text" | "binary"
 }
 
+interface PreparedUpload {
+  prepared: true
+  name: string
+  type: string
+  size: number
+  bytes: ArrayBuffer
+}
+
 export function uploadErrorMessage(error: unknown): string
+export function uploadTooLargeError(limit: number): Error
 export function byteText(value: unknown): string
 export function percentText(loaded: unknown, total: unknown): string
 export function progressText(loaded: unknown, total: unknown): string
 export function createProgress(nodes: { box?: unknown; bar?: unknown; text?: unknown }): AttachProgress
+export function prepareUpload(file: unknown): Promise<PreparedUpload>
+export function isPreparedUpload(file: unknown): boolean
 export function uploadAttachment(file: unknown, onProgress?: (loaded: number, total: number) => void): Promise<SavedAttachment>
+export function collectTransferFiles(data: unknown): unknown[]

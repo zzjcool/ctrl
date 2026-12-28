@@ -4,6 +4,8 @@ export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp"]
 
 export const VIDEO_EXTENSIONS = ["mp4", "m4v", "mov", "webm", "3gp", "ogv"]
 
+export const AUDIO_EXTENSIONS = ["mp3", "wav", "ogg", "m4a", "flac", "aac"]
+
 export const TEXT_EXTENSIONS = [
   "md",
   "txt",
@@ -58,6 +60,7 @@ export const SERVABLE_EXTENSIONS: readonly string[] = [
   ...VIDEO_EXTENSIONS,
   ...TEXT_EXTENSIONS,
   ...BINARY_EXTENSIONS,
+  ...AUDIO_EXTENSIONS,
   FALLBACK_MEDIA_EXTENSION,
 ].filter((extension) => !BLOCKED_EXTENSIONS.includes(extension) && !EXECUTABLE_EXTENSIONS.includes(extension))
 

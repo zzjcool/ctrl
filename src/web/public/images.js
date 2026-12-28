@@ -43,6 +43,8 @@ export const TEXT_EXTENSIONS = [
 
 export const BINARY_EXTENSIONS = ["zip", "gz", "tar", "pdf", "docx", "xlsx", "pptx"]
 
+export const AUDIO_EXTENSIONS = ["mp3", "wav", "ogg", "m4a", "flac", "aac"]
+
 export const BLOCKED_EXTENSIONS = [
   "htm",
   "xhtml",
@@ -62,9 +64,14 @@ export const BLOCKED_EXTENSIONS = [
 
 export const EXECUTABLE_EXTENSIONS = ["htm", "svg", "svgz", "xml", "xhtml", "js", "mjs", "cjs"]
 
-export const SERVABLE_EXTENSIONS = [...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS, ...TEXT_EXTENSIONS, ...BINARY_EXTENSIONS, "bin"].filter(
-  (extension) => !BLOCKED_EXTENSIONS.includes(extension) && !EXECUTABLE_EXTENSIONS.includes(extension),
-)
+export const SERVABLE_EXTENSIONS = [
+  ...IMAGE_EXTENSIONS,
+  ...VIDEO_EXTENSIONS,
+  ...TEXT_EXTENSIONS,
+  ...BINARY_EXTENSIONS,
+  ...AUDIO_EXTENSIONS,
+  "bin",
+].filter((extension) => !BLOCKED_EXTENSIONS.includes(extension) && !EXECUTABLE_EXTENSIONS.includes(extension))
 
 export const ATTACHMENT_MARKER = /\[(image|file):([^\[\]\r\n]*)\]/g
 
@@ -76,6 +83,8 @@ export const ATTACHMENT_ACCEPT = [
   ...VIDEO_EXTENSIONS.map((extension) => `.${extension}`),
   ...TEXT_EXTENSIONS.map((extension) => `.${extension}`),
   ...BINARY_EXTENSIONS.map((extension) => `.${extension}`),
+  ...AUDIO_EXTENSIONS.map((extension) => `.${extension}`),
+  "audio/*",
   ".bin",
 ].join(",")
 
@@ -157,6 +166,17 @@ export function attachmentMaxBytes(kind) {
   if (kind === "image") return IMAGE_MAX_BYTES
   if (kind === "video") return VIDEO_MAX_BYTES
   return FILE_MAX_BYTES
+}
+
+export function uploadPrecheckBytes(file) {
+  if (!file || typeof file !== "object") return FILE_MAX_BYTES
+  const ext = bareExtension(file.name)
+  const type = String(file.type || "").toLowerCase().split(";")[0].trim()
+  if (IMAGE_EXTENSIONS.includes(ext) || type.startsWith("image/")) return IMAGE_MAX_BYTES
+  if (VIDEO_EXTENSIONS.includes(ext) || type.startsWith("video/")) return VIDEO_MAX_BYTES
+  const known = [...TEXT_EXTENSIONS, ...BINARY_EXTENSIONS, ...AUDIO_EXTENSIONS]
+  if (ext !== "" && known.includes(ext)) return attachmentMaxBytes(attachmentKind(ext))
+  return VIDEO_MAX_BYTES
 }
 
 export function mediaName(file) {

@@ -21,10 +21,82 @@
 }
 
 .composer-progress-text {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-family: var(--font-mono);
   font-size: var(--text-micro);
   color: var(--fg-faint);
+}
+
+.composer-upload-failures {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+}
+
+.composer-upload-failures[hidden] {
+  display: none;
+}
+
+.composer-upload-failure {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-micro);
+  color: var(--fail);
+}
+
+.composer-upload-failure-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.composer-upload-failure-action {
+  position: relative;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: inherit;
+  font-size: var(--text-micro);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.composer-upload-failure-action::after {
+  position: absolute;
+  inset: calc(-1 * var(--space-1));
+  content: "";
+}
+
+.composer-upload-failure-action:disabled {
+  color: var(--fg-faint);
+  cursor: default;
+}
+
+.composer-upload-failure-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .composer-upload-failure-action:hover:not(:disabled) {
+    color: var(--fg);
+  }
+}
+
+.composer-upload-failure-action:active:not(:disabled) {
+  color: var(--fg);
 }
 
 .user-file.is-invalid {

@@ -8,6 +8,7 @@ export const VIDEO_TYPES: string[]
 export const UNSUPPORTED_VIDEO_EXTENSIONS: string[]
 export const TEXT_EXTENSIONS: string[]
 export const BINARY_EXTENSIONS: string[]
+export const AUDIO_EXTENSIONS: string[]
 export const BLOCKED_EXTENSIONS: string[]
 export const EXECUTABLE_EXTENSIONS: string[]
 export const SERVABLE_EXTENSIONS: string[]
@@ -18,6 +19,7 @@ export function bareExtension(name: unknown): string
 export function attachmentKind(extension: unknown): "image" | "video" | "text" | "binary"
 export function fileKind(file: { name?: string; type?: string } | null | undefined): "image" | "video" | "text" | "binary"
 export function attachmentMaxBytes(kind: unknown): number
+export function uploadPrecheckBytes(file: { name?: string; type?: string } | null | undefined): number
 export function rememberAttachment(path: unknown, bytes: unknown): void
 export function attachmentBytes(path: unknown): number | undefined
 export function rememberAttachmentMeta(path: unknown, meta?: unknown, height?: unknown): void

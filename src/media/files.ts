@@ -3,6 +3,7 @@ import path from "node:path"
 import type { LlmClient, LlmCompleteRequest, LlmContentPart, LlmDelta, LlmMessage } from "../engine/durable.ts"
 import { VIDEO_EXTENSIONS, attachmentKind, bareExtension } from "./extensions.ts"
 import type { AttachmentKind } from "./extensions.ts"
+import { refineUploadTarget } from "./sniff.ts"
 import {
   UNSUPPORTED_VIDEO_EXTENSIONS,
   VIDEO_MAX_BYTES,
@@ -51,10 +52,14 @@ interface MediaRepresentation {
 
 export class AttachmentError extends Error {
   readonly status: number
-  constructor(status: number, message: string) {
+  readonly code: string | undefined
+  readonly params: string[] | undefined
+  constructor(status: number, message: string, code?: string, params?: string[]) {
     super(message)
     this.name = "AttachmentError"
     this.status = status
+    this.code = code
+    this.params = params
   }
 }
 
@@ -69,10 +74,10 @@ export function resolveFileUpload(name: string, contentType?: string): ResolvedU
   const declaredVideo = header.startsWith("video/")
   const mimeExtension = videoExtensionForMime(contentType)
   if (rawExtension !== undefined && UNSUPPORTED_VIDEO_EXTENSIONS.includes(rawExtension)) {
-    throw new AttachmentError(415, `unsupported video format: ${rawExtension}`)
+    throw new AttachmentError(415, `unsupported video format: ${rawExtension}`, "upload.unsupportedVideo", [`.${rawExtension}`])
   }
   if (declaredVideo && mimeExtension === undefined) {
-    throw new AttachmentError(415, `unsupported video format: ${header}`)
+    throw new AttachmentError(415, `unsupported video format: ${header}`, "upload.unsupportedVideo", [header])
   }
   let extension: string
   if (rawExtension !== undefined && VIDEO_EXTENSIONS.includes(rawExtension)) {
@@ -103,13 +108,20 @@ export function saveFile(input: {
   now?: Date
   contentType?: string
 }): SavedFile {
-  const target = resolveFileUpload(input.name, input.contentType)
-  const { extension, kind } = target
-  if (input.bytes.byteLength === 0) throw new AttachmentError(400, "file body is empty")
+  const resolved = resolveFileUpload(input.name, input.contentType)
+  const { extension, kind } = refineUploadTarget(resolved, input.bytes.subarray(0, 64))
+  if (input.bytes.byteLength === 0) throw new AttachmentError(400, "file body is empty", "upload.empty")
   const limit = fileMaxBytes(kind)
-  if (input.bytes.byteLength > limit) throw new AttachmentError(413, `file is over the ${limit}-byte limit`)
-  if (kind === "video" && !looksLikeVideo(extension, input.bytes.subarray(0, 12))) {
-    throw new AttachmentError(415, "invalid video content")
+  if (input.bytes.byteLength > limit) {
+    throw new AttachmentError(413, `file is over the ${limit}-byte limit`, "upload.tooLarge", [String(limit)])
+  }
+  const namedExtension = bareExtension(input.name)
+  const strictMismatch =
+    resolved.kind === "video" &&
+    (namedExtension === "webm" || namedExtension === "ogv") &&
+    resolved.extension !== extension
+  if (kind === "video" && (strictMismatch || !looksLikeVideo(extension, input.bytes.subarray(0, 12)))) {
+    throw new AttachmentError(415, "invalid video content", "upload.invalidVideo")
   }
   const saved = writeMedia(input.agentHome, extension, input.bytes, input.now)
   return { ...saved, kind }

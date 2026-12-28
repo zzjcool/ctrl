@@ -283,8 +283,11 @@ field stays the characters typed. A payload that is empty or only dots names not
 `附件标记无效` on `.user-file.is-invalid` in `--fail`.
 
 Uploading reports above the field, never over it: a `.composer-progress` band inside the composer
-box, a 4px `--line` track with an `--accent` fill, the percentage and the bytes (`42% · 512 KB / 1.2 MB`), hidden again when the last file is stored or refused. A refused type, an over-limit file and a
-failed request answer with the toast. A picture is requested as soon as its row is built, and its
+box, a 4px `--line` track with an `--accent` fill, the file name, the percentage and the bytes (`42% · 512 KB / 1.2 MB`), hidden again when the last file is stored or refused. A failed request keeps
+the successful chips and stands in a `.composer-upload-failures` `role="alert"` strip inside the
+composer box, one `.composer-upload-failure` row per failed file naming the file and reason in
+`--fail` with 重试 and 关闭 buttons, until that file succeeds or the row is dismissed; the same
+outcome also answers with the toast. A picture is requested as soon as its row is built, and its
 box is reserved before the bytes land; the frame drops that reservation the moment the picture lands
 and then ends on the picture's own last row, so the border never frames an empty band.
 

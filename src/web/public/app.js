@@ -652,14 +652,11 @@ function wireComposerEvents() {
   })
 
   els.composer.addEventListener("drop", (event) => {
-    els.composer.classList.remove("is-dragging")
-    const data = event.dataTransfer
-    const carriesFiles = Boolean(data && Array.from(data.types || []).includes("Files"))
-    if (!carriesFiles) return
     event.preventDefault()
+    els.composer.classList.remove("is-dragging")
     const files = droppedImages(event)
     if (files.length === 0) {
-      toast(t("app.no-uploadable-files-in-the-dropped-content"))
+      toast(t("upload.could-not-read-the-dropped-file-drag-the-file-it"))
       return
     }
     void attachFiles(files)

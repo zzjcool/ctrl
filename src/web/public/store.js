@@ -187,6 +187,7 @@ const els = {
   composerProgress: document.getElementById("composer-progress"),
   composerProgressBar: document.getElementById("composer-progress-bar"),
   composerProgressText: document.getElementById("composer-progress-text"),
+  composerUploadFailures: document.getElementById("composer-upload-failures"),
   input: document.getElementById("input"),
   hint: document.getElementById("composer-hint"),
   attach: document.getElementById("attach"),

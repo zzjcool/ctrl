@@ -304,7 +304,7 @@ async function acceptFile(
   try {
     name = decodeURIComponent(encoded)
   } catch {
-    throw new HttpError(400, "x-file-name must be percent-encoded")
+    throw new HttpError(400, "x-file-name must be percent-encoded", { code: "upload.invalidName" })
   }
   const saved = await saveUploadedFile(request, {
     agentHome: ctx.agentHome,

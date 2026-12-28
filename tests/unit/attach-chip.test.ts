@@ -248,7 +248,7 @@ test("the uploader reports the bytes it has sent, through xhr because fetch has 
   assert.match(upload, /new XMLHttpRequest\(\)/)
   assert.match(upload, /request\.upload\.addEventListener\("progress"/)
   assert.match(upload, /setRequestHeader\("x-file-name"/)
-  assert.match(upload, /encodeURIComponent\(String\(file\.name/)
+  assert.match(upload, /encodeURIComponent\(/)
   assert.equal(/fetch\(/.test(upload), false, "an upload reads its progress from xhr, not from fetch")
 
   const app = appSources()
@@ -281,7 +281,7 @@ test("the progress band sits above the field and is released when the last uploa
   assert.match(attach, /progress\.end\(\)/)
   assert.match(attach, /t\("composer\.0-exceeds-1-mb-and-was-not-uploaded"/)
   assert.match(attach, /t\("composer\.upload-failed-0"/)
-  assert.match(attach, /attachmentMaxBytes\(fileKind\(file\)\)/)
+  assert.match(attach, /uploadPrecheckBytes\(file\)/)
 })
 
 test("a pasted or dropped file of any kind reaches the same attach path", () => {
