@@ -62,13 +62,13 @@ test("the window starts after the consumed cursor and skips cancelled rows", () 
 })
 
 test("a queued message waits as a queue event and its consumed conversation row is never queued again", () => {
-  const queued: InboxEvent = { id: "q1", seq: 1, ts: "t", type: "queued_message", data: { text: "still waiting" } }
+  const queued: InboxEvent = { id: "q1", seq: 1, ts: "t", type: "queued_message", data: { text: "still waiting", clientMessageId: "web-q1" } }
   const delivered: InboxEvent = {
     id: "u2",
     seq: 2,
     ts: "t",
     type: "user_message",
-    data: { text: "still waiting", inboxConsumed: true, inboxQueuedSeq: 1 },
+    data: { text: "still waiting", inboxConsumed: true, inboxQueuedSeq: 1, clientMessageId: "web-q1" },
   }
   const legacy = event(3, "old queue row")
   assert.equal(isInboxQueuedMessage(queued), true)
@@ -78,6 +78,7 @@ test("a queued message waits as a queue event and its consumed conversation row 
     inboxMessagesIn([queued, delivered, legacy], { consumedSeq: 0 }).map((entry) => [entry.seq, entry.text, entry.source]),
     [[1, "still waiting", "queued"], [3, "old queue row", "legacy"]],
   )
+  assert.equal(inboxMessagesIn([queued, delivered, legacy], { consumedSeq: 0 })[0]?.clientMessageId, "web-q1")
   assert.deepEqual(inboxMessagesIn([queued, delivered, legacy], { consumedSeq: 1 }).map((entry) => entry.seq), [3])
 })
 

@@ -141,11 +141,24 @@ test("an out-of-order batch with duplicates and a replay lands strictly by seq o
 
 test("a confirmed row keeps its place above a still-pending optimistic copy", () => {
   reset()
-  queue.insertOptimisticUser("同一句")
-  queue.insertOptimisticUser("同一句")
-  timeline.appendEvents([{ seq: 11, ts: "2026-12-24T12:42:00.000Z", type: "user_message", data: { text: "同一句" } }])
+  queue.insertOptimisticUser("同一句", "web-1")
+  queue.insertOptimisticUser("同一句", "web-2")
+  timeline.appendEvents([{ seq: 11, ts: "2026-12-24T12:42:00.000Z", type: "user_message", data: { text: "同一句", clientMessageId: "web-1" } }])
   assert.deepEqual(labels(), ["user_message:11", "optimistic"])
-  timeline.appendEvents([{ seq: 12, ts: "2026-12-24T12:42:01.000Z", type: "user_message", data: { text: "同一句" } }])
+  timeline.appendEvents([{ seq: 12, ts: "2026-12-24T12:42:01.000Z", type: "user_message", data: { text: "同一句", clientMessageId: "web-2" } }])
   assert.deepEqual(labels(), ["user_message:11", "user_message:12"])
   assert.deepEqual(state.optimisticRows, [])
+  assert.equal(rowNodes("row-user").find((node) => node.dataset?.seq === "11")?.dataset.clientMessageId, "web-1")
+  assert.equal(rowNodes("row-user").find((node) => node.dataset?.seq === "12")?.dataset.clientMessageId, "web-2")
+})
+
+test("a replayed user event with the same seq never renders a second row", () => {
+  reset()
+  const event = { seq: 21, ts: "2026-12-24T12:43:00.000Z", type: "user_message", data: { text: "只显示一次", clientMessageId: "web-once" } }
+  timeline.appendEvents([event])
+  timeline.appendEvents([event])
+  timeline.appendEvents([{ seq: 22, ts: "2026-12-24T12:43:01.000Z", type: "assistant_message", data: { text: "收到" } }])
+  assert.deepEqual(labels(), ["user_message:21", "assistant_message:22"])
+  assert.equal(rowNodes("row-user").length, 1)
+  assert.equal(state.rows.length, 2)
 })

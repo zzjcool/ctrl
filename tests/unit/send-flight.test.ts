@@ -57,7 +57,7 @@ function rulesFor(source: string, selector: string): CssRule[] {
 
 test("the composer is emptied before the POST is awaited, not after it", () => {
   const send = functionSource("sendMessage")
-  const drawn = send.indexOf("insertOptimisticUser(text)")
+  const drawn = send.indexOf("insertOptimisticUser(text, key)")
   const cleared = send.indexOf('els.input.value = ""', drawn)
   const sent = send.indexOf('await api("/messages"')
   const inside = send.slice(send.indexOf("try {"), sent)

@@ -260,6 +260,20 @@ function idempotencyKeyOf(value: string | undefined): string | undefined {
   return key === "" ? undefined : key.slice(0, 128)
 }
 
+function existingClientMessageSeq(events: readonly SessionEvent[], key: string): number | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event === undefined || (event.type !== "queued_message" && event.type !== "user_message")) continue
+    const data = event.data as { clientMessageId?: unknown; inboxQueuedSeq?: unknown }
+    if (typeof data.clientMessageId !== "string" || data.clientMessageId !== key) continue
+    if (event.type === "user_message" && typeof data.inboxQueuedSeq === "number" && Number.isFinite(data.inboxQueuedSeq)) {
+      return Math.trunc(data.inboxQueuedSeq)
+    }
+    return event.seq
+  }
+  return undefined
+}
+
 function storeIdempotency(ctx: AppContext, state: InboxState, key: string | undefined, seq: number): void {
   const db = inboxDb(ctx)
   if (db === undefined) return
@@ -279,6 +293,13 @@ export function enqueueUserMessage(ctx: AppContext, input: InboxEnqueueInput): I
   if (hit !== undefined) {
     return { accepted: true, seq: hit.seq, pending: reserved, running, deduped: true }
   }
+  if (key !== undefined) {
+    const existing = existingClientMessageSeq(inboxEvents(ctx), key)
+    if (existing !== undefined) {
+      storeIdempotency(ctx, state, key, existing)
+      return { accepted: true, seq: existing, pending: reserved, running, deduped: true }
+    }
+  }
   if (inboxBackpressureReached(reserved, state.limit)) {
     bumpLoopMetric(inboxDb(ctx), "inboxRejected429")
     throw new HttpError(429, `the inbox already holds ${reserved} pending messages, its limit is ${state.limit}`, {
@@ -286,7 +307,8 @@ export function enqueueUserMessage(ctx: AppContext, input: InboxEnqueueInput): I
       limit: state.limit,
     })
   }
-  const event = openSession(LOG_ID, { home: ctx.agentHome }).append(draft("queued_message", { text }))
+  const queued = key === undefined ? { text } : { text, clientMessageId: key }
+  const event = openSession(LOG_ID, { home: ctx.agentHome }).append(draft("queued_message", queued))
   storeIdempotency(ctx, state, key, event.seq)
   ctx.eventBus?.publish("events.append", { seq: event.seq })
   publishInbox(ctx)
@@ -325,7 +347,16 @@ export function drainInbox(ctx: AppContext): void {
 }
 
 function canonicalInboxMessage(message: InboxMessage, event: SessionEvent): InboxMessage {
-  return { id: event.id, seq: event.seq, ts: event.ts, text: message.text }
+  const data = event.data as { clientMessageId?: unknown }
+  const stored = typeof data.clientMessageId === "string" && data.clientMessageId.trim() !== "" ? data.clientMessageId.trim() : undefined
+  const clientMessageId = stored ?? message.clientMessageId
+  return {
+    id: event.id,
+    seq: event.seq,
+    ts: event.ts,
+    text: message.text,
+    ...(clientMessageId === undefined ? {} : { clientMessageId }),
+  }
 }
 
 function materializeInboxMessages(ctx: AppContext, messages: readonly InboxMessage[]): { messages: InboxMessage[]; appended: SessionEvent[] } {
@@ -350,9 +381,10 @@ function materializeInboxMessages(ctx: AppContext, messages: readonly InboxMessa
       continue
     }
     const userDraft = makeUserMessage(message.text)
-    const data = userDraft.data as { text: string; inboxConsumed?: boolean; inboxQueuedSeq?: number }
+    const data = userDraft.data as { text: string; inboxConsumed?: boolean; inboxQueuedSeq?: number; clientMessageId?: string }
     data.inboxConsumed = true
     data.inboxQueuedSeq = message.seq
+    if (message.clientMessageId !== undefined) data.clientMessageId = message.clientMessageId
     const event = session.append(userDraft)
     appended.push(event)
     canonical.push(canonicalInboxMessage(message, event))

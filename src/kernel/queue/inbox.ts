@@ -23,6 +23,7 @@ export interface InboxMessage {
   ts: string
   text: string
   source?: "queued" | "legacy"
+  clientMessageId?: string
 }
 
 export interface InboxBatch {
@@ -97,6 +98,12 @@ export function isInboxUserMessage(event: InboxEvent): boolean {
   return text !== "" && !text.startsWith(INBOX_SYSTEM_PREFIX)
 }
 
+function clientMessageIdOf(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
 export function isInboxQueuedMessage(event: InboxEvent): boolean {
   if (event.type !== "queued_message") return false
   const data = event.data
@@ -113,8 +120,16 @@ export function inboxMessagesIn(events: readonly InboxEvent[], window: InboxWind
     if (cancelled.has(event.seq)) continue
     const queued = isInboxQueuedMessage(event)
     if (!queued && !isInboxUserMessage(event)) continue
-    const data = event.data as { text: string }
-    messages.push({ id: event.id, seq: event.seq, ts: event.ts, text: data.text, source: queued ? "queued" : "legacy" })
+    const data = event.data as { text: string; clientMessageId?: unknown }
+    const clientMessageId = clientMessageIdOf(data.clientMessageId)
+    messages.push({
+      id: event.id,
+      seq: event.seq,
+      ts: event.ts,
+      text: data.text,
+      source: queued ? "queued" : "legacy",
+      ...(clientMessageId === undefined ? {} : { clientMessageId }),
+    })
   }
   return messages.sort((left, right) => left.seq - right.seq)
 }

@@ -144,9 +144,9 @@ type Row = {
   callIds?: string[]
 }
 
-type Entry = { text: string; record: Row; sep: FakeNode | null; timer: number; unconfirmed: boolean }
+type Entry = { text: string; clientMessageId?: string; record: Row; sep: FakeNode | null; timer: number; unconfirmed: boolean }
 
-type Event = { seq?: number; type?: string; data?: { text?: string } }
+type Event = { seq?: number; type?: string; data?: { text?: string; clientMessageId?: string } }
 
 interface Ui {
   node: FakeNode
@@ -157,7 +157,7 @@ interface Ui {
     partialEl: { row: FakeNode } | null
     optimisticRows: Entry[]
   }
-  insert: (text: string) => Entry | null
+  insert: (text: string, clientMessageId?: string) => Entry | null
   drop: (entry: Entry | null) => boolean
   append: (events: Event[]) => void
   claim: (event: Event, record: Row) => boolean
@@ -226,7 +226,7 @@ function ui(): Ui {
     return { seq: event.seq, date: "2026-11-21", day: "2026-11-21", el: node }
   }
   const body = [
-    functionSource("optimisticUserRows"),
+    functionSource("optimisticUserRows"), functionSource("optimisticText"),
     functionSource("insertOptimisticUser"),
     functionSource("dropOptimisticUser"),
     functionSource("claimOptimisticUser"),
@@ -266,7 +266,7 @@ function ui(): Ui {
     scheduleStickToBottom: unknown,
     ttl: number,
   ) => {
-    insertOptimisticUser: (text: string) => Entry | null
+    insertOptimisticUser: (text: string, clientMessageId?: string) => Entry | null
     dropOptimisticUser: (entry: Entry | null) => boolean
     claimOptimisticUser: (event: Event, record: Row) => boolean
     appendEvents: (events: Event[]) => void
@@ -480,9 +480,57 @@ test("dropping an unconfirmed row keeps the day header that still heads the rows
   assert.equal(page.state.rows.length, 1)
 })
 
+test("a trimmed server copy claims the optimistic row even when the draft had surrounding whitespace", () => {
+  const page = ui()
+  const entry = page.insert("\n代码块那么这一块是干嘛的\n", "web-1")
+  assert.ok(entry)
+  assert.deepEqual(page.builtTexts, ["代码块那么这一块是干嘛的"], "the optimistic row carries the same trimmed text the server stores")
+  page.append([{ seq: 51, type: "user_message", data: { text: "代码块那么这一块是干嘛的", clientMessageId: "web-1" } }])
+  assert.deepEqual(page.classes(), ["sep", "row row-user"])
+  assert.equal(page.node.children[1]?.dataset.clientMessageId, "web-1")
+  assert.equal(page.queued(), 0)
+  assert.equal(page.state.rows.length, 1)
+})
+
+test("a client message id claims its own optimistic row even if the text was normalised on the server", () => {
+  const page = ui()
+  page.insert("发送时的文本", "web-2")
+  page.append([{ seq: 52, type: "user_message", data: { text: "服务端规范化后的文本", clientMessageId: "web-2" } }])
+  assert.deepEqual(page.classes(), ["sep", "row row-user"])
+  assert.equal(page.node.children[1]?.dataset.seq, "52")
+  assert.equal(page.state.rows.length, 1)
+  assert.equal(page.queued(), 0)
+})
+
+test("two identical messages stay two rows because their client message ids differ", () => {
+  const page = ui()
+  page.insert("同一句", "web-a")
+  page.insert("同一句", "web-b")
+  page.append([{ seq: 53, type: "user_message", data: { text: "同一句", clientMessageId: "web-b" } }])
+  assert.deepEqual(page.classes(), ["sep", "row row-user row-optimistic", "row row-user"])
+  assert.equal(page.node.children[1]?.dataset.seq, undefined)
+  assert.equal(page.node.children[2]?.dataset.seq, "53")
+  assert.equal(page.node.children[2]?.dataset.clientMessageId, "web-b")
+  page.append([{ seq: 54, type: "user_message", data: { text: "同一句", clientMessageId: "web-a" } }])
+  assert.deepEqual(page.classes(), ["sep", "row row-user", "row row-user"])
+  assert.equal(page.queued(), 0)
+  assert.equal(page.state.rows.length, 2)
+})
+
+test("a client message id from another sender never steals an optimistic row", () => {
+  const page = ui()
+  page.insert("同一句", "web-mine")
+  page.append([{ seq: 55, type: "user_message", data: { text: "同一句", clientMessageId: "web-other" } }])
+  assert.deepEqual(page.classes(), ["sep", "row row-user row-optimistic", "row row-user"])
+  assert.equal(page.queued(), 1)
+  page.append([{ seq: 56, type: "user_message", data: { text: "同一句", clientMessageId: "web-mine" } }])
+  assert.deepEqual(page.classes(), ["sep", "row row-user", "row row-user"])
+  assert.equal(page.queued(), 0)
+})
+
 test("the send path draws the row before it awaits the server and rolls it back on every failure", () => {
   const send = functionSource("sendMessage")
-  const drawn = send.indexOf("insertOptimisticUser(text)")
+  const drawn = send.indexOf("insertOptimisticUser(text, key)")
   const sent = send.indexOf('await api("/messages"')
   const pending = send.indexOf("syncRunPanel()")
   const rollback = send.indexOf("dropOptimisticUser(optimistic)")
@@ -497,11 +545,11 @@ test("the send path draws the row before it awaits the server and rolls it back 
 test("a send while the turn is running stays in the queue area instead of drawing a timeline row", () => {
   const send = functionSource("sendMessage")
   const guard = send.indexOf("state.turn && state.turn.running")
-  const drawn = send.indexOf("insertOptimisticUser(text)")
+  const drawn = send.indexOf("insertOptimisticUser(text, key)")
   assert.ok(guard > 0, "the send path checks whether the turn is already running")
   assert.ok(guard < drawn, "the running check comes before the optimistic row is drawn")
-  assert.match(send, /queuedSend \? null : insertOptimisticUser\(text\)/)
-  assert.match(send, /if \(accepted && accepted\.running === true\) dropOptimisticUser\(optimistic\)/, "a server-side queue answer removes the optimistic copy")
+  assert.match(send, /queuedSend \|\| hasConfirmedUserMessage\(key\) \? null : insertOptimisticUser\(text, key\)/)
+  assert.match(send, /if \(accepted && \(accepted\.running === true \|\| \(accepted\.deduped === true && hasConfirmedUserMessage\(key\)\)\)\) dropOptimisticUser\(optimistic\)/, "a server-side queue answer removes the optimistic copy")
 })
 
 test("an optimistic row without a seq cannot poison the paging cursor", () => {

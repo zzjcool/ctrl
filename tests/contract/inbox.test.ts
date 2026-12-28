@@ -328,6 +328,38 @@ test("a repeated idempotency key lands on the seq it already queued", async () =
   assert.equal(humanTexts().filter((text) => text === "only once").length, 1, "a resend never doubles the log")
 })
 
+test("a repeated idempotency key after the turn consumed it stays deduped and never writes a second row", async () => {
+  await waitIdle()
+  const first = await post("after consume once", "resend-after-consume")
+  assert.equal(first.status, 202, first.text)
+  await waitIdle()
+  const consumed = humanTexts().filter((text) => text === "after consume once")
+  assert.equal(consumed.length, 1)
+  const again = await post("after consume once", "resend-after-consume")
+  assert.equal(again.status, 202, again.text)
+  assert.equal(again.json.deduped, true)
+  assert.equal(again.json.seq, first.json.seq)
+  await waitIdle()
+  assert.equal(humanTexts().filter((text) => text === "after consume once").length, 1)
+  const raw = await api("GET", "/api/v1/agent/events?since=0")
+  const users = raw.json.events.filter((event: any) => event.type === "user_message" && event.data.text === "after consume once")
+  const queued = raw.json.events.filter((event: any) => event.type === "queued_message" && event.data.text === "after consume once")
+  assert.equal(users.length, 1)
+  assert.equal(queued.length, 1)
+  assert.equal(users[0].data.clientMessageId, "resend-after-consume")
+  assert.equal(queued[0].data.clientMessageId, "resend-after-consume")
+})
+
+test("two deliberate identical messages with different keys stay two rows", async () => {
+  await waitIdle()
+  const before = humanTexts().filter((text) => text === "same on purpose").length
+  assert.equal((await post("same on purpose", "same-1")).status, 202)
+  await waitIdle()
+  assert.equal((await post("same on purpose", "same-2")).status, 202)
+  await waitIdle()
+  assert.equal(humanTexts().filter((text) => text === "same on purpose").length, before + 2)
+})
+
 test("the inbox refuses past its limit with the depth and the limit in the body", async () => {
   await waitIdle()
   const applied = await api("POST", "/api/settings", { values: { maxInboxPending: 2 } })

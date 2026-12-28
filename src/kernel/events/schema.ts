@@ -38,9 +38,9 @@ export function isSessionEventShape(value: unknown): boolean {
     case "session_created":
       return typeof data.cwd === "string" && typeof data.model === "string"
     case "user_message":
-      return typeof data.text === "string"
+      return typeof data.text === "string" && (data.clientMessageId === undefined || (typeof data.clientMessageId === "string" && data.clientMessageId.trim() !== ""))
     case "queued_message":
-      return typeof data.text === "string"
+      return typeof data.text === "string" && (data.clientMessageId === undefined || (typeof data.clientMessageId === "string" && data.clientMessageId.trim() !== ""))
     case "assistant_message":
       return typeof data.text === "string" && (data.toolCalls === undefined || Array.isArray(data.toolCalls))
     case "assistant_pending":

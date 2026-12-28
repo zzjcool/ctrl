@@ -169,6 +169,71 @@ test("the same idempotency key lands on the seq it already queued", () => {
   }
 })
 
+test("a resend after the turn consumed the message still lands on its original seq", () => {
+  const h = harness()
+  try {
+    const first = enqueueUserMessage(h.ctx, { text: "only once", idempotencyKey: "turn-99" })
+    drainInbox(h.ctx)
+    const session = createSession({ sessionId: LOG_ID, home: h.home, cwd: h.home, model: "fake-model" })
+    const events = session.events()
+    const user = events.find((event) => event.type === "user_message")
+    const queued = events.find((event) => event.type === "queued_message")
+    assert.equal(user?.data.clientMessageId, "turn-99", "the confirmed row carries the client message id")
+    assert.equal(queued?.data.clientMessageId, "turn-99", "the queued row carries the client message id")
+    settled(h.last(), { kind: "done" })
+    h.db.prepare("delete from meta where key = ?").run("inbox_idempotency")
+    const again = enqueueUserMessage(h.ctx, { text: "only once", idempotencyKey: "turn-99" })
+    assert.equal(again.deduped, true, "the durable log alone is enough to find the resend")
+    assert.equal(again.seq, first.seq)
+    assert.deepEqual(queuedTexts(h.home), ["only once"], "no second queued row is written")
+    assert.deepEqual(logTexts(h.home), ["only once"], "no second conversation row is written")
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("a second drain after a crash reuses the materialized user row instead of appending another", () => {
+  const h = harness()
+  try {
+    enqueueUserMessage(h.ctx, { text: "resume once", idempotencyKey: "resume-1" })
+    h.ctx.inboxStart = (request: InboxTurnRequest) => {
+      h.requests.push(request)
+      return false
+    }
+    drainInbox(h.ctx)
+    assert.deepEqual(logTexts(h.home), ["resume once"], "the first drain materialized one conversation row")
+    assert.equal(readInboxState(h.ctx).pending, 1, "a false start puts the queued message back")
+    h.ctx.inboxStart = (request: InboxTurnRequest) => {
+      h.requests.push(request)
+      return true
+    }
+    drainInbox(h.ctx)
+    assert.deepEqual(logTexts(h.home), ["resume once"], "the second drain adopts the existing row")
+    assert.deepEqual(queuedTexts(h.home), ["resume once"])
+    assert.equal(h.last().adopt.length, 1)
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("deliberately repeated identical text with a fresh key still lands twice", () => {
+  const h = harness()
+  try {
+    const first = enqueueUserMessage(h.ctx, { text: "同一句", idempotencyKey: "turn-100" })
+    drainInbox(h.ctx)
+    settled(h.last(), { kind: "done" })
+    const second = enqueueUserMessage(h.ctx, { text: "同一句", idempotencyKey: "turn-101" })
+    assert.equal(second.deduped, false)
+    assert.notEqual(second.seq, first.seq)
+    drainInbox(h.ctx)
+    settled(h.last(), { kind: "done" })
+    assert.deepEqual(logTexts(h.home), ["同一句", "同一句"])
+    assert.equal(queuedTexts(h.home).length, 2)
+  } finally {
+    h.cleanup()
+  }
+})
+
 test("a full inbox refuses the next message with the depth and the limit", () => {
   const h = harness()
   try {

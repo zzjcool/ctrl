@@ -12,6 +12,7 @@ import { createComposerPaste } from "./composer-paste.js"
 import { closeMentionAutocomplete, mountMentionAutocomplete } from "./mention-autocomplete.js"
 import { wireQuoteMenu } from "./quote-menu.js"
 import { wireRowQuote } from "./row-quote.js"
+import { hasConfirmedUserMessage } from "./composer-queue.js"
 
 let composerShape = { sync: () => {} }
 
@@ -448,7 +449,7 @@ async function sendMessage() {
   state.sending = true
   updateComposer()
   const queuedSend = Boolean(state.turn && state.turn.running)
-  const optimistic = queuedSend ? null : insertOptimisticUser(text)
+  const optimistic = queuedSend || hasConfirmedUserMessage(key) ? null : insertOptimisticUser(text, key)
   let inFlight = []
   try {
     if (els.input.value === draft) {
@@ -460,7 +461,7 @@ async function sendMessage() {
       updateComposer()
     }
     const accepted = await api("/messages", { method: "POST", body: { text, idempotencyKey: key } })
-    if (accepted && accepted.running === true) dropOptimisticUser(optimistic)
+    if (accepted && (accepted.running === true || (accepted.deduped === true && hasConfirmedUserMessage(key)))) dropOptimisticUser(optimistic)
     retrySend = { key: "", text: "" }
     state.turn = { running: true, startedAt: new Date(syncedNow()).toISOString() }
     state.optimisticUntil = Date.now() + 1500

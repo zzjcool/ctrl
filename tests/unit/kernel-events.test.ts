@@ -49,7 +49,8 @@ test("the guard accepts one well-formed event of every known type", () => {
 })
 
 test("fields the guard does not know about ride along without failing it", () => {
-  assert.equal(isSessionEventShape(event("user_message", { text: "hi", voice: "note" }, { trace: "t-1" })), true)
+  assert.equal(isSessionEventShape(event("user_message", { text: "hi", voice: "note", clientMessageId: "web-1" }, { trace: "t-1" })), true)
+  assert.equal(isSessionEventShape(event("queued_message", { text: "hi", clientMessageId: "web-1" })), true)
   assert.equal(isSessionEventShape(event("error", { message: "m", fatal: true }, { v: undefined })), true)
   assert.equal(isSessionEventShape({ ...event("user_message", { text: "hi" }), data: { text: "hi", extra: [1, 2] } }), true)
 })
@@ -70,6 +71,7 @@ test("a record that is short of a field, or mistypes one, is refused", () => {
     ["null data", event("user_message", null)],
     ["a session without a model", event("session_created", { cwd: "/tmp" })],
     ["a user message without text", event("user_message", {})],
+    ["a user message with an empty client id", event("user_message", { text: "hi", clientMessageId: "  " })],
     ["a pending turn without a step", event("assistant_pending", { model: "m" })],
     ["a tool call without args", event("tool_call", { callId: "c", name: "read" })],
     ["a tool result with a string ok", event("tool_result", { callId: "c", name: "read", ok: "yes", output: "" })],

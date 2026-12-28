@@ -300,7 +300,7 @@ export function recordOf(event, options) {
     if (record === null) return null
     if (event.type === "focus_notice") noteFocusNotice({ ...noticeFields(event.data), seq })
     if (typeof eventLog !== "undefined") eventLog.set(Math.trunc(seq), event)
-    record = markRowSeq(record, seq)
+    record = markRowSeq(record, seq); if (event.type === "user_message" && event.data && typeof event.data.clientMessageId === "string" && event.data.clientMessageId.trim() !== "" && record && record.el && record.el.dataset) record.el.dataset.clientMessageId = event.data.clientMessageId.trim()
     const node = record && record.el
     if (options && options.historical === true && node && node.classList) node.classList.add("is-history")
     if (options && options.history === true && node && node.style) node.style.animation = "none"

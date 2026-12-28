@@ -179,8 +179,8 @@ export interface EventEnvelope {
 export type SessionEvent = EventEnvelope &
   (
     | { type: "session_created"; data: { cwd: string; model: string } }
-    | { type: "user_message"; data: { text: string; promptTail?: PromptTailNote; kind?: string; inboxConsumed?: boolean; inboxQueuedSeq?: number } }
-    | { type: "queued_message"; data: { text: string } }
+    | { type: "user_message"; data: { text: string; promptTail?: PromptTailNote; kind?: string; inboxConsumed?: boolean; inboxQueuedSeq?: number; clientMessageId?: string } }
+    | { type: "queued_message"; data: { text: string; clientMessageId?: string } }
     | { type: "assistant_message"; data: { text: string; toolCalls?: ToolCall[]; thinking?: string } }
 
     | { type: "assistant_pending"; data: { model: string; step: number } }

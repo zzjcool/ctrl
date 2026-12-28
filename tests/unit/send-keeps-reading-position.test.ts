@@ -113,7 +113,7 @@ test("sendMessage never turns the bottom stick back on or calls scrollToBottom",
   const send = moduleSlice("composer.js", "async function sendMessage", "async function abortTurn")
   assert.equal(/stickToBottom\s*=/.test(send), false, "sending must not rewrite stickToBottom")
   assert.equal(/scrollToBottom\s*\(/.test(send), false, "sending must not pin the timeline directly")
-  assert.match(send, /insertOptimisticUser\(text\)/, "the optimistic row still lands before the POST")
+  assert.match(send, /insertOptimisticUser\(text, key\)/, "the optimistic row still lands before the POST")
   assert.match(send, /scheduleStickToBottom\(\)/, "docked sends still let the guarded follow hook run")
   assert.equal(/reading-position/.test(send), false, "sending never calls the reading-position module")
   assert.equal(/reading-position/.test(moduleText("composer-queue.js")), false, "optimistic rows never write the reading-position cursor")

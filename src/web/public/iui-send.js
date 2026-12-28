@@ -1,6 +1,6 @@
 import { t } from "./i18n.js"
 import { api, request } from "./api.js"
-import { dropOptimisticUser, insertOptimisticUser, refreshInbox } from "./composer-queue.js"
+import { dropOptimisticUser, hasConfirmedUserMessage, insertOptimisticUser, refreshInbox } from "./composer-queue.js"
 import { setIuiMainSender } from "./iui.js"
 import { pollOnce } from "./polling.js"
 
@@ -12,9 +12,10 @@ async function iuiSend(payload) {
   if (focusId !== "") {
     return await request(`/api/v1/focus/${encodeURIComponent(focusId)}/messages`, { method: "POST", body: { text, mode: "normal" } })
   }
-  const optimistic = insertOptimisticUser(text)
+  const optimistic = hasConfirmedUserMessage(key) ? null : insertOptimisticUser(text, key)
   try {
-    await api("/messages", { method: "POST", body: { text, idempotencyKey: key } })
+    const accepted = await api("/messages", { method: "POST", body: { text, idempotencyKey: key } })
+    if (accepted && (accepted.running === true || (accepted.deduped === true && hasConfirmedUserMessage(key)))) dropOptimisticUser(optimistic)
   } catch (error) {
     dropOptimisticUser(optimistic)
     throw error

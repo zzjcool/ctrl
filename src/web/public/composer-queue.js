@@ -199,9 +199,15 @@ function optimisticUserRows() {
   return state.optimisticRows
 }
 
-function insertOptimisticUser(text) {
-  if (!text || text.startsWith("[ctrl]")) return null
-  const record = buildRow({ type: "user_message", data: { text }, ts: new Date().toISOString() })
+function optimisticText(text) {
+  return String(text ?? "").trim()
+}
+
+function insertOptimisticUser(text, clientMessageId) {
+  const body = optimisticText(text)
+  if (!body || body.startsWith("[ctrl]")) return null
+  const messageId = typeof clientMessageId === "string" ? clientMessageId.trim() : ""
+  const record = buildRow({ type: "user_message", data: { text: body }, ts: new Date().toISOString() })
   if (!record || !record.el) return null
   if (typeof record.day === "string") record.el.__timelineDay = record.day
   record.el.__timelineDate = record.date
@@ -225,7 +231,7 @@ function insertOptimisticUser(text) {
     sep.remove()
     els.rows.insertBefore(sep, record.el)
   }
-  const entry = { text, record, sep, timer: 0, unconfirmed: false }
+  const entry = { text: body, ...(messageId === "" ? {} : { clientMessageId: messageId }), record, sep, timer: 0, unconfirmed: false }
   optimisticUserRows().push(entry)
   entry.timer = window.setTimeout(() => markUnconfirmedUser(entry), OPTIMISTIC_USER_TTL_MS)
   invalidatePillAnchor()
@@ -274,14 +280,22 @@ function claimOptimisticUser(event, record) {
   const node = record && record.el
   if (!node || !node.classList || !node.classList.contains("row-user")) return false
   const data = event.data && typeof event.data === "object" ? event.data : {}
-  const text = String(data.text ?? "")
-  while (queue.length && queue[0].unconfirmed === true && queue[0].text !== text) dropOptimisticUser(queue[0])
-  const entry = queue[0]
-  if (!entry || entry.text !== text) return false
-  queue.shift()
+  const text = optimisticText(data.text)
+  const rawId = typeof data.clientMessageId === "string" ? data.clientMessageId.trim() : ""
+  const matches = (entry) => {
+    if (!entry) return false
+    if (rawId !== "" && entry.clientMessageId === rawId) return true
+    if (rawId !== "" && entry.clientMessageId !== undefined) return false
+    return optimisticText(entry.text) === text
+  }
+  while (queue.length && queue[0].unconfirmed === true && !matches(queue[0])) dropOptimisticUser(queue[0])
+  const at = queue.findIndex(matches)
+  if (at < 0) return false
+  const entry = queue[at]
+  queue.splice(at, 1)
   if (entry.timer) window.clearTimeout(entry.timer)
-  const at = state.rows.indexOf(entry.record)
-  if (at >= 0) state.rows.splice(at, 1)
+  const rowAt = state.rows.indexOf(entry.record)
+  if (rowAt >= 0) state.rows.splice(rowAt, 1)
   if (entry.record.el.parentNode !== els.rows) {
     orderDropNode(state, entry.record.el)
     const sep = entry.sep
@@ -301,7 +315,7 @@ function claimOptimisticUser(event, record) {
       handoff = { transform: style.transform, remaining: Math.max(0, total - current), easing }
     }
   }
-  if (at >= 0) state.rows.splice(at, 0, record)
+  if (rowAt >= 0) state.rows.splice(rowAt, 0, record)
   else state.rows.push(record)
   record.el = oldRow
   orderDropNode(state, oldRow)
@@ -310,10 +324,12 @@ function claimOptimisticUser(event, record) {
   if (oldRow.dataset) {
     delete oldRow.dataset.unconfirmed
     if (node.dataset) {
-      for (const key of ["seq", "type", "quoteRow"]) {
+      for (const key of ["seq", "type", "quoteRow", "clientMessageId"]) {
         if (node.dataset[key] !== undefined) oldRow.dataset[key] = node.dataset[key]
       }
     }
+    const confirmedId = rawId !== "" ? rawId : entry.clientMessageId
+    if (confirmedId !== undefined && confirmedId !== "") oldRow.dataset.clientMessageId = confirmedId
   }
   if (typeof oldRow.removeAttribute === "function") oldRow.removeAttribute("title")
   oldRow.title = ""
@@ -328,7 +344,7 @@ function claimOptimisticUser(event, record) {
     if (newTime.dateTime !== undefined) oldTime.dateTime = newTime.dateTime
     if (typeof newTime.textContent === "string") oldTime.textContent = newTime.textContent
   }
-  if (typeof rememberQuotableMessage === "function") rememberQuotableMessage(oldRow, { seq: record.seq, role: "user", text })
+  if (typeof rememberQuotableMessage === "function") rememberQuotableMessage(oldRow, { seq: record.seq, role: "user", text: String(data.text ?? "") })
   orderSeq(state, oldRow, record.seq)
   if (handoff && handoff.remaining > 1 && typeof oldRow.animate === "function") {
     oldRow.animate([{ transform: handoff.transform }, { transform: "none" }], { duration: handoff.remaining, easing: handoff.easing, fill: "none" })
@@ -337,6 +353,17 @@ function claimOptimisticUser(event, record) {
   scheduleTaskMeasure()
   scheduleStickToBottom()
   return true
+}
+
+function hasConfirmedUserMessage(clientMessageId) {
+  const id = typeof clientMessageId === "string" ? clientMessageId.trim() : ""
+  if (id === "") return false
+  const rows = Array.isArray(state.rows) ? state.rows : []
+  return rows.some((row) => {
+    const el = row && row.el
+    if (!el || !el.dataset || el.dataset.clientMessageId !== id) return false
+    return !(el.classList && typeof el.classList.contains === "function" && el.classList.contains("row-optimistic"))
+  })
 }
 
 function partialClockDate() {
@@ -475,4 +502,4 @@ function syncPartial() {
   scheduleStickToBottom()
 }
 
-export { claimOptimisticUser, buildPartial, cancelInboxItem, clearPartial, completePartialReveal, consumeFrozenPartial, dropOptimisticUser, dropUnclaimedDrafts, freezePartialRow, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial }
+export { claimOptimisticUser, buildPartial, cancelInboxItem, clearPartial, completePartialReveal, consumeFrozenPartial, dropOptimisticUser, dropUnclaimedDrafts, freezePartialRow, hasConfirmedUserMessage, insertOptimisticUser, optimisticUserRows, partialHold, partialText, refreshInbox, renderQueue, restoreQueued, stopFromComposer, syncPartial }
