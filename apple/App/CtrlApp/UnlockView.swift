@@ -1,6 +1,7 @@
 #if canImport(SwiftUI)
 import SwiftUI
 import Foundation
+import CtrlKit
 
 struct UnlockView: View {
     @Environment(AppModel.self) private var model

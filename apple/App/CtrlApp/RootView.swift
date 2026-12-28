@@ -1,6 +1,7 @@
 #if canImport(SwiftUI)
 import SwiftUI
 import Foundation
+import CtrlKit
 
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
     case sessions

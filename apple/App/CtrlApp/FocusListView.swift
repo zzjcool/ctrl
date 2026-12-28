@@ -121,7 +121,7 @@ struct FocusListView: View {
                 .buttonStyle(.bordered)
             }
         } else {
-            ForEach(filteredFocuses) { focus in
+            ForEach(filteredFocuses, id: \.id) { focus in
                 NavigationLink(value: focus.id) {
                     FocusRow(focus: focus)
                 }
