@@ -36,6 +36,7 @@ RUN apt-get update \
     fd-find \
     git \
     gzip \
+    python3 \
     ripgrep \
     tar \
     tini \

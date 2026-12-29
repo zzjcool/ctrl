@@ -349,6 +349,11 @@ function headerNode(state) {
   titleRow.append(name, stateChip)
   head.append(titleRow)
   const actions = el("div", "machine-detail-actions")
+  const terminal = el("button", "machine-btn machine-detail-terminal", t("terminal.terminal"))
+  terminal.type = "button"
+  terminal.disabled = state.busy !== ""
+  terminal.addEventListener("click", () => { void import("./terminal.js").then((mod) => mod.openMachineTerminal(machine)) })
+  actions.append(terminal)
   const test = el("button", "machine-btn machine-detail-test", t("machines.test-connection"))
   test.type = "button"
   test.disabled = state.busy !== ""

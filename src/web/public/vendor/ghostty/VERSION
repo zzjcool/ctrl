@@ -1,0 +1,5 @@
+libghostty-vt 1.1.0
+wasm: ghostty-vt.wasm
+source: ghostty-vt-1.1.0-small.wasm
+sha256: 88a0576be140e0e2202b8308973f72dc4a218a0802f3223593fadcb816a2101b
+license: MIT (see LICENSE)

@@ -1,4 +1,5 @@
 import { createServer } from "node:http"
+import { closeTerminalServers, installTerminalServer } from "./terminal-route.ts"
 import type { IncomingMessage, Server, ServerResponse } from "node:http"
 import type { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
@@ -816,6 +817,7 @@ export function createAppServer(config: ServerConfig = {}): { server: Server; ct
   const server = createServer((request, response) => {
     void handleRequest(request, response, ctx, publicDir, metrics)
   })
+  installTerminalServer(server, ctx)
   server.on("close", () => void metrics.shutdown().catch(() => {}))
   return { server, ctx }
 }
@@ -918,7 +920,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       ctx.stopSettingsPump?.()
       loops.stop()
       ctx.retryLoop?.stop()
-      ctx.streams?.closeAll()
+      ctx.streams?.closeAll(); await closeTerminalServers(ctx)
       ctx.snapshots?.close()
       ctx.eventBus?.clear(); ctx.speed?.stop()
 

@@ -36,6 +36,8 @@ let ACTION_LABELS = {
   "forward.start": t("machines.forward-action-start"),
   "forward.stop": t("machines.forward-action-stop"),
   "forward.reconnect": t("machines.forward-action-reconnect"),
+  "terminal.open": t("terminal.audit-open"),
+  "terminal.close": t("terminal.audit-close"),
 }
 onLocaleChange(() => { ACTION_LABELS = {
   create: t("machines.create"),
@@ -52,6 +54,8 @@ onLocaleChange(() => { ACTION_LABELS = {
   "forward.start": t("machines.forward-action-start"),
   "forward.stop": t("machines.forward-action-stop"),
   "forward.reconnect": t("machines.forward-action-reconnect"),
+  "terminal.open": t("terminal.audit-open"),
+  "terminal.close": t("terminal.audit-close"),
 } })
 
 function actionLabel(action) {
@@ -83,7 +87,7 @@ function hostKeyText(machine) {
 function auditDetailText(detail) {
   if (detail === null || typeof detail !== "object" || Array.isArray(detail)) return ""
   const parts = []
-  for (const key of ["name", "authType", "state", "errorCode", "fields", "algo", "fingerprint", "replaced", "forwardId", "label", "localPort", "targetHost", "targetPort", "autoStart", "attempts", "nextRetryAt", "source", "reason"]) {
+  for (const key of ["name", "authType", "state", "errorCode", "fields", "algo", "fingerprint", "replaced", "forwardId", "label", "localPort", "targetHost", "targetPort", "autoStart", "attempts", "nextRetryAt", "source", "reason", "transport", "durationMs", "exitCode"]) {
     const value = detail[key]
     if (value === undefined || value === null || value === "") continue
     if (typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) parts.push(`${key}=${String(value)}`)

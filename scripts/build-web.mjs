@@ -33,7 +33,7 @@ const SHELL_DEFERRED_CSS = new Set([
 
 const VIEW_CSS = new Map([
   ["focus", ["focus-deck.css", "focus-agent.css", "role-focuses.css", "agent-tree.css"]],
-  ["work", ["work.css", "memory.css", "settings.css", "model-providers.css", "triggers.css", "machines-draft-test.css", "machine-metrics.css", "machines-forwards.css"]],
+  ["work", ["work.css", "memory.css", "settings.css", "model-providers.css", "triggers.css", "machines-draft-test.css", "machine-metrics.css", "machines-forwards.css", "terminal.css"]],
   ["observe", ["observe-cost.css", "observe-refresh.css"]],
 ])
 

@@ -277,6 +277,7 @@ const PUBLIC_PATHS = new Set([
   "/machines-ssh-import.css",
   "/view-focus.css",
   "/view-work.css",
+  "/terminal.css",
   "/view-observe.css",
 ])
 
@@ -290,6 +291,7 @@ export function isPublicPath(pathname: string): boolean {
   if (asked.endsWith(".js") || asked.endsWith(".mjs")) return true
   if (asked.startsWith("/vendor/fonts/")) return true
   if (asked.startsWith("/vendor/mermaid/")) return true
+  if (asked.startsWith("/vendor/ghostty/")) return true
   return false
 }
 
