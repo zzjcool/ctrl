@@ -252,23 +252,30 @@ struct CtrlGlassSurface<S: InsettableShape>: ViewModifier {
     var style: CtrlGlassStyle = .regular
     var tint: Color? = nil
     var interactive: Bool = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, macOS 26.0, *), !CtrlGlassRuntime.snapshotFallback {
+        if #available(iOS 26.0, macOS 26.0, *), !CtrlGlassRuntime.snapshotFallback, !reduceTransparency {
             content.glassEffect(resolvedGlass, in: shape)
         } else {
             content
                 .background {
                     ZStack {
-                        shape.fill(.regularMaterial)
+                        if reduceTransparency {
+                            shape.fill(CtrlDesign.card(palette: palette, dark: dark))
+                        } else {
+                            shape.fill(.regularMaterial)
+                        }
                         if let tint {
-                            shape.fill(tint.opacity(0.45))
+                            shape.fill(tint.opacity(reduceTransparency ? 0.14 : 0.45))
                         }
                         shape.fill(Color.white.opacity(0.03))
                     }
                 }
                 .overlay(
-                    shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                    shape.strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
                         .allowsHitTesting(false)
                 )
         }
@@ -290,6 +297,7 @@ struct CtrlGlassSurface<S: InsettableShape>: ViewModifier {
 struct CtrlGlassContainer<Content: View>: View {
     var spacing: CGFloat?
     let content: () -> Content
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     init(spacing: CGFloat? = nil, @ViewBuilder content: @escaping () -> Content) {
         self.spacing = spacing
@@ -297,7 +305,7 @@ struct CtrlGlassContainer<Content: View>: View {
     }
 
     var body: some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
+        if #available(iOS 26.0, macOS 26.0, *), !reduceTransparency {
             GlassEffectContainer(spacing: spacing, content: content)
         } else {
             content()
@@ -309,9 +317,10 @@ struct CtrlNativeGlassButtonModifier: ViewModifier {
     let kind: CtrlGlassButtonKind
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, macOS 26.0, *), !CtrlGlassRuntime.snapshotFallback {
+        if #available(iOS 26.0, macOS 26.0, *), !CtrlGlassRuntime.snapshotFallback, !reduceTransparency {
             switch kind {
             case .standard:
                 content.buttonStyle(.glass)
@@ -370,6 +379,24 @@ extension View {
 
     func ctrlNativeGlassButton(_ kind: CtrlGlassButtonKind = .standard) -> some View {
         modifier(CtrlNativeGlassButtonModifier(kind: kind))
+    }
+
+    func ctrlGlassInteractiveCircle() -> some View {
+        modifier(CtrlGlassSurface(shape: Circle(), style: .regular, interactive: true))
+    }
+
+    func ctrlGlassInteractiveCapsule() -> some View {
+        modifier(CtrlGlassSurface(shape: Capsule(), style: .regular, interactive: true))
+    }
+
+    func ctrlGlassInteractiveRounded(radius: CGFloat = 12) -> some View {
+        modifier(
+            CtrlGlassSurface(
+                shape: RoundedRectangle(cornerRadius: radius, style: .continuous),
+                style: .regular,
+                interactive: true
+            )
+        )
     }
 }
 
@@ -856,7 +883,7 @@ struct CtrlFilterChip: View {
                 Text(label)
                     .ctrlFont(selected ? .smallSemibold : .smallMedium)
                     .foregroundStyle(
-                        CtrlDesign.color(selected ? "accent" : "fg-dim", palette: palette, dark: dark)
+                        CtrlDesign.color(selected ? "fg" : "fg-dim", palette: palette, dark: dark)
                     )
                     .lineLimit(1)
                 if let count, !count.isEmpty {
@@ -864,7 +891,7 @@ struct CtrlFilterChip: View {
                         .ctrlFont(.monoMeta)
                         .monospacedDigit()
                         .foregroundStyle(
-                            CtrlDesign.color(selected ? "accent" : "fg-muted", palette: palette, dark: dark)
+                            CtrlDesign.color(selected ? "fg-dim" : "fg-muted", palette: palette, dark: dark)
                         )
                 }
             }
@@ -872,10 +899,14 @@ struct CtrlFilterChip: View {
             .frame(height: 34)
             Group {
                 if selected {
-                    core.ctrlGlassCapsule(
-                        tint: CtrlDesign.color("accent", palette: palette, dark: dark),
-                        interactive: true
-                    )
+                    core
+                        .ctrlGlassCapsule(interactive: true)
+                        .overlay(
+                            Capsule().strokeBorder(
+                                CtrlDesign.color("accent", palette: palette, dark: dark).opacity(0.55),
+                                lineWidth: 1
+                            )
+                        )
                 } else {
                     core.background(Capsule().fill(Color.primary.opacity(0.06)))
                 }

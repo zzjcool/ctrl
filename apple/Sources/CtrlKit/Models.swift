@@ -885,6 +885,7 @@ public struct FocusEventsResponse: Codable, Equatable, Sendable {
     public var usage: JSONValue?
     public var activity: JSONValue?
     public var messages: [FocusMessage]
+    public var raw: [String: JSONValue]
 
     public init(
         id: String? = nil,
@@ -908,7 +909,8 @@ public struct FocusEventsResponse: Codable, Equatable, Sendable {
         repo: String? = nil,
         usage: JSONValue? = nil,
         activity: JSONValue? = nil,
-        messages: [FocusMessage] = []
+        messages: [FocusMessage] = [],
+        raw: [String: JSONValue] = [:]
     ) {
         self.id = id
         self.title = title
@@ -932,6 +934,7 @@ public struct FocusEventsResponse: Codable, Equatable, Sendable {
         self.usage = usage
         self.activity = activity
         self.messages = messages
+        self.raw = raw
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -983,5 +986,41 @@ public struct FocusEventsResponse: Codable, Equatable, Sendable {
         usage = try? container.decodeIfPresent(JSONValue.self, forKey: .usage)
         activity = try? container.decodeIfPresent(JSONValue.self, forKey: .activity)
         messages = (try? container.decodeIfPresent([FocusMessage].self, forKey: .messages)) ?? []
+        if let single = try? decoder.singleValueContainer(),
+           let object = try? single.decode([String: JSONValue].self) {
+            raw = object
+        } else {
+            raw = [:]
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        if !raw.isEmpty {
+            try raw.encode(to: encoder)
+            return
+        }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(id, forKey: .id)
+        try container.encodeIfPresent(title, forKey: .title)
+        try container.encodeIfPresent(goal, forKey: .goal)
+        try container.encodeIfPresent(state, forKey: .state)
+        try container.encodeIfPresent(actorState, forKey: .actorState)
+        try container.encodeIfPresent(actorStatus, forKey: .actorStatus)
+        try container.encodeIfPresent(stageSummary, forKey: .stageSummary)
+        try container.encodeIfPresent(stages, forKey: .stages)
+        try container.encodeIfPresent(stageCurrent, forKey: .stageCurrent)
+        try container.encodeIfPresent(deliverable, forKey: .deliverable)
+        try container.encodeIfPresent(evidence, forKey: .evidence)
+        try container.encodeIfPresent(checks, forKey: .checks)
+        try container.encodeIfPresent(model, forKey: .model)
+        try container.encodeIfPresent(roleId, forKey: .roleId)
+        try container.encodeIfPresent(roleName, forKey: .roleName)
+        try container.encodeIfPresent(machineId, forKey: .machineId)
+        try container.encodeIfPresent(machineName, forKey: .machineName)
+        try container.encodeIfPresent(cwd, forKey: .cwd)
+        try container.encodeIfPresent(repo, forKey: .repo)
+        try container.encodeIfPresent(usage, forKey: .usage)
+        try container.encodeIfPresent(activity, forKey: .activity)
+        try container.encode(messages, forKey: .messages)
     }
 }

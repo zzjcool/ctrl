@@ -45,6 +45,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
 }
 
 struct RootView: View {
+    var bootstrapOnAppear: Bool = true
     @Environment(AppModel.self) private var model
     @Environment(AppCommands.self) private var commands
     #if os(iOS)
@@ -54,6 +55,12 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var section: AppSection = .sessions
     @State private var paletteOpen = false
+    @State private var fieldsSnapshot: FocusDetailSnapshot?
+    #if os(iOS)
+    @State private var focusDrawerOpen = false
+    @State private var focusDrawerLayer: FocusDrawerLayer = .detail
+    @State private var focusSelectedID: String?
+    #endif
 
     var body: some View {
         let palette = model.effectivePalette
@@ -72,13 +79,25 @@ struct RootView: View {
                 CtrlCommandPalette(isPresented: $paletteOpen)
             }
         }
+        .overlay {
+            if let snapshot = fieldsSnapshot {
+                FocusFieldsOverlay(
+                    snapshot: snapshot,
+                    fullScreen: fieldsOverlayFullScreen,
+                    onClose: { fieldsSnapshot = nil }
+                )
+                .transition(.opacity)
+            }
+        }
         .environment(\.ctrlPalette, palette)
         .environment(\.ctrlDark, dark)
         .preferredColorScheme(model.preferredColorScheme)
         .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
         .background(CtrlDesign.page(palette: palette, dark: dark).ignoresSafeArea())
         .task {
-            await model.bootstrap()
+            if bootstrapOnAppear {
+                await model.bootstrap()
+            }
         }
         .onAppear {
             if let requested = commands.requestedSection {
@@ -105,6 +124,14 @@ struct RootView: View {
         }
     }
 
+    private var fieldsOverlayFullScreen: Bool {
+        #if os(iOS)
+        return true
+        #else
+        return false
+        #endif
+    }
+
     @ViewBuilder
     private func mainShell(palette: CtrlPalette, dark: Bool) -> some View {
         #if os(macOS)
@@ -121,7 +148,7 @@ struct RootView: View {
     private func splitLayout(palette: CtrlPalette, dark: Bool) -> some View {
         NavigationSplitView {
             CtrlSidebar(section: $section)
-                .navigationSplitViewColumnWidth(min: 232, ideal: 256, max: 300)
+                .navigationSplitViewColumnWidth(min: 180, ideal: 184, max: 220)
         } detail: {
             macDetail(palette: palette, dark: dark)
         }
@@ -142,7 +169,7 @@ struct RootView: View {
                     }
             }
         case .focus:
-            FocusWorkspaceView()
+            FocusWorkspaceView(onPresentFields: { fieldsSnapshot = $0 })
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
                         paletteToolbarButton
@@ -176,28 +203,58 @@ struct RootView: View {
 
     #if os(iOS)
     private func tabLayout(palette: CtrlPalette, dark: Bool) -> some View {
-        TabView(selection: $section) {
-            ForEach(AppSection.allCases) { item in
-                NavigationStack {
-                    screen(for: item)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                paletteToolbarButton
+        ZStack {
+            TabView(selection: $section) {
+                ForEach(AppSection.allCases) { item in
+                    Group {
+                        if item == .focus {
+                            FocusListView(selectedID: focusSelectedID, onSelect: { id in
+                                focusSelectedID = id
+                                focusDrawerLayer = .detail
+                                withAnimation(CtrlDesign.animation(reduceMotion: reduceMotion, CtrlDesign.easeOut)) {
+                                    focusDrawerOpen = true
+                                }
+                            })
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    paletteToolbarButton
+                                }
+                            }
+                            .accessibilityHidden(focusDrawerOpen)
+                            .allowsHitTesting(!focusDrawerOpen)
+                        } else {
+                            NavigationStack {
+                                screen(for: item)
+                                    .toolbar {
+                                        ToolbarItem(placement: .topBarTrailing) {
+                                            paletteToolbarButton
+                                        }
+                                    }
                             }
                         }
-                }
-                .tabItem {
-                    Label {
-                        Text(model.localized(item.titleKey))
-                    } icon: {
-                        Image(systemName: item.systemImage)
                     }
+                    .tabItem {
+                        Label {
+                            Text(model.localized(item.titleKey))
+                        } icon: {
+                            Image(systemName: item.systemImage)
+                        }
+                    }
+                    .tag(item)
                 }
-                .tag(item)
             }
+            .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
+            .ctrlTabBarMinimizeOnScroll()
+            .toolbar(focusDrawerOpen ? .hidden : .visible, for: .tabBar)
+
+            FocusDrawerOverlay(
+                isOpen: $focusDrawerOpen,
+                layer: $focusDrawerLayer,
+                selectedID: $focusSelectedID,
+                onPresentFields: { fieldsSnapshot = $0 }
+            )
+            .zIndex(20)
         }
-        .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
-        .ctrlTabBarMinimizeOnScroll()
     }
     #endif
 
@@ -271,57 +328,68 @@ struct CtrlSidebar: View {
         .accessibilityLabel(Text(model.localized("accessibility.navigation")))
     }
 
-    @ViewBuilder
     private var sidebarList: some View {
-        #if os(macOS)
-        List(selection: $section) {
-            Section(model.localized("sidebar.workspace")) {
-                ForEach(AppSection.allCases) { item in
-                    sidebarRow(for: item)
-                        .tag(item)
-                }
-            }
-        }
-        #else
         List {
             Section(model.localized("sidebar.workspace")) {
                 ForEach(AppSection.allCases) { item in
                     Button {
-                        withAnimation(CtrlDesign.easeOut) {
+                        withAnimation(CtrlDesign.animation(reduceMotion: false, CtrlDesign.easeOut)) {
                             section = item
                         }
                     } label: {
                         sidebarRow(for: item)
                     }
                     .buttonStyle(.plain)
-                    .listRowBackground(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(
-                                section == item
-                                    ? CtrlDesign.color("accent", palette: palette, dark: dark).opacity(0.14)
-                                    : Color.clear
-                            )
-                    )
+                    .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                     .accessibilityAddTraits(section == item ? .isSelected : [])
+                    .accessibilityIdentifier("sidebar-\(item.rawValue)")
                 }
             }
         }
-        #endif
     }
 
     private func sidebarRow(for item: AppSection) -> some View {
         let label = model.localized(item.titleKey)
-        return Label {
-            HStack(spacing: 6) {
-                Text(label)
-                if item == .focus && waitingCount > 0 {
-                    CtrlStatusDot(token: "danger", size: 7)
-                }
-            }
-        } icon: {
+        let selected = section == item
+        return HStack(spacing: CtrlDesign.s2) {
             Image(systemName: item.systemImage)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(
+                    CtrlDesign.color(selected ? "accent" : "fg-muted", palette: palette, dark: dark)
+                )
+                .frame(width: 18, alignment: .center)
+            Text(label)
+                .ctrlFont(selected ? .smallSemibold : .small)
+                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                .lineLimit(1)
+            if item == .focus && waitingCount > 0 {
+                CtrlStatusDot(token: "danger", size: 7)
+            }
+            Spacer(minLength: CtrlDesign.s2)
+            if item == .focus && model.unreadCount > 0 {
+                Text("\(model.unreadCount)")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(CtrlDesign.color(selected ? "accent" : "fg-muted", palette: palette, dark: dark))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(
+                        Capsule().fill(CtrlDesign.color("accent", palette: palette, dark: dark).opacity(0.12))
+                    )
+            }
         }
-        .badge(item == .focus ? model.unreadCount : 0)
+        .padding(.horizontal, CtrlDesign.s3)
+        .frame(height: 34)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(
+                    selected
+                        ? CtrlDesign.color("accent", palette: palette, dark: dark).opacity(dark ? 0.26 : 0.12)
+                        : Color.clear
+                )
+        )
+        .contentShape(Rectangle())
         .accessibilityLabel(Text(label))
     }
 
@@ -370,43 +438,83 @@ struct CtrlSidebar: View {
 }
 
 struct FocusWorkspaceView: View {
+    var initialFocusID: String? = nil
+    var initialTab: FocusDetailTab? = nil
+    var onPresentFields: (FocusDetailSnapshot) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @Environment(AppCommands.self) private var commands
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
     @State private var selectedID: String?
+    @State private var listWidth: CGFloat = 440
+    @State private var dragStartWidth: CGFloat?
+
+    init(
+        initialFocusID: String? = nil,
+        initialTab: FocusDetailTab? = nil,
+        onPresentFields: @escaping (FocusDetailSnapshot) -> Void = { _ in }
+    ) {
+        self.initialFocusID = initialFocusID
+        self.initialTab = initialTab
+        self.onPresentFields = onPresentFields
+        self._selectedID = State(initialValue: initialFocusID)
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
-            FocusListView(selectedID: selectedID, onSelect: { id in
-                selectedID = id
-            })
-            .frame(width: CtrlDesign.focusListWidth)
-            .background(CtrlDesign.page(palette: palette, dark: dark))
-            CtrlHairline(vertical: true)
-            Group {
-                if let selectedID {
-                    NavigationStack {
-                        FocusDetailView(focusID: selectedID)
+        GeometryReader { geo in
+            let maxWidth = max(320, min(640, geo.size.width - 480))
+            let width = min(max(listWidth, 320), maxWidth)
+            HStack(spacing: 0) {
+                FocusListView(selectedID: selectedID, onSelect: { id in
+                    selectedID = id
+                })
+                .frame(width: width)
+                .background(CtrlDesign.page(palette: palette, dark: dark))
+                listSplitter(width: width, maxWidth: maxWidth)
+                Group {
+                    if let selectedID {
+                        FocusDetailView(
+                            focusID: selectedID,
+                            initialTab: initialTab,
+                            onBack: {
+                                self.selectedID = nil
+                            },
+                            onPresentFields: onPresentFields
+                        )
+                    } else {
+                        CtrlEmptyState(
+                            systemImage: "sidebar.left",
+                            token: "accent",
+                            title: model.localized("focus.detail"),
+                            message: model.localized("focus.detailEmpty")
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                } else {
-                    CtrlEmptyState(
-                        systemImage: "sidebar.left",
-                        token: "accent",
-                        title: model.localized("focus.detail"),
-                        message: model.localized("focus.detailEmpty")
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(CtrlDesign.page(palette: palette, dark: dark))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(CtrlDesign.page(palette: palette, dark: dark))
+            .onChange(of: maxWidth) { _, newValue in
+                if listWidth > newValue { listWidth = newValue }
+            }
         }
         .background(CtrlDesign.page(palette: palette, dark: dark))
+        .onAppear {
+            applyRequestedFocusIfNeeded()
+            if selectedID == nil, let first = model.focuses.first {
+                selectedID = first.id
+            }
+        }
         .task {
             applyRequestedFocusIfNeeded()
             if selectedID == nil, let first = model.focuses.first {
                 selectedID = first.id
+            }
+            if model.focuses.isEmpty && !model.isLoadingFocuses && model.focusListError == nil {
+                await model.loadFocuses()
+                if selectedID == nil, let first = model.focuses.first {
+                    selectedID = first.id
+                }
             }
         }
         .onChange(of: model.focuses.map(\.id)) { _, ids in
@@ -418,6 +526,41 @@ struct FocusWorkspaceView: View {
         .onChange(of: commands.focusSerial) { _, _ in
             applyRequestedFocusIfNeeded()
         }
+    }
+
+    private func listSplitter(width: CGFloat, maxWidth: CGFloat) -> some View {
+        ZStack {
+            Color.clear
+            CtrlHairline(vertical: true)
+        }
+        .frame(width: 10)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .local)
+                .onChanged { value in
+                    if dragStartWidth == nil { dragStartWidth = width }
+                    let base = dragStartWidth ?? width
+                    listWidth = min(max(base + value.translation.width, 320), maxWidth)
+                }
+                .onEnded { _ in
+                    dragStartWidth = nil
+                }
+        )
+        .accessibilityElement()
+        .accessibilityLabel(Text(model.localized("focus.title")))
+        .accessibilityValue(Text("\(Int(width)) pt"))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment:
+                listWidth = min(width + 16, maxWidth)
+            case .decrement:
+                listWidth = max(width - 16, 320)
+            @unknown default:
+                break
+            }
+        }
+        .accessibilityIdentifier("focus-list-splitter")
     }
 
     private func applyRequestedFocusIfNeeded() {

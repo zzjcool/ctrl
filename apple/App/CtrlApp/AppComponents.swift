@@ -201,6 +201,14 @@ enum AppFormat {
         return formatter.string(from: date)
     }
 
+    static func absoluteTime(_ value: String?) -> String {
+        guard let date = parseDate(value) else { return dash }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter.string(from: date)
+    }
+
     static func relativeTime(_ value: String?, language: CtrlLanguage) -> String {
         guard let date = parseDate(value) else { return dash }
         let now = Date()

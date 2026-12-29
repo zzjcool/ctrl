@@ -93,6 +93,9 @@ final class AppModel {
     var focusEvents: FocusEventsResponse?
     var isLoadingFocusDetail = false
     var focusDetailError: String?
+    var focusActionError: String?
+    var isFocusActionBusy = false
+    var focusTabSelections: [String: String] = [:]
 
     var agentEvents: [AgentEvent] = []
     var timelineItems: [TimelineItem] = []
@@ -637,6 +640,7 @@ final class AppModel {
         guard let client = await currentAuthorizedClient() else { return }
         isLoadingFocusDetail = true
         focusDetailError = nil
+        focusActionError = nil
         defer {
             if epoch == sessionEpoch, focusDetailGeneration == generation {
                 isLoadingFocusDetail = false
@@ -666,6 +670,103 @@ final class AppModel {
                 return
             }
             focusEvents = nil
+        }
+    }
+
+    func rememberedFocusTab(for id: String) -> FocusDetailTab {
+        let raw = focusTabSelections[id] ?? ""
+        return FocusDetailTab(rawValue: raw) ?? .deliver
+    }
+
+    func rememberFocusTab(_ tab: FocusDetailTab, for id: String) {
+        focusTabSelections[id] = tab.rawValue
+    }
+
+    func performFocusAction(id: String, action: String, body: [String: JSONValue] = [:]) async -> Bool {
+        guard !isFocusActionBusy else { return false }
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else { return false }
+        isFocusActionBusy = true
+        focusActionError = nil
+        defer {
+            if epoch == sessionEpoch {
+                isFocusActionBusy = false
+            }
+        }
+        do {
+            if action == "ack" {
+                try await client.ackFocus(id: id)
+                if let index = focuses.firstIndex(where: { $0.id == id }) {
+                    focuses[index].unread = false
+                }
+                unreadCount = max(0, unreadCount - 1)
+            } else {
+                try await client.postFocusAction(id: id, action: action, body: body)
+            }
+            guard epoch == sessionEpoch else { return false }
+            await loadFocuses()
+            if Task.isCancelled { return false }
+            await loadFocusDetail(id: id)
+            return true
+        } catch {
+            guard epoch == sessionEpoch else { return false }
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.focusActionError = message
+            }
+            return false
+        }
+    }
+
+    func answerQuestion(id: String, text: String, focusID: String?) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isFocusActionBusy else { return false }
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else { return false }
+        isFocusActionBusy = true
+        focusActionError = nil
+        defer {
+            if epoch == sessionEpoch { isFocusActionBusy = false }
+        }
+        do {
+            try await client.answerQuestion(id: id, text: trimmed)
+            guard epoch == sessionEpoch else { return false }
+            await loadFocuses()
+            if let focusID {
+                await loadFocusDetail(id: focusID)
+            }
+            return true
+        } catch {
+            guard epoch == sessionEpoch else { return false }
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.focusActionError = message
+            }
+            return false
+        }
+    }
+
+    func withdrawQuestion(id: String, focusID: String?) async -> Bool {
+        guard !isFocusActionBusy else { return false }
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else { return false }
+        isFocusActionBusy = true
+        focusActionError = nil
+        defer {
+            if epoch == sessionEpoch { isFocusActionBusy = false }
+        }
+        do {
+            try await client.withdrawQuestion(id: id)
+            guard epoch == sessionEpoch else { return false }
+            await loadFocuses()
+            if let focusID {
+                await loadFocusDetail(id: focusID)
+            }
+            return true
+        } catch {
+            guard epoch == sessionEpoch else { return false }
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.focusActionError = message
+            }
+            return false
         }
     }
 

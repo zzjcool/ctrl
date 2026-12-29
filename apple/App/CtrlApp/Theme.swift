@@ -45,18 +45,21 @@ extension Color {
 
 enum CtrlThemeColor {
     static func color(token: String, palette: CtrlPalette, dark: Bool) -> Color {
-        if token == "accent" || token == "on-accent" {
-            let raw = CtrlDesignTokens.theme(palette: palette.rawValue, dark: dark)[token] ?? "#CC4929"
-            return Color(hex: raw)
-        }
         if token == "accent-soft" {
             return color(token: "accent", palette: palette, dark: dark).opacity(dark ? 0.24 : 0.14)
         }
         if token == "chart-accent" || token == "swatch-candy" {
             return color(token: "accent", palette: palette, dark: dark)
         }
-        let raw = adjusted(token, dark: dark)
-        return parse(raw, dark: dark)
+        let theme = CtrlDesignTokens.theme(palette: palette.rawValue, dark: dark)
+        if let raw = theme[token] {
+            return parse(raw, dark: dark)
+        }
+        if token == "accent" || token == "on-accent" {
+            let raw = dark ? "#F2734F" : "#CC4929"
+            return Color(hex: raw)
+        }
+        return parse(adjusted(token, dark: dark), dark: dark)
     }
 
     private static func parse(_ raw: String, dark: Bool) -> Color {
@@ -175,31 +178,14 @@ enum CtrlThemeColor {
     ]
 
     static func adjusted(_ token: String, dark: Bool) -> String {
-        if token == "bg" {
-            #if os(macOS)
-            return dark ? "#1E1E1E" : "#FFFFFF"
-            #else
-            return dark ? "#000000" : "#F2F2F7"
-            #endif
-        }
-        if token == "surface" || token == "panel" {
-            #if os(macOS)
-            return dark ? "#2C2C2E" : "#FFFFFF"
-            #else
-            return dark ? "#1C1C1E" : "#FFFFFF"
-            #endif
-        }
-        if token == "panel-2" || token == "surface-soft" || token == "card-bg" || token == "bg-soft" || token == "code-bg" {
-            #if os(macOS)
-            return dark ? "#1C1C1E" : "#F2F2F7"
-            #else
-            return dark ? "#2C2C2E" : "#F2F2F7"
-            #endif
+        let theme = CtrlDesignTokens.theme(palette: "candy", dark: dark)
+        if let value = theme[token] {
+            return value
         }
         if let value = dark ? darkTokens[token] : lightTokens[token] {
             return value
         }
-        return dark ? "#FFFFFF" : "#000000"
+        return dark ? "#FAF6F4" : "#1B1922"
     }
 }
 

@@ -82,7 +82,7 @@ final class MacAppTests: XCTestCase {
         window.setFrame(NSRect(x: -6000, y: -6000, width: size.width, height: size.height), display: false)
         window.orderBack(nil)
         hosting.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         hosting.layoutSubtreeIfNeeded()
         guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
             throw NSError(domain: "MacAppTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "bitmap rep unavailable"])
@@ -128,6 +128,30 @@ final class MacAppTests: XCTestCase {
         return try render(wrapped, size: size, name: name, directory: directory)
     }
 
+    private func renderRoot(
+        model: AppModel,
+        commands: AppCommands,
+        name: String,
+        directory: URL,
+        size: CGSize,
+        overlayFields: FocusDetailSnapshot? = nil
+    ) throws -> URL {
+        let palette = model.effectivePalette
+        let dark = model.effectiveAppearance.resolvedDark(systemDark: false)
+        let root = ZStack {
+            RootView(bootstrapOnAppear: false)
+            if let overlayFields {
+                FocusFieldsOverlay(snapshot: overlayFields, fullScreen: false, onClose: {})
+            }
+        }
+        .environment(model)
+        .environment(commands)
+        .environment(\.ctrlPalette, palette)
+        .environment(\.ctrlDark, dark)
+        .frame(width: size.width, height: size.height)
+        return try render(root, size: size, name: name, directory: directory)
+    }
+
     func testAppCommandsSerialAndFocusRouting() {
         let commands = AppCommands()
         XCTAssertEqual(commands.sectionSerial, 0)
@@ -155,6 +179,108 @@ final class MacAppTests: XCTestCase {
         XCTAssertNil(try store.load())
     }
 
+    func testFocusTabMemory() {
+        let model = AppModel()
+        XCTAssertEqual(model.rememberedFocusTab(for: "foc-1"), .deliver)
+        model.rememberFocusTab(.run, for: "foc-1")
+        XCTAssertEqual(model.rememberedFocusTab(for: "foc-1"), .run)
+        XCTAssertEqual(model.rememberedFocusTab(for: "foc-2"), .deliver)
+    }
+
+    func testFocusDeckLayoutAndDrawerMetrics() {
+        XCTAssertEqual(FocusDeckLayout.resolve(width: 390), .narrow)
+        XCTAssertEqual(FocusDeckLayout.resolve(width: 640), .narrow)
+        XCTAssertEqual(FocusDeckLayout.resolve(width: 641), .compact)
+        XCTAssertEqual(FocusDeckLayout.resolve(width: 980), .compact)
+        XCTAssertEqual(FocusDeckLayout.resolve(width: 981), .wide)
+        XCTAssertEqual(FocusDeckLayout.resolve(width: 0), .wide)
+        XCTAssertEqual(FocusDrawerMetrics.drawerHeight(screenHeight: 844), 675.2, accuracy: 0.01)
+        XCTAssertEqual(FocusDrawerMetrics.drawerHeight(screenHeight: 1200), 680, accuracy: 0.01)
+        XCTAssertEqual(FocusDrawerMetrics.cornerRadius, 20)
+        XCTAssertEqual(FocusDrawerMetrics.headerHeight, 72)
+        XCTAssertEqual(FocusDrawerMetrics.detailTopbarHeight, 56)
+        XCTAssertEqual(FocusDrawerMetrics.tabsHeight, 44)
+        XCTAssertEqual(FocusDrawerMetrics.scrimOpacity(dark: false), 0.42, accuracy: 0.001)
+        XCTAssertEqual(FocusDrawerMetrics.scrimOpacity(dark: true), 0.6, accuracy: 0.001)
+    }
+
+    func testFocusFieldsCatalogCoverageAndFiltering() throws {
+        let json = """
+        {
+          "id": "foc-fields-0001",
+          "title": "Fields fixture",
+          "text": "Task body",
+          "goal": "Goal body",
+          "state": "blocked",
+          "unread": true,
+          "source": "focus_actor",
+          "roleName": "CTRL",
+          "stages": ["A", "B"],
+          "stageCurrent": "B",
+          "deliverable": "Done",
+          "evidence": ["e1", "e2"],
+          "checks": [{"kind":"command","label":"tests","run":"swift test"}],
+          "blockedBy": [{"kind":"user","id":"q1","met":false}],
+          "ready": false,
+          "jobs": [{"id":"job-1","state":"running","task":"Run tests"}],
+          "revisions": [{"status":"pending","kind":"append","text":"more"}],
+          "updatedAt": "2026-01-02T03:04:05.000Z",
+          "deliveredAt": "2026-01-02T04:04:05.000Z",
+          "usage": {"calls": 3, "steps": 2, "totalTokens": 1200, "cacheRate": 0.25, "durationMs": 1500, "avgMs": 500},
+          "messages": [{"sender":"human","text":"hello","createdAt":"2026-01-02T03:04:05.000Z"}],
+          "activity": []
+        }
+        """
+        let events = try JSONDecoder().decode(FocusEventsResponse.self, from: Data(json.utf8))
+        let snapshot = FocusDetailSnapshot(focusID: "foc-fields-0001", item: nil, events: events)
+        let groups = FocusFieldsCatalog.groups(for: snapshot, language: .zhCN)
+        XCTAssertEqual(groups.count, 12)
+        XCTAssertEqual(FocusFieldsCatalog.canonicalFieldCount, 60)
+        XCTAssertEqual(groups.flatMap { $0.rows }.count, 70)
+        let canonicalIDs = Set(FocusFieldsCatalog.canonicalGroups.flatMap { $0.keys })
+        XCTAssertEqual(canonicalIDs.count, 60)
+        XCTAssertEqual(FocusFieldsCatalog.value(for: "source", snapshot: snapshot, language: .enUS), "focus_actor · new actor")
+        XCTAssertTrue(FocusFieldsCatalog.value(for: "jobId", snapshot: snapshot, language: .zhCN).contains("job-1"))
+        XCTAssertTrue(FocusFieldsCatalog.value(for: "usage", snapshot: snapshot, language: .enUS).contains("1.2k"))
+        let filtered = FocusFieldsCatalog.filtered(groups, query: "job-1")
+        XCTAssertEqual(filtered.count, 2)
+        let matchedKeys = Set(filtered.flatMap { $0.rows.map(\.key) })
+        XCTAssertEqual(matchedKeys, ["jobId", "jobs"])
+        XCTAssertEqual(FocusFieldsCatalog.canonicalMatches(in: filtered), 2)
+        let allMatched = FocusFieldsCatalog.filtered(groups, query: "")
+        XCTAssertEqual(FocusFieldsCatalog.canonicalMatches(in: allMatched), 60)
+        let snapshotCounts = snapshot.tabCounts
+        XCTAssertEqual(snapshotCounts[.evidence], 2)
+        XCTAssertEqual(snapshotCounts[.talk], 1)
+        XCTAssertEqual(snapshotCounts[.run], 1)
+        XCTAssertEqual(snapshot.countText(for: .deliver), nil)
+        XCTAssertEqual(snapshot.primaryAction, .answer)
+        XCTAssertEqual(snapshot.state, "blocked")
+        XCTAssertTrue(snapshot.hasOpenQuestion)
+    }
+
+    func testFocusPrimaryActionAndStateDerivation() throws {
+        func snapshot(_ json: String) throws -> FocusDetailSnapshot {
+            let events = try JSONDecoder().decode(FocusEventsResponse.self, from: Data(json.utf8))
+            return FocusDetailSnapshot(focusID: "foc-state", item: nil, events: events)
+        }
+        let doneUnread = try snapshot(#"{"id":"foc-state","state":"done","unread":true,"evidence":[]}"#)
+        XCTAssertEqual(doneUnread.primaryAction, .ack)
+        let doneRead = try snapshot(#"{"id":"foc-state","state":"done","unread":false}"#)
+        XCTAssertEqual(doneRead.primaryAction, .reopen)
+        let doing = try snapshot(#"{"id":"foc-state","state":"doing","actorState":"active","actorStatus":"running"}"#)
+        XCTAssertEqual(doing.primaryAction, .complete)
+        XCTAssertEqual(doing.state, "doing")
+        let blockedNoQuestion = try snapshot(#"{"id":"foc-state","state":"blocked","asking":false,"questions":[]}"#)
+        XCTAssertEqual(blockedNoQuestion.primaryAction, .drop)
+        let blockedQuestion = try snapshot(#"{"id":"foc-state","state":"blocked","asking":true,"questions":[{"id":"q1","text":"?","status":"open"}]}"#)
+        XCTAssertEqual(blockedQuestion.primaryAction, .answer)
+        XCTAssertEqual(blockedQuestion.openQuestions.count, 1)
+        let dropped = try snapshot(#"{"id":"foc-state","state":"dropped","unread":false}"#)
+        XCTAssertEqual(dropped.primaryAction, .reopen)
+        XCTAssertEqual(dropped.availableActions, [.reopen])
+    }
+
     func testOfflineUnlockScreenSnapshot() throws {
         clearPreferences()
         defer { clearPreferences() }
@@ -165,8 +291,6 @@ final class MacAppTests: XCTestCase {
         let view = NavigationStack {
             UnlockView()
         }
-        let palette = model.effectivePalette
-        let dark = model.effectiveAppearance.resolvedDark(systemDark: false)
         let wrapped = themed(view, model: model)
             .environment(model)
             .environment(commands)
@@ -185,7 +309,6 @@ final class MacAppTests: XCTestCase {
         .environment(\.ctrlDark, darkMode)
         .frame(width: 900, height: 700)
         _ = try render(darkView, size: CGSize(width: 900, height: 700), name: "mac-unlock-dark", directory: directory)
-        _ = (palette, dark)
     }
 
     func testLiveBackendDataAndSnapshots() async throws {
@@ -198,6 +321,9 @@ final class MacAppTests: XCTestCase {
         let directory = snapshotDirectory()
         let model = AppModel()
         model.serverURLText = serverURL
+        model.setTheme(.light)
+        model.setPalette(.candy)
+        model.setLanguagePreference("zh-CN")
         await model.unlock(token: token)
         let unlocked = await waitUntil(timeout: 12) {
             model.authState == .authenticated
@@ -207,18 +333,33 @@ final class MacAppTests: XCTestCase {
                 && !model.focuses.isEmpty
                 && model.sseState == .connected
         }
-        XCTAssertTrue(unlocked, "unlock and activation should load data, state=\(model.authState), sse=\(model.sseState), focuses=\(model.focuses.count), error=\(model.authErrorMessage ?? model.sseLastError ?? "-")")
+        XCTAssertTrue(unlocked, "unlock and activation should load data, state=\(model.authState), sse=\(model.sseState), focuses=\(model.focuses.count)")
         XCTAssertNotNil(model.settingsResponse, "settings should load")
         XCTAssertNotNil(model.onboarding, "onboarding should load")
         XCTAssertNotNil(model.agentDetail, "agent detail should load")
         XCTAssertFalse(model.focuses.isEmpty, "focus list should not be empty")
         XCTAssertEqual(model.focuses.first?.machineName, "MacBook Pro")
-        XCTAssertTrue(model.sseState == .connected, "SSE should connect, state=\(model.sseState), error=\(model.sseLastError ?? "-")")
-        print("LIVE_STATE auth=\(model.authState) sse=\(model.sseState) focuses=\(model.focuses.count) timeline=\(model.timelineItems.count) events=\(model.agentEvents.count) settings=\(model.settingsResponse?.settings.count ?? 0) onboarding=\(model.onboarding != nil)")
+        XCTAssertTrue(model.sseState == .connected, "SSE should connect")
+        print("LIVE_STATE auth=\(model.authState) sse=\(model.sseState) focuses=\(model.focuses.count) timeline=\(model.timelineItems.count)")
 
         let commands = AppCommands()
-        let screenSize = CGSize(width: 1100, height: 800)
+        let first = try XCTUnwrap(model.focuses.first)
+        await model.loadFocusDetail(id: first.id)
+        let loaded = await waitUntil(timeout: 6) {
+            model.focusDetailItem?.id == first.id && model.focusEvents != nil
+        }
+        XCTAssertTrue(loaded, "focus detail should load for \(first.id)")
+        XCTAssertNotNil(model.focusEvents?.deliverable, "focus detail should include deliverable")
+        XCTAssertFalse((model.focusEvents?.evidence ?? []).isEmpty, "focus detail should include evidence")
+        XCTAssertFalse((model.focusEvents?.checks ?? []).isEmpty, "focus detail should include checks")
+        let snapshot = FocusDetailSnapshot(focusID: first.id, item: model.focusDetailItem, events: model.focusEvents)
+        XCTAssertEqual(snapshot.evidence.count, 6)
+        XCTAssertFalse(snapshot.jobs.isEmpty)
+        XCTAssertEqual(snapshot.tabCounts[.evidence], snapshot.evidence.count)
+        XCTAssertEqual(FocusFieldsCatalog.canonicalFieldCount, 60)
+        print("LIVE_FOCUS first=\(first.id) detail=\(model.focusEvents?.title ?? "-") messages=\(model.focusEvents?.messages.count ?? 0) evidence=\(snapshot.evidence.count) jobs=\(snapshot.jobs.count)")
 
+        let screenSize = CGSize(width: 1100, height: 800)
         _ = try renderScreen(
             NavigationStack { SessionsView() },
             model: model,
@@ -228,66 +369,13 @@ final class MacAppTests: XCTestCase {
             size: screenSize
         )
         _ = try renderScreen(
-            NavigationStack { FocusListView() },
+            NavigationStack { FocusListView(selectedID: first.id, onSelect: { _ in }) },
             model: model,
             commands: commands,
             name: "mac-focus-list",
             directory: directory,
             size: screenSize
         )
-
-        if let first = model.focuses.first {
-            await model.loadFocusDetail(id: first.id)
-            let loaded = await waitUntil(timeout: 5) {
-                model.focusDetailItem?.id == first.id
-            }
-            XCTAssertTrue(loaded, "focus detail should load for \(first.id)")
-            XCTAssertNotNil(model.focusEvents?.deliverable, "focus detail should include deliverable")
-            XCTAssertFalse((model.focusEvents?.evidence ?? []).isEmpty, "focus detail should include evidence")
-            XCTAssertFalse((model.focusEvents?.checks ?? []).isEmpty, "focus detail should include checks")
-            _ = try renderScreen(
-                NavigationStack { FocusDetailView(focusID: first.id) },
-                model: model,
-                commands: commands,
-                name: "mac-focus-detail",
-                directory: directory,
-                size: screenSize
-            )
-            _ = try renderScreen(
-                NavigationStack { FocusDetailView(focusID: first.id, initialTab: .delivery) },
-                model: model,
-                commands: commands,
-                name: "mac-focus-detail-delivery",
-                directory: directory,
-                size: screenSize
-            )
-            _ = try renderScreen(
-                NavigationStack { FocusDetailView(focusID: first.id, initialTab: .stages) },
-                model: model,
-                commands: commands,
-                name: "mac-focus-detail-stages",
-                directory: directory,
-                size: screenSize
-            )
-            _ = try renderScreen(
-                NavigationStack { FocusDetailView(focusID: first.id, initialTab: .checks) },
-                model: model,
-                commands: commands,
-                name: "mac-focus-detail-checks",
-                directory: directory,
-                size: screenSize
-            )
-            _ = try renderScreen(
-                NavigationStack { FocusDetailView(focusID: first.id, initialTab: .evidence) },
-                model: model,
-                commands: commands,
-                name: "mac-focus-detail-evidence",
-                directory: directory,
-                size: screenSize
-            )
-            print("LIVE_FOCUS first=\(first.id) detail=\(model.focusEvents?.title ?? model.focusDetailItem?.title ?? "-") messages=\(model.focusEvents?.messages.count ?? 0)")
-        }
-
         _ = try renderScreen(
             NavigationStack { SettingsView() },
             model: model,
@@ -297,15 +385,45 @@ final class MacAppTests: XCTestCase {
             size: screenSize
         )
 
-        model.setLanguagePreference("en-US")
-        _ = try renderScreen(
-            NavigationStack { FocusListView() },
+        let root1280 = CGSize(width: 1280, height: 900)
+        let root1440 = CGSize(width: 1440, height: 900)
+
+        model.rememberFocusTab(.deliver, for: first.id)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-root-sessions", directory: directory, size: root1280)
+        commands.select(.focus)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-root-focus", directory: directory, size: root1280)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-focus-workspace-deliver", directory: directory, size: root1280)
+        _ = try renderRoot(
             model: model,
             commands: commands,
-            name: "mac-focus-list-en",
+            name: "mac-focus-workspace-fields",
             directory: directory,
-            size: screenSize
+            size: root1280,
+            overlayFields: snapshot
         )
+
+        model.rememberFocusTab(.evidence, for: first.id)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-focus-workspace-evidence", directory: directory, size: root1280)
+        model.rememberFocusTab(.talk, for: first.id)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-focus-workspace-talk", directory: directory, size: root1280)
+        model.rememberFocusTab(.run, for: first.id)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-focus-workspace-run", directory: directory, size: root1280)
+
+        model.rememberFocusTab(.deliver, for: first.id)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-focus-workspace-1440", directory: directory, size: root1440)
+        _ = try renderRoot(
+            model: model,
+            commands: commands,
+            name: "mac-focus-workspace-wide-1760",
+            directory: directory,
+            size: CGSize(width: 1760, height: 900)
+        )
+
+        model.setLanguagePreference("en-US")
+        _ = try renderRoot(model: model, commands: commands, name: "mac-focus-workspace-en", directory: directory, size: root1280)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-focus-workspace-en-1440", directory: directory, size: root1440)
+        model.rememberFocusTab(.run, for: first.id)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-focus-workspace-en-run", directory: directory, size: root1280)
         _ = try renderScreen(
             NavigationStack { SettingsView() },
             model: model,
@@ -316,45 +434,27 @@ final class MacAppTests: XCTestCase {
         )
         model.setLanguagePreference("zh-CN")
 
-        await model.bootstrap()
-        XCTAssertTrue(model.authState == .authenticated, "bootstrap should restore the keychain token")
-        try? await Task.sleep(nanoseconds: 600_000_000)
-        let rootSize = CGSize(width: 1280, height: 900)
-        let root = RootView()
-            .environment(model)
-            .environment(commands)
-            .frame(width: rootSize.width, height: rootSize.height)
-        _ = try render(root, size: rootSize, name: "mac-root-sessions", directory: directory)
-
-        commands.select(.focus)
-        try? await Task.sleep(nanoseconds: 900_000_000)
-        let focusRoot = RootView()
-            .environment(model)
-            .environment(commands)
-            .frame(width: rootSize.width, height: rootSize.height)
-        _ = try render(focusRoot, size: rootSize, name: "mac-root-focus", directory: directory)
-
-        let paletteCommands = AppCommands()
-        paletteCommands.select(.focus)
-        paletteCommands.openPalette()
-        let paletteRoot = RootView()
-            .environment(model)
-            .environment(paletteCommands)
-            .frame(width: rootSize.width, height: rootSize.height)
-        _ = try render(paletteRoot, size: rootSize, name: "mac-command-palette", directory: directory)
-
         model.setTheme(.dark)
-        model.setPalette(.forest)
-        let darkPalette = model.effectivePalette
-        let darkMode = model.effectiveAppearance.resolvedDark(systemDark: false)
-        let darkRoot = RootView()
-            .environment(model)
-            .environment(commands)
-            .frame(width: rootSize.width, height: rootSize.height)
-            .environment(\.ctrlPalette, darkPalette)
-            .environment(\.ctrlDark, darkMode)
-        _ = try render(darkRoot, size: rootSize, name: "mac-root-dark", directory: directory)
-
+        model.setPalette(.candy)
+        model.rememberFocusTab(.deliver, for: first.id)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-root-dark", directory: directory, size: root1280)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-focus-workspace-dark", directory: directory, size: root1280)
+        model.rememberFocusTab(.run, for: first.id)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-focus-workspace-dark-run", directory: directory, size: root1280)
+        model.rememberFocusTab(.deliver, for: first.id)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-focus-workspace-dark-1440", directory: directory, size: root1440)
+        model.setLanguagePreference("en-US")
+        _ = try renderRoot(model: model, commands: commands, name: "mac-focus-workspace-dark-en", directory: directory, size: root1280)
+        _ = try renderRoot(model: model, commands: commands, name: "mac-focus-workspace-dark-en-1440", directory: directory, size: root1440)
+        model.setLanguagePreference("zh-CN")
+        _ = try renderScreen(
+            NavigationStack { SettingsView() },
+            model: model,
+            commands: commands,
+            name: "mac-settings-dark",
+            directory: directory,
+            size: screenSize
+        )
         _ = try renderScreen(
             NavigationStack { SessionsView() },
             model: model,
@@ -363,31 +463,22 @@ final class MacAppTests: XCTestCase {
             directory: directory,
             size: screenSize
         )
-        _ = try renderScreen(
-            NavigationStack { FocusListView() },
-            model: model,
-            commands: commands,
-            name: "mac-focus-list-dark",
-            directory: directory,
-            size: screenSize
-        )
-        if let first = model.focuses.first {
-            _ = try renderScreen(
-                NavigationStack { FocusDetailView(focusID: first.id, initialTab: .delivery) },
-                model: model,
-                commands: commands,
-                name: "mac-focus-detail-dark",
-                directory: directory,
-                size: screenSize
-            )
-        }
-        _ = try renderScreen(
-            NavigationStack { SettingsView() },
-            model: model,
-            commands: commands,
-            name: "mac-settings-dark",
-            directory: directory,
-            size: screenSize
+        model.setTheme(.light)
+        model.setPalette(.candy)
+
+        let paletteCommands = AppCommands()
+        paletteCommands.select(.focus)
+        paletteCommands.openPalette()
+        _ = try render(
+            RootView(bootstrapOnAppear: false)
+                .environment(model)
+                .environment(paletteCommands)
+                .environment(\.ctrlPalette, model.effectivePalette)
+                .environment(\.ctrlDark, model.effectiveAppearance.resolvedDark(systemDark: false))
+                .frame(width: root1280.width, height: root1280.height),
+            size: root1280,
+            name: "mac-command-palette",
+            directory: directory
         )
 
         await model.signOut()

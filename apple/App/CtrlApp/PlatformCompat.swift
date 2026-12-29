@@ -112,6 +112,32 @@ extension View {
     }
 }
 
+enum CtrlSafeArea {
+    @MainActor
+    static var top: CGFloat {
+        #if os(iOS)
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive } ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        return scene?.windows.first { $0.isKeyWindow }?.safeAreaInsets.top ?? scene?.windows.first?.safeAreaInsets.top ?? 0
+        #else
+        return 0
+        #endif
+    }
+
+    @MainActor
+    static var bottom: CGFloat {
+        #if os(iOS)
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive } ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        return scene?.windows.first { $0.isKeyWindow }?.safeAreaInsets.bottom ?? scene?.windows.first?.safeAreaInsets.bottom ?? 0
+        #else
+        return 0
+        #endif
+    }
+}
+
 enum CtrlPasteboard {
     static func copy(_ value: String) {
         #if os(macOS)

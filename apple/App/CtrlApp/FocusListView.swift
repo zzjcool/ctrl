@@ -61,6 +61,7 @@ private struct FocusRowButtonStyle: ButtonStyle {
 struct FocusListView: View {
     var selectedID: String? = nil
     var onSelect: ((String) -> Void)? = nil
+    var embedded: Bool = false
     @Environment(AppModel.self) private var model
     @Environment(AppCommands.self) private var commands
     @Environment(\.ctrlPalette) private var palette
@@ -71,22 +72,14 @@ struct FocusListView: View {
     @State private var stateFilter: FocusStateFilter = .all
     @FocusState private var searchFocused: Bool
 
-    init(selectedID: String? = nil, onSelect: ((String) -> Void)? = nil) {
+    init(selectedID: String? = nil, onSelect: ((String) -> Void)? = nil, embedded: Bool = false) {
         self.selectedID = selectedID
         self.onSelect = onSelect
+        self.embedded = embedded
     }
 
     var body: some View {
-        Group {
-            if onSelect == nil {
-                scrollContent
-                    .navigationDestination(for: String.self) { focusID in
-                        FocusDetailView(focusID: focusID)
-                    }
-            } else {
-                scrollContent
-            }
-        }
+        scrollContent
         .navigationTitle(model.localized("focus.title"))
         .task {
             if model.focuses.isEmpty && !model.isLoadingFocuses && model.focusListError == nil {
@@ -106,7 +99,9 @@ struct FocusListView: View {
     private var scrollContent: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: CtrlDesign.s3) {
-                pageHeader
+                if !embedded {
+                    pageHeader
+                }
                 searchBox
                 filterBar
                 if model.isOffline {
@@ -386,37 +381,20 @@ struct FocusListView: View {
 
     @ViewBuilder
     private func focusCard(_ focus: FocusItem) -> some View {
-        if let onSelect {
-            Button {
-                onSelect(focus.id)
-            } label: {
-                FocusRow(focus: focus, selected: selectedID == focus.id)
+        Button {
+            onSelect?(focus.id)
+        } label: {
+            FocusRow(focus: focus, selected: selectedID == focus.id)
+        }
+        .buttonStyle(FocusRowButtonStyle())
+        .accessibilityIdentifier("focus-row-\(focus.id)")
+        .accessibilityHint(Text(model.localized("focus.detail")))
+        .contextMenu {
+            Button(model.localized("actions.copyTitle")) {
+                CtrlPasteboard.copy(AppFormat.focusTitle(focus))
             }
-            .buttonStyle(FocusRowButtonStyle())
-            .accessibilityIdentifier("focus-row-\(focus.id)")
-            .accessibilityHint(Text(model.localized("focus.detail")))
-            .contextMenu {
-                Button(model.localized("actions.copyTitle")) {
-                    CtrlPasteboard.copy(AppFormat.focusTitle(focus))
-                }
-                Button(model.localized("actions.copyID")) {
-                    CtrlPasteboard.copy(focus.id)
-                }
-            }
-        } else {
-            NavigationLink(value: focus.id) {
-                FocusRow(focus: focus, selected: false)
-            }
-            .buttonStyle(FocusRowButtonStyle())
-            .accessibilityIdentifier("focus-row-\(focus.id)")
-            .accessibilityHint(Text(model.localized("focus.detail")))
-            .contextMenu {
-                Button(model.localized("actions.copyTitle")) {
-                    CtrlPasteboard.copy(AppFormat.focusTitle(focus))
-                }
-                Button(model.localized("actions.copyID")) {
-                    CtrlPasteboard.copy(focus.id)
-                }
+            Button(model.localized("actions.copyID")) {
+                CtrlPasteboard.copy(focus.id)
             }
         }
     }

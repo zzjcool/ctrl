@@ -364,6 +364,57 @@ public struct CtrlAPIClient: Sendable {
         )
     }
 
+    public func postFocusAction(
+        id: String,
+        action: String,
+        body: [String: JSONValue] = [:]
+    ) async throws {
+        let encodedId = Self.percentEncodedRFC3986(id)
+        let encodedAction = Self.percentEncodedRFC3986(action)
+        let payload = try JSONEncoder().encode(body)
+        _ = try await sendRaw(
+            buildRequest(
+                method: "POST",
+                path: "/api/v1/focus/\(encodedId)/\(encodedAction)",
+                headers: ["Content-Type": "application/json"],
+                body: payload
+            )
+        )
+    }
+
+    public func ackFocus(id: String) async throws {
+        let encoded = Self.percentEncodedRFC3986(id)
+        _ = try await sendRaw(
+            buildRequest(method: "POST", path: "/api/v1/focus/\(encoded)/ack")
+        )
+    }
+
+    public func answerQuestion(id: String, text: String) async throws {
+        let encoded = Self.percentEncodedRFC3986(id)
+        let payload = try JSONEncoder().encode(["text": text])
+        _ = try await sendRaw(
+            buildRequest(
+                method: "POST",
+                path: "/api/v1/questions/\(encoded)/answer",
+                headers: ["Content-Type": "application/json"],
+                body: payload
+            )
+        )
+    }
+
+    public func withdrawQuestion(id: String, reason: String = "closed in SwiftUI") async throws {
+        let encoded = Self.percentEncodedRFC3986(id)
+        let payload = try JSONEncoder().encode(["reason": reason])
+        _ = try await sendRaw(
+            buildRequest(
+                method: "POST",
+                path: "/api/v1/questions/\(encoded)/withdraw",
+                headers: ["Content-Type": "application/json"],
+                body: payload
+            )
+        )
+    }
+
     public func settings() async throws -> SettingsResponse {
         try await send(buildRequest(method: "GET", path: "/api/v1/settings"))
     }
@@ -417,6 +468,14 @@ public struct CtrlAPIClient: Sendable {
 
     public func sendMessage(text: String, idempotencyKey: String? = nil) async throws -> AgentMessageResponse {
         try await sendAgentMessage(text: text, idempotencyKey: idempotencyKey)
+    }
+
+    private struct IgnoredResponse: Decodable {
+        init(from decoder: Decoder) throws {}
+    }
+
+    public func sendRaw(_ request: URLRequest) async throws {
+        let _: IgnoredResponse = try await send(request, decoding: IgnoredResponse.self)
     }
 
     public func send<Response: Decodable>(
