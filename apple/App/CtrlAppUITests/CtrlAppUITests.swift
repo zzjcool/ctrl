@@ -83,11 +83,11 @@ final class CtrlAppUITests: XCTestCase {
         dismissPasswordPromptIfNeeded(app: app)
         let settingsTab = button(matching: ["设置", "Settings"], in: app)
         guard settingsTab.waitForExistence(timeout: 5) else { return false }
-        settingsTab.tap()
+        tapReliably(settingsTab)
         sleep(1)
         let signOut = button(matching: ["退出登录", "Sign out"], in: app)
         for _ in 0..<8 { app.swipeDown() }
-        for _ in 0..<10 where !signOut.isHittable {
+        for _ in 0..<12 where !signOut.isHittable {
             app.swipeUp()
         }
         guard signOut.exists else { return false }
@@ -100,6 +100,11 @@ final class CtrlAppUITests: XCTestCase {
             if alertConfirm.exists { alertConfirm.tap() }
         }
         return app.secureTextFields.firstMatch.waitForExistence(timeout: 10)
+    }
+
+    private func focusRow(in app: XCUIApplication) -> XCUIElement {
+        let predicate = NSPredicate(format: "identifier BEGINSWITH %@", "focus-row-")
+        return app.descendants(matching: .any).matching(predicate).firstMatch
     }
 
     func testUnlockAndCoreScreens() throws {
@@ -138,21 +143,20 @@ final class CtrlAppUITests: XCTestCase {
         dismissPasswordPromptIfNeeded(app: app)
         attachScreenshot("ios-focus-list", app: app)
 
-        let searchField = app.searchFields.firstMatch
+        let customSearch = app.textFields["focus-search-field"]
+        let searchField = customSearch.waitForExistence(timeout: 5) ? customSearch : app.searchFields.firstMatch
         if searchField.waitForExistence(timeout: 5) {
             tapReliably(searchField)
             sleep(1)
-            let activeSearch = app.searchFields.firstMatch
-            if activeSearch.exists {
-                activeSearch.typeText("zzzz-no-match")
-            } else {
-                app.typeText("zzzz-no-match")
-            }
+            searchField.typeText("zzzz-no-match")
             sleep(1)
             attachScreenshot("ios-focus-search", app: app)
-            let clearButton = button(matching: ["Clear text", "清除文本"], in: app)
-            if clearButton.exists {
+            let clearButton = app.buttons["focus-search-clear"]
+            let fallbackClear = button(matching: ["Clear text", "清除文本", "清空搜索", "Clear search"], in: app)
+            if clearButton.exists && clearButton.isHittable {
                 clearButton.tap()
+            } else if fallbackClear.exists && fallbackClear.isHittable {
+                fallbackClear.tap()
             }
             sleep(1)
         }
@@ -164,25 +168,50 @@ final class CtrlAppUITests: XCTestCase {
         focusTab.tap()
         sleep(2)
 
-        let focusRow = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@ OR label CONTAINS %@", "blocked", "done", "waiting")).firstMatch
-        let focusTitle = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "SwiftUI", "SSE")).firstMatch
-        if focusRow.waitForExistence(timeout: 6) {
-            tapReliably(focusRow)
+        let row = focusRow(in: app)
+        if row.waitForExistence(timeout: 8) {
+            tapReliably(row)
             sleep(2)
             attachScreenshot("ios-focus-detail", app: app)
+            let stagesTab = button(matching: ["阶段", "Stages"], in: app)
+            if stagesTab.waitForExistence(timeout: 3) {
+                tapReliably(stagesTab)
+                sleep(1)
+                attachScreenshot("ios-focus-detail-stages", app: app)
+            }
+            let checksTab = button(matching: ["检查", "Checks"], in: app)
+            if checksTab.exists && checksTab.isHittable {
+                tapReliably(checksTab)
+                sleep(1)
+                attachScreenshot("ios-focus-detail-checks", app: app)
+            }
+            let deliveryTab = button(matching: ["交付", "Delivery"], in: app)
+            if deliveryTab.exists && deliveryTab.isHittable {
+                tapReliably(deliveryTab)
+                sleep(1)
+                attachScreenshot("ios-focus-detail-delivery", app: app)
+            }
+            let evidenceTab = button(matching: ["证据", "Evidence"], in: app)
+            if evidenceTab.exists && evidenceTab.isHittable {
+                tapReliably(evidenceTab)
+                sleep(1)
+                attachScreenshot("ios-focus-detail-evidence", app: app)
+            }
             let backButton = app.navigationBars.buttons.element(boundBy: 0)
             if backButton.exists {
                 backButton.tap()
+            } else {
+                app.swipeRight()
             }
             sleep(1)
-        } else if focusTitle.waitForExistence(timeout: 6) {
-            tapReliably(focusTitle)
+        } else {
+            let titleFallback = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "SwiftUI", "SSE")).firstMatch
+            XCTAssertTrue(titleFallback.waitForExistence(timeout: 6), "focus row or title should exist")
+            tapReliably(titleFallback)
             sleep(2)
             attachScreenshot("ios-focus-detail", app: app)
             let backButton = app.navigationBars.buttons.element(boundBy: 0)
-            if backButton.exists {
-                backButton.tap()
-            }
+            if backButton.exists { backButton.tap() }
             sleep(1)
         }
 
@@ -202,21 +231,38 @@ final class CtrlAppUITests: XCTestCase {
             darkButton.tap()
             sleep(1)
             attachScreenshot("ios-settings-dark", app: app)
+            if focusTab.exists && focusTab.isHittable {
+                focusTab.tap()
+                sleep(1)
+                attachScreenshot("ios-focus-list-dark", app: app)
+                tapReliably(settingsTab)
+                sleep(1)
+            }
         } else {
             XCTFail("theme picker should be reachable")
+        }
+        for _ in 0..<6 where !(lightButton.exists && lightButton.isHittable) {
+            app.swipeDown()
         }
         if lightButton.exists && lightButton.isHittable {
             lightButton.tap()
             sleep(1)
         }
         let englishButton = button(matching: ["英语", "English"], in: app)
-        for _ in 0..<4 where !(englishButton.exists && englishButton.isHittable) {
+        for _ in 0..<6 where !(englishButton.exists && englishButton.isHittable) {
             app.swipeUp()
         }
         if englishButton.exists && englishButton.isHittable {
             englishButton.tap()
             sleep(1)
             attachScreenshot("ios-settings-en", app: app)
+            if focusTab.exists && focusTab.isHittable {
+                focusTab.tap()
+                sleep(2)
+                attachScreenshot("ios-focus-list-en", app: app)
+                tapReliably(settingsTab)
+                sleep(1)
+            }
         } else {
             XCTFail("language picker should be reachable")
         }

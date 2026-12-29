@@ -62,6 +62,11 @@ struct RootView: View {
         .task {
             await model.bootstrap()
         }
+        .onAppear {
+            if let requested = commands.requestedSection {
+                section = requested
+            }
+        }
         .onChange(of: commands.sectionSerial) { _, _ in
             if let requested = commands.requestedSection {
                 section = requested
@@ -80,7 +85,7 @@ struct RootView: View {
         if horizontalSizeClass == .regular {
             splitLayout(palette: palette, dark: dark)
         } else {
-            tabLayout
+            tabLayout(palette: palette, dark: dark)
         }
         #endif
     }
@@ -98,57 +103,46 @@ struct RootView: View {
 
     private func splitLayout(palette: CtrlPalette, dark: Bool) -> some View {
         NavigationSplitView {
-            List(selection: sidebarSelection) {
-                Section {
-                    ForEach(AppSection.allCases) { item in
-                        Label {
-                            Text(model.localized(item.titleKey))
-                        } icon: {
-                            Image(systemName: item.systemImage)
-                        }
-                        .tag(item)
-                        .frame(minHeight: 44, alignment: .leading)
-                        .accessibilityLabel(Text(model.localized(item.titleKey)))
-                    }
-                } header: {
-                    Text("Ctrl")
-                }
-                Section {
-                    SidebarConnectionBadge()
-                } header: {
-                    Text(model.localized("settings.connection"))
-                }
-            }
-            .listStyle(.sidebar)
-            .navigationTitle("Ctrl")
-            .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
+            CtrlSidebar(section: $section)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 248, max: 300)
         } detail: {
-            NavigationStack {
-                screen(for: section)
-                    .navigationTitle(model.localized(section.titleKey))
-                    .toolbar {
-                        ToolbarItem(placement: .ctrlTrailing) {
-                            ConnectionStatusBadge(compact: true)
-                        }
-                    }
-                    .ctrlInlineNavigationTitle()
-            }
+            macDetail(palette: palette, dark: dark)
         }
         .navigationSplitViewStyle(.balanced)
     }
 
-    private var tabLayout: some View {
+    @ViewBuilder
+    private func macDetail(palette: CtrlPalette, dark: Bool) -> some View {
+        switch section {
+        case .sessions:
+            NavigationStack {
+                SessionsView()
+                    .toolbar {
+                        ToolbarItem(placement: .primaryAction) {
+                            ConnectionStatusBadge(compact: true)
+                        }
+                    }
+            }
+        case .focus:
+            FocusWorkspaceView()
+        case .settings:
+            NavigationStack {
+                SettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .primaryAction) {
+                            ConnectionStatusBadge(compact: true)
+                        }
+                    }
+            }
+        }
+    }
+
+    #if os(iOS)
+    private func tabLayout(palette: CtrlPalette, dark: Bool) -> some View {
         TabView(selection: $section) {
             ForEach(AppSection.allCases) { item in
                 NavigationStack {
                     screen(for: item)
-                        .navigationTitle(model.localized(item.titleKey))
-                        .toolbar {
-                            ToolbarItem(placement: .ctrlTrailing) {
-                                ConnectionStatusBadge(compact: true)
-                            }
-                        }
-                        .ctrlInlineNavigationTitle()
                 }
                 .tabItem {
                     Label {
@@ -160,7 +154,11 @@ struct RootView: View {
                 .tag(item)
             }
         }
+        .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
+        .toolbarBackground(CtrlDesign.color("bg", palette: palette, dark: dark), for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
     }
+    #endif
 
     @ViewBuilder
     private func screen(for item: AppSection) -> some View {
@@ -175,17 +173,168 @@ struct RootView: View {
     }
 
     private func bootSplash(palette: CtrlPalette, dark: Bool) -> some View {
-        VStack(spacing: CtrlDesign.space("3")) {
-            ProgressView()
-                .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
+        VStack(spacing: CtrlDesign.s4) {
             Text("Ctrl")
-                .font(CtrlDesign.font("title"))
+                .ctrlFont(.display)
                 .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+            HStack(spacing: CtrlDesign.s2) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
+                Text(model.localized("a11y.loading"))
+                    .ctrlFont(.micro)
+                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(CtrlDesign.color("bg", palette: palette, dark: dark).ignoresSafeArea())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(model.localized("a11y.loading")))
+    }
+}
+
+struct CtrlSidebar: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
+    @Binding var section: AppSection
+
+    private var waitingCount: Int {
+        model.focuses.filter { focus in
+            switch focus.state.lowercased() {
+            case "blocked", "waiting", "waiting_human", "blocked_user", "ask_user":
+                return true
+            default:
+                return false
+            }
+        }.count
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: CtrlDesign.s2) {
+                Text("Ctrl")
+                    .ctrlFont(.brand)
+                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                CtrlStatusDot(
+                    token: CtrlDesign.token(for: model.sseState),
+                    size: 8,
+                    pulsing: model.sseState == .connecting || model.sseState == .reconnecting
+                )
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, CtrlDesign.s4)
+            .frame(height: 56)
+            CtrlHairline()
+            VStack(spacing: CtrlDesign.s1) {
+                ForEach(AppSection.allCases) { item in
+                    sidebarRow(item)
+                }
+            }
+            .padding(.horizontal, CtrlDesign.s2)
+            .padding(.top, CtrlDesign.s2)
+            Spacer(minLength: 0)
+            CtrlHairline()
+            SidebarConnectionBadge()
+                .padding(CtrlDesign.s4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(CtrlDesign.color("bg", palette: palette, dark: dark))
+    }
+
+    private func sidebarRow(_ item: AppSection) -> some View {
+        let selected = section == item
+        return Button {
+            section = item
+        } label: {
+            HStack(spacing: CtrlDesign.s3) {
+                Image(systemName: item.systemImage)
+                    .ctrlSymbol()
+                    .symbolRenderingMode(.monochrome)
+                    .frame(width: 20)
+                    .foregroundStyle(
+                        CtrlDesign.color(selected ? "accent" : "fg-dim", palette: palette, dark: dark)
+                    )
+                    .accessibilityHidden(true)
+                Text(model.localized(item.titleKey))
+                    .ctrlFont(selected ? .smallSemibold : .smallMedium)
+                    .foregroundStyle(CtrlDesign.color(selected ? "fg" : "fg-dim", palette: palette, dark: dark))
+                Spacer(minLength: CtrlDesign.s2)
+                if item == .focus {
+                    HStack(spacing: CtrlDesign.s1) {
+                        if waitingCount > 0 {
+                            CtrlStatusDot(token: "danger", size: 8)
+                        }
+                        if model.unreadCount > 0 {
+                            Text(model.unreadCount > 99 ? "99+" : "\(model.unreadCount)")
+                                .ctrlFont(.microMedium)
+                                .monospacedDigit()
+                                .foregroundStyle(CtrlDesign.color("bg", palette: palette, dark: dark))
+                                .padding(.horizontal, 6)
+                                .frame(minHeight: 18)
+                                .background(CtrlDesign.color("fg", palette: palette, dark: dark))
+                                .clipShape(Capsule())
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, CtrlDesign.s2)
+            .frame(minHeight: 44)
+            .background(
+                selected ? CtrlDesign.color("surface-soft", palette: palette, dark: dark) : Color.clear
+            )
+            .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(model.localized(item.titleKey)))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct FocusWorkspaceView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
+    @State private var selectedID: String?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            FocusListView(onSelect: { id in
+                selectedID = id
+            })
+            .frame(width: CtrlDesign.focusListWidth)
+            .background(CtrlDesign.color("bg", palette: palette, dark: dark))
+            CtrlHairline(vertical: true)
+            Group {
+                if let selectedID {
+                    NavigationStack {
+                        FocusDetailView(focusID: selectedID)
+                    }
+                } else {
+                    CtrlEmptyState(
+                        systemImage: "sidebar.left",
+                        title: model.localized("focus.detail"),
+                        message: model.localized("focus.pullRefresh")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(CtrlDesign.color("bg", palette: palette, dark: dark))
+        }
+        .background(CtrlDesign.color("bg", palette: palette, dark: dark))
+        .task {
+            if selectedID == nil, let first = model.focuses.first {
+                selectedID = first.id
+            }
+        }
+        .onChange(of: model.focuses.map(\.id)) { _, ids in
+            if let current = selectedID, ids.contains(current) {
+                return
+            }
+            selectedID = ids.first
+        }
     }
 }
 #else

@@ -242,6 +242,9 @@ public struct FocusItem: Codable, Equatable, Sendable {
     public var key: String?
     public var roleId: String?
     public var roleName: String?
+    public var machineId: String?
+    public var machineName: String?
+    public var cwd: String?
     public var stageSummary: String?
     public var stages: [String]?
     public var stageCurrent: String?
@@ -263,6 +266,9 @@ public struct FocusItem: Codable, Equatable, Sendable {
         key: String? = nil,
         roleId: String? = nil,
         roleName: String? = nil,
+        machineId: String? = nil,
+        machineName: String? = nil,
+        cwd: String? = nil,
         stageSummary: String? = nil,
         stages: [String]? = nil,
         stageCurrent: String? = nil,
@@ -283,6 +289,9 @@ public struct FocusItem: Codable, Equatable, Sendable {
         self.key = key
         self.roleId = roleId
         self.roleName = roleName
+        self.machineId = machineId
+        self.machineName = machineName
+        self.cwd = cwd
         self.stageSummary = stageSummary
         self.stages = stages
         self.stageCurrent = stageCurrent
@@ -773,6 +782,86 @@ public struct FocusMessage: Codable, Equatable, Sendable {
     }
 }
 
+public struct FocusCheck: Codable, Equatable, Sendable {
+    public var kind: String
+    public var label: String?
+    public var run: String?
+    public var cwd: String?
+    public var path: String?
+    public var url: String?
+    public var expect: String?
+    public var sha: String?
+    public var timeoutMs: Int?
+
+    public init(
+        kind: String,
+        label: String? = nil,
+        run: String? = nil,
+        cwd: String? = nil,
+        path: String? = nil,
+        url: String? = nil,
+        expect: String? = nil,
+        sha: String? = nil,
+        timeoutMs: Int? = nil
+    ) {
+        self.kind = kind
+        self.label = label
+        self.run = run
+        self.cwd = cwd
+        self.path = path
+        self.url = url
+        self.expect = expect
+        self.sha = sha
+        self.timeoutMs = timeoutMs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: DynamicCodingKey.self)
+        kind = (try? container.decodeIfPresent(String.self, forKey: DynamicCodingKey("kind"))) ?? ""
+        label = try? container.decodeIfPresent(String.self, forKey: DynamicCodingKey("label"))
+        run = try? container.decodeIfPresent(String.self, forKey: DynamicCodingKey("run"))
+        cwd = try? container.decodeIfPresent(String.self, forKey: DynamicCodingKey("cwd"))
+        path = try? container.decodeIfPresent(String.self, forKey: DynamicCodingKey("path"))
+        url = try? container.decodeIfPresent(String.self, forKey: DynamicCodingKey("url"))
+        expect = try? container.decodeIfPresent(String.self, forKey: DynamicCodingKey("expect"))
+        sha = try? container.decodeIfPresent(String.self, forKey: DynamicCodingKey("sha"))
+        timeoutMs = try? container.decodeIfPresent(Int.self, forKey: DynamicCodingKey("timeoutMs"))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: DynamicCodingKey.self)
+        try container.encode(kind, forKey: DynamicCodingKey("kind"))
+        try container.encodeIfPresent(label, forKey: DynamicCodingKey("label"))
+        try container.encodeIfPresent(run, forKey: DynamicCodingKey("run"))
+        try container.encodeIfPresent(cwd, forKey: DynamicCodingKey("cwd"))
+        try container.encodeIfPresent(path, forKey: DynamicCodingKey("path"))
+        try container.encodeIfPresent(url, forKey: DynamicCodingKey("url"))
+        try container.encodeIfPresent(expect, forKey: DynamicCodingKey("expect"))
+        try container.encodeIfPresent(sha, forKey: DynamicCodingKey("sha"))
+        try container.encodeIfPresent(timeoutMs, forKey: DynamicCodingKey("timeoutMs"))
+    }
+}
+
+struct DynamicCodingKey: CodingKey {
+    var stringValue: String
+    var intValue: Int?
+
+    init(_ string: String) {
+        self.stringValue = string
+        self.intValue = nil
+    }
+
+    init?(stringValue: String) {
+        self.stringValue = stringValue
+        self.intValue = nil
+    }
+
+    init?(intValue: Int) {
+        self.stringValue = String(intValue)
+        self.intValue = intValue
+    }
+}
+
 public struct FocusEventsResponse: Codable, Equatable, Sendable {
     public var id: String?
     public var title: String?
@@ -784,7 +873,15 @@ public struct FocusEventsResponse: Codable, Equatable, Sendable {
     public var stages: [String]?
     public var stageCurrent: String?
     public var deliverable: String?
+    public var evidence: [String]?
+    public var checks: [FocusCheck]?
     public var model: String?
+    public var roleId: String?
+    public var roleName: String?
+    public var machineId: String?
+    public var machineName: String?
+    public var cwd: String?
+    public var repo: String?
     public var usage: JSONValue?
     public var activity: JSONValue?
     public var messages: [FocusMessage]
@@ -800,7 +897,15 @@ public struct FocusEventsResponse: Codable, Equatable, Sendable {
         stages: [String]? = nil,
         stageCurrent: String? = nil,
         deliverable: String? = nil,
+        evidence: [String]? = nil,
+        checks: [FocusCheck]? = nil,
         model: String? = nil,
+        roleId: String? = nil,
+        roleName: String? = nil,
+        machineId: String? = nil,
+        machineName: String? = nil,
+        cwd: String? = nil,
+        repo: String? = nil,
         usage: JSONValue? = nil,
         activity: JSONValue? = nil,
         messages: [FocusMessage] = []
@@ -815,7 +920,15 @@ public struct FocusEventsResponse: Codable, Equatable, Sendable {
         self.stages = stages
         self.stageCurrent = stageCurrent
         self.deliverable = deliverable
+        self.evidence = evidence
+        self.checks = checks
         self.model = model
+        self.roleId = roleId
+        self.roleName = roleName
+        self.machineId = machineId
+        self.machineName = machineName
+        self.cwd = cwd
+        self.repo = repo
         self.usage = usage
         self.activity = activity
         self.messages = messages
@@ -832,7 +945,15 @@ public struct FocusEventsResponse: Codable, Equatable, Sendable {
         case stages
         case stageCurrent
         case deliverable
+        case evidence
+        case checks
         case model
+        case roleId
+        case roleName
+        case machineId
+        case machineName
+        case cwd
+        case repo
         case usage
         case activity
         case messages
@@ -850,7 +971,15 @@ public struct FocusEventsResponse: Codable, Equatable, Sendable {
         stages = try? container.decodeIfPresent([String].self, forKey: .stages)
         stageCurrent = try? container.decodeIfPresent(String.self, forKey: .stageCurrent)
         deliverable = try? container.decodeIfPresent(String.self, forKey: .deliverable)
+        evidence = try? container.decodeIfPresent([String].self, forKey: .evidence)
+        checks = try? container.decodeIfPresent([FocusCheck].self, forKey: .checks)
         model = try? container.decodeIfPresent(String.self, forKey: .model)
+        roleId = try? container.decodeIfPresent(String.self, forKey: .roleId)
+        roleName = try? container.decodeIfPresent(String.self, forKey: .roleName)
+        machineId = try? container.decodeIfPresent(String.self, forKey: .machineId)
+        machineName = try? container.decodeIfPresent(String.self, forKey: .machineName)
+        cwd = try? container.decodeIfPresent(String.self, forKey: .cwd)
+        repo = try? container.decodeIfPresent(String.self, forKey: .repo)
         usage = try? container.decodeIfPresent(JSONValue.self, forKey: .usage)
         activity = try? container.decodeIfPresent(JSONValue.self, forKey: .activity)
         messages = (try? container.decodeIfPresent([FocusMessage].self, forKey: .messages)) ?? []

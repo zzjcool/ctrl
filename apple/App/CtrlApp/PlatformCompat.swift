@@ -1,6 +1,7 @@
 #if canImport(SwiftUI)
 import SwiftUI
 import Foundation
+import CtrlKit
 #if os(macOS)
 import AppKit
 #elseif os(iOS)
@@ -68,6 +69,27 @@ extension View {
     func ctrlSearchable(text: Binding<String>, prompt: String) -> some View {
         #if os(iOS)
         self.searchable(text: text, prompt: Text(prompt))
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func ctrlRootNavigationBar() -> some View {
+        #if os(iOS)
+        self.toolbar(.hidden, for: .navigationBar)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func ctrlDetailNavigationBar(palette: CtrlPalette, dark: Bool) -> some View {
+        #if os(iOS)
+        self.navigationBarTitleDisplayMode(.inline)
+            .toolbar(.visible, for: .navigationBar)
+            .toolbarBackground(CtrlDesign.color("bg", palette: palette, dark: dark), for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
         #else
         self
         #endif

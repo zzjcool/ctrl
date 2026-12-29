@@ -10,45 +10,51 @@ struct SettingsView: View {
     @State private var showSignOutConfirmation = false
     private let languageOptions = ["auto", "zh-CN", "en-US"]
 
+    private var isRefreshing: Bool {
+        model.isLoadingSettings || model.isLoadingOnboarding || model.isLoadingAgentDetail
+    }
+
+    private func c(_ token: String) -> Color {
+        CtrlDesign.color(token, palette: palette, dark: dark)
+    }
+
     var body: some View {
-        Form {
-            if model.isOffline {
-                Section {
+        ScrollView {
+            VStack(alignment: .leading, spacing: CtrlDesign.s4) {
+                pageHeader
+
+                if model.isOffline {
                     OfflineBanner {
                         Task { await model.refreshSettingsData() }
                     }
                 }
-            }
-            Section {
-                connectionSection
-            } header: {
-                Text(model.localized("settings.connection"))
-            }
-            Section {
+
+                if let error = model.settingsError, !error.isEmpty {
+                    ErrorBanner(message: error, retry: {
+                        Task { await model.loadSettings() }
+                    })
+                }
+                if let error = model.onboardingError, !error.isEmpty {
+                    ErrorBanner(message: error, retry: {
+                        Task { await model.loadOnboarding() }
+                    })
+                }
+
                 appearanceSection
-            } header: {
-                Text(model.localized("settings.appearance"))
+                serverSection
+                signOutCard
+                advancedSection
             }
-            onboardingSection
-            serverSettingsSection
+            .frame(maxWidth: 720, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, CtrlDesign.pagePadding)
+            .padding(.vertical, CtrlDesign.s4)
         }
-        .scrollContentBackground(.hidden)
-        .background(CtrlDesign.color("bg", palette: palette, dark: dark))
+        .background(c("bg").ignoresSafeArea())
         .refreshable {
             await model.refreshSettingsData()
         }
-        .toolbar {
-            ToolbarItem(placement: .ctrlTrailing) {
-                Button {
-                    Task { await model.refreshSettingsData() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .disabled(model.isLoadingSettings || model.isLoadingOnboarding || model.isLoadingAgentDetail)
-                .accessibilityLabel(Text(model.localized("accessibility.refreshButton")))
-            }
-        }
+        .ctrlRootNavigationBar()
         .confirmationDialog(
             Text(model.localized("auth.signOut")),
             isPresented: $showSignOutConfirmation,
@@ -79,294 +85,466 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder
-    private var connectionSection: some View {
-        StatusLine(
-            label: model.localized("settings.serverURL"),
-            value: model.serverURL.absoluteString,
-            token: "fg"
-        )
-        StatusLine(
-            label: model.localized("settings.auth"),
-            value: model.authStateLabel,
-            token: CtrlDesign.token(for: model.authState)
-        )
-        StatusLine(
-            label: model.localized("settings.sse"),
-            value: model.sseStateLabel,
-            token: CtrlDesign.token(for: model.sseState)
-        )
-        StatusLine(
-            label: model.localized("settings.lastTopic"),
-            value: model.sseLastTopic ?? AppFormat.dash,
-            token: "fg-dim"
-        )
-        StatusLine(
-            label: model.localized("settings.lastFrame"),
-            value: model.lastFrameText,
-            token: "fg-dim"
-        )
-        TimelineView(.periodic(from: Date(), by: 1)) { _ in
-            StatusLine(
-                label: model.localized("settings.serverTime"),
-                value: model.serverTimeText,
-                token: "fg"
-            )
-        }
-        StatusLine(
-            label: model.localized("settings.clockOffset"),
-            value: model.clockOffsetText,
-            token: "fg-dim"
-        )
-        StatusLine(
-            label: model.localized("settings.timeRTT"),
-            value: model.timeRTTText,
-            token: "fg-dim"
-        )
-        if let error = model.timeSyncError, !error.isEmpty {
-            Text(error)
-                .font(CtrlDesign.font("small"))
-                .foregroundStyle(CtrlDesign.color("conn-warn", palette: palette, dark: dark))
-        }
-        if let error = model.sseLastError, !error.isEmpty {
-            Text(error)
-                .font(CtrlDesign.font("small"))
-                .foregroundStyle(CtrlDesign.color("conn-warn", palette: palette, dark: dark))
-        }
-        Text(model.localized("settings.agentSession"))
-            .font(CtrlDesign.font("small"))
-            .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-            .padding(.top, CtrlDesign.space("1"))
-        StatusLine(label: model.localized("nav.agent"), value: model.agentNameText, token: "fg")
-        StatusLine(label: model.localized("session.id"), value: model.sessionIdText, token: "fg-dim")
-        StatusLine(label: model.localized("onboarding.provider"), value: model.sessionModelText, token: "fg-dim")
-        StatusLine(label: model.localized("onboarding.workspace"), value: model.sessionCwdText, token: "fg-dim")
-        StatusLine(label: model.localized("timeline.events"), value: model.sessionEventCountText, token: "fg-dim")
-        StatusLine(label: model.localized("session.uptime"), value: model.sessionUptimeText, token: "fg-dim")
-        StatusLine(
-            label: model.localized("session.turn"),
-            value: model.sessionTurnText,
-            token: model.turnRunning ? "conn-warn" : "fg-dim"
-        )
-        StatusLine(label: model.localized("session.memory"), value: model.sessionMemoryText, token: "fg-dim")
-        Button(role: .destructive) {
-            showSignOutConfirmation = true
-        } label: {
-            HStack(spacing: CtrlDesign.space("2")) {
-                if model.isSigningOut {
-                    ProgressView()
-                }
-                Text(model.localized("auth.signOut"))
+    private var pageHeader: some View {
+        HStack(alignment: .center, spacing: CtrlDesign.s2) {
+            Text(model.localized("nav.settings"))
+                .ctrlFont(.title)
+                .foregroundStyle(c("fg"))
+            Spacer(minLength: CtrlDesign.s2)
+            CtrlIconButton(
+                systemName: "arrow.clockwise",
+                accessibilityLabel: model.localized("accessibility.refreshButton")
+            ) {
+                Task { await model.refreshSettingsData() }
             }
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .disabled(isRefreshing)
+            .opacity(isRefreshing ? 0.4 : 1)
         }
-        .disabled(model.isSigningOut)
-        .accessibilityLabel(Text(model.localized("a11y.signOut")))
     }
+
+    // MARK: - Appearance
 
     private var appearanceSection: some View {
-        VStack(alignment: .leading, spacing: CtrlDesign.space("3")) {
-            VStack(alignment: .leading, spacing: CtrlDesign.space("2")) {
-                Text(model.localized("theme.label"))
-                    .font(CtrlDesign.font("small"))
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                Picker(
-                    selection: Binding(
-                        get: { model.selectedThemePreference.rawValue },
-                        set: { value in
-                            model.setTheme(CtrlThemePreference(rawValue: value) ?? .auto)
-                        }
-                    )
-                ) {
-                    ForEach(CtrlThemePreference.allCases, id: \.rawValue) { theme in
-                        Text(themeLabel(theme)).tag(theme.rawValue)
-                    }
-                } label: {
-                    Text(model.localized("theme.label"))
+        VStack(alignment: .leading, spacing: 0) {
+            CtrlSectionHeader(title: model.localized("settings.appearance"))
+            CtrlCard(fill: "card-bg", padding: CtrlDesign.s4) {
+                VStack(alignment: .leading, spacing: 0) {
+                    themeRow
+                    CtrlHairline()
+                    paletteRow
+                    CtrlHairline()
+                    languageRow
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(minHeight: 44)
-                .accessibilityLabel(Text(model.localized("a11y.themePicker")))
-            }
-            VStack(alignment: .leading, spacing: CtrlDesign.space("2")) {
-                Text(model.localized("palette.label"))
-                    .font(CtrlDesign.font("small"))
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                PalettePickerView()
-            }
-            VStack(alignment: .leading, spacing: CtrlDesign.space("2")) {
-                Text(model.localized("language.label"))
-                    .font(CtrlDesign.font("small"))
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                Picker(
-                    selection: Binding(
-                        get: { model.selectedLanguagePreference },
-                        set: { model.setLanguagePreference($0) }
-                    )
-                ) {
-                    ForEach(languageOptions, id: \.self) { preference in
-                        Text(languageLabel(preference)).tag(preference)
-                    }
-                } label: {
-                    Text(model.localized("language.label"))
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(minHeight: 44)
-                .accessibilityLabel(Text(model.localized("a11y.languagePicker")))
             }
         }
-        .padding(.vertical, CtrlDesign.space("1"))
     }
 
-    @ViewBuilder
-    private var onboardingSection: some View {
-        Section {
-            if model.isLoadingOnboarding && model.onboarding == nil {
-                LoadingStateView(label: model.localized("state.loading"))
-            } else if let error = model.onboardingError, model.onboarding == nil {
-                ErrorBanner(message: error, retry: {
-                    Task { await model.loadOnboarding() }
-                })
-            } else if let onboarding = model.onboarding {
-                if let error = model.onboardingError, !error.isEmpty {
-                    ErrorBanner(message: error, retry: {
-                        Task { await model.loadOnboarding() }
-                    })
-                }
-                StatusLine(
-                    label: model.localized("onboarding.status"),
-                    value: onboardingStatusValue(onboarding),
-                    token: "fg"
-                )
-                StatusLine(
-                    label: model.localized("onboarding.progress"),
-                    value: stepLabel(onboarding.step),
-                    token: "fg-dim"
-                )
-                StatusLine(
-                    label: model.localized("onboarding.provider"),
-                    value: providerStatusValue(onboarding),
-                    token: "fg-dim"
-                )
-                if !onboarding.dataDir.isEmpty {
-                    StatusLine(
-                        label: model.localized("onboarding.dataDir"),
-                        value: onboarding.dataDir,
+    private var themeRow: some View {
+        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+            Text(model.localized("settings.theme"))
+                .ctrlFont(.smallSemibold)
+                .foregroundStyle(c("fg"))
+            CtrlSegmentedControl(
+                options: [
+                    CtrlSegmentOption<String>(value: "auto", label: themeLabel(.auto)),
+                    CtrlSegmentOption<String>(value: "light", label: themeLabel(.light)),
+                    CtrlSegmentOption<String>(value: "dark", label: themeLabel(.dark))
+                ],
+                selection: Binding(
+                    get: { model.selectedThemePreference.rawValue },
+                    set: { value in
+                        model.setTheme(CtrlThemePreference(rawValue: value) ?? .auto)
+                    }
+                ),
+                accessibilityLabel: model.localized("a11y.themePicker")
+            )
+        }
+        .padding(.vertical, CtrlDesign.s3)
+    }
+
+    private var paletteRow: some View {
+        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+            Text(model.localized("palette.label"))
+                .ctrlFont(.smallSemibold)
+                .foregroundStyle(c("fg"))
+            PalettePickerView()
+        }
+        .padding(.vertical, CtrlDesign.s3)
+    }
+
+    private var languageRow: some View {
+        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+            Text(model.localized("language.label"))
+                .ctrlFont(.smallSemibold)
+                .foregroundStyle(c("fg"))
+            CtrlSegmentedControl(
+                options: languageOptions.map { preference in
+                    CtrlSegmentOption(value: preference, label: languageLabel(preference))
+                },
+                selection: Binding(
+                    get: { model.selectedLanguagePreference },
+                    set: { preference in
+                        model.setLanguagePreference(preference)
+                    }
+                ),
+                accessibilityLabel: model.localized("a11y.languagePicker")
+            )
+        }
+        .padding(.vertical, CtrlDesign.s3)
+    }
+
+    // MARK: - Server & session
+
+    private var serverSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            CtrlSectionHeader(title: model.localized("settings.serverInfo"))
+            CtrlCard(fill: "card-bg", padding: CtrlDesign.s4) {
+                VStack(alignment: .leading, spacing: 0) {
+                    infoRow(
+                        label: model.localized("settings.serverURL"),
+                        value: model.serverURL.absoluteString,
+                        token: "fg",
+                        mono: true
+                    )
+                    CtrlHairline()
+                    infoRow(
+                        label: model.localized("settings.auth"),
+                        value: model.authStateLabel,
+                        token: CtrlDesign.token(for: model.authState),
+                        dotToken: CtrlDesign.token(for: model.authState),
+                        dotPulsing: model.authState == .checking
+                    )
+                    CtrlHairline()
+                    infoRow(
+                        label: model.localized("settings.sse"),
+                        value: model.sseStateLabel,
+                        token: CtrlDesign.token(for: model.sseState),
+                        dotToken: CtrlDesign.token(for: model.sseState),
+                        dotPulsing: model.sseState == .connecting || model.sseState == .reconnecting
+                    )
+                    CtrlHairline()
+                    Text(model.localized("settings.agentSession"))
+                        .ctrlFont(.microMedium)
+                        .foregroundStyle(c("fg-muted"))
+                        .padding(.top, CtrlDesign.s3)
+                        .padding(.bottom, CtrlDesign.s1)
+                    infoRow(
+                        label: model.localized("nav.agent"),
+                        value: model.agentNameText,
+                        token: "fg"
+                    )
+                    CtrlHairline()
+                    infoRow(
+                        label: model.localized("onboarding.provider"),
+                        value: model.sessionModelText,
                         token: "fg-dim"
                     )
-                }
-                if !onboarding.workspace.isEmpty {
-                    StatusLine(
+                    CtrlHairline()
+                    infoRow(
                         label: model.localized("onboarding.workspace"),
-                        value: onboarding.workspace,
+                        value: workspaceValue,
+                        token: "fg-dim",
+                        mono: true
+                    )
+                    CtrlHairline()
+                    infoRow(
+                        label: model.localized("session.uptime"),
+                        value: model.sessionUptimeText,
+                        token: "fg-dim"
+                    )
+                    CtrlHairline()
+                    infoRow(
+                        label: model.localized("timeline.events"),
+                        value: model.sessionEventCountText,
                         token: "fg-dim"
                     )
                 }
-                Button {
-                    Task { await model.loadOnboarding() }
-                } label: {
-                    HStack(spacing: CtrlDesign.space("2")) {
-                        Image(systemName: "arrow.clockwise")
-                        Text(model.localized("actions.reload"))
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .disabled(model.isLoadingOnboarding)
-                .accessibilityLabel(Text(model.localized("actions.reload")))
-            } else {
-                Text(model.localized("state.empty"))
-                    .font(CtrlDesign.font("small"))
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                Button {
-                    Task { await model.loadOnboarding() }
-                } label: {
-                    HStack(spacing: CtrlDesign.space("2")) {
-                        Image(systemName: "arrow.clockwise")
-                        Text(model.localized("actions.reload"))
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .disabled(model.isLoadingOnboarding)
-                .accessibilityLabel(Text(model.localized("actions.reload")))
             }
-        } header: {
-            Text(model.localized("onboarding.status"))
         }
     }
 
-    @ViewBuilder
-    private var serverSettingsSection: some View {
-        Section {
-            if model.isLoadingSettings && model.settingsResponse == nil {
-                LoadingStateView(label: model.localized("settings.loading"))
-            } else if let error = model.settingsError, model.settingsResponse == nil {
-                ErrorBanner(message: error, retry: {
-                    Task { await model.loadSettings() }
-                })
-            } else if let response = model.settingsResponse, !response.settings.isEmpty {
-                if let error = model.settingsError, !error.isEmpty {
-                    ErrorBanner(message: error, retry: {
-                        Task { await model.loadSettings() }
-                    })
-                }
-                ForEach(groupedSettings(response.settings)) { group in
-                    VStack(alignment: .leading, spacing: CtrlDesign.space("2")) {
-                        Text(group.name.isEmpty ? model.localized("state.unknown") : group.name)
-                            .font(CtrlDesign.font("micro"))
-                            .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                            .textCase(.uppercase)
-                        ForEach(group.settings, id: \.key) { setting in
-                            SettingRowView(setting: setting)
-                        }
-                    }
-                    .padding(.vertical, CtrlDesign.space("1"))
-                }
-            } else {
-                Text(model.localized("settings.empty"))
-                    .font(CtrlDesign.font("small"))
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-            }
-            Button {
-                Task { await model.loadSettings() }
+    private var workspaceValue: String {
+        let sessionWorkspace = model.sessionCwdText
+        if sessionWorkspace != AppFormat.dash {
+            return sessionWorkspace
+        }
+        if let workspace = model.onboarding?.workspace.trimmingCharacters(in: .whitespacesAndNewlines),
+           !workspace.isEmpty {
+            return workspace
+        }
+        return sessionWorkspace
+    }
+
+    private var signOutCard: some View {
+        CtrlCard(fill: "card-bg", padding: CtrlDesign.s3) {
+            Button(role: .destructive) {
+                showSignOutConfirmation = true
             } label: {
-                HStack(spacing: CtrlDesign.space("2")) {
-                    Image(systemName: "arrow.clockwise")
-                    Text(model.localized("settings.reload"))
+                HStack(spacing: CtrlDesign.s2) {
+                    if model.isSigningOut {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(c("danger"))
+                    }
+                    Text(model.localized("auth.signOut"))
+                        .ctrlFont(.smallSemibold)
+                        .foregroundStyle(c("danger"))
                 }
                 .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .disabled(model.isLoadingSettings)
-            .accessibilityLabel(Text(model.localized("settings.reload")))
-        } header: {
-            Text(model.localized("settings.serverSettings"))
+            .buttonStyle(CtrlPressButtonStyle(palette: palette, dark: dark, radius: CtrlDesign.rSM))
+            .disabled(model.isSigningOut)
+            .accessibilityLabel(Text(model.localized("a11y.signOut")))
         }
     }
 
-    private func onboardingStatusValue(_ onboarding: OnboardingState) -> String {
-        let statusText: String
-        if onboarding.status.lowercased() == "skipped" || onboarding.skippedAt != nil {
-            statusText = model.localized("onboarding.skipped")
-        } else if onboarding.needsOnboarding {
-            statusText = model.localized("onboarding.pending")
-        } else {
-            statusText = model.localized("onboarding.complete")
+    // MARK: - Advanced
+
+    private var advancedSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            CtrlCard(fill: "card-bg", padding: CtrlDesign.s4) {
+                CtrlFold(
+                    title: model.localized("settings.advanced"),
+                    initiallyExpanded: false
+                ) {
+                    VStack(alignment: .leading, spacing: CtrlDesign.s4) {
+                        onboardingSubsection
+                        CtrlHairline()
+                        serverSettingsSubsection
+                        CtrlHairline()
+                        diagnosticsSubsection
+                    }
+                    .padding(.top, CtrlDesign.s1)
+                }
+            }
         }
-        let raw = onboarding.status.trimmingCharacters(in: .whitespacesAndNewlines)
-        return raw.isEmpty ? statusText : "\(raw) · \(statusText)"
+    }
+
+    private var onboardingSubsection: some View {
+        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+            Text(model.localized("onboarding.status"))
+                .ctrlFont(.smallSemibold)
+                .foregroundStyle(c("fg"))
+
+            if model.isLoadingOnboarding && model.onboarding == nil {
+                skeletonRows
+            } else if let onboarding = model.onboarding {
+                VStack(alignment: .leading, spacing: 0) {
+                    infoRow(
+                        label: model.localized("onboarding.status"),
+                        value: onboardingStatusValue(onboarding),
+                        token: "fg"
+                    )
+                    CtrlHairline()
+                    infoRow(
+                        label: model.localized("onboarding.progress"),
+                        value: stepLabel(onboarding.step),
+                        token: "fg-dim"
+                    )
+                    CtrlHairline()
+                    infoRow(
+                        label: model.localized("onboarding.provider"),
+                        value: providerStatusValue(onboarding),
+                        token: "fg-dim"
+                    )
+                    CtrlHairline()
+                    infoRow(
+                        label: model.localized("onboarding.dataDir"),
+                        value: AppFormat.text(onboarding.dataDir),
+                        token: "fg-dim",
+                        mono: true
+                    )
+                    CtrlHairline()
+                    infoRow(
+                        label: model.localized("onboarding.workspace"),
+                        value: AppFormat.text(onboarding.workspace),
+                        token: "fg-dim",
+                        mono: true
+                    )
+                }
+            } else {
+                Text(model.localized("state.empty"))
+                    .ctrlFont(.micro)
+                    .foregroundStyle(c("fg-faint"))
+            }
+
+            reloadOnboardingButton
+        }
+    }
+
+    private var reloadOnboardingButton: some View {
+        Button {
+            Task { await model.loadOnboarding() }
+        } label: {
+            HStack(spacing: CtrlDesign.s2) {
+                Image(systemName: "arrow.clockwise")
+                Text(model.localized("actions.reload"))
+                    .ctrlFont(.smallMedium)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CtrlTextButtonStyle(palette: palette, dark: dark))
+        .disabled(model.isLoadingOnboarding)
+        .accessibilityLabel(Text(model.localized("actions.reload")))
+    }
+
+    private var serverSettingsSubsection: some View {
+        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+            Text(model.localized("settings.serverSettings"))
+                .ctrlFont(.smallSemibold)
+                .foregroundStyle(c("fg"))
+
+            if model.isLoadingSettings && model.settingsResponse == nil {
+                skeletonRows
+            } else if let response = model.settingsResponse, !response.settings.isEmpty {
+                VStack(alignment: .leading, spacing: CtrlDesign.s3) {
+                    ForEach(groupedSettings(response.settings)) { group in
+                        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+                            Text(group.title)
+                                .ctrlFont(.microMedium)
+                                .foregroundStyle(c("fg-muted"))
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(group.settings.indices, id: \.self) { index in
+                                    let setting = group.settings[index]
+                                    if index > 0 {
+                                        CtrlHairline()
+                                    }
+                                    SettingRowView(setting: setting)
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(model.localized("settings.noServerSettings"))
+                    .ctrlFont(.micro)
+                    .foregroundStyle(c("fg-faint"))
+            }
+
+            reloadSettingsButton
+        }
+    }
+
+    private var reloadSettingsButton: some View {
+        Button {
+            Task { await model.loadSettings() }
+        } label: {
+            HStack(spacing: CtrlDesign.s2) {
+                Image(systemName: "arrow.clockwise")
+                Text(model.localized("settings.reload"))
+                    .ctrlFont(.smallMedium)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CtrlTextButtonStyle(palette: palette, dark: dark))
+        .disabled(model.isLoadingSettings)
+        .accessibilityLabel(Text(model.localized("settings.reload")))
+    }
+
+    private var diagnosticsSubsection: some View {
+        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+            Text(model.localized("settings.diagnostics"))
+                .ctrlFont(.smallSemibold)
+                .foregroundStyle(c("fg"))
+
+            VStack(alignment: .leading, spacing: 0) {
+                TimelineView(.periodic(from: Date(), by: 1)) { _ in
+                    infoRow(
+                        label: model.localized("settings.serverTime"),
+                        value: model.serverTimeText,
+                        token: "fg",
+                        mono: true
+                    )
+                }
+                CtrlHairline()
+                infoRow(
+                    label: model.localized("settings.clockOffset"),
+                    value: model.clockOffsetText,
+                    token: "fg-dim",
+                    mono: true
+                )
+                CtrlHairline()
+                infoRow(
+                    label: model.localized("settings.timeRTT"),
+                    value: model.timeRTTText,
+                    token: "fg-dim",
+                    mono: true
+                )
+                CtrlHairline()
+                infoRow(
+                    label: model.localized("settings.sse"),
+                    value: model.sseStateLabel,
+                    token: CtrlDesign.token(for: model.sseState),
+                    dotToken: CtrlDesign.token(for: model.sseState),
+                    dotPulsing: model.sseState == .connecting || model.sseState == .reconnecting
+                )
+            }
+
+            if let error = model.sseLastError, !error.isEmpty {
+                diagnosticErrorText(error)
+            }
+            if let error = model.timeSyncError, !error.isEmpty {
+                diagnosticErrorText(error)
+            }
+        }
+    }
+
+    private func diagnosticErrorText(_ message: String) -> some View {
+        Text(message)
+            .ctrlFont(.small)
+            .foregroundStyle(c("conn-warn"))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var skeletonRows: some View {
+        VStack(alignment: .leading, spacing: CtrlDesign.s3) {
+            ForEach(0..<4, id: \.self) { index in
+                HStack(spacing: CtrlDesign.s3) {
+                    CtrlSkeletonBlock(height: 12, width: index % 2 == 0 ? 112 : 88)
+                    Spacer(minLength: CtrlDesign.s2)
+                    CtrlSkeletonBlock(height: 12, width: index % 2 == 0 ? 148 : 116)
+                }
+                .frame(minHeight: 28)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func infoRow(
+        label: String,
+        value: String,
+        token: String = "fg",
+        mono: Bool = false,
+        dotToken: String? = nil,
+        dotPulsing: Bool = false
+    ) -> some View {
+        HStack(alignment: .center, spacing: CtrlDesign.s3) {
+            Text(label)
+                .ctrlFont(.small)
+                .foregroundStyle(c("fg-dim"))
+                .layoutPriority(1)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: CtrlDesign.s2)
+            HStack(alignment: .center, spacing: CtrlDesign.s2) {
+                if let dotToken {
+                    CtrlStatusDot(token: dotToken, size: 8, pulsing: dotPulsing)
+                }
+                Text(value)
+                    .ctrlFont(mono ? .monoSmall : .smallMedium)
+                    .foregroundStyle(c(token))
+                    .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(minHeight: 36)
+    }
+
+    // MARK: - Values and labels
+
+    private func onboardingStatusValue(_ onboarding: OnboardingState) -> String {
+        if onboarding.status.lowercased() == "skipped" || onboarding.skippedAt != nil {
+            return model.localized("onboarding.skipped")
+        }
+        if onboarding.needsOnboarding {
+            return model.localized("onboarding.pending")
+        }
+        return model.localized("onboarding.complete")
     }
 
     private func providerStatusValue(_ onboarding: OnboardingState) -> String {
-        let stateText: String
         if onboarding.providerSkipped {
-            stateText = model.localized("onboarding.skipped")
-        } else if onboarding.providerConfigured {
-            stateText = model.localized("onboarding.complete")
-        } else {
-            stateText = model.localized("onboarding.configureModel")
+            return model.localized("onboarding.skipped")
         }
-        return "\(stateText) · providers \(onboarding.signals.providers)"
+        if onboarding.providerConfigured {
+            return model.localized("onboarding.complete")
+        }
+        return model.localized("onboarding.configureModel")
     }
 
     private func stepLabel(_ step: String) -> String {
@@ -408,12 +586,40 @@ struct SettingsView: View {
         }
     }
 
+    private func settingGroupTitle(_ name: String) -> String {
+        let chinese = model.effectiveLanguage == .zhCN
+        switch name {
+        case "core":
+            return chinese ? "核心" : "Core"
+        case "model":
+            return chinese ? "模型" : "Model"
+        case "automation":
+            return chinese ? "自动化" : "Automation"
+        default:
+            return chinese ? "其他" : "Other"
+        }
+    }
+
     private func groupedSettings(_ settings: [SettingView]) -> [SettingGroup] {
-        let grouped = Dictionary(grouping: settings, by: { $0.group.isEmpty ? "general" : $0.group })
-        return grouped.keys.sorted().map { key in
-            SettingGroup(
+        var buckets: [String: [SettingView]] = [:]
+        for setting in settings {
+            let raw = setting.group.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let canonical: String
+            switch raw {
+            case "core", "model", "automation":
+                canonical = raw
+            default:
+                canonical = "other"
+            }
+            buckets[canonical, default: []].append(setting)
+        }
+        let order = ["core", "model", "automation", "other"]
+        return order.compactMap { key in
+            guard let items = buckets[key], !items.isEmpty else { return nil }
+            return SettingGroup(
                 name: key,
-                settings: (grouped[key] ?? []).sorted { $0.key < $1.key }
+                title: settingGroupTitle(key),
+                settings: items.sorted { $0.key < $1.key }
             )
         }
     }
@@ -421,6 +627,7 @@ struct SettingsView: View {
 
 struct SettingGroup: Identifiable {
     let name: String
+    let title: String
     let settings: [SettingView]
 
     var id: String { name }
@@ -428,42 +635,59 @@ struct SettingGroup: Identifiable {
 
 struct SettingRowView: View {
     let setting: SettingView
+    @Environment(AppModel.self) private var model: AppModel?
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
 
+    private func c(_ token: String) -> Color {
+        CtrlDesign.color(token, palette: palette, dark: dark)
+    }
+
+    private var isChinese: Bool {
+        model?.effectiveLanguage == .zhCN
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.space("2")) {
+        VStack(alignment: .leading, spacing: CtrlDesign.s1) {
+            HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.s2) {
                 Text(setting.label)
-                    .font(CtrlDesign.font("small"))
-                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                    .ctrlFont(.small)
+                    .foregroundStyle(c("fg"))
                     .lineLimit(2)
-                Spacer(minLength: CtrlDesign.space("2"))
+                    .fixedSize(horizontal: false, vertical: true)
+                if setting.overridden {
+                    badge(isChinese ? "已改" : "Override", token: "accent")
+                }
+                if setting.restartRequired == true {
+                    badge(isChinese ? "需重启" : "Restart", token: "fg-faint")
+                }
+                Spacer(minLength: CtrlDesign.s2)
                 Text(valueText)
-                    .font(CtrlDesign.mono(11))
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                    .ctrlFont(.monoSmall)
+                    .foregroundStyle(c("fg-dim"))
                     .multilineTextAlignment(.trailing)
                     .lineLimit(2)
             }
-            HStack(spacing: CtrlDesign.space("2")) {
-                Text(setting.key)
-                    .font(CtrlDesign.mono(10))
-                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                if let unit = setting.unit, !unit.isEmpty {
-                    Text(unit)
-                        .font(CtrlDesign.mono(10))
-                        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                }
-            }
             if !setting.notes.isEmpty {
                 Text(setting.notes)
-                    .font(CtrlDesign.font("micro"))
-                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                    .lineLimit(3)
+                    .ctrlFont(.micro)
+                    .foregroundStyle(c("fg-faint"))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, CtrlDesign.s1)
         .accessibilityElement(children: .combine)
+    }
+
+    private func badge(_ text: String, token: String) -> some View {
+        Text(text)
+            .ctrlFont(.microMedium)
+            .foregroundStyle(c(token))
+            .padding(.horizontal, CtrlDesign.s1)
+            .frame(minHeight: 20)
+            .background(c("surface-soft"))
+            .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.s1, style: .continuous))
     }
 
     private var valueText: String {
@@ -480,40 +704,61 @@ struct PalettePickerView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
-    @ScaledMetric(relativeTo: .body) private var swatchSize: CGFloat = 18
+
+    private let columns = [
+        GridItem(.flexible(), spacing: CtrlDesign.s2),
+        GridItem(.flexible(), spacing: CtrlDesign.s2)
+    ]
+
+    private func c(_ token: String) -> Color {
+        CtrlDesign.color(token, palette: palette, dark: dark)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: CtrlDesign.space("1")) {
+        LazyVGrid(columns: columns, spacing: CtrlDesign.s2) {
             ForEach(CtrlPalette.allCases, id: \.rawValue) { option in
                 let selected = model.selectedPalettePreference == option
                 Button {
                     model.setPalette(option)
                 } label: {
-                    HStack(spacing: CtrlDesign.space("2")) {
+                    HStack(spacing: CtrlDesign.s2) {
                         Circle()
-                            .fill(CtrlDesign.color("swatch-\(option.rawValue)", palette: palette, dark: dark))
-                            .frame(width: swatchSize, height: swatchSize)
+                            .fill(c("swatch-\(option.rawValue)"))
+                            .frame(width: 20, height: 20)
                             .overlay(
                                 Circle()
-                                    .stroke(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1)
+                                    .stroke(c("line-strong"), lineWidth: 1)
                             )
                             .accessibilityHidden(true)
                         Text(paletteLabel(option))
-                            .font(CtrlDesign.font("small"))
-                            .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                        Spacer(minLength: CtrlDesign.space("2"))
+                            .ctrlFont(selected ? .smallSemibold : .small)
+                            .foregroundStyle(c("fg"))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Spacer(minLength: CtrlDesign.s1)
                         if selected {
                             Image(systemName: "checkmark")
-                                .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
+                                .ctrlFont(.microSemibold)
+                                .foregroundStyle(c("accent"))
                                 .accessibilityHidden(true)
                         }
                     }
+                    .padding(.horizontal, CtrlDesign.s3)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .background(selected ? c("surface-soft") : Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                            .stroke(c("accent"), lineWidth: 1)
+                            .opacity(selected ? 0.6 : 0)
+                    )
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("\(model.localized("a11y.palettePicker")): \(paletteLabel(option))"))
-                .accessibilityValue(Text(selected ? model.localized("state.active") : ""))
+                .buttonStyle(CtrlPressButtonStyle(palette: palette, dark: dark, radius: CtrlDesign.rSM))
+                .accessibilityLabel(
+                    Text("\(model.localized("a11y.palettePicker")): \(paletteLabel(option))")
+                )
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
     }

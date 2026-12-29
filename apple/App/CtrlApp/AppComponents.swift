@@ -4,7 +4,7 @@ import Foundation
 import CtrlKit
 
 enum AppFormat {
-    static let dash = "-"
+    static let dash = "—"
 
     static func text(_ value: String?) -> String {
         guard let value else { return dash }
@@ -18,6 +18,20 @@ enum AppFormat {
         return formatter.string(from: date)
     }
 
+    static func parseDate(_ value: String?) -> Date? {
+        guard let value else { return nil }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: trimmed) {
+            return date
+        }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: trimmed)
+    }
+
     static func dateTime(_ date: Date?) -> String {
         guard let date else { return dash }
         return isoTimestamp(date)
@@ -25,6 +39,9 @@ enum AppFormat {
 
     static func durationMs(_ value: Double?) -> String {
         guard let value, value.isFinite else { return dash }
+        if value >= 1000 {
+            return String(format: "%.1fs", value / 1000)
+        }
         return "\(Int(value.rounded())) ms"
     }
 
@@ -38,7 +55,7 @@ enum AppFormat {
             return "\(days)d \(hours)h \(minutes)m"
         }
         if hours > 0 {
-            return "\(hours)h \(minutes)m \(seconds)s"
+            return "\(hours)h \(minutes)m"
         }
         if minutes > 0 {
             return "\(minutes)m \(seconds)s"
@@ -73,11 +90,12 @@ enum AppFormat {
             }
             return String(number)
         case .string(let text):
-            return text
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? dash : trimmed
         case .array(let items):
-            return "[\(items.count)]"
-        case .object(let object):
-            return "{\(object.count)}"
+            return "\(items.count)"
+        case .object:
+            return dash
         }
     }
 
@@ -94,19 +112,113 @@ enum AppFormat {
         return cleaned.isEmpty ? item.id : String(cleaned.prefix(120))
     }
 
+    static func focusSummary(_ item: FocusItem) -> String? {
+        let stage = item.stageSummary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !stage.isEmpty {
+            return stage
+        }
+        let body = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = focusTitle(item)
+        if body.isEmpty || body == title {
+            return nil
+        }
+        return body
+    }
+
+    static func roleLabel(_ item: FocusItem) -> String? {
+        let name = item.roleName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? nil : name
+    }
+
+    static func machineLabel(_ item: FocusItem, localLabel: String) -> String? {
+        let name = item.machineName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !name.isEmpty {
+            return name
+        }
+        let id = item.machineId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if id.isEmpty || id == "local" {
+            return localLabel
+        }
+        return id
+    }
+
+    static func stateKey(_ state: String) -> String {
+        switch state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "open":
+            return "state.open"
+        case "active", "running", "doing", "in_progress", "in-progress":
+            return "state.running"
+        case "done", "completed", "closed":
+            return "state.done"
+        case "blocked":
+            return "state.blocked"
+        case "waiting", "waiting_human", "waiting-human", "blocked_user", "ask_user":
+            return "state.waitingHuman"
+        case "review":
+            return "state.review"
+        case "queued", "pending":
+            return "state.queued"
+        case "paused":
+            return "state.paused"
+        case "dropped", "cancelled", "canceled", "deleted":
+            return "state.dropped"
+        case "failed", "error":
+            return "state.failed"
+        default:
+            return "state.unknown"
+        }
+    }
+
     static func stateToken(_ state: String) -> String {
-        switch state.lowercased() {
-        case "open", "active", "running", "doing", "in_progress", "in-progress":
+        switch state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "open":
+            return "fg-dim"
+        case "active", "running", "doing", "in_progress", "in-progress":
             return "accent"
         case "done", "completed", "closed":
             return "conn-ok"
-        case "blocked", "waiting":
+        case "blocked", "blocked_user", "waiting_human", "waiting-human", "ask_user":
+            return "danger"
+        case "waiting", "review":
             return "conn-warn"
         case "dropped", "failed", "cancelled", "canceled", "deleted":
             return "fg-faint"
         default:
             return "fg-dim"
         }
+    }
+
+    static func shortClock(_ value: String?) -> String {
+        guard let date = parseDate(value) else { return dash }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) {
+            formatter.dateFormat = "HH:mm"
+        } else {
+            formatter.dateFormat = "MM-dd HH:mm"
+        }
+        return formatter.string(from: date)
+    }
+
+    static func relativeTime(_ value: String?, language: CtrlLanguage) -> String {
+        guard let date = parseDate(value) else { return dash }
+        let now = Date()
+        let interval = now.timeIntervalSince(date)
+        if abs(interval) < 45 {
+            return CtrlStrings.text("time.justNow", language: language)
+        }
+        if abs(interval) > 7 * 86_400 {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            let sameYear = Calendar.current.component(.year, from: Date()) == Calendar.current.component(.year, from: date)
+            formatter.dateFormat = sameYear ? "MM-dd" : "yyyy-MM-dd"
+            return formatter.string(from: date)
+        }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: language.rawValue)
+        formatter.unitsStyle = .full
+        return formatter.localizedString(for: date, relativeTo: now)
     }
 
     static func integer(_ value: JSONValue?) -> Int? {
@@ -162,7 +274,7 @@ enum AppStrings {
 }
 
 struct NoticeBanner: View {
-    @Environment(AppModel.self) private var model
+    @Environment(AppModel.self) private var model: AppModel?
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -179,31 +291,29 @@ struct NoticeBanner: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: CtrlDesign.space("2")) {
+        HStack(alignment: .top, spacing: CtrlDesign.s2) {
             Image(systemName: iconName)
+                .ctrlSymbol()
                 .foregroundStyle(CtrlDesign.color(token, palette: palette, dark: dark))
+                .frame(width: 18, height: 22)
                 .accessibilityHidden(true)
             Text(message)
-                .font(CtrlDesign.font("small"))
-                .foregroundStyle(CtrlDesign.color(token, palette: palette, dark: dark))
+                .ctrlFont(.small)
+                .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
             if let retry {
                 Button(action: retry) {
-                    Text(model.localized("actions.retry"))
-                        .frame(minHeight: 44)
+                    Text(model?.localized("actions.retry") ?? "Retry")
                 }
-                .buttonStyle(.bordered)
-                .accessibilityLabel(Text(model.localized("actions.retry")))
+                .buttonStyle(CtrlTextButtonStyle(palette: palette, dark: dark))
+                .accessibilityLabel(Text(model?.localized("actions.retry") ?? "Retry"))
             }
         }
-        .padding(CtrlDesign.space("3"))
-        .background(CtrlDesign.color("panel-2", palette: palette, dark: dark))
-        .overlay(
-            RoundedRectangle(cornerRadius: CtrlDesign.radius("sm"), style: .continuous)
-                .stroke(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.radius("sm"), style: .continuous))
+        .padding(.horizontal, CtrlDesign.s3)
+        .padding(.vertical, CtrlDesign.s2)
+        .background(CtrlDesign.color("surface-soft", palette: palette, dark: dark))
+        .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
         .transition(CtrlDesign.transition(reduceMotion: reduceMotion))
     }
 }
@@ -218,7 +328,7 @@ struct ErrorBanner: View {
     }
 
     var body: some View {
-        NoticeBanner(message: message, token: "danger", iconName: "exclamationmark.triangle.fill", retry: retry)
+        NoticeBanner(message: message, token: "danger", iconName: "exclamationmark.triangle", retry: retry)
             .accessibilityElement(children: .contain)
     }
 }
@@ -255,18 +365,21 @@ struct StatusLine: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.space("2")) {
+        HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.s3) {
             Text(label)
-                .font(CtrlDesign.font("small"))
+                .ctrlFont(.small)
                 .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-            Spacer(minLength: CtrlDesign.space("2"))
+                .layoutPriority(1)
+            Spacer(minLength: CtrlDesign.s2)
             Text(value)
-                .font(CtrlDesign.mono(12))
+                .ctrlFont(.smallMedium)
                 .foregroundStyle(CtrlDesign.color(token, palette: palette, dark: dark))
+                .monospacedDigit()
                 .multilineTextAlignment(.trailing)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(minHeight: 32)
     }
 }
 
@@ -283,12 +396,14 @@ struct PillBadge: View {
 
     var body: some View {
         Text(text)
-            .font(CtrlDesign.font("micro"))
+            .ctrlFont(.microMedium)
             .foregroundStyle(CtrlDesign.color(token, palette: palette, dark: dark))
-            .padding(.horizontal, CtrlDesign.space("2"))
-            .padding(.vertical, 3)
-            .background(CtrlDesign.color("panel-2", palette: palette, dark: dark))
-            .clipShape(Capsule())
+            .padding(.horizontal, CtrlDesign.s2)
+            .padding(.vertical, CtrlDesign.s1)
+            .overlay(
+                RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous)
+                    .stroke(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+            )
             .accessibilityLabel(Text(text))
     }
 }
@@ -303,15 +418,20 @@ struct LoadingStateView: View {
     }
 
     var body: some View {
-        VStack(spacing: CtrlDesign.space("2")) {
-            ProgressView()
-                .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
-            Text(label)
-                .font(CtrlDesign.font("small"))
-                .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+            HStack(spacing: CtrlDesign.s2) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
+                Text(label)
+                    .ctrlFont(.micro)
+                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+            }
+            CtrlSkeletonBlock(height: 12)
+            CtrlSkeletonBlock(height: 12, width: 220)
         }
-        .frame(maxWidth: .infinity)
-        .padding(CtrlDesign.space("4"))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, CtrlDesign.s3)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(label))
     }
@@ -328,46 +448,33 @@ struct ConnectionStatusBadge: View {
     }
 
     var body: some View {
-        HStack(spacing: CtrlDesign.space("2")) {
-            statusIcon(systemName: authIconName, token: CtrlDesign.token(for: model.authState))
-            statusIcon(systemName: sseIconName, token: CtrlDesign.token(for: model.sseState))
+        HStack(spacing: CtrlDesign.s2) {
+            CtrlStatusDot(
+                token: CtrlDesign.token(for: model.authState),
+                size: 8,
+                pulsing: model.authState == .checking
+            )
+            CtrlStatusDot(
+                token: CtrlDesign.token(for: model.sseState),
+                size: 8,
+                pulsing: model.sseState == .connecting || model.sseState == .reconnecting
+            )
             if model.isOffline {
-                statusIcon(systemName: "wifi.slash", token: "conn-down")
+                CtrlStatusDot(token: "conn-down", size: 8)
             }
             if !compact {
                 Text(model.authStateLabel)
-                    .font(CtrlDesign.font("micro"))
+                    .ctrlFont(.micro)
                     .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
                 Text(model.sseStateLabel)
-                    .font(CtrlDesign.font("micro"))
+                    .ctrlFont(.micro)
                     .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
             }
         }
+        .frame(minHeight: 44, alignment: .trailing)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(model.localized("a11y.status")))
         .accessibilityValue(Text(statusAccessibilityValue))
-    }
-
-    private var authIconName: String {
-        switch model.authState {
-        case .authenticated:
-            return "lock.open.fill"
-        case .checking, .unknown:
-            return "lock"
-        case .required, .failed:
-            return "lock.fill"
-        }
-    }
-
-    private var sseIconName: String {
-        switch model.sseState {
-        case .connected:
-            return "antenna.radiowaves.left.and.right"
-        case .connecting, .reconnecting:
-            return "arrow.triangle.2.circlepath"
-        case .disconnected:
-            return "wifi.slash"
-        }
     }
 
     private var statusAccessibilityValue: String {
@@ -377,13 +484,6 @@ struct ConnectionStatusBadge: View {
         }
         return parts.joined(separator: ", ")
     }
-
-    private func statusIcon(systemName: String, token: String) -> some View {
-        Image(systemName: systemName)
-            .font(.caption)
-            .foregroundStyle(CtrlDesign.color(token, palette: palette, dark: dark))
-            .accessibilityHidden(true)
-    }
 }
 
 struct SidebarConnectionBadge: View {
@@ -392,32 +492,26 @@ struct SidebarConnectionBadge: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        VStack(alignment: .leading, spacing: CtrlDesign.space("2")) {
-            Text(model.serverURL.absoluteString)
-                .font(CtrlDesign.mono(10))
+        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+            Text(model.serverURL.host ?? model.serverURL.absoluteString)
+                .ctrlFont(.monoSmall)
                 .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
                 .lineLimit(1)
-            HStack(spacing: CtrlDesign.space("2")) {
-                Circle()
-                    .fill(CtrlDesign.color(CtrlDesign.token(for: model.authState), palette: palette, dark: dark))
-                    .frame(width: 8, height: 8)
-                    .accessibilityHidden(true)
+            HStack(spacing: CtrlDesign.s2) {
+                CtrlStatusDot(token: CtrlDesign.token(for: model.authState), size: 8)
                 Text(model.authStateLabel)
-                    .font(CtrlDesign.font("small"))
-                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                    .ctrlFont(.micro)
+                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
             }
-            HStack(spacing: CtrlDesign.space("2")) {
-                Circle()
-                    .fill(CtrlDesign.color(CtrlDesign.token(for: model.sseState), palette: palette, dark: dark))
-                    .frame(width: 8, height: 8)
-                    .accessibilityHidden(true)
+            HStack(spacing: CtrlDesign.s2) {
+                CtrlStatusDot(token: CtrlDesign.token(for: model.sseState), size: 8)
                 Text(model.sseStateLabel)
-                    .font(CtrlDesign.font("micro"))
+                    .ctrlFont(.micro)
                     .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
             }
             if model.isOffline {
                 Text(model.localized("state.offline"))
-                    .font(CtrlDesign.font("micro"))
+                    .ctrlFont(.micro)
                     .foregroundStyle(CtrlDesign.color("conn-warn", palette: palette, dark: dark))
             }
         }

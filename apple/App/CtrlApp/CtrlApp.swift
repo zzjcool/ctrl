@@ -29,7 +29,7 @@ struct CtrlApp: App {
         RootView()
             .environment(model)
             .environment(commands)
-            .frame(minWidth: 760, minHeight: 520)
+            .frame(minWidth: 980, minHeight: 600)
         #else
         RootView()
             .environment(model)

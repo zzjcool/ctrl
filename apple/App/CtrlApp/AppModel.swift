@@ -47,6 +47,9 @@ enum PairPhase: Equatable, Sendable {
 @MainActor
 final class AppModel {
     private static let serverURLKey = "ctrl.apple.serverURL"
+    private static let themeKey = "ctrl.apple.theme"
+    private static let paletteKey = "ctrl.apple.palette"
+    private static let languageKey = "ctrl.apple.language"
     private static let defaultServerURL = "http://127.0.0.1:7333"
     private static let pairAlphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
 
@@ -134,6 +137,15 @@ final class AppModel {
         let initial = saved.isEmpty ? Self.defaultServerURL : saved
         self.serverURLText = initial
         self.serverURL = URL(string: initial) ?? URL(string: Self.defaultServerURL) ?? URL(fileURLWithPath: "/")
+        if let raw = defaults.string(forKey: Self.themeKey), let theme = CtrlThemePreference(rawValue: raw) {
+            self.localThemeOverride = theme
+        }
+        if let raw = defaults.string(forKey: Self.paletteKey), let palette = CtrlPalette(rawValue: raw) {
+            self.localPaletteOverride = palette
+        }
+        if let raw = defaults.string(forKey: Self.languageKey), !raw.isEmpty {
+            self.localLanguageOverride = raw
+        }
     }
 
     var effectiveAppearance: CtrlAppearance {
@@ -294,14 +306,27 @@ final class AppModel {
 
     func setTheme(_ theme: CtrlThemePreference) {
         localThemeOverride = theme
+        UserDefaults.standard.set(theme.rawValue, forKey: Self.themeKey)
     }
 
     func setPalette(_ palette: CtrlPalette) {
         localPaletteOverride = palette
+        UserDefaults.standard.set(palette.rawValue, forKey: Self.paletteKey)
     }
 
     func setLanguagePreference(_ preference: String) {
         localLanguageOverride = preference
+        UserDefaults.standard.set(preference, forKey: Self.languageKey)
+    }
+
+    func resetStoredPreferences() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: Self.themeKey)
+        defaults.removeObject(forKey: Self.paletteKey)
+        defaults.removeObject(forKey: Self.languageKey)
+        localThemeOverride = nil
+        localPaletteOverride = nil
+        localLanguageOverride = nil
     }
 
     func bootstrap() async {
