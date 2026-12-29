@@ -11,6 +11,12 @@ export function extendLeaderUntil(now, previous) {
   return Math.max(prev, base + LEADER_HOLD_MS)
 }
 
+function parseUpdatedMs(value) {
+  if (typeof value !== "string" || value === "") return null
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
 export function classifyRemotePosition(raw, state) {
   const position = normalizeReadingPosition(raw)
   if (!position) return { kind: "invalid" }
@@ -29,6 +35,9 @@ export function classifyRemotePosition(raw, state) {
   if (!broadcast && position.revision <= 0) return { kind: "invalid" }
   const known = Number.isFinite(state && state.knownRevision) ? state.knownRevision : 0
   if (position.revision < known) return { kind: "stale" }
+  const knownUpdatedMs = parseUpdatedMs(state && state.knownUpdatedAt)
+  const positionUpdatedMs = parseUpdatedMs(position.updatedAt)
+  const olderTimestamp = knownUpdatedMs !== null && positionUpdatedMs !== null && positionUpdatedMs < knownUpdatedMs
   const key = positionKey(position)
   const appliedKey = state && typeof state.appliedKey === "string" ? state.appliedKey : ""
   const baselineKey = state && typeof state.baselineKey === "string" ? state.baselineKey : ""
@@ -37,6 +46,7 @@ export function classifyRemotePosition(raw, state) {
   const ownerChanged = frameEpoch > knownEpoch || (frameEpoch === knownEpoch && (position.ownerId !== knownOwnerId || position.ownerActive !== knownOwnerActive))
   if (ownerChanged) return { kind: "accept", position, key, broadcast, ownerOnly: position.revision === known }
   if (position.revision === known) {
+    if (olderTimestamp) return { kind: "stale" }
     if (!broadcast) return { kind: "duplicate" }
     if (key === appliedKey || key === baselineKey) return { kind: "duplicate" }
     const stamp = Number.isFinite(state && state.broadcastAt) ? state.broadcastAt : 0

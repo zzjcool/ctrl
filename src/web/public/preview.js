@@ -8,6 +8,7 @@ import { PASTE_PREVIEW_MODE, pastePreviewAttachment, pastePreviewChrome, pastePr
 import { escapeTaken, overlayDepth } from "./overlay.js"
 import { createSheetDrawer, prepareSheet } from "./drawer.js"
 import { previewConceal, previewContentBusy, previewDeadline, previewEnterContent, previewHideDone, previewLeaveContent, previewReduced, previewReveal, previewSleep } from "./preview-motion.js"
+import { withReadingLayout } from "./reading-layout.js"
 
 const PREVIEW_SRC = "data-preview-src"
 const PREVIEW_IMAGE = "data-preview-image"
@@ -181,14 +182,16 @@ function previewMaxPaint(doc, max) {
 }
 
 function previewMaxApply(stage, doc, max) {
-  const panel = previewElement(doc, PREVIEW_PANEL)
-  if (panel) panel.classList.toggle("is-max", max)
-  if (stage) {
-    if (max) stage.classList.add(PREVIEW_MAX_CLASS)
-    else stage.classList.remove(PREVIEW_MAX_CLASS)
-  }
-  previewMaxPaint(doc, max)
-  return stage !== null && stage !== undefined
+  return withReadingLayout(() => {
+    const panel = previewElement(doc, PREVIEW_PANEL)
+    if (panel) panel.classList.toggle("is-max", max)
+    if (stage) {
+      if (max) stage.classList.add(PREVIEW_MAX_CLASS)
+      else stage.classList.remove(PREVIEW_MAX_CLASS)
+    }
+    previewMaxPaint(doc, max)
+    return stage !== null && stage !== undefined
+  })
 }
 
 function previewRemeasure(doc) {
@@ -211,10 +214,12 @@ function previewMaxToggle(doc) {
   const stage = previewStage(doc)
   if (!stage) return false
   const max = !stage.classList.contains(PREVIEW_MAX_CLASS)
-  previewMaxApply(stage, doc, max)
-  previewMaxRemember(doc, previewFile, max)
-  previewRemeasureSoon(doc)
-  return true
+  return withReadingLayout(() => {
+    previewMaxApply(stage, doc, max)
+    previewMaxRemember(doc, previewFile, max)
+    previewRemeasureSoon(doc)
+    return true
+  })
 }
 
 function previewText(value) {
@@ -571,6 +576,8 @@ export function openPreview(file, trigger) {
     previewReturn = trigger ?? null
     return null
   }
+
+  return withReadingLayout(() => {
   if (previewTrigger && previewTrigger !== trigger) previewTrigger.setAttribute("aria-expanded", "false")
   previewTrigger = trigger ?? null
   if (previewTrigger) previewTrigger.setAttribute("aria-expanded", "true")
@@ -578,13 +585,7 @@ export function openPreview(file, trigger) {
   previewMode = mode
   previewUrl = nextUrl
   previewFailed = false
-  previewSheetCovered = Boolean(
-    !previewWide(doc) &&
-      doc.body &&
-      doc.body.classList &&
-      typeof doc.body.classList.contains === "function" &&
-      doc.body.classList.contains("panel-open"),
-  )
+  previewSheetCovered = Boolean(!previewWide(doc) && doc.body && doc.body.classList && typeof doc.body.classList.contains === "function" && doc.body.classList.contains("panel-open"))
   if (previewSheetCovered && typeof doc.body.classList.add === "function") doc.body.classList.add(PREVIEW_SHEET_CLASS)
   previewImages = nextImages
   previewSeq += 1
@@ -607,21 +608,13 @@ export function openPreview(file, trigger) {
   const tab = previewElement(doc, PREVIEW_TAB)
   if (tab) {
     const imageHref = previewImages.length > 0 && path !== "" ? mediaUrl(path) : ""
-    const href =
-      direct !== ""
-        ? direct
-        : previewImages.length > 0
-          ? imageHref !== ""
-            ? imageHref
-            : previewImages[0]
-          : attachment !== null
-            ? attachment.url
-            : previewRequest(path)
+    const href = direct !== "" ? direct : previewImages.length > 0 ? (imageHref !== "" ? imageHref : previewImages[0]) : attachment !== null ? attachment.url : previewRequest(path)
     tab.setAttribute("href", href)
   }
   pastePreviewChrome(doc, trigger)
   previewListen()
   return previewLoad(doc, path, seq)
+  })
 }
 
 function previewHideSoon(doc, panel, seq) {
@@ -631,8 +624,10 @@ function previewHideSoon(doc, panel, seq) {
     if (previewSeq !== seq) return
     previewHideTimer = 0
     previewHideWindow = null
-    previewHideDone(panel, doc)
-    previewSplitOff(doc)
+    withReadingLayout(() => {
+      previewHideDone(panel, doc)
+      previewSplitOff(doc)
+    })
   }
   if (previewReduced(doc)) { hide(); return false }
   if (win && typeof win.setTimeout === "function") {
@@ -716,6 +711,7 @@ function previewFinish(doc) {
 }
 
 function previewRepaint(doc) {
+  return withReadingLayout(() => {
   const panel = previewElement(doc, PREVIEW_PANEL)
   if (panel) {
     previewConceal(panel, doc)
@@ -730,6 +726,8 @@ function previewRepaint(doc) {
   if (tab) tab.removeAttribute("href")
   previewReturn = null
   return true
+
+  })
 }
 
 function previewSplitOff(doc) {
@@ -756,12 +754,14 @@ export function closePreviewNow() {
   const panel = previewElement(doc, PREVIEW_PANEL)
   previewHideStop(doc)
   videoPause(doc)
-  previewHideDone(panel, doc)
-  previewMode = PREVIEW_HTML_MODE
-  previewUrl = ""
-  previewFailed = false
-  previewImages = []
-  previewSplitOff(doc)
+  withReadingLayout(() => {
+    previewHideDone(panel, doc)
+    previewMode = PREVIEW_HTML_MODE
+    previewUrl = ""
+    previewFailed = false
+    previewImages = []
+    previewSplitOff(doc)
+  })
   return true
 }
 

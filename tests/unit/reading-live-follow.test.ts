@@ -333,3 +333,22 @@ test("wireStream invokes onStreamLive when the event stream goes live for resync
     else scope.document = previousDocument
   }
 })
+
+
+test("classifyRemotePosition rejects older timestamps at the same revision and accepts newer ones", () => {
+  const base = {
+    selfOrigin,
+    sessionId: "main",
+    knownRevision: 3,
+    knownUpdatedAt: "2026-01-01T00:00:10.000Z",
+    appliedKey: "12:0.5:0:0.4:12",
+    baselineKey: "12:0.5:0:0.4:12",
+    source: "broadcast",
+  }
+  const oldStamp = position({ origin: { deviceId: "dev-self", tabId: "tab-other" }, updatedAt: "2026-01-01T00:00:05.000Z", anchor: { seq: 14, offsetRatio: 0.2 }, broadcastAt: 10 })
+  assert.equal(classifyRemotePosition(oldStamp, base).kind, "stale")
+  const newStamp = position({ origin: { deviceId: "dev-self", tabId: "tab-other" }, updatedAt: "2026-01-01T00:00:15.000Z", anchor: { seq: 15, offsetRatio: 0.2 }, broadcastAt: 20 })
+  assert.equal(classifyRemotePosition(newStamp, base).kind, "provisional")
+  assert.equal(classifyRemotePosition(position({ revision: 2, updatedAt: "2026-01-01T00:00:00.000Z" }), base).kind, "stale")
+  assert.equal(classifyRemotePosition(position({ revision: 4, updatedAt: "2026-01-01T00:00:00.000Z" }), base).kind, "accept")
+})

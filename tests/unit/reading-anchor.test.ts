@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 const anchorModule = (await import(new URL("../../src/web/public/reading-anchor.js", import.meta.url).href)) as Record<string, any>
 
-const { captureReadingPosition, captureReadingSnapshot, chooseReadingPosition, countUnreadRows, effectiveSeenSeq, emptyReadingPosition, hasUnreadAfter, isLegacyAnchorless, maxDurableSeq, normalizeReadingPosition, positionKey, resolveReadingTarget } = anchorModule
+const { captureReadingPosition, captureReadingSnapshot, chooseReadingPosition, compareReadingRecency, countUnreadRows, effectiveSeenSeq, emptyReadingPosition, hasUnreadAfter, isLegacyAnchorless, maxDurableSeq, normalizeReadingPosition, positionKey, resolveReadingTarget } = anchorModule
 
 function row(seq: number, top: number, height: number, classes: string[] = [], connected = true) {
   const names = new Set(["row", ...classes])
@@ -158,4 +158,43 @@ test("hasUnreadAfter flags new messages beyond seenThroughSeq and legacy anchorl
   const fresh = { revision: 0, atBottom: true, anchor: null, seenThroughSeq: null }
   assert.equal(isLegacyAnchorless(fresh), false)
   assert.equal(hasUnreadAfter(fresh, 12), false)
+})
+
+
+test("zero-size hidden timelines and invalid boxes never capture atBottom or a null-anchor cursor", () => {
+  const hidden = {
+    scrollTop: 0,
+    scrollHeight: 0,
+    clientHeight: 0,
+    clientWidth: 0,
+    getBoundingClientRect: () => ({ top: 0, bottom: 0, height: 0, width: 0, left: 0, right: 0 }),
+  }
+  const rows = rowsOf([row(1, 100, 100)])
+  assert.equal(captureReadingPosition(hidden, rows), null)
+  assert.equal(captureReadingSnapshot(hidden, rows), null)
+  const collapsedWidth = { ...timelineOf(900, 3000, 600), clientWidth: 0 }
+  assert.equal(captureReadingPosition(collapsedWidth, rows), null)
+  assert.equal(captureReadingSnapshot(collapsedWidth, rows), null)
+  const zeroBox = { ...timelineOf(900, 3000, 600), getBoundingClientRect: () => ({ top: 0, bottom: 0, height: 0, width: 0, left: 0, right: 0 }) }
+  assert.equal(captureReadingPosition(zeroBox, rows), null)
+  assert.equal(captureReadingSnapshot(zeroBox, rows), null)
+  const tinyHeight = { ...timelineOf(900, 3000, 600), clientHeight: 0 }
+  assert.equal(captureReadingSnapshot(tinyHeight, rows), null)
+})
+
+test("chooseReadingPosition compares revision then updatedAt and protects newer local records", () => {
+  const selfOrigin = { deviceId: "a", tabId: "b" }
+  const older = { revision: 4, atBottom: false, anchor: { seq: 10, offsetRatio: 0.5 }, scrollRatio: 0.2, updatedAt: "2026-01-01T00:00:00.000Z", origin: selfOrigin }
+  const newer = { ...older, anchor: { seq: 20, offsetRatio: 0.5 }, updatedAt: "2026-01-01T00:00:05.000Z" }
+  assert.equal(chooseReadingPosition(older, newer, { selfOrigin, selfClientId: "a:b" }).source, "local")
+  assert.equal(chooseReadingPosition(newer, older, { selfOrigin, selfClientId: "a:b" }).source, "server")
+  const higherRevisionOlderTime = { revision: 5, atBottom: true, anchor: { seq: 30, offsetRatio: 0.5 }, scrollRatio: 1, updatedAt: "2025-12-31T23:59:59.000Z", origin: selfOrigin }
+  assert.equal(chooseReadingPosition(higherRevisionOlderTime, newer, { selfOrigin, selfClientId: "a:b" }).source, "server")
+  const badTimeServer = { ...older, updatedAt: "not-a-date" }
+  const badTimeLocal = { ...newer, updatedAt: "also-bad" }
+  assert.equal(chooseReadingPosition(badTimeServer, badTimeLocal, { selfOrigin, selfClientId: "a:b" }).source, "server")
+  assert.equal(chooseReadingPosition(badTimeServer, { ...badTimeLocal, pending: true }, { selfOrigin, selfClientId: "a:b" }).source, "local")
+  assert.equal(compareReadingRecency(newer, older), 1)
+  assert.equal(compareReadingRecency(older, newer), -1)
+  assert.equal(compareReadingRecency({ ...older, ownerEpoch: 2 }, { ...older, ownerEpoch: 1 }), 1)
 })
