@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto"
 import { annotateAttachmentMentions } from "../media/names.ts"
 import { join } from "node:path"
-import { isSettledActorFocusState, validateActorTransition } from "../kernel/focus/actor-state.ts"
+import { isSettledActorFocusState, resolveActorFocusState, validateActorTransition } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState, ActorTransitionActor } from "../kernel/focus/actor-state.ts"
 import { normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import { validateFocusStageList } from "./stage.ts"
 import { dependencyDeliverableSection, planOpenDependencies, waitingDependencyIds } from "./dependencies.ts"
 import { closeQuestionsForFocus } from "../memory/questions.ts"
-import { appendFocusMessage, countActiveFocusActors, createActorFocus, findLiveActorFocusByKey, getActorFocus, isActorFocus, listActorFocuses, listFocusMessages, listInspectableFocuses, listQueuedFocusActors, updateActorFocusProgress, updateActorFocusState, updateActorFocusStatus } from "../memory/focus-actor-ledger.ts"
+import { actorHasHumanWait, appendFocusMessage, countActiveFocusActors, createActorFocus, findLiveActorFocusByKey, getActorFocus, isActorFocus, listActorFocuses, listFocusMessages, listInspectableFocuses, listQueuedFocusActors, updateActorFocusProgress, updateActorFocusState, updateActorFocusStatus } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import type { Role } from "../shared/role-types.ts"
 import { resolveRoleRef } from "./roles.ts"
@@ -280,7 +280,7 @@ class FocusActorServiceImpl implements FocusActorService {
       ? listQueuedFocusActors(this.deps.db).findIndex((item) => item.id === record.id) + 1
       : 0
     const waitingOn = waitingDependencyIds(this.deps.db, record)
-    const viewRecord = { ...record }
+    const viewRecord = { ...record, actorState: resolveActorFocusState(record.actorState, actorHasHumanWait(this.deps.db, record.id)) }
     delete viewRecord.roleSnapshot
     const messages = listFocusMessages(this.deps.db, record.id, 20)
     const lastError = lastFocusErrorFromMessages(messages)

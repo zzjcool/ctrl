@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { eventsReadStats } from "../engine/log.ts"
 import { isActorFocusState, mapLegacyFocusState } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState } from "../kernel/focus/actor-state.ts"
+import { actorHasHumanWait } from "../memory/focus-actor-ledger.ts"
 import { focusRuntimePidPath, focusRuntimeSocketPath } from "../runtime/focus-protocol.ts"
 import type { EventsReadStats } from "../engine/log.ts"
 import { emptyCompactionStatus, readCompactionStatus } from "../memory/compaction-status.ts"
@@ -181,6 +182,7 @@ function emptyFocusStates(): ObserveFocusRuntimeStates {
 function stateKeyOf(state: ActorFocusState): keyof ObserveFocusRuntimeStates {
   if (state === "waiting_human") return "waitingHuman"
   if (state === "queued") return "active"
+  if (state === "stopped") return "dropped"
   return state
 }
 
@@ -192,8 +194,13 @@ function rowState(row: Record<string, unknown>): ActorFocusState {
 export function readFocusRuntimeStates(db: DatabaseSync): ObserveFocusRuntimeStates {
   const states = emptyFocusStates()
   try {
-    const rows = db.prepare("SELECT state, actor_state FROM focus").all() as Array<Record<string, unknown>>
-    for (const row of rows) states[stateKeyOf(rowState(row))] += 1
+    const rows = db.prepare("SELECT id, state, actor_state FROM focus").all() as Array<Record<string, unknown>>
+    for (const row of rows) {
+      let state = rowState(row)
+      const id = typeof row.id === "string" ? row.id : ""
+      if (state === "waiting_human" && (id === "" || !actorHasHumanWait(db, id))) state = "stopped"
+      states[stateKeyOf(state)] += 1
+    }
   } catch {
     return emptyFocusStates()
   }

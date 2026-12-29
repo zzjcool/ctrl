@@ -1,7 +1,7 @@
 import { t, onLocaleChange } from "./i18n.js"
 import { messageOf, request } from "./api.js"
 import { ROLES_API } from "./constants.js"
-import { FOCUS_STATE_LABEL } from "./focus-status.js"
+import { focusStatusLabel } from "./focus-status.js"
 import { createChip } from "./chip.js"
 import { formatHash } from "./route.js"
 import { skeletonLine } from "./skeleton.js"
@@ -78,7 +78,7 @@ function focusTimeNode(item) {
 }
 
 function focusChipOf(item) {
-  const label = FOCUS_STATE_LABEL[item.state] || item.state
+  const label = focusStatusLabel(item) || item.state
   return createChip({ label, state: item.state, tone: item.state, className: "role-focus-state" })
 }
 

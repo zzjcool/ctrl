@@ -48,6 +48,7 @@ test("every delivery kind has its own word", () => {
   assert.equal(notice.noticeKindLabel("blocked_user"), "等你回答")
   assert.equal(notice.noticeKindLabel("failed"), "失败")
   assert.equal(notice.noticeKindLabel("dropped"), "已放弃")
+  assert.equal(notice.noticeKindLabel("stopped"), "已停止")
   assert.equal(notice.noticeKindLabel("stalled"), "系统通知")
   assert.equal(notice.noticeKindLabel("something-new"), "交付", "an unknown kind still names itself")
   assert.equal(notice.noticeKindLabel(undefined), "交付")

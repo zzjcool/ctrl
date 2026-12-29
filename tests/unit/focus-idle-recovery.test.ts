@@ -79,6 +79,7 @@ test("actorFocusViewState maps all actor states and statuses", () => {
   assert.equal(actorFocusViewState("queued", "idle"), "queued")
   assert.equal(actorFocusViewState("done", "idle"), "done")
   assert.equal(actorFocusViewState("dropped", "dead"), "dropped")
+  assert.equal(actorFocusViewState("stopped", "idle"), "stopped")
 })
 
 test("recoverIdleActive wakes idle and hibernated active focuses with cooldown and immediate bypass", async () => {
@@ -143,7 +144,11 @@ test("recoverIdleActive skips running, waiting_human, queued and settled focuses
     })
     assert.equal((await h.service.sendMessage({ focusId: running.id, sender: "main", text: "work", mode: "normal" })).ok, true)
     assert.equal(getActorFocus(h.db, running.id)?.actorStatus, "running")
-    updateActorFocusState(h.db, waiting.id, "waiting_human", { reason: "need input", why: "need input" })
+    updateActorFocusState(h.db, waiting.id, "waiting_human", {
+      reason: "need input",
+      why: "need input",
+      blockedBy: [{ kind: "user", id: "q-waiting", note: "need input" }],
+    })
     assert.equal((await h.service.completeFocusByHuman(done.id, "done")).ok, true)
     assert.equal((await h.service.dropFocus(dropped.id, "cleanup")).ok, true)
     updateActorFocusState(h.db, queued.id, "queued", { queuedAt: new Date().toISOString() })

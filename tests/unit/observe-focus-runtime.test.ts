@@ -23,7 +23,13 @@ const USAGE_INSERT =
 function seedActor(db: ReturnType<typeof openMemoryDb>, id: string, state: "active" | "waiting_human" | "done" | "dropped"): void {
   createActorFocus(db, { id, title: id, goal: `goal ${id}`, cwd: "/tmp", sessionDir: `/tmp/focus/${id}`, now: NOW.toISOString() })
   if (state !== "active") {
-    updateActorFocusState(db, id, state, { reason: `set ${state}`, now: NOW.toISOString() })
+    updateActorFocusState(db, id, state, {
+      reason: `set ${state}`,
+      now: NOW.toISOString(),
+      ...(state === "waiting_human"
+        ? { blockedBy: [{ kind: "user", id: "q-f-waiting", note: "waiting" }] }
+        : {}),
+    })
   }
 }
 
@@ -39,17 +45,17 @@ test("focus runtime counts all four actor states and maps legacy rows", () => {
     upsertFocus(db, { text: "legacy doing", state: "doing", now: NOW })
     assert.deepEqual(readFocusRuntimeStates(db), {
       active: 2,
-      waitingHuman: 3,
+      waitingHuman: 1,
       done: 1,
-      dropped: 1,
+      dropped: 3,
     })
     const home = mkdtempSync(path.join(tmpdir(), "ctrl-observe-focus-runtime-"))
     try {
       const section = buildFocusRuntimeSection(db, home)
       assert.equal(section.active, 2)
-      assert.equal(section.waitingHuman, 3)
+      assert.equal(section.waitingHuman, 1)
       assert.equal(section.done, 1)
-      assert.equal(section.dropped, 1)
+      assert.equal(section.dropped, 3)
       assert.equal(section.daemon.alive, false)
     } finally {
       rmTreeSync(home)

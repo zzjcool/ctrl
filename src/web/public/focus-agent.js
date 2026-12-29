@@ -560,7 +560,7 @@ export function openFocusAgent(id) {
 function agentSendBody(session, text) {
   const body = { text, mode: "normal" }
   const actorState = typeof session.view.actorState === "string" ? session.view.actorState : ""
-  if (actorState === "done" || actorState === "dropped") body.reopen = true
+  if (actorState === "done" || actorState === "dropped" || actorState === "stopped") body.reopen = true
   return body
 }
 

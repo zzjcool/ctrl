@@ -24,7 +24,7 @@ import { clearLoading, markLoading } from "./skeleton.js"
 import { loadFocusMachines, wireFocusLocation } from "./focus-location.js"
 import { focusFilterItems, focusMachineFilterActive, installFocusMachineFilter, paintFocusFilterEmpty, syncFocusMachineFilter } from "./focus-machine-filter.js"
 
-const FOCUS_NEXT = { open: "doing", queued: "open", waiting: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open", failed: "open" }
+const FOCUS_NEXT = { open: "doing", queued: "open", waiting: "doing", doing: "done", blocked: "doing", stopped: "open", review: "done", done: "open", dropped: "open", failed: "open" }
 const FOCUS_CHAIN_DEPTH = 3
 const FOCUS_FINISHED = { done: "已完成", dropped: "已放弃", failed: "已失败" }
 onLocaleChange(() => { Object.assign(FOCUS_FINISHED, { done: t("tools.done"), dropped: t("focus.dropped"), failed: t("focus.failed") }) })
@@ -519,15 +519,18 @@ function renderFocus() {
   const keepFocus = focusedDraftId(), prevCards = readPreviousFocusCards()
   const flipBefore = typeof captureFocusRects === "function" ? captureFocusRects(els) : null
   const prevOf = (item) => prevCards.get(String(item.id))
-  const askRefs = (item) => (Array.isArray(item.blockedBy) ? item.blockedBy.filter((ref) => ref.met !== true && ref.kind === "user" && ref.question) : [])
+  const askRefs = (item) => {
+    if (item === null || typeof item !== "object" || item.state !== "blocked" || item.actorState === "stopped" || !Array.isArray(item.blockedBy)) return []
+    return item.blockedBy.filter((ref) => ref !== null && typeof ref === "object" && ref.met !== true && ref.kind === "user" && ref.question !== null && typeof ref.question === "object" && (typeof ref.question.status !== "string" || ref.question.status.trim() === "" || ref.question.status.trim() === "open"))
+  }
   const nodeCache = state.focusRenderNodes instanceof Map ? state.focusRenderNodes : (state.focusRenderNodes = new Map())
   const usedNodes = new Set(), baseSigs = new Map()
   const baseSig = (item) => { const id = String(item.id), hit = baseSigs.get(id); if (hit !== undefined) return hit; const workers = typeof focusWorkerNotes === "function" && typeof focusWorkerNotes.signature === "function" ? focusWorkerNotes.signature(item) : ""; const collapsed = state.focusCollapsed instanceof Set && state.focusCollapsed.has(id) ? "c" : "o"; const sig = `${JSON.stringify(item)}\u0001${workers}\u0001${collapsed}${expandedFocusJobs.has(id) ? "j" : ""}`; baseSigs.set(id, sig); return sig }
   const cachedNode = (key, item, tail, build) => { const sig = `${baseSig(item)}\u0001${tail}`, hit = nodeCache.get(key), parent = hit && hit.node ? hit.node.parentElement : null; if (hit && hit.sig === sig && !usedNodes.has(hit.node) && parent !== null && parent !== undefined && parent.children && Array.from(parent.children).includes(hit.node)) { usedNodes.add(hit.node); return hit.node } const node = build(); nodeCache.set(key, { sig, node }); usedNodes.add(node); return node }
   const allLive = typeof focusFilterItems === "function" ? focusFilterItems(state.focus) : (Array.isArray(state.focus) ? state.focus : [])
   const search = typeof focusSearchView === "function" ? focusSearchView(state) : null, searching = search !== null
-  const allWaiting = allLive.filter((item) => item.state === "blocked" && askRefs(item).length > 0), allWaitingIds = new Set(allWaiting.map((item) => item.id))
-  const needsHuman = (item) => item.asking === true || ((item.state === "blocked" || item.state === "waiting_human" || item.state === "blocked_user") && Array.isArray(item.blockedBy) && item.blockedBy.some((ref) => ref !== null && typeof ref === "object" && ref.met !== true && ref.kind === "user"))
+  const allWaiting = allLive.filter((item) => askRefs(item).length > 0), allWaitingIds = new Set(allWaiting.map((item) => item.id))
+  const needsHuman = (item) => item !== null && typeof item === "object" && item.state !== "stopped" && item.actorState !== "stopped" && (item.asking === true || ((item.state === "blocked" || item.state === "waiting_human" || item.state === "blocked_user") && Array.isArray(item.blockedBy) && item.blockedBy.some((ref) => ref !== null && typeof ref === "object" && ref.met !== true && ref.kind === "user")))
   const pending = allLive.filter(needsHuman).length
   for (const dot of [els.focusDot, els.panelDot]) if (dot) dot.hidden = pending === 0
   if (typeof paintPendingDot === "function") { paintPendingDot(els.focusDot, pending); paintPendingDot(els.panelDot, pending) }

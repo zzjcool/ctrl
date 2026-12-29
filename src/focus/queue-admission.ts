@@ -150,14 +150,14 @@ export class FocusAdmission {
 
   private markFailedDependency(candidate: ActorFocusRecord, ids: readonly string[]): void {
     const reason = `前置依赖已放弃或失效：${ids.join(", ")}`
-    updateActorFocusState(this.deps.db, candidate.id, "waiting_human", {
+    updateActorFocusState(this.deps.db, candidate.id, "stopped", {
       now: this.deps.nowIso(),
       reason,
       why: reason,
       stageSummary: reason,
       blockedBy: null,
     })
-    this.deps.notice("waiting_human", candidate.id, `focus ${candidate.id} ${reason}`)
+    this.deps.notice("error", candidate.id, `focus ${candidate.id} ${reason}`)
   }
 
   private updateWaitingSummary(candidate: ActorFocusRecord, summary: string): void {
@@ -192,7 +192,7 @@ export class FocusAdmission {
     } catch (error) {
       const reason = `queued focus could not start: ${errorText(error)}`
       updateActorFocusStatus(this.deps.db, candidate.id, "dead")
-      updateActorFocusState(this.deps.db, candidate.id, "waiting_human", {
+      updateActorFocusState(this.deps.db, candidate.id, "stopped", {
         now: this.deps.nowIso(),
         reason,
         why: reason,

@@ -74,7 +74,8 @@ function kernelNoticeKind(kind: FocusNoticeKind): KernelFocusNoticeKind | undefi
   if (kind === "done") return "done"
   if (kind === "dropped") return "dropped"
   if (kind === "stalled") return "stalled"
-  if (kind === "waiting_human" || kind === "budget_exceeded" || kind === "blocked_user") return "blocked_user"
+  if (kind === "budget_exceeded") return "stopped"
+  if (kind === "waiting_human" || kind === "blocked_user") return "blocked_user"
   if (kind === "human_message" || kind === "review") return "review"
   if (kind === "error") return "failed"
   return undefined
@@ -122,7 +123,7 @@ function emitNotice(parts: WiringParts, ctx: AppContext | undefined, notice: Foc
   if (result.kind === "failed") {
     process.stderr.write(`ctrl: the focus notice for ${notice.focusId} could not be written: ${result.error}\n`)
   }
-  if (data.questionId !== undefined || notice.kind === "waiting_human") {
+  if (data.questionId !== undefined || (notice.kind === "waiting_human" && notice.questionId !== undefined)) {
     notifyQuestion(questionNotification(notice.text, data.title))
   }
 }

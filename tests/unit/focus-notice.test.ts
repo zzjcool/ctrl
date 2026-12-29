@@ -53,7 +53,7 @@ async function sessionHome(): Promise<{ home: string; session: Session }> {
 }
 
 test("every focus notice kind is accepted and nothing else is", () => {
-  assert.deepEqual([...FOCUS_NOTICE_KINDS], ["done", "review", "blocked_user", "failed", "dropped", "stalled"])
+  assert.deepEqual([...FOCUS_NOTICE_KINDS], ["done", "review", "blocked_user", "failed", "dropped", "stalled", "stopped"])
   for (const kind of FOCUS_NOTICE_KINDS) {
     assert.equal(isSessionEventShape(event({ ...NOTICE, kind })), true, `${kind} is a notice kind`)
   }

@@ -210,7 +210,7 @@ function parseRoleSnapshotJson(raw: unknown): RoleSnapshot | undefined {
 function legacyStateFor(actorState: ActorFocusState): string {
   if (actorState === "done") return "done"
   if (actorState === "dropped") return "dropped"
-  if (actorState === "waiting_human") return "blocked"
+  if (actorState === "stopped" || actorState === "waiting_human") return "blocked"
   return "open"
 }
 
@@ -329,6 +329,8 @@ export function getActorFocus(db: MemoryDb, id: string): ActorFocusRecord | unde
   return actorFocusFromRow(readActorFocusRow(db, id))
 }
 
+export { actorHasHumanWait } from "./store-focus-actor.ts"
+
 export function isActorFocus(db: MemoryDb, id: string): boolean {
   const raw = readActorFocusRow(db, id)
   return typeof raw?.source === "string" && raw.source === "focus_actor"
@@ -401,7 +403,8 @@ export function countQueuedFocusActors(db: MemoryDb): number {
 export function listInspectableFocuses(db: MemoryDb, recentDoneLimit = 10): ActorFocusRecord[] {
   const all = listActorFocuses(db)
   const recentDone = all.filter((record) => record.actorState === "done").slice(0, recentDoneLimit)
-  const keep = new Set(recentDone.map((record) => record.id))
+  const recentStopped = all.filter((record) => record.actorState === "stopped").slice(0, recentDoneLimit)
+  const keep = new Set([...recentDone, ...recentStopped].map((record) => record.id))
   return all
     .filter((record) => record.actorState === "active" || record.actorState === "queued" || record.actorState === "waiting_human" || keep.has(record.id))
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id))
@@ -502,7 +505,7 @@ export function updateActorFocusState(
   const queuedAt = actorState === "queued"
     ? (patch.queuedAt === undefined || patch.queuedAt === null ? (existing.queuedAt ?? now) : patch.queuedAt)
     : null
-  const settledReopen = actorState === "active" && (existing.actorState === "done" || existing.actorState === "dropped")
+  const settledReopen = actorState === "active" && (existing.actorState === "done" || existing.actorState === "dropped" || existing.actorState === "stopped")
   const alignedCurrent = actorState === "done" || actorState === "dropped"
     ? (existing.stages !== undefined && existing.stages.length > 0
         ? existing.stages[existing.stages.length - 1] ?? existing.stageCurrent ?? null

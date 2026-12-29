@@ -1,6 +1,7 @@
-import { actorFocusViewState, isActorFocusState, mapLegacyFocusState } from "../kernel/focus/actor-state.ts"
+import { actorFocusViewState, isActorFocusState, mapLegacyFocusState, resolveActorFocusState } from "../kernel/focus/actor-state.ts"
 import type { ActorFocusState } from "../kernel/focus/actor-state.ts"
 import { oneLine } from "../kernel/text.ts"
+import { actorHasHumanWait } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { isFocusActorStatus } from "../ports/focus-actor.ts"
 import type { FocusActorStatus } from "../ports/focus-actor.ts"
@@ -108,9 +109,9 @@ function actorStatusOf(row: Record<string, unknown>): FocusActorStatus {
   return isFocusActorStatus(row.actor_status) ? row.actor_status : "idle"
 }
 
-function mapItem(row: Record<string, unknown>, role: { id: string; name: string }): RoleFocusItem {
+function mapItem(db: MemoryDb, row: Record<string, unknown>, role: { id: string; name: string }): RoleFocusItem {
   const id = typeof row.id === "string" ? row.id : ""
-  const actorState = actorStateOf(row)
+  const actorState = resolveActorFocusState(actorStateOf(row), actorHasHumanWait(db, id))
   const actorStatus = actorStatusOf(row)
   const updatedAt = row.updated_at === null || row.updated_at === undefined ? "" : String(row.updated_at)
   const deliveredAt = cleanText(row.delivered_at)
@@ -145,7 +146,7 @@ export function listRoleFocuses(
   }
   matched.sort(compareMatched)
   const total = matched.length
-  const items = matched.slice(offset, offset + limit).map((entry) => mapItem(entry.row, role))
+  const items = matched.slice(offset, offset + limit).map((entry) => mapItem(db, entry.row, role))
   return {
     role: { id: role.id, name: role.name },
     items,

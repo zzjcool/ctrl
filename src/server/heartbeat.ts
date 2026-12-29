@@ -174,7 +174,7 @@ export function heartbeatAttention(input: {
   for (const item of input.staleFocus) {
     items.push({
       focusId: item.id,
-      kind: "blocked_user",
+      kind: "stalled",
       title: oneLine(item.title ?? item.text, HEARTBEAT_DETAIL_MAX),
       summary: `已经超过 3 天没有新证据（idle ${idle}）：继续并写下一步、合并到别的条目，或者 dropped 并给 reason`,
     })

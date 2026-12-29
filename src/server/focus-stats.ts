@@ -1,8 +1,8 @@
-import { actorFocusViewState } from "../kernel/focus/actor-state.ts"
+import { actorFocusViewState, resolveActorFocusState } from "../kernel/focus/actor-state.ts"
 import { cleanFocusField } from "../kernel/focus/state.ts"
 import { focusViewUsage } from "../focus/usage-accounting.ts"
 import { getArchivedFocus } from "../memory/focus-archive.ts"
-import { getActorFocus, isActorFocus } from "../memory/focus-actor-ledger.ts"
+import { actorHasHumanWait, getActorFocus, isActorFocus } from "../memory/focus-actor-ledger.ts"
 import { getFocus } from "../memory/focus-read.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import type { FocusActorUsage } from "../ports/focus-actor.ts"
@@ -85,7 +85,7 @@ function wallDuration(
   if (startedAt === null) return null
   const startMs = Date.parse(startedAt)
   if (!Number.isFinite(startMs)) return null
-  const terminal = state === "done" || state === "dropped" || state === "failed"
+  const terminal = state === "done" || state === "dropped" || state === "stopped" || state === "failed"
   if (terminal) {
     if (endedAt === null) return null
     const endMs = Date.parse(endedAt)
@@ -103,7 +103,7 @@ export function focusStatsOf(input: FocusStatsSource = {}): FocusCardStats {
   const updatedAt = cleanFocusField(input.updatedAt ?? input.updated_at ?? item.updatedAt ?? item.updated_at) ?? null
   const deliveredAt =
     cleanFocusField(input.deliveredAt ?? input.delivered_at ?? item.deliveredAt ?? item.delivered_at) ?? null
-  const terminal = state === "done" || state === "dropped" || state === "failed"
+  const terminal = state === "done" || state === "dropped" || state === "stopped" || state === "failed"
   const endedAt = terminal ? (deliveredAt ?? updatedAt ?? cleanFocusField(input.endedAt) ?? null) : null
   const rawTps = input.tps ?? item.tps
   const tps =
@@ -129,13 +129,19 @@ export function focusStatsView(
   const item = getFocus(db, id) ?? getArchivedFocus(db, id)
   if (item === undefined) return undefined
   const actor = isActorFocus(db, id) ? getActorFocus(db, id) : undefined
-  const state = actor === undefined ? item.state : actorFocusViewState(actor.actorState, actor.actorStatus)
+  let state: string = item.state
+  let actorState: string | null = null
+  if (actor !== undefined) {
+    const effective = resolveActorFocusState(actor.actorState, actorHasHumanWait(db, id))
+    state = actorFocusViewState(effective, actor.actorStatus)
+    actorState = effective
+  }
   const usage = focusViewUsage(db, id, liveUsage)
   const tps = state === "doing" ? (speed?.rateFor(id) ?? null) : null
   return {
     id,
     state,
-    actorState: actor?.actorState ?? null,
+    actorState,
     actorStatus: actor?.actorStatus ?? null,
     stats: focusStatsOf({
       state,

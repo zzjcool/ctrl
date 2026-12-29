@@ -729,7 +729,7 @@ function focusView(
   return {
     id: item.id,
     text: item.text,
-    state: item.state,
+    state,
     ...actorPatch, ...(item.roleId === undefined ? {} : { roleId: item.roleId }), ...(item.roleName === undefined ? {} : { roleName: item.roleName }), ...(item.triggerId === undefined ? {} : { triggerId: item.triggerId }), ...(item.triggerName === undefined ? {} : { triggerName: item.triggerName }),
     updatedAt: item.updatedAt,
     stats: focusStatsOf({ state, createdAt: item.createdAt, updatedAt: item.updatedAt, deliveredAt: item.deliveredAt, usage, tps, nowMs }),
@@ -753,7 +753,7 @@ function focusView(
     ...(item.why !== undefined ? { why: item.why } : {}),
     ...(item.reason !== undefined ? { reason: item.reason } : {}),
     ready: blocked.ready,
-    asking: item.state === "blocked" && blocked.ready !== true && blockedBy.some((ref) => ref.met !== true && ref.kind === "user"),
+    asking: state === "blocked" && blocked.ready !== true && blockedBy.some((ref) => ref.met !== true && ref.kind === "user"),
     originSeqs: item.originSeqs ?? [],
     blockedBy,
     ...(questions.length > 0 ? { questions: questions.map(questionView) } : {}),

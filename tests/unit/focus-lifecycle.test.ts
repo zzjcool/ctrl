@@ -571,7 +571,7 @@ test("the heartbeat turns every stale focus row into one attention item and stay
   const items = heartbeatAttention({ idleMs: 90 * 60_000, openProposals: [], staleFocus: [stale] })
   assert.equal(items.length, 1)
   assert.equal(items[0]?.focusId, "foc-abc", "the notice points back at the row it came from")
-  assert.equal(items[0]?.kind, "blocked_user")
+  assert.equal(items[0]?.kind, "stalled")
   assert.equal(items[0]?.title, "陈旧任务")
   assert.match(items[0]?.summary ?? "", /idle 1h 30m/)
   assert.match(items[0]?.summary ?? "", /dropped/)

@@ -262,7 +262,7 @@ test("migrations past schema 38 add deliverable and acked_by to focus and focus_
       if (item.version > 38) continue
       applied.run(item.version, item.name, stamp)
     }
-    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67])
+    assert.deepEqual(runMigrations(db, MEMORY_MIGRATIONS), [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68])
     for (const table of ["focus", "focus_archive"]) {
       const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<Record<string, unknown>>).map((row) =>
         String(row.name ?? ""),
@@ -343,8 +343,8 @@ test("migration 66 clears stored roots and default_root while preserving machine
     legacy.close()
     const db = openMemoryDb(file)
     try {
-      assert.equal(SCHEMA_VERSION, 67)
-      assert.equal(Number(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value), 67)
+      assert.equal(SCHEMA_VERSION, 68)
+      assert.equal(Number(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value), 68)
       const row = db.prepare("SELECT name, tags_json, roots_json, default_root FROM machines WHERE id = 'mach-old'").get() as Record<string, unknown>
       assert.equal(row.name, "old-box")
       assert.equal(row.tags_json, '["dev"]')
@@ -423,8 +423,8 @@ test("migration 67 converts legacy role machine policies and snapshots into expl
     seed.close()
     const db = openMemoryDb(file)
     try {
-      assert.equal(SCHEMA_VERSION, 67)
-      assert.equal(Number(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value), 67)
+      assert.equal(SCHEMA_VERSION, 68)
+      assert.equal(Number(db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value), 68)
       const roleColumns = (db.prepare("PRAGMA table_info(roles)").all() as Array<Record<string, unknown>>).map((row) => String(row.name ?? ""))
       assert.ok(roleColumns.includes("machines_json"))
       assert.ok(roleColumns.includes("machine_policy_json"))

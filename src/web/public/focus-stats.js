@@ -11,7 +11,7 @@ const FOCUS_CLICK_GUARD_MS = 400
 const VIEW_MARGIN_PX = 8
 const TIP_GAP_PX = 8
 const DASH = "—"
-const FINISHED_STATES = new Set(["done", "dropped", "failed"])
+const FINISHED_STATES = new Set(["done", "dropped", "failed", "stopped"])
 const HOVER_TIPS = {
   title: { id: TITLE_TIP_ID, className: "focus-hover-tip focus-hover-title-tip" },
   text: { id: TEXT_TIP_ID, className: "focus-hover-tip focus-hover-text-tip" },

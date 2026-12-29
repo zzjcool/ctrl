@@ -11,6 +11,7 @@ let NOTICE_KINDS = {
   blocked_user: t("focus.waiting-for-your-answer"),
   failed: t("tools.failed"),
   dropped: t("focus.dropped"),
+  stopped: t("focus.stopped"),
   stalled: t("timeline.system-notification"),
 }
 onLocaleChange(() => { NOTICE_KINDS = {
@@ -19,10 +20,12 @@ onLocaleChange(() => { NOTICE_KINDS = {
   blocked_user: t("focus.waiting-for-your-answer"),
   failed: t("tools.failed"),
   dropped: t("focus.dropped"),
+  stopped: t("focus.stopped"),
   stalled: t("timeline.system-notification"),
 } })
 
 const STALL_NOTICE = /已静默\s*\d+\s*分钟（超过 stall 阈值|看门狗体检/u
+const BUDGET_NOTICE = /budget exceeded|budget_exceeded|reached limit/i
 
 const NOTICE_TONES = {
   done: "ok",
@@ -30,6 +33,7 @@ const NOTICE_TONES = {
   blocked_user: "warn",
   failed: "fail",
   dropped: "muted",
+  stopped: "muted",
   stalled: "muted",
 }
 
@@ -39,8 +43,9 @@ export function noticeKindLabel(kind) {
 
 function noticeDisplayKind(fields) {
   if (fields.kind !== "blocked_user") return fields.kind
-  if (!STALL_NOTICE.test(fields.summary) && !STALL_NOTICE.test(fields.title)) return "blocked_user"
-  return "stalled"
+  if (STALL_NOTICE.test(fields.summary) || STALL_NOTICE.test(fields.title)) return "stalled"
+  if (BUDGET_NOTICE.test(fields.summary) || BUDGET_NOTICE.test(fields.title)) return "stopped"
+  return "blocked_user"
 }
 
 export function noticeFields(data) {

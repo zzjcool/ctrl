@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { actorFocusViewState } from "../kernel/focus/actor-state.ts"
+import { actorFocusViewState, resolveActorFocusState } from "../kernel/focus/actor-state.ts"
 import { focusChecksRefusal, normalizeFocusChecks } from "../kernel/focus/checks.ts"
 import type { FocusCheck } from "../kernel/focus/checks.ts"
 import { FOCUS_DEPENDS_ON_LIMIT, FOCUS_DEPENDS_ON_MAX, FOCUS_DEPENDS_ON_MAX_HARD, evaluateFocusDependencies } from "../kernel/focus/dependencies.ts"
@@ -7,7 +7,7 @@ import { limitExceededMessage } from "../shared/limits.ts"
 import { FOCUS_OPEN_STAGES_REQUIRED, validateFocusStageList } from "../focus/stage.ts"
 import type { FocusActionResult, FocusActorService } from "../focus/service.ts"
 import { completeFocusActorUsage, focusViewUsage } from "../focus/usage-accounting.ts"
-import { getActorFocus, isActorFocus, listFocusMessages, listQueuedFocusActors } from "../memory/focus-actor-ledger.ts"
+import { actorHasHumanWait, getActorFocus, isActorFocus, listFocusMessages, listQueuedFocusActors } from "../memory/focus-actor-ledger.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import { emptyFocusActorUsage, isFocusMessageMode } from "../ports/focus-actor.ts"
@@ -31,20 +31,22 @@ function waitingBlockerSummary(db: MemoryDb, focusId: string): { id: string; tit
   const blocker = getActorFocus(db, focusId)
   if (blocker === undefined) return { id: focusId, title: focusId, state: "dropped" }
   const title = blocker.title.trim()
-  return { id: blocker.id, title: title === "" ? blocker.id : title, state: actorFocusViewState(blocker.actorState, blocker.actorStatus) }
+  const effective = resolveActorFocusState(blocker.actorState, actorHasHumanWait(db, blocker.id))
+  return { id: blocker.id, title: title === "" ? blocker.id : title, state: actorFocusViewState(effective, blocker.actorStatus) }
 }
 
 export function actorViewPatch(db: MemoryDb, focusId: string, liveUsage?: FocusActorUsage): Record<string, unknown> {
   if (!isActorFocus(db, focusId)) return {}
   const actor = getActorFocus(db, focusId)
   if (actor === undefined) return {}
-  const state = actorFocusViewState(actor.actorState, actor.actorStatus)
+  const effective = resolveActorFocusState(actor.actorState, actorHasHumanWait(db, actor.id))
+  const state = actorFocusViewState(effective, actor.actorStatus)
   const verdict = evaluateFocusDependencies(actor.dependsOn ?? [], (id) => getActorFocus(db, id)?.actorState)
   const waitingOn = verdict.status === "waiting" ? verdict.pendingIds : []
   const waitingOnFocus = waitingOn.map((id) => waitingBlockerSummary(db, id))
   return {
     state,
-    actorState: actor.actorState,
+    actorState: effective,
     actorStatus: actor.actorStatus,
     deployRequired: actor.deployRequired,
     ...(actor.key === undefined ? {} : { key: actor.key }),

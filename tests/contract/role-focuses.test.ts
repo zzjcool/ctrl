@@ -12,6 +12,7 @@ import {
   updateActorFocusState,
   updateActorFocusStatus,
 } from "../../src/memory/focus-actor-ledger.ts"
+import { createQuestion } from "../../src/memory/questions.ts"
 import { startServer } from "../../src/server/server.ts"
 import type { RunningServer } from "../../src/server/server.ts"
 import type { Role } from "../../src/shared/role-types.ts"
@@ -146,9 +147,16 @@ function seedFocuses(): void {
     now: "2026-12-15T04:00:00.000Z",
   })
   addActor(db, "foc-contract-waiting", "Waiting task", "2026-12-15T05:00:00.000Z")
+  const waitingQuestion = createQuestion(db, {
+    text: "need human",
+    options: ["yes", "no"],
+    focusId: "foc-contract-waiting",
+    now: new Date("2026-12-15T04:59:00.000Z"),
+  })
   updateActorFocusState(db, "foc-contract-waiting", "waiting_human", {
-    reason: "need human",
+    reason: waitingQuestion.text,
     deliverable: "deliverable line one\nline two",
+    blockedBy: [{ kind: "user", id: waitingQuestion.id, note: waitingQuestion.text }],
     now: "2026-12-15T05:00:00.000Z",
   })
   addActor(db, "foc-contract-queued", "Queued task", "2026-12-15T03:00:00.000Z", { actorState: "queued" })
@@ -284,7 +292,8 @@ test("versioned and legacy role focus lists share structure, ordering and saniti
   assert.equal(byId["foc-contract-open"].state, "waiting")
   assert.equal(byId["foc-contract-done"].state, "done")
   assert.equal(byId[ARCHIVED_ID].state, "done")
-  assert.equal(byId["foc-contract-legacy"].state, "blocked")
+  assert.equal(byId["foc-contract-legacy"].state, "stopped")
+  assert.equal(byId["foc-contract-legacy"].actorState, "stopped")
   assert.equal(byId["foc-contract-legacy"].actorStatus, "idle")
   assert.equal(byId["foc-contract-legacy"].roleId, role.id)
   assert.equal(byId["foc-contract-legacy"].roleName, role.name)

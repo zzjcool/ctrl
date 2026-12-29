@@ -360,8 +360,9 @@ async function fuseDispatch(fixture: Fixture, focusId: string, scope: string): P
   assert.match(result.output, /预算熔断/u)
   assert.match(result.output, new RegExp(scope, "u"))
   const record = getActorFocus(dbOf(fixture), focusId)
-  assert.equal(record?.actorState, "waiting_human", scope)
+  assert.equal(record?.actorState, "stopped", scope)
   assert.equal(record?.actorStatus, "hibernated", scope)
+  assert.equal(listQuestions(dbOf(fixture), { focusId, status: "open" }).length, 0, scope)
 }
 
 test("core loop runs two leaf subagents, feeds failed checks back and lands done on green", { timeout: TEST_TIMEOUT_MS }, async () => {

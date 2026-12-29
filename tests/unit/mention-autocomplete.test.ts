@@ -129,7 +129,7 @@ test("focus candidates dedupe pools, fall back to the first text line and name t
     focus: [
       { id: "foc-1", title: "", text: "\n第一行标题\n第二行", state: "doing", updatedAt: "2026-12-21T10:00:00Z" },
       { id: "foc-1", title: "重复的", state: "open" },
-      { id: "foc-2", title: "等待处理", state: "blocked" },
+      { id: "foc-2", title: "等待处理", state: "blocked", blockedBy: [{ kind: "user", id: "q-1", met: false }] },
     ],
     focusDoneItems: [{ id: "foc-3", title: "已经完成", state: "done" }],
     focusFetched: new Map([["foc-fetched", fromFetch]]),

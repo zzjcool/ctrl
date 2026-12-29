@@ -378,7 +378,9 @@ test("focus_inspect lists active and waiting focuses plus the ten most recently 
       if (state === "active") return
       updateActorFocusState(h.db, id, state, {
         now: stamp(),
-        ...(state === "waiting_human" ? { why: "waiting", reason: "waiting" } : {}),
+        ...(state === "waiting_human"
+          ? { why: "waiting", reason: "waiting", blockedBy: [{ kind: "user", id: "q-waiting", note: "waiting" }] }
+          : {}),
       })
     }
     add("active-a", "active")
