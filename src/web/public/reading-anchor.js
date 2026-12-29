@@ -76,6 +76,37 @@ export function normalizeReadingPosition(raw) {
   }
 }
 
+export function updatedAtMsOf(position) {
+  if (!position || typeof position !== "object") return null
+  if (typeof position.updatedAt !== "string" || position.updatedAt === "") return null
+  const parsed = Date.parse(position.updatedAt)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+export function compareReadingRecency(left, right) {
+  if (!left && !right) return 0
+  if (!left) return -1
+  if (!right) return 1
+  const leftRevision = Number.isInteger(left.revision) && left.revision >= 0 ? left.revision : 0
+  const rightRevision = Number.isInteger(right.revision) && right.revision >= 0 ? right.revision : 0
+  if (leftRevision !== rightRevision) return leftRevision > rightRevision ? 1 : -1
+  const leftMs = updatedAtMsOf(left)
+  const rightMs = updatedAtMsOf(right)
+  if (leftMs !== null && rightMs !== null && leftMs !== rightMs) return leftMs > rightMs ? 1 : -1
+  const leftEpoch = Number.isInteger(left.ownerEpoch) && left.ownerEpoch >= 0 ? left.ownerEpoch : 0
+  const rightEpoch = Number.isInteger(right.ownerEpoch) && right.ownerEpoch >= 0 ? right.ownerEpoch : 0
+  if (leftEpoch !== rightEpoch) return leftEpoch > rightEpoch ? 1 : -1
+  return 0
+}
+
+export function isNewerReadingPosition(candidate, reference) {
+  return compareReadingRecency(candidate, reference) > 0
+}
+
+export function isOlderReadingPosition(candidate, reference) {
+  return compareReadingRecency(candidate, reference) < 0
+}
+
 export function positionKey(position) {
   if (!position) return ""
   const anchor = position.anchor
@@ -148,7 +179,16 @@ export function chooseReadingPosition(serverRaw, localRaw, rawOptions = {}) {
   }
   const localBlocked = Boolean(local && options.pending === true && !localPendingAllowed(server, local, options))
   if (local && !localBlocked && options.pending === true) return { position: local, source: "local" }
-  if (server && (!local || localBlocked || server.revision >= local.revision)) return { position: server, source: "server" }
+  if (server && local && !localBlocked) {
+    if (server.revision > local.revision) return { position: server, source: "server" }
+    if (local.revision > server.revision) return { position: local, source: "local" }
+    const serverMs = updatedAtMsOf(server)
+    const localMs = updatedAtMsOf(local)
+    if (localMs !== null && serverMs !== null && localMs > serverMs) return { position: local, source: "local" }
+    if (serverMs !== null && localMs !== null && serverMs > localMs) return { position: server, source: "server" }
+    return { position: server, source: "server" }
+  }
+  if (server && (!local || localBlocked)) return { position: server, source: "server" }
   if (local && !localBlocked) return { position: local, source: "local" }
   return { position: server || emptyReadingPosition(), source: server ? "server" : "default" }
 }
@@ -184,17 +224,37 @@ function rowInfo(node) {
   return { node, seq, rect }
 }
 
-export function captureReadingPosition(timeline, rows) {
-  if (!timeline || !rows) return null
+function timelineMeasure(timeline) {
+  if (!timeline || timeline.isConnected === false) return null
   const scrollHeight = Number(timeline.scrollHeight)
   const clientHeight = Number(timeline.clientHeight)
   const scrollTop = Number(timeline.scrollTop)
   if (!Number.isFinite(scrollHeight) || !Number.isFinite(clientHeight) || !Number.isFinite(scrollTop)) return null
+  if (scrollHeight <= 0 || clientHeight <= 0) return null
+  const rawWidth = timeline.clientWidth
+  if (typeof rawWidth === "number" && (!Number.isFinite(rawWidth) || rawWidth <= 0)) return null
+  return { scrollHeight, clientHeight, scrollTop }
+}
+
+function timelineBox(timeline, clientHeight) {
+  const box = typeof timeline.getBoundingClientRect === "function" ? timeline.getBoundingClientRect() : null
+  if (!box || !Number.isFinite(box.top) || !Number.isFinite(box.bottom)) return null
+  if (box.bottom <= box.top) return null
+  if (typeof box.width === "number" && (!Number.isFinite(box.width) || box.width <= 0)) return null
+  if (Number.isFinite(box.height) && box.height <= 0) return null
+  return box
+}
+
+export function captureReadingPosition(timeline, rows) {
+  if (!timeline || !rows) return null
+  const m = timelineMeasure(timeline)
+  if (!m) return null
+  const { scrollHeight, clientHeight, scrollTop } = m
+  const box = timelineBox(timeline, clientHeight)
+  if (!box) return null
   const max = Math.max(0, scrollHeight - clientHeight)
   const scrollRatio = max > 0 ? clamp01(scrollTop / max) : 1
   if (scrollHeight - clientHeight - scrollTop <= STICK_GAP_PX) return { anchor: null, atBottom: true, scrollRatio }
-  const box = typeof timeline.getBoundingClientRect === "function" ? timeline.getBoundingClientRect() : null
-  if (!box || !Number.isFinite(box.top) || !Number.isFinite(box.bottom) || box.bottom <= box.top) return { anchor: null, atBottom: false, scrollRatio }
   let chosen = null
   for (const node of rowChildren(rows)) {
     const info = rowInfo(node)
@@ -208,17 +268,15 @@ export function captureReadingPosition(timeline, rows) {
 }
 
 function viewportState(timeline) {
-  if (!timeline) return null
-  const scrollHeight = Number(timeline.scrollHeight)
-  const clientHeight = Number(timeline.clientHeight)
-  const scrollTop = Number(timeline.scrollTop)
-  if (!Number.isFinite(scrollHeight) || !Number.isFinite(clientHeight) || !Number.isFinite(scrollTop)) return null
+  const m = timelineMeasure(timeline)
+  if (!m) return null
+  const { scrollHeight, clientHeight, scrollTop } = m
+  const box = timelineBox(timeline, clientHeight)
+  if (!box) return null
   const max = Math.max(0, scrollHeight - clientHeight)
   const scrollRatio = max > 0 ? clamp01(scrollTop / max) : 1
   const atBottom = scrollHeight - clientHeight - scrollTop <= STICK_GAP_PX
-  const box = typeof timeline.getBoundingClientRect === "function" ? timeline.getBoundingClientRect() : null
-  const validBox = box && Number.isFinite(box.top) && Number.isFinite(box.bottom) && box.bottom > box.top ? box : null
-  return { scrollRatio, atBottom, box: validBox }
+  return { scrollRatio, atBottom, box }
 }
 
 function visibleRowInfos(rows, box) {

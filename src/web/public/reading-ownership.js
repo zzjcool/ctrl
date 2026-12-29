@@ -81,14 +81,17 @@ export function readCache() {
     const parsed = JSON.parse(raw)
     const position = normalizeReadingPosition(parsed)
     if (!position) return null
-    return { ...position, pending: parsed && parsed.pending === true }
+    const capturedAt = parsed && typeof parsed.capturedAt === "number" && Number.isFinite(parsed.capturedAt) ? parsed.capturedAt : null
+    return { ...position, pending: parsed && parsed.pending === true, capturedAt }
   } catch {
     return null
   }
 }
 
-export function writeCache(position, pending) {
+export function writeCache(position, pending, meta = {}) {
   if (!position) return
+  const extra = meta && typeof meta === "object" ? meta : {}
+  const capturedAt = extra.capturedAt !== undefined ? extra.capturedAt : pending === true ? position.localCapturedAt ?? null : null
   const record = {
     sessionId: position.sessionId,
     revision: position.revision,
@@ -105,6 +108,7 @@ export function writeCache(position, pending) {
     ownerLeaseExpiresAt: position.ownerLeaseExpiresAt,
     ownerActive: position.ownerActive === true,
     pending: pending === true,
+    capturedAt: typeof capturedAt === "number" && Number.isFinite(capturedAt) ? capturedAt : null,
   }
   storageSet("local", POSITION_CACHE_KEY, JSON.stringify(record))
 }

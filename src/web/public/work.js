@@ -10,6 +10,7 @@ import { clearSkeletonLoading, renderDetailSkeleton, renderPageSkeleton } from "
 import { cancelFocusFlights } from "./focus-flip.js"
 import { cancelWorkFlight, hasWorkSkeleton, playWorkEnter } from "./work-motion.js"
 import { ensureViewCss } from "./view-css.js"
+import { withReadingLayout } from "./reading-layout.js"
 
 let settingsPageOpen = () => {}
 let rolesPageOpen = () => {}
@@ -271,10 +272,12 @@ function markRows(name) {
 }
 
 function showPage(name) {
-  for (const node of queryAll("[data-work-page]")) node.hidden = node.dataset.workPage !== name
-  shownWork = name
+  withReadingLayout(() => {
+    for (const node of queryAll("[data-work-page]")) node.hidden = node.dataset.workPage !== name
+    shownWork = name
+    paintName(titleOf(name))
+  })
   workVisibility(name)
-  paintName(titleOf(name))
 }
 
 function pageNodeOf(name) {
@@ -514,15 +517,17 @@ export function openWork(name, options) {
     if (name === "focus" || name === "job") hideWorkLoading()
     else showWorkLoading(name)
   }
-  showPage(name)
-  if (!stayed) pageEnter = name
-  if (media(PHONE_QUERY)) {
-    attachWorkToSheet(page)
-  } else {
-    detachWorkFromSheet()
-    work.hidden = false
-    if (page) page.classList.add(PAGE_HAS_WORK)
-  }
+  withReadingLayout(() => {
+    showPage(name)
+    if (!stayed) pageEnter = name
+    if (media(PHONE_QUERY)) {
+      attachWorkToSheet(page)
+    } else {
+      detachWorkFromSheet()
+      work.hidden = false
+      if (page) page.classList.add(PAGE_HAS_WORK)
+    }
+  })
   if (!stayed && name === "focus") playPageEnter("focus", "focus")
   markRows(name)
   if (name === "observe") startObserve()
@@ -565,10 +570,12 @@ export function closeWork(options) {
   shownWork = ""
   clearArmedDelete()
   stopObserve()
-  detachWorkFromSheet()
-  if (work) work.hidden = true
-  if (page) page.classList.remove(PAGE_HAS_WORK)
-  markRows(null)
+  withReadingLayout(() => {
+    detachWorkFromSheet()
+    if (work) work.hidden = true
+    if (page) page.classList.remove(PAGE_HAS_WORK)
+    markRows(null)
+  })
   workVisibility("")
   if (root) resetStack()
   if (root) settleAddress({ replace: true })

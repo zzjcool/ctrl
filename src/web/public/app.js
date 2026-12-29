@@ -14,6 +14,7 @@ import { escapeTaken, overlayDepth } from "./overlay.js"
 import { closeJobDetail, openJobDetail, refreshLocaleViews } from "./lazy-views.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
 import { applyInitialReadingPosition, noteReadingSnapshot, noteReadingStream, noteReadingStreamLive, prepareReadingPosition, wireReadingPosition } from "./reading-position.js"
+import { withReadingLayout } from "./reading-layout.js"
 import { wireTimelineSearch } from "./timeline-search.js"
 import { appendEvents, buildRow, flushTimelineLocale, jumpToTimelineSeq, loadTail, prependEvents, recordOf, refreshTimelineLocale, revealTimeline, separator, trimTimeline, wireTimeline } from "./timeline.js"
 import { scheduleEarlierCheck } from "./timeline-earlier.js"
@@ -456,17 +457,19 @@ function syncRailToggle() {
 }
 
 function setRailHidden(hidden) {
-  if (railView !== null) railView.setOpen(hidden !== true, false)
-  else {
-    const root = document.documentElement
-    if (hidden === true) root.removeAttribute("data-rail-open")
-    else root.setAttribute("data-rail-open", "true")
-    try {
-      if (hidden === true) window.localStorage.removeItem(RAIL_KEY)
-      else window.localStorage.setItem(RAIL_KEY, RAIL_OPEN_VALUE)
-    } catch {}
-  }
-  syncRailToggle()
+  withReadingLayout(() => {
+    if (railView !== null) railView.setOpen(hidden !== true, false)
+    else {
+      const root = document.documentElement
+      if (hidden === true) root.removeAttribute("data-rail-open")
+      else root.setAttribute("data-rail-open", "true")
+      try {
+        if (hidden === true) window.localStorage.removeItem(RAIL_KEY)
+        else window.localStorage.setItem(RAIL_KEY, RAIL_OPEN_VALUE)
+      } catch {}
+    }
+    syncRailToggle()
+  })
 }
 
 function toggleRail() { setRailHidden(!railHidden()) }
