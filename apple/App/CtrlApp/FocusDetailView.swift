@@ -35,10 +35,6 @@ struct FocusDetailView: View {
         self._tabLoaded = State(initialValue: initialTab != nil)
     }
 
-    private var topbarHeight: CGFloat {
-        isDrawer ? FocusDrawerMetrics.detailTopbarHeight : 48
-    }
-
     private var language: CtrlLanguage {
         model.effectiveLanguage
     }
@@ -47,14 +43,16 @@ struct FocusDetailView: View {
         Group {
             if let snapshot {
                 loadedContent(snapshot: snapshot)
+            } else if let error = model.focusDetailError, !error.isEmpty {
+                errorContent(message: error)
             } else if model.isLoadingFocusDetail || model.focusDetailItem?.id != focusID {
                 loadingContent
             } else {
-                errorContent
+                errorContent(message: model.localized("errors.generic"))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(isDrawer ? Color.clear : CtrlDesign.page(palette: palette, dark: dark))
+        .background(CtrlDesign.page(palette: palette, dark: dark))
         .task(id: focusID) {
             if !tabLoaded {
                 currentTab = initialTab ?? model.rememberedFocusTab(for: focusID)
@@ -93,17 +91,20 @@ struct FocusDetailView: View {
                     LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                         VStack(alignment: .leading, spacing: 12) {
                             headline(snapshot: snapshot)
-                            ribbon(snapshot: snapshot, layout: layout)
+                            FocusRibbonCard(snapshot: snapshot, layout: layout, language: language)
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, FocusDeckMetrics.horizontalPadding)
                         .padding(.top, 12)
+
                         Section {
                             deckBody(snapshot: snapshot, layout: layout)
-                                .padding(.horizontal, 16)
+                                .padding(.horizontal, FocusDeckMetrics.horizontalPadding)
                                 .padding(.top, 12)
-                                .padding(.bottom, isDrawer ? 40 : 28)
+                                .padding(.bottom, isDrawer ? 40 : 32)
                         } header: {
                             tabsBar(snapshot: snapshot)
+                                .padding(.horizontal, FocusDeckMetrics.horizontalPadding)
+                                .background(CtrlDesign.page(palette: palette, dark: dark))
                         }
                     }
                 }
@@ -117,138 +118,214 @@ struct FocusDetailView: View {
 
     private var loadingContent: some View {
         VStack(spacing: 0) {
-            loadingTopbar
+            HStack(spacing: 8) {
+                if !isDrawer, onBack != nil {
+                    CtrlSkeletonBlock(height: 36, width: 36, radius: 8)
+                }
+                CtrlSkeletonBlock(height: 36, width: 130, radius: 8)
+                Spacer(minLength: 4)
+                CtrlSkeletonBlock(height: 36, width: 96, radius: 8)
+                CtrlSkeletonBlock(height: 36, width: 76, radius: 8)
+            }
+            .padding(.horizontal, FocusDeckMetrics.horizontalPadding)
+            .frame(height: FocusDeckMetrics.topbarHeight)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                    .frame(height: 1)
+                    .padding(.horizontal, FocusDeckMetrics.horizontalPadding)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     CtrlSkeletonBlock(height: 24, width: 160)
                     CtrlSkeletonBlock(height: 28, width: 260)
                     CtrlSkeletonBlock(height: 12, width: 200)
-                    CtrlSkeletonCard()
-                    CtrlSkeletonBlock(height: 44)
-                    CtrlSkeletonCard()
-                    CtrlSkeletonBlock(height: 10, width: 220)
-                    CtrlSkeletonBlock(height: 10)
+                    skeletonCard(height: 120)
+                    skeletonCard(height: 76)
+                    skeletonCard(height: 160)
                 }
-                .padding(16)
+                .padding(.horizontal, FocusDeckMetrics.horizontalPadding)
+                .padding(.top, 12)
+                .padding(.bottom, 32)
             }
             .ctrlScrollEdgeEffect()
         }
+        .background(CtrlDesign.page(palette: palette, dark: dark))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(model.localized("deck.loadingDetail")))
     }
 
-    private var loadingTopbar: some View {
-        HStack(spacing: 8) {
-            if !isDrawer, let onBack {
-                FocusGlassIconButton(systemName: "chevron.left", label: model.localized("deck.backToList"), action: onBack)
-            }
-            Text(model.localized("deck.loading"))
-                .ctrlFont(.microMedium)
-                .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-            Spacer(minLength: 0)
+    private func skeletonCard(height: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(alignment: .leading, spacing: 8) {
+            CtrlSkeletonBlock(height: 12, width: 80)
+            CtrlSkeletonBlock(height: 10)
+            CtrlSkeletonBlock(height: 10, width: 180)
         }
-        .padding(.horizontal, 12)
-        .frame(height: topbarHeight)
-        .ctrlGlass(radius: 0, style: .clear)
-        .overlay(alignment: .bottom) { CtrlHairline() }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: height, alignment: .topLeading)
+        .background(shape.fill(CtrlDesign.page(palette: palette, dark: dark)))
+        .overlay(shape.strokeBorder(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1))
     }
 
-    private var errorContent: some View {
+    private func errorContent(message: String) -> some View {
         VStack(spacing: 0) {
             topbar(snapshot: nil, layout: .narrow)
             ScrollView {
-                CtrlEmptyState(
-                    systemImage: "exclamationmark.triangle",
-                    token: "danger",
-                    title: model.localized("deck.errorTitle"),
-                    message: model.focusDetailError ?? model.localized("errors.generic"),
-                    actionTitle: model.localized("deck.retry"),
-                    action: {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(model.localized("deck.errorTitle"))
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                    Text(message)
+                        .font(.system(size: 14))
+                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button {
                         Task { await model.loadFocusDetail(id: focusID) }
+                    } label: {
+                        Text(model.localized("deck.retry"))
                     }
-                )
+                    .buttonStyle(FocusFlatButtonStyle(kind: .primary, height: 36))
+                }
+                .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(CtrlDesign.page(palette: palette, dark: dark))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1)
+                )
+                .padding(FocusDeckMetrics.horizontalPadding)
             }
         }
+        .background(CtrlDesign.page(palette: palette, dark: dark))
     }
 
+    // MARK: - Topbar
+
     private func topbar(snapshot: FocusDetailSnapshot?, layout: FocusDeckLayout) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             if !isDrawer, let onBack {
-                FocusGlassIconButton(systemName: "chevron.left", label: model.localized("deck.backToList"), action: onBack)
-                    .accessibilityIdentifier("focus-detail-back")
+                Button(action: onBack) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(
+                    FocusFlatButtonStyle(
+                        kind: .quiet,
+                        height: 36,
+                        minWidth: 36,
+                        horizontalPadding: 0,
+                        fontWeight: .semibold
+                    )
+                )
+                .accessibilityLabel(Text(model.localized("deck.backToList")))
+                .accessibilityIdentifier("focus-detail-back")
             }
+
             Button {
                 CtrlPasteboard.copy(focusID)
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Image(systemName: "doc.on.doc")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .medium))
                         .accessibilityHidden(true)
                     Text(shortFocusID)
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .font(.system(size: 14, weight: .medium, design: .monospaced))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                .padding(.horizontal, 10)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-                .ctrlGlassInteractiveCapsule()
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(model.localized("deck.copyId")))
+            .buttonStyle(
+                FocusFlatButtonStyle(
+                    kind: .quiet,
+                    height: 36,
+                    horizontalPadding: 12,
+                    fontWeight: .medium
+                )
+            )
+            .accessibilityLabel(
+                Text(
+                    model.localized("deck.copyIdFull")
+                        .replacingOccurrences(of: "{0}", with: focusID)
+                )
+            )
             .accessibilityIdentifier("focus-detail-copy-id")
+
             Spacer(minLength: 4)
+
             if !isDrawer, layout != .narrow {
-                FocusGlassTextButton(title: model.localized("deck.copy"), action: {
-                    CtrlPasteboard.copy(focusID)
-                })
-                .accessibilityLabel(Text(model.localized("deck.copyId")))
-                FocusGlassTextButton(title: model.localized("deck.tab.talk"), action: {
+                Button {
                     switchTab(.talk)
-                })
+                } label: {
+                    Text(model.localized("deck.tab.talk"))
+                }
+                .buttonStyle(
+                    FocusFlatButtonStyle(
+                        kind: .quiet,
+                        height: 36,
+                        horizontalPadding: 12,
+                        fontWeight: .medium
+                    )
+                )
                 .accessibilityLabel(Text(model.localized("deck.chatWithAgent")))
                 .accessibilityIdentifier("focus-topbar-chat")
             }
-            if let snapshot {
-                FocusGlassTextButton(title: fieldsTitle) {
-                    onPresentFields?(snapshot)
+
+            Button {
+                if let snapshot { onPresentFields?(snapshot) }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(model.localized("deck.allFields"))
+                    Text(String(FocusFieldsCatalog.canonicalFieldCount))
+                        .font(.system(size: 12, weight: .regular, design: .monospaced))
                 }
-                .accessibilityLabel(Text(model.localized("deck.openAllFields")))
-                .accessibilityIdentifier("focus-detail-all-fields")
-                if let primary = snapshot.primaryAction {
-                    Button {
-                        handlePrimary(primary, snapshot: snapshot)
-                    } label: {
-                        Text(model.localized(primary.titleKey))
-                            .ctrlFont(.smallSemibold)
-                            .lineLimit(1)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 30)
-                    }
-                    .ctrlNativeGlassButton(.prominent)
-                    .tint(CtrlDesign.color(primary == .drop ? "danger" : "accent", palette: palette, dark: dark))
-                    .disabled(model.isFocusActionBusy)
-                    .accessibilityIdentifier("focus-detail-primary")
+            }
+            .buttonStyle(
+                FocusFlatButtonStyle(
+                    kind: .quiet,
+                    height: 36,
+                    horizontalPadding: 12,
+                    fontWeight: .medium
+                )
+            )
+            .disabled(snapshot == nil)
+            .accessibilityLabel(Text(model.localized("deck.openAllFields")))
+            .accessibilityIdentifier("focus-detail-all-fields")
+
+            if let snapshot, let primary = snapshot.primaryAction {
+                Button {
+                    handlePrimary(primary, snapshot: snapshot)
+                } label: {
+                    Text(model.localized(primary.titleKey))
                 }
-            } else {
-                FocusGlassTextButton(title: fieldsTitle) {}
-                    .disabled(true)
+                .buttonStyle(
+                    FocusFlatButtonStyle(
+                        kind: .primary,
+                        height: 36,
+                        horizontalPadding: 12,
+                        fontWeight: .semibold
+                    )
+                )
+                .disabled(model.isFocusActionBusy)
+                .accessibilityIdentifier("focus-detail-primary")
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: topbarHeight)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .ctrlGlass(radius: 0, style: .clear)
-        .overlay(alignment: .bottom) { CtrlHairline() }
+        .padding(.horizontal, FocusDeckMetrics.horizontalPadding)
+        .frame(height: FocusDeckMetrics.topbarHeight)
+        .background(CtrlDesign.page(palette: palette, dark: dark))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                .frame(height: 1)
+                .padding(.horizontal, FocusDeckMetrics.horizontalPadding)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("focus-detail-topbar")
-    }
-
-    private var fieldsTitle: String {
-        "\(model.localized("deck.allFields")) \(FocusFieldsCatalog.canonicalFieldCount)"
     }
 
     private var shortFocusID: String {
@@ -256,30 +333,60 @@ struct FocusDetailView: View {
         return value.count > 12 ? String(value.prefix(12)) : value
     }
 
+    // MARK: - Headline
+
     private func headline(snapshot: FocusDetailSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let taskText = snapshot.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let showTaskInline = !taskText.isEmpty && taskText.count <= 240
+        let pathText = snapshot.cwd.isEmpty ? snapshot.repo : snapshot.cwd
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                FocusStateChip(
-                    label: model.localized(snapshot.stateLabelKey),
-                    token: snapshot.stateToken,
-                    pulsing: snapshot.state == "doing"
+                FocusStatusChip(
+                    label: snapshot.statusDisplayLabel(language: language),
+                    token: badgeToken(snapshot),
+                    pulsing: snapshot.state == "doing" || snapshot.actorStatus == "running"
                 )
                 if !snapshot.roleDisplay.isEmpty {
-                    FocusRoleChip(text: snapshot.roleDisplay)
+                    FocusChipText(text: snapshot.roleDisplay, mono: false, maxWidth: 180)
+                }
+                if !snapshot.machineChipLabel.isEmpty {
+                    FocusChipText(text: snapshot.machineChipLabel, mono: true, maxWidth: 180)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 24)
+
+            HStack(spacing: 8) {
+                if !pathText.isEmpty {
+                    Text(pathText)
+                        .font(.system(size: 12, weight: .regular, design: .monospaced))
+                        .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(CtrlDesign.inset(palette: palette, dark: dark))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+                        )
+                        .frame(maxWidth: 220, alignment: .leading)
+                        .accessibilityLabel(Text(pathText))
                 }
                 Button {
                     switchTab(.talk)
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "bubble.left.and.bubble.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .accessibilityHidden(true)
                         Text(model.localized("deck.chatWithAgent"))
-                            .ctrlFont(.microMedium)
-                            .lineLimit(1)
+                            .font(.system(size: 12, weight: .medium))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .accessibilityHidden(true)
                     }
-                    .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
-                    .padding(.horizontal, 6)
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
@@ -287,59 +394,95 @@ struct FocusDetailView: View {
                 .accessibilityIdentifier("focus-chat-link")
                 Spacer(minLength: 0)
             }
+
             Text(snapshot.title)
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: 20, weight: .semibold))
+                .lineSpacing(2)
                 .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("focus-detail-title")
-            headlineMeta(snapshot: snapshot)
+
+            metaLine(snapshot)
+
+            if !snapshot.cwd.isEmpty {
+                Text(snapshot.cwd)
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .accessibilityLabel(Text(snapshot.cwd))
+            }
+
+            if showTaskInline {
+                FocusMarkdownView(
+                    text: snapshot.text,
+                    fontSize: 16,
+                    lineHeightFactor: 1.6,
+                    headingSize: 17,
+                    inlineCodeSize: 13,
+                    fenceFontSize: 12.5,
+                    blockSpacing: 8,
+                    language: language
+                )
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func headlineMeta(snapshot: FocusDetailSnapshot) -> some View {
-        let relative = AppFormat.relativeTime(snapshot.updatedAt, language: language)
-        var parts: [(String, String)] = []
+    private func badgeToken(_ snapshot: FocusDetailSnapshot) -> String {
+        switch snapshot.state {
+        case "doing":
+            return "accent"
+        case "blocked", "review", "waiting":
+            return "conn-warn"
+        case "done":
+            return "conn-ok"
+        case "failed":
+            return "danger"
+        default:
+            return "fg-faint"
+        }
+    }
+
+    private func metaLine(_ snapshot: FocusDetailSnapshot) -> some View {
+        let muted = CtrlDesign.color("fg-muted", palette: palette, dark: dark)
+        let valueColor = CtrlDesign.color("fg-body", palette: palette, dark: dark)
+        var result = Text("")
+        var first = true
+        func appendPart(_ key: String, _ value: String) {
+            if !first {
+                result = result + Text("   ").foregroundStyle(muted)
+            }
+            first = false
+            result = result
+                + Text("\(key) ")
+                    .font(.system(size: 12))
+                    .foregroundStyle(muted)
+                + Text(value)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(valueColor)
+        }
         if !snapshot.source.isEmpty {
-            let source = snapshot.source == "focus_actor" ? model.localized("deck.field.actor") : snapshot.source
-            parts.append((model.localized("deck.source"), source))
+            appendPart(model.localized("deck.source"), snapshot.source)
         }
-        let updated = snapshot.updatedAt.isEmpty ? "—" : relative
-        parts.append((model.localized("deck.updated"), updated))
-        if !snapshot.machineName.isEmpty {
-            parts.append((model.localized("deck.meta.machine"), snapshot.machineName))
+        let updated = snapshot.updatedAt.isEmpty
+            ? "—"
+            : AppFormat.relativeTime(snapshot.updatedAt, language: language)
+        appendPart(model.localized("deck.updated"), updated)
+        let machine = snapshot.machineChipLabel
+        if !machine.isEmpty {
+            appendPart(model.localized("deck.meta.machine"), machine)
         }
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 12) {
-                ForEach(Array(parts.enumerated()), id: \.offset) { _, item in
-                    metaItem(key: item.0, value: item.1)
-                }
-                Spacer(minLength: 0)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(Array(parts.enumerated()), id: \.offset) { _, item in
-                    metaItem(key: item.0, value: item.1)
-                }
-            }
-        }
+        return result
+            .font(.system(size: 12))
+            .lineSpacing(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func metaItem(key: String, value: String) -> some View {
-        HStack(spacing: 4) {
-            Text(key)
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-            Text(value)
-                .font(.system(size: 12, weight: .regular, design: .monospaced))
-                .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                .lineLimit(1)
-        }
-    }
-
-    private func ribbon(snapshot: FocusDetailSnapshot, layout: FocusDeckLayout) -> some View {
-        FocusRibbonCard(snapshot: snapshot, layout: layout, language: language)
-    }
+    // MARK: - Tabs / deck body
 
     private func tabsBar(snapshot: FocusDetailSnapshot) -> some View {
         FocusTabsBar(
@@ -360,17 +503,18 @@ struct FocusDetailView: View {
 
     @ViewBuilder
     private func deckBody(snapshot: FocusDetailSnapshot, layout: FocusDeckLayout) -> some View {
-        if layout == .narrow {
+        switch layout {
+        case .narrow:
             narrowBody(snapshot: snapshot)
-        } else if layout == .compact {
+        case .compact:
             compactBody(snapshot: snapshot)
-        } else {
+        case .wide:
             wideBody(snapshot: snapshot)
         }
     }
 
     private func narrowBody(snapshot: FocusDetailSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: FocusDeckMetrics.sectionSpacing) {
             mainColumn(snapshot: snapshot, layout: .narrow)
             if currentTab == .run {
                 FocusWorkersPanel(snapshot: snapshot, language: language)
@@ -381,9 +525,9 @@ struct FocusDetailView: View {
     }
 
     private func compactBody(snapshot: FocusDetailSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: FocusDeckMetrics.sectionSpacing) {
+            HStack(alignment: .top, spacing: FocusDeckMetrics.sectionSpacing) {
+                VStack(alignment: .leading, spacing: FocusDeckMetrics.sectionSpacing) {
                     FocusSignalsPanel(snapshot: snapshot, language: language)
                     FocusWorkersPanel(snapshot: snapshot, language: language)
                 }
@@ -392,22 +536,44 @@ struct FocusDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if currentTab == .run {
-                rightColumn(snapshot: snapshot, layout: .compact)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .top, spacing: FocusDeckMetrics.sectionSpacing) {
+                    FocusTelemetryPanel(snapshot: snapshot, language: language)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: FocusDeckMetrics.sectionSpacing) {
+                        FocusActionsPanel(
+                            snapshot: snapshot,
+                            language: language,
+                            busy: model.isFocusActionBusy,
+                            onAction: { action in
+                                handleActionFromPanel(action, snapshot: snapshot)
+                            }
+                        )
+                        FocusReceiptPanel(
+                            snapshot: snapshot,
+                            language: language,
+                            busy: model.isFocusActionBusy,
+                            onAck: { Task { await runAction(.ack, reason: "") } },
+                            onViewChat: { switchTab(.talk) }
+                        )
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func wideBody(snapshot: FocusDetailSnapshot) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 12) {
+        HStack(alignment: .top, spacing: FocusDeckMetrics.sectionSpacing) {
+            VStack(alignment: .leading, spacing: FocusDeckMetrics.sectionSpacing) {
                 FocusSignalsPanel(snapshot: snapshot, language: language)
                 FocusWorkersPanel(snapshot: snapshot, language: language)
             }
             .frame(width: 220)
+
             mainColumn(snapshot: snapshot, layout: .wide)
                 .frame(maxWidth: .infinity, alignment: .leading)
+
             rightColumn(snapshot: snapshot, layout: .wide)
                 .frame(width: 280)
         }
@@ -416,16 +582,12 @@ struct FocusDetailView: View {
 
     @ViewBuilder
     private func mainColumn(snapshot: FocusDetailSnapshot, layout: FocusDeckLayout) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: FocusDeckMetrics.sectionSpacing) {
             if let error = model.focusActionError, !error.isEmpty {
-                ErrorBanner(message: error)
+                actionErrorBanner(error)
             }
-            if !snapshot.openQuestions.isEmpty {
-                FocusQuestionsCard(
-                    snapshot: snapshot,
-                    focusID: focusID,
-                    language: language
-                )
+            if shouldShowQuestions(snapshot) {
+                FocusQuestionsCard(snapshot: snapshot, focusID: focusID, language: language)
             }
             switch currentTab {
             case .deliver:
@@ -433,16 +595,28 @@ struct FocusDetailView: View {
             case .evidence:
                 FocusEvidenceTab(snapshot: snapshot, language: language)
             case .talk:
-                FocusTalkTab(snapshot: snapshot, language: language)
+                FocusTalkTab(snapshot: snapshot, focusID: focusID, language: language)
             case .run:
-                FocusRunSections(snapshot: snapshot, language: language, pool: model.focuses, currentTab: $currentTab)
+                FocusRunSections(
+                    snapshot: snapshot,
+                    language: language,
+                    pool: model.focuses,
+                    currentTab: $currentTab
+                )
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func shouldShowQuestions(_ snapshot: FocusDetailSnapshot) -> Bool {
+        guard !snapshot.questions.isEmpty else { return false }
+        if !snapshot.isTerminal && !snapshot.openQuestions.isEmpty { return true }
+        if currentTab == .talk { return true }
+        return snapshot.state == "blocked" || snapshot.state == "waiting"
+    }
+
     private func rightColumn(snapshot: FocusDetailSnapshot, layout: FocusDeckLayout) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: FocusDeckMetrics.sectionSpacing) {
             FocusTelemetryPanel(snapshot: snapshot, language: language)
             FocusActionsPanel(
                 snapshot: snapshot,
@@ -463,6 +637,33 @@ struct FocusDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func actionErrorBanner(_ message: String) -> some View {
+        let danger = CtrlDesign.color("danger", palette: palette, dark: dark)
+        return HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(danger)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(.system(size: 12))
+                .foregroundStyle(danger)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(CtrlDesign.page(palette: palette, dark: dark))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(danger.opacity(dark ? 0.55 : 0.35), lineWidth: 1)
+        )
+    }
+
+    // MARK: - Actions
+
     private func handlePrimary(_ action: FocusPrimaryAction, snapshot: FocusDetailSnapshot) {
         switch action {
         case .ack:
@@ -480,19 +681,7 @@ struct FocusDetailView: View {
     }
 
     private func handleActionFromPanel(_ action: FocusPrimaryAction, snapshot: FocusDetailSnapshot) {
-        switch action {
-        case .ack:
-            Task { await runAction(.ack, reason: "") }
-        case .answer:
-            switchTab(.talk)
-        case .complete:
-            Task { await runAction(.complete, reason: "") }
-        case .reopen:
-            Task { await runAction(.reopen, reason: "") }
-        case .drop:
-            dropReason = ""
-            showDropPrompt = true
-        }
+        handlePrimary(action, snapshot: snapshot)
     }
 
     private func runAction(_ action: FocusPrimaryAction, reason: String) async {
@@ -515,49 +704,9 @@ struct FocusDetailView: View {
     }
 }
 
-private struct FocusGlassIconButton: View {
-    let systemName: String
-    let label: String
-    let action: () -> Void
-    @Environment(\.ctrlPalette) private var palette
-    @Environment(\.ctrlDark) private var dark
+// MARK: - Small chips / ribbon / tabs
 
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                .ctrlGlassInteractiveCircle()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(label))
-    }
-}
-
-private struct FocusGlassTextButton: View {
-    let title: String
-    let action: () -> Void
-    @Environment(\.ctrlPalette) private var palette
-    @Environment(\.ctrlDark) private var dark
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .ctrlFont(.microMedium)
-                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                .lineLimit(1)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-                .ctrlGlassInteractiveCapsule()
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct FocusStateChip: View {
+private struct FocusStatusChip: View {
     let label: String
     let token: String
     var pulsing: Bool = false
@@ -565,23 +714,24 @@ private struct FocusStateChip: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        let tint = CtrlDesign.color(token, palette: palette, dark: dark)
-        HStack(spacing: 5) {
-            CtrlStatusDot(token: token, size: 7, pulsing: pulsing)
+        HStack(spacing: 4) {
+            CtrlStatusDot(token: token, size: 8, pulsing: pulsing)
             Text(label)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(tint)
                 .lineLimit(1)
         }
+        .foregroundStyle(
+            CtrlDesign.color(token == "accent" ? "fg-body" : "fg-muted", palette: palette, dark: dark)
+        )
         .padding(.horizontal, 8)
         .frame(height: 24)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(tint.opacity(dark ? 0.24 : 0.12))
+                .fill(Color.clear)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(tint.opacity(dark ? 0.5 : 0.35), lineWidth: 1)
+                .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
         )
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityElement(children: .ignore)
@@ -589,27 +739,27 @@ private struct FocusStateChip: View {
     }
 }
 
-private struct FocusRoleChip: View {
+private struct FocusChipText: View {
     let text: String
+    let mono: Bool
+    let maxWidth: CGFloat
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
         Text(text)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+            .font(.system(size: 12, weight: mono ? .regular : .medium, design: mono ? .monospaced : .default))
+            .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
             .lineLimit(1)
+            .truncationMode(.tail)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(CtrlDesign.card(palette: palette, dark: dark))
-            )
+            .frame(maxWidth: maxWidth, alignment: .leading)
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
             )
-            .fixedSize(horizontal: true, vertical: false)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -626,8 +776,7 @@ private struct FocusRibbonCard: View {
         let label: String
         let value: String
         let sub: String
-
-        var title: String
+        let percent: Int
     }
 
     private var cells: [Cell] {
@@ -635,7 +784,7 @@ private struct FocusRibbonCard: View {
         if snapshot.unread { dirty.append(model.localized("deck.unread")) }
         if snapshot.state == "blocked" { dirty.append(model.localized("deck.waitingForAnswer")) }
         if snapshot.actorStatus == "running" { dirty.append(model.localized("deck.running")) }
-        let statusSub = dirty.isEmpty ? snapshot.state : dirty.joined(separator: " · ")
+        let statusSub = dirty.isEmpty ? (snapshot.state.isEmpty ? "—" : snapshot.state) : dirty.joined(separator: " · ")
 
         let stage = snapshot.stageProgress
         let stageValue = stage?.valueText ?? (snapshot.stageCurrent.isEmpty ? "—" : snapshot.stageCurrent)
@@ -646,7 +795,7 @@ private struct FocusRibbonCard: View {
         if let steps = usage?.steps {
             stepsText = model.localized("deck.stepsRun").replacingOccurrences(of: "{0}", with: String(steps))
         } else if let calls = usage?.calls {
-            stepsText = "\(calls) calls"
+            stepsText = FocusDeckText.pick(language, zh: "\(calls) 次调用", en: "\(calls) calls")
         } else {
             stepsText = "—"
         }
@@ -659,17 +808,49 @@ private struct FocusRibbonCard: View {
             runSub = model.localized("deck.noTelemetryShort")
         }
 
-        let updated = snapshot.updatedAt.isEmpty ? "—" : AppFormat.relativeTime(snapshot.updatedAt, language: language)
+        let updated = snapshot.updatedAt.isEmpty
+            ? "—"
+            : AppFormat.relativeTime(snapshot.updatedAt, language: language)
         let updatedSub = snapshot.updatedAt.isEmpty ? "" : AppFormat.absoluteTime(snapshot.updatedAt)
         let role = snapshot.roleDisplay.isEmpty ? "—" : snapshot.roleDisplay
-        let roleSub = !snapshot.modelName.isEmpty ? snapshot.modelName : (snapshot.actorStatus.isEmpty ? snapshot.state : snapshot.actorStatus)
+        let roleSub = !snapshot.modelName.isEmpty ? snapshot.modelName : snapshot.actorStatus
 
         return [
-            Cell(id: "status", label: model.localized("deck.status"), value: model.localized(snapshot.stateLabelKey), sub: statusSub, title: model.localized(snapshot.stateLabelKey)),
-            Cell(id: "stage", label: model.localized("deck.stage"), value: stageValue, sub: stageSub, title: stage?.titleText ?? stageValue),
-            Cell(id: "run", label: model.localized("deck.run"), value: stepsText, sub: runSub, title: runSub),
-            Cell(id: "updated", label: model.localized("deck.updated"), value: updated, sub: updatedSub, title: updatedSub),
-            Cell(id: "role", label: model.localized("deck.role"), value: role, sub: roleSub, title: role)
+            Cell(
+                id: "status",
+                label: model.localized("deck.status"),
+                value: snapshot.statusDisplayLabel(language: language),
+                sub: statusSub,
+                percent: 0
+            ),
+            Cell(
+                id: "stage",
+                label: model.localized("deck.stage"),
+                value: stageValue,
+                sub: stageSub,
+                percent: stage?.percent ?? 0
+            ),
+            Cell(
+                id: "run",
+                label: model.localized("deck.run"),
+                value: stepsText,
+                sub: runSub,
+                percent: 0
+            ),
+            Cell(
+                id: "updated",
+                label: model.localized("deck.updated"),
+                value: updated,
+                sub: updatedSub,
+                percent: 0
+            ),
+            Cell(
+                id: "role",
+                label: model.localized("deck.role"),
+                value: role,
+                sub: roleSub,
+                percent: 0
+            )
         ]
     }
 
@@ -677,61 +858,15 @@ private struct FocusRibbonCard: View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         Group {
             switch layout {
-            case .wide:
-                HStack(spacing: 0) {
-                    ForEach(Array(visibleCells.enumerated()), id: \.element.id) { index, cell in
-                        if index > 0 { ribbonDivider }
-                        ribbonCell(cell, compact: false)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            case .compact:
-                HStack(spacing: 0) {
-                    ForEach(Array(visibleCells.prefix(3).enumerated()), id: \.element.id) { index, cell in
-                        if index > 0 { ribbonDivider }
-                        ribbonCell(cell, compact: false)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
             case .narrow:
-                VStack(spacing: 0) {
-                    if let stage = cells.first(where: { $0.id == "stage" }) {
-                        HStack(alignment: .center, spacing: 8) {
-                            Text(stage.label)
-                                .ctrlFont(.micro)
-                                .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                            Text(stage.value)
-                                .ctrlFont(.smallSemibold)
-                                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                            Spacer(minLength: 4)
-                            if !stage.sub.isEmpty {
-                                Text(stage.sub)
-                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .accessibilityElement(children: .combine)
-                    }
-                    CtrlHairline()
-                    HStack(spacing: 0) {
-                        if let status = cells.first(where: { $0.id == "status" }) {
-                            ribbonCell(status, compact: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        ribbonDivider
-                        if let run = cells.first(where: { $0.id == "run" }) {
-                            ribbonCell(run, compact: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                }
+                narrowRibbon
+            case .compact:
+                horizontalRibbon(Array(cells.prefix(3)))
+            case .wide:
+                horizontalRibbon(cells)
             }
         }
-        .background(shape.fill(CtrlDesign.card(palette: palette, dark: dark)))
+        .background(shape.fill(CtrlDesign.page(palette: palette, dark: dark)))
         .overlay(
             shape.strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
                 .allowsHitTesting(false)
@@ -740,60 +875,135 @@ private struct FocusRibbonCard: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var visibleCells: [Cell] {
-        cells
+    private var narrowRibbon: some View {
+        let stage = cells.first(where: { $0.id == "stage" })
+        let status = cells.first(where: { $0.id == "status" })
+        let run = cells.first(where: { $0.id == "run" })
+        return VStack(spacing: 0) {
+            if let stage {
+                narrowStageRow(stage)
+            }
+            Rectangle()
+                .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                .frame(height: 1)
+            HStack(spacing: 0) {
+                if let status {
+                    narrowCell(status, height: 77)
+                }
+                Rectangle()
+                    .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                    .frame(width: 1, height: 77)
+                if let run {
+                    narrowCell(run, height: 77)
+                }
+            }
+        }
     }
 
-    private var ribbonDivider: some View {
-        Rectangle()
-            .fill(CtrlDesign.color("line", palette: palette, dark: dark))
-            .frame(width: 1)
+    private func narrowStageRow(_ cell: Cell) -> some View {
+        let percent = max(0, min(100, cell.percent))
+        return HStack(spacing: 8) {
+            ZStack {
+                Circle()
+                    .stroke(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 2.5)
+                Circle()
+                    .trim(from: 0, to: max(0.001, CGFloat(percent) / 100.0))
+                    .stroke(
+                        CtrlDesign.color("accent", palette: palette, dark: dark),
+                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 24, height: 24)
             .accessibilityHidden(true)
-    }
 
-    private func ribbonCell(_ cell: Cell, compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
             Text(cell.label)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 12, weight: .regular))
                 .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                 .lineLimit(1)
             Text(cell.value)
-                .ctrlFont(.smallSemibold)
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                .lineLimit(compact ? 1 : 2)
-                .minimumScaleFactor(0.82)
-                .fixedSize(horizontal: false, vertical: !compact)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 4)
             if !cell.sub.isEmpty {
                 Text(cell.sub)
-                    .font(.system(size: 11, weight: .regular, design: .monospaced))
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
                     .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                    .lineLimit(compact ? 1 : 2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
             }
+            Image(systemName: "chevron.down")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                .accessibilityHidden(true)
         }
         .padding(.horizontal, 12)
+        .frame(height: 36)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("\(cell.label), \(cell.value), \(cell.sub)"))
+    }
+
+    private func narrowCell(_ cell: Cell, height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(cell.label)
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                .lineLimit(1)
+            Text(cell.value)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            if !cell.sub.isEmpty {
+                Text(cell.sub)
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
         .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: height, alignment: .topLeading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("\(cell.label), \(cell.value)"))
     }
-}
 
-private struct FocusOptionalGlass<S: InsettableShape>: ViewModifier {
-    let enabled: Bool
-    let shape: S
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        if enabled {
-            if #available(iOS 26.0, macOS 26.0, *), !CtrlGlassRuntime.snapshotFallback, !reduceTransparency {
-                content.glassEffect(reduceMotion ? .regular : .regular.interactive(true), in: shape)
-            } else {
-                content.overlay(shape.strokeBorder(Color.white.opacity(0.28), lineWidth: 1))
+    private func horizontalRibbon(_ list: [Cell]) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(list.enumerated()), id: \.element.id) { index, cell in
+                if index > 0 {
+                    Rectangle()
+                        .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                        .frame(width: 1)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(cell.label)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                        .lineLimit(1)
+                    Text(cell.value)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    if !cell.sub.isEmpty {
+                        Text(cell.sub)
+                            .font(.system(size: 12, weight: .regular, design: .monospaced))
+                            .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                }
+                .padding(.vertical, 8)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .frame(minHeight: 77, alignment: .topLeading)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(Text("\(cell.label), \(cell.value)"))
             }
-        } else {
-            content
         }
     }
 }
@@ -805,22 +1015,22 @@ private struct FocusTabsBar: View {
     let onSelect: (FocusDetailTab) -> Void
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        CtrlGlassContainer(spacing: 4) {
-            HStack(spacing: 2) {
-                ForEach(FocusDetailTab.allCases) { tab in
-                    tabButton(tab)
-                }
+        HStack(spacing: 4) {
+            ForEach(FocusDetailTab.allCases) { tab in
+                tabButton(tab)
             }
-            .padding(.horizontal, 4)
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 44)
-        .background(CtrlDesign.page(palette: palette, dark: dark))
-        .overlay(alignment: .bottom) {
-            CtrlHairline()
+        .frame(height: FocusDeckMetrics.tabHeight)
+        .background(alignment: .bottom) {
+            ZStack(alignment: .bottom) {
+                CtrlDesign.page(palette: palette, dark: dark)
+                Rectangle()
+                    .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                    .frame(height: 1)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(CtrlStrings.text("focus.detail", language: language)))
@@ -828,7 +1038,7 @@ private struct FocusTabsBar: View {
 
     private func tabButton(_ tab: FocusDetailTab) -> some View {
         let selected = selection == tab
-        let label = localized(tab.titleKey)
+        let label = CtrlStrings.text(tab.titleKey, language: language)
         let count = snapshot.countText(for: tab)
         return Button {
             onSelect(tab)
@@ -842,32 +1052,19 @@ private struct FocusTabsBar: View {
                     .lineLimit(1)
                 if let count {
                     Text(count)
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
-                        .foregroundStyle(CtrlDesign.color(selected ? "fg-dim" : "fg-faint", palette: palette, dark: dark))
+                        .font(.system(size: 12, weight: .regular, design: .monospaced))
+                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                         .lineLimit(1)
                 }
             }
             .padding(.horizontal, 12)
-            .frame(minHeight: 44)
+            .frame(height: FocusDeckMetrics.tabHeight)
             .frame(minWidth: 44)
             .contentShape(Rectangle())
-            .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(CtrlDesign.color("accent", palette: palette, dark: dark).opacity(dark ? 0.16 : 0.09))
-                }
-            }
-            .modifier(
-                FocusOptionalGlass(
-                    enabled: selected,
-                    shape: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
-            )
             .overlay(alignment: .bottom) {
                 Rectangle()
                     .fill(selected ? CtrlDesign.color("accent", palette: palette, dark: dark) : Color.clear)
                     .frame(height: 2)
-                    .clipShape(RoundedRectangle(cornerRadius: 1, style: .continuous))
             }
         }
         .buttonStyle(.plain)
@@ -876,147 +1073,93 @@ private struct FocusTabsBar: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("focus-tab-\(tab.rawValue)")
     }
-
-    private func localized(_ key: String) -> String {
-        CtrlStrings.text(key, language: language)
-    }
 }
 
-private struct FocusCard<Content: View>: View {
-    var title: String? = nil
-    var count: String? = nil
-    var strong: Bool = false
-    var copyAction: (() -> Void)? = nil
-    var copyLabel: String? = nil
-    let content: () -> Content
-    @Environment(\.ctrlPalette) private var palette
-    @Environment(\.ctrlDark) private var dark
-
-    init(
-        title: String? = nil,
-        count: String? = nil,
-        strong: Bool = false,
-        copyAction: (() -> Void)? = nil,
-        copyLabel: String? = nil,
-        @ViewBuilder content: @escaping () -> Content
-    ) {
-        self.title = title
-        self.count = count
-        self.strong = strong
-        self.copyAction = copyAction
-        self.copyLabel = copyLabel
-        self.content = content
-    }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        VStack(alignment: .leading, spacing: 8) {
-            if title != nil || copyAction != nil {
-                HStack(alignment: .center, spacing: 8) {
-                    if let title {
-                        Text(title)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                            .lineLimit(1)
-                        if let count {
-                            Text(count)
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                        }
-                    }
-                    Spacer(minLength: 4)
-                    if let copyAction, let copyLabel {
-                        Button(action: copyAction) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "doc.on.doc")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .accessibilityHidden(true)
-                                Text(copyLabel)
-                                    .ctrlFont(.microMedium)
-                            }
-                            .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                            .padding(.horizontal, 8)
-                            .frame(minHeight: 32)
-                            .frame(minWidth: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .ctrlNativeGlassButton(.standard)
-                        .controlSize(.small)
-                        .accessibilityLabel(Text(copyLabel))
-                    }
-                }
-            }
-            content()
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(shape.fill(CtrlDesign.card(palette: palette, dark: dark)))
-        .overlay(
-            shape.strokeBorder(
-                CtrlDesign.color(strong ? "line-strong" : "line", palette: palette, dark: dark),
-                lineWidth: 1
-            )
-            .allowsHitTesting(false)
-        )
-        .clipShape(shape)
-    }
-}
+// MARK: - Deliver tab
 
 private struct FocusDeliverTab: View {
     let snapshot: FocusDetailSnapshot
     let language: CtrlLanguage
-    @Environment(AppModel.self) private var model
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var taskExpanded = false
-    @State private var evidenceExpanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            deliverableCard
+        VStack(alignment: .leading, spacing: FocusDeckMetrics.sectionSpacing) {
+            if !snapshot.deliverable.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                deliverableCard
+            }
             if snapshot.text.trimmingCharacters(in: .whitespacesAndNewlines).count > 240 {
-                taskFoldCard
+                FocusTaskFoldCard(snapshot: snapshot, language: language)
             }
             if hasProgress {
                 FocusProgressCard(snapshot: snapshot, language: language)
             }
-            if !snapshot.goal.isEmpty, snapshot.goal.trimmingCharacters(in: .whitespacesAndNewlines) != snapshot.text.trimmingCharacters(in: .whitespacesAndNewlines) {
-                FocusCard(title: localized("deck.goal")) {
-                    CtrlMarkdownView(snapshot.goal)
+            if !snapshot.goal.isEmpty,
+               snapshot.goal.trimmingCharacters(in: .whitespacesAndNewlines)
+                != snapshot.text.trimmingCharacters(in: .whitespacesAndNewlines) {
+                FocusSectionCard(title: CtrlStrings.text("deck.goal", language: language)) {
+                    FocusMarkdownView(
+                        text: snapshot.goal,
+                        fontSize: 16,
+                        lineHeightFactor: 1.7,
+                        headingSize: 17,
+                        inlineCodeSize: 13,
+                        fenceFontSize: 12.5,
+                        blockSpacing: 8,
+                        language: language
+                    )
                 }
             }
             if !snapshot.checks.isEmpty || snapshot.deployRequired {
                 FocusChecksCard(snapshot: snapshot, language: language)
             }
-            if !snapshot.evidence.isEmpty || !snapshot.checks.isEmpty {
+            if !snapshot.evidence.isEmpty {
                 FocusEvidenceCard(snapshot: snapshot, language: language)
             }
         }
     }
 
     private var hasProgress: Bool {
-        snapshot.stageProgress != nil || !snapshot.stageSummary.isEmpty || !snapshot.actorState.isEmpty || !snapshot.actorStatus.isEmpty || snapshot.usageValue != nil || !snapshot.modelName.isEmpty
+        snapshot.stageProgress != nil
+            || !snapshot.stageSummary.isEmpty
+            || !snapshot.stageCurrent.isEmpty
+            || !snapshot.actorState.isEmpty
+            || !snapshot.actorStatus.isEmpty
+            || snapshot.usageValue != nil
+            || !snapshot.modelName.isEmpty
     }
 
     private var deliverableCard: some View {
         let text = snapshot.deliverable.trimmingCharacters(in: .whitespacesAndNewlines)
-        return FocusCard(
-            title: localized("deck.deliverable"),
-            strong: true,
+        return FocusSectionCard(
+            title: CtrlStrings.text("deck.deliverable", language: language),
             copyAction: text.isEmpty ? nil : { CtrlPasteboard.copy(snapshot.deliverable) },
-            copyLabel: localized("deck.copy")
+            copyLabel: CtrlStrings.text("deck.copy", language: language),
+            copyA11yLabel: CtrlStrings.text("deck.copyFull", language: language)
+                .replacingOccurrences(of: "{0}", with: CtrlStrings.text("deck.deliverable", language: language))
         ) {
             VStack(alignment: .leading, spacing: 12) {
                 if text.isEmpty {
-                    Text(localized("deck.noDeliverable"))
-                        .ctrlFont(.small)
+                    Text(CtrlStrings.text("deck.noDeliverable", language: language))
+                        .font(.system(size: 12))
                         .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
                 } else {
-                    CtrlMarkdownView(snapshot.deliverable)
+                    FocusMarkdownView(
+                        text: snapshot.deliverable,
+                        fontSize: 16,
+                        lineHeightFactor: 1.7,
+                        headingSize: 17,
+                        inlineCodeSize: 13,
+                        fenceFontSize: 12.5,
+                        blockSpacing: 8,
+                        language: language
+                    )
                     if let preview = FocusHTMLPreview.reference(in: snapshot.deliverable) {
-                        FocusHTMLPreviewCard(reference: preview, label: localized("deck.htmlPreview"), copyLabel: localized("deck.copy"))
+                        FocusHTMLPreviewCard(
+                            reference: preview,
+                            label: CtrlStrings.text("deck.htmlPreview", language: language),
+                            copyLabel: CtrlStrings.text("deck.copy", language: language)
+                        )
                     }
                 }
             }
@@ -1024,21 +1167,30 @@ private struct FocusDeliverTab: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("focus-deliverable-card")
     }
+}
 
-    private var taskFoldCard: some View {
+private struct FocusTaskFoldCard: View {
+    let snapshot: FocusDetailSnapshot
+    let language: CtrlLanguage
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+
+    var body: some View {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(CtrlDesign.animation(reduceMotion: reduceMotion, CtrlDesign.quick)) {
-                    taskExpanded.toggle()
+                    expanded.toggle()
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Text(localized("deck.fullTask"))
-                        .ctrlFont(.smallMedium)
-                        .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                    Text(CtrlStrings.text("deck.fullTask", language: language))
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                     Spacer(minLength: 0)
-                    Image(systemName: taskExpanded ? "chevron.up" : "chevron.down")
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                         .accessibilityHidden(true)
@@ -1049,43 +1201,26 @@ private struct FocusDeliverTab: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("focus-task-fold")
-            if taskExpanded {
-                CtrlHairline()
-                CtrlMarkdownView(snapshot.text)
-                    .padding(12)
+            if expanded {
+                Rectangle()
+                    .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                    .frame(height: 1)
+                FocusMarkdownView(
+                    text: snapshot.text,
+                    fontSize: 16,
+                    lineHeightFactor: 1.7,
+                    headingSize: 17,
+                    inlineCodeSize: 13,
+                    fenceFontSize: 12.5,
+                    blockSpacing: 8,
+                    language: language
+                )
+                .padding(12)
             }
         }
-        .background(shape.fill(CtrlDesign.card(palette: palette, dark: dark)))
+        .background(shape.fill(CtrlDesign.page(palette: palette, dark: dark)))
         .overlay(shape.strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1))
         .clipShape(shape)
-    }
-
-    private func localized(_ key: String) -> String {
-        CtrlStrings.text(key, language: language)
-    }
-}
-
-private struct FocusEvidenceTab: View {
-    let snapshot: FocusDetailSnapshot
-    let language: CtrlLanguage
-    @Environment(\.ctrlPalette) private var palette
-    @Environment(\.ctrlDark) private var dark
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if !snapshot.checks.isEmpty || snapshot.deployRequired {
-                FocusChecksCard(snapshot: snapshot, language: language)
-            }
-            if snapshot.evidence.isEmpty {
-                FocusCard(title: CtrlStrings.text("deck.evidence", language: language)) {
-                    Text(CtrlStrings.text("deck.noEvidence", language: language))
-                        .ctrlFont(.small)
-                        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                }
-            } else {
-                FocusEvidenceCard(snapshot: snapshot, language: language)
-            }
-        }
     }
 }
 
@@ -1096,32 +1231,28 @@ private struct FocusProgressCard: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        FocusCard(title: CtrlStrings.text("deck.progress", language: language)) {
-            VStack(alignment: .leading, spacing: 10) {
+        FocusSectionCard(title: CtrlStrings.text("deck.progress", language: language)) {
+            VStack(alignment: .leading, spacing: 8) {
                 progressLine
-                if !snapshot.stageSummary.isEmpty {
-                    CtrlMarkdownView(snapshot.stageSummary)
+                if !snapshot.stageSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    FocusMarkdownView(
+                        text: snapshot.stageSummary,
+                        fontSize: 14,
+                        lineHeightFactor: 1.65,
+                        headingSize: 15,
+                        inlineCodeSize: 12,
+                        fenceFontSize: 12,
+                        blockSpacing: 6,
+                        language: language
+                    )
                 }
                 if let progress = snapshot.stageProgress {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            Text(progress.valueText)
-                                .ctrlFont(.smallSemibold)
-                                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 4)
-                            Text("\(progress.percent)%")
-                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
-                        }
-                        ProgressView(value: Double(progress.percent), total: 100)
-                            .progressViewStyle(.linear)
-                            .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
-                        ForEach(Array(progress.names.enumerated()), id: \.offset) { index, name in
-                            stageRow(index: index, name: name, current: index == progress.index, done: index < progress.index, total: progress.names.count)
-                        }
-                    }
-                    .padding(.top, 2)
+                    stageBar(progress)
+                    stageStatus(progress)
+                } else if !snapshot.stageCurrent.isEmpty {
+                    Text(snapshot.stageCurrent)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
                 }
             }
         }
@@ -1130,118 +1261,136 @@ private struct FocusProgressCard: View {
     @ViewBuilder
     private var progressLine: some View {
         let hasActor = !snapshot.actorState.isEmpty || !snapshot.actorStatus.isEmpty
-        let hasUsage = snapshot.usageValue != nil
-        let hasModel = !snapshot.modelName.isEmpty
-        if hasActor || hasUsage || hasModel {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 8) {
-                    actorLine
-                    usageLine
-                    modelLine
-                    Spacer(minLength: 0)
+        let stat = progressStat
+        if hasActor || stat != nil || !snapshot.modelName.isEmpty {
+            HStack(alignment: .center, spacing: 8) {
+                if hasActor {
+                    CtrlStatusDot(
+                        token: dotToken,
+                        size: 8,
+                        pulsing: snapshot.actorStatus == "running" && !snapshot.isTerminal
+                    )
+                    Text(actorWord)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                        .lineLimit(1)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    actorLine
-                    usageLine
-                    modelLine
+                if let stat {
+                    Text(stat)
+                        .font(.system(size: 12, weight: .regular, design: .monospaced))
+                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
+                Spacer(minLength: 0)
+            }
+            if !snapshot.modelName.isEmpty {
+                Text(snapshot.modelName)
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                    .lineLimit(1)
             }
         }
     }
 
-    @ViewBuilder
-    private var actorLine: some View {
-        if !snapshot.actorState.isEmpty || !snapshot.actorStatus.isEmpty {
-            HStack(spacing: 5) {
-                CtrlStatusDot(
-                    token: snapshot.state == "doing" ? "accent" : snapshot.stateToken,
-                    size: 7,
-                    pulsing: snapshot.actorStatus == "running" && !snapshot.isTerminal
-                )
-                Text(actorWord)
-                    .ctrlFont(.smallSemibold)
-                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-            }
-        }
+    private var dotToken: String {
+        if snapshot.actorStatus == "running" && !snapshot.isTerminal { return "accent" }
+        return snapshot.stateToken
     }
 
-    @ViewBuilder
-    private var usageLine: some View {
-        if snapshot.usageValue != nil {
-            let steps = snapshot.usage?.steps ?? 0
-            let tokens = snapshot.totalTokens
-            let cache = Int((snapshot.cacheRate * 100).rounded())
-            Text("\(steps) · \(FocusFieldFormatter.tokens(tokens)) Token · \(cache)%")
-                .font(.system(size: 11, weight: .regular, design: .monospaced))
-                .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                .lineLimit(1)
+    private var progressStat: String? {
+        guard snapshot.usageValue != nil else { return nil }
+        let steps = snapshot.usage?.steps ?? 0
+        let tokens = snapshot.totalTokens
+        let cache = Int((snapshot.cacheRate * 100).rounded())
+        var parts: [String] = []
+        if snapshot.usage?.steps != nil {
+            parts.append(
+                CtrlStrings.text("deck.stepsRun", language: language)
+                    .replacingOccurrences(of: "{0}", with: String(steps))
+            )
         }
-    }
-
-    @ViewBuilder
-    private var modelLine: some View {
-        if !snapshot.modelName.isEmpty {
-            Text(snapshot.modelName)
-                .font(.system(size: 11, weight: .regular, design: .monospaced))
-                .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                .lineLimit(1)
+        if tokens > 0 {
+            parts.append("\(FocusFieldFormatter.tokens(tokens)) Token")
+            parts.append(
+                FocusDeckText.pick(language, zh: "缓存 \(cache)%", en: "cache \(cache)%")
+            )
+        } else if let calls = snapshot.usage?.calls {
+            parts.append(FocusDeckText.pick(language, zh: "\(calls) 次调用", en: "\(calls) calls"))
         }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var actorWord: String {
         switch snapshot.actorState {
-        case "queued": return CtrlStrings.text("deck.state.queued", language: language)
-        case "waiting_human": return CtrlStrings.text("deck.waitingForAnswer", language: language)
-        case "done": return CtrlStrings.text("deck.state.done", language: language)
-        case "dropped": return CtrlStrings.text("deck.state.dropped", language: language)
+        case "queued":
+            return CtrlStrings.text("deck.state.queued", language: language)
+        case "waiting_human":
+            return CtrlStrings.text("deck.waitingForAnswer", language: language)
+        case "done":
+            return CtrlStrings.text("deck.state.done", language: language)
+        case "dropped":
+            return CtrlStrings.text("deck.state.dropped", language: language)
         case "active":
-            if snapshot.actorStatus == "running" { return CtrlStrings.text("deck.running", language: language) }
-            if snapshot.actorStatus == "idle" { return CtrlStrings.text("focus.idle", language: language) }
-            return snapshot.actorStatus.isEmpty ? CtrlStrings.text("deck.state.doing", language: language) : snapshot.actorStatus
+            if snapshot.actorStatus == "running" {
+                return CtrlStrings.text("deck.running", language: language)
+            }
+            if snapshot.actorStatus == "idle" {
+                return FocusDeckText.pick(language, zh: "空闲", en: "Idle")
+            }
+            return snapshot.actorStatus.isEmpty
+                ? CtrlStrings.text("deck.state.doing", language: language)
+                : snapshot.actorStatus
         default:
-            return snapshot.actorStatus.isEmpty ? CtrlStrings.text(snapshot.stateLabelKey, language: language) : snapshot.actorStatus
+            return snapshot.actorStatus.isEmpty
+                ? snapshot.statusDisplayLabel(language: language)
+                : snapshot.actorStatus
         }
     }
 
-    private func stageRow(index: Int, name: String, current: Bool, done: Bool, total: Int) -> some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
-                ZStack {
-                    if done {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(CtrlDesign.color("conn-ok", palette: palette, dark: dark))
-                    } else if current {
-                        Circle()
-                            .fill(CtrlDesign.color("accent", palette: palette, dark: dark))
-                        Text("\(index + 1)")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(CtrlDesign.color("on-accent", palette: palette, dark: dark))
-                    } else {
-                        Circle()
-                            .strokeBorder(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1)
-                        Text("\(index + 1)")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                    }
+    private func stageBar(_ progress: FocusStageProgress) -> some View {
+        HStack(alignment: .top, spacing: 4) {
+            ForEach(Array(progress.names.enumerated()), id: \.offset) { index, name in
+                let done = index < progress.index
+                let current = index == progress.index
+                VStack(alignment: .leading, spacing: 4) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(
+                            done || current
+                                ? CtrlDesign.color("accent", palette: palette, dark: dark)
+                                : CtrlDesign.color("line-strong", palette: palette, dark: dark)
+                        )
+                        .frame(height: 4)
+                    Text(name)
+                        .font(.system(size: 12, weight: current ? .semibold : .regular))
+                        .foregroundStyle(
+                            CtrlDesign.color(
+                                current ? "accent" : (done ? "fg-body" : "fg-faint"),
+                                palette: palette,
+                                dark: dark
+                            )
+                        )
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .center)
                 }
-                .frame(width: 22, height: 22)
-                .accessibilityHidden(true)
-                Text(name)
-                    .ctrlFont(current ? .smallSemibold : .small)
-                    .foregroundStyle(
-                        CtrlDesign.color(current ? "accent" : (done ? "fg-dim" : "fg-muted"), palette: palette, dark: dark)
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(minHeight: 36)
-            if index < total - 1 {
-                CtrlHairline()
-                    .padding(.leading, 32)
+                .frame(maxWidth: .infinity, alignment: .top)
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func stageStatus(_ progress: FocusStageProgress) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(progress.currentName)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Text("\(progress.percent)%")
+                .font(.system(size: 12, weight: .regular, design: .monospaced))
+                .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+        }
     }
 }
 
@@ -1252,24 +1401,22 @@ private struct FocusChecksCard: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        FocusCard(title: CtrlStrings.text("deck.acceptance", language: language), count: snapshot.checks.isEmpty ? nil : String(snapshot.checks.count)) {
-            VStack(alignment: .leading, spacing: 0) {
+        FocusSectionCard(
+            title: CtrlStrings.text("deck.acceptance", language: language),
+            count: snapshot.checks.isEmpty ? nil : String(snapshot.checks.count)
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
                 if snapshot.checks.isEmpty {
                     Text(CtrlStrings.text("deck.noChecks", language: language))
-                        .ctrlFont(.small)
+                        .font(.system(size: 12))
                         .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
                 }
-                ForEach(Array(snapshot.checks.enumerated()), id: \.offset) { index, check in
+                ForEach(Array(snapshot.checks.enumerated()), id: \.offset) { _, check in
                     checkRow(check)
-                    if index < snapshot.checks.count - 1 {
-                        CtrlHairline()
-                            .padding(.vertical, 8)
-                    }
                 }
                 if snapshot.deployRequired {
-                    if !snapshot.checks.isEmpty { CtrlHairline().padding(.vertical, 8) }
                     Text(CtrlStrings.text("deck.deployRequired", language: language))
-                        .ctrlFont(.small)
+                        .font(.system(size: 12))
                         .foregroundStyle(CtrlDesign.color("conn-warn", palette: palette, dark: dark))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1281,26 +1428,23 @@ private struct FocusChecksCard: View {
         let kind = check.kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let primary = (check.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let label = primary.isEmpty ? (check.run ?? check.path ?? check.url ?? check.sha ?? "—") : primary
-        let target = checkTarget(check, fallbackUsed: primary.isEmpty)
+        let target = primary.isEmpty ? nil : (check.run ?? check.path ?? check.url ?? check.sha)
         let expect = check.expect?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if !kind.isEmpty {
                     Text(checkKindLabel(kind))
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                        .padding(.horizontal, 6)
-                        .frame(height: 22)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(CtrlDesign.inset(palette: palette, dark: dark))
-                        )
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                        .lineLimit(1)
+                        .frame(minWidth: 32, alignment: .leading)
                 }
-                Text(label)
-                    .ctrlFont(.smallMedium)
-                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                FocusInlineTextView(
+                    raw: label,
+                    fontSize: 14,
+                    weight: .semibold,
+                    colorToken: "fg"
+                )
             }
             if let target, !target.isEmpty {
                 Text(target)
@@ -1309,26 +1453,21 @@ private struct FocusChecksCard: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 2)
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .fill(CtrlDesign.inset(palette: palette, dark: dark))
                     )
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !expect.isEmpty {
                 Text("=> \(expect)")
-                    .font(.system(size: 11, weight: .regular, design: .monospaced))
-                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private func checkTarget(_ check: FocusCheck, fallbackUsed: Bool) -> String? {
-        guard !fallbackUsed else { return nil }
-        return check.run ?? check.path ?? check.url ?? check.sha
     }
 
     private func checkKindLabel(_ kind: String) -> String {
@@ -1339,6 +1478,30 @@ private struct FocusChecksCard: View {
         case "git": return CtrlStrings.text("deck.check.git", language: language)
         case "deploy": return CtrlStrings.text("deck.check.deploy", language: language)
         default: return kind
+        }
+    }
+}
+
+private struct FocusEvidenceTab: View {
+    let snapshot: FocusDetailSnapshot
+    let language: CtrlLanguage
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: FocusDeckMetrics.sectionSpacing) {
+            if !snapshot.checks.isEmpty || snapshot.deployRequired {
+                FocusChecksCard(snapshot: snapshot, language: language)
+            }
+            if snapshot.evidence.isEmpty {
+                FocusSectionCard(title: CtrlStrings.text("deck.evidence", language: language)) {
+                    Text(CtrlStrings.text("deck.noEvidence", language: language))
+                        .font(.system(size: 12))
+                        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                }
+            } else {
+                FocusEvidenceCard(snapshot: snapshot, language: language)
+            }
         }
     }
 }
@@ -1357,19 +1520,28 @@ private struct FocusEvidenceCard: View {
         }.joined(separator: "\n")
     }
 
+    private var visibleCount: Int {
+        expanded ? snapshot.evidence.count : min(4, snapshot.evidence.count)
+    }
+
     var body: some View {
-        FocusCard(
+        FocusSectionCard(
             title: CtrlStrings.text("deck.evidence", language: language),
             count: String(snapshot.evidence.count),
             copyAction: snapshot.evidence.isEmpty ? nil : { CtrlPasteboard.copy(evidenceText) },
-            copyLabel: CtrlStrings.text("deck.copy", language: language)
+            copyLabel: CtrlStrings.text("deck.copy", language: language),
+            copyA11yLabel: CtrlStrings.text("deck.copyFull", language: language)
+                .replacingOccurrences(of: "{0}", with: CtrlStrings.text("deck.evidence", language: language))
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(snapshot.evidence.enumerated()), id: \.element.id) { index, entry in
-                    if index == 0 || expanded || index < 4 {
+                    if index < visibleCount {
                         evidenceRow(index: index, entry: entry)
-                        if index < snapshot.evidence.count - 1, expanded || index < 3 {
-                            CtrlHairline().padding(.vertical, 8)
+                        if index < visibleCount - 1 {
+                            Rectangle()
+                                .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                                .frame(height: 1)
+                                .padding(.vertical, 8)
                         }
                     }
                 }
@@ -1383,7 +1555,7 @@ private struct FocusEvidenceCard: View {
                                 : CtrlStrings.text("deck.evidenceCount", language: language)
                                     .replacingOccurrences(of: "{0}", with: String(snapshot.evidence.count))
                         )
-                        .ctrlFont(.smallMedium)
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
                         .frame(minHeight: 44)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1400,27 +1572,57 @@ private struct FocusEvidenceCard: View {
 
     @ViewBuilder
     private func evidenceRow(index: Int, entry: FocusEvidenceItem) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 8) {
             Text(String(format: "%02d", index + 1))
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
                 .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
                 .frame(width: 22, alignment: .leading)
                 .padding(.top, 2)
             if let text = entry.text {
-                CtrlMarkdownView(text)
+                FocusMarkdownView(
+                    text: text,
+                    fontSize: 14,
+                    lineHeightFactor: 1.65,
+                    headingSize: 15,
+                    inlineCodeSize: 12,
+                    fenceFontSize: 12,
+                    blockSpacing: 6,
+                    language: language
+                )
             } else if let kind = entry.refKind, let refId = entry.refId {
-                Button {
-                    CtrlPasteboard.copy(refId)
-                } label: {
-                    Text("\(kind) \(refId)")
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(kind)
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                        .padding(.horizontal, 8)
+                        .frame(height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(CtrlDesign.inset(palette: palette, dark: dark))
+                        )
+                    Text(refId)
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 4)
+                    Button {
+                        CtrlPasteboard.copy(refId)
+                    } label: {
+                        Text(CtrlStrings.text("deck.copy", language: language))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                            .padding(.horizontal, 4)
+                            .frame(minHeight: 32)
+                            .frame(minWidth: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(
+                        Text(FocusDeckText.pick(language, zh: "复制 \(kind)", en: "Copy \(kind)"))
+                    )
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text("\(kind) \(refId)"))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1440,7 +1642,8 @@ private enum FocusHTMLPreview {
     private static func firstHTMLPath(in text: String) -> String? {
         guard let regex = try? NSRegularExpression(pattern: "[A-Za-z0-9_./-]+\\.html", options: []) else { return nil }
         let range = NSRange(text.startIndex..., in: text)
-        guard let match = regex.firstMatch(in: text, options: [], range: range), let swiftRange = Range(match.range, in: text) else {
+        guard let match = regex.firstMatch(in: text, options: [], range: range),
+              let swiftRange = Range(match.range, in: text) else {
             return nil
         }
         return String(text[swiftRange])
@@ -1451,119 +1654,171 @@ private struct FocusHTMLPreviewCard: View {
     let reference: String
     let label: String
     let copyLabel: String
+    @Environment(AppModel.self) private var model
+    @Environment(PreviewCoordinator.self) private var previewCoordinator: PreviewCoordinator?
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
+
+    private var actionLabel: String {
+        FocusDeckText.pick(model.effectiveLanguage, zh: "预览", en: "Preview")
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "globe")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label)
-                    .ctrlFont(.microMedium)
-                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                Text(reference)
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                    .lineLimit(4)
-                    .textSelection(.enabled)
+        Button {
+            guard let previewCoordinator else { return }
+            Task {
+                let header = await model.previewAuthorizationHeader()
+                previewCoordinator.open(
+                    reference,
+                    serverBaseURL: URL(string: model.serverURLText),
+                    authorizationHeader: header
+                )
             }
-            Spacer(minLength: 4)
-            Button {
-                CtrlPasteboard.copy(reference)
-            } label: {
-                Image(systemName: "doc.on.doc")
+        } label: {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: "globe")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                    Text(reference)
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                        .lineLimit(4)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 4)
+                Text(actionLabel)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                    .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(copyLabel))
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(CtrlDesign.color("card-bg", palette: palette, dark: dark)))
+            .overlay(shape.strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1))
+            .contentShape(shape)
         }
-        .padding(10)
-        .background(shape.fill(CtrlDesign.inset(palette: palette, dark: dark)))
-        .overlay(shape.strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1))
-        .accessibilityElement(children: .contain)
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(copyLabel) {
+                CtrlPasteboard.copy(reference)
+            }
+        }
+        .accessibilityIdentifier("focus-preview-open")
+        .accessibilityLabel(Text("\(label) \(reference) \(actionLabel)"))
     }
 }
 
+// MARK: - Talk tab
+
 private struct FocusTalkTab: View {
     let snapshot: FocusDetailSnapshot
+    let focusID: String
     let language: CtrlLanguage
+    @Environment(AppModel.self) private var model
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
     @State private var activityExpanded = false
+    @State private var draft = ""
+    @State private var sending = false
+
+    private var placeholder: String {
+        FocusDeckText.pick(language, zh: "对这个 Focus 的 agent 说…", en: "Message the agent for this Focus…")
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            FocusCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Text(
-                            CtrlStrings.text("deck.messagesCount", language: language)
-                                .replacingOccurrences(of: "{0}", with: String(snapshot.messages.count))
-                        )
-                        .ctrlFont(.microMedium)
-                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                        Spacer(minLength: 4)
-                        Text(CtrlStrings.text("deck.openFullChat", language: language))
-                            .ctrlFont(.microMedium)
-                            .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
-                            .padding(.horizontal, 8)
-                            .frame(minHeight: 44)
-                    }
-                    if snapshot.messages.isEmpty {
-                        Text(CtrlStrings.text("deck.noMessages", language: language))
-                            .ctrlFont(.small)
-                            .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                    } else {
-                        let recent = Array(snapshot.messages.suffix(40))
+        FocusSectionCard {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center, spacing: 8) {
+                    Text(
+                        CtrlStrings.text("deck.messagesCount", language: language)
+                            .replacingOccurrences(of: "{0}", with: String(snapshot.messages.count))
+                    )
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                    Spacer(minLength: 4)
+                    Text(CtrlStrings.text("deck.openFullChat", language: language))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
+                }
+
+                if snapshot.messages.isEmpty {
+                    Text(CtrlStrings.text("deck.noMessages", language: language))
+                        .font(.system(size: 14))
+                        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                } else {
+                    let recent = Array(snapshot.messages.suffix(40))
+                    VStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(recent.enumerated()), id: \.offset) { index, message in
                             messageRow(message)
                             if index < recent.count - 1 {
-                                CtrlHairline().padding(.vertical, 8)
+                                Rectangle()
+                                    .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                                    .frame(height: 1)
+                                    .padding(.vertical, 8)
                             }
                         }
                     }
                 }
-            }
-            .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("focus-talk-card")
-            if !snapshot.activity.isEmpty {
-                activityCard
+
+                if !snapshot.activity.isEmpty {
+                    activitySection
+                }
+
+                Rectangle()
+                    .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                    .frame(height: 1)
+
+                composer
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("focus-talk-card")
     }
 
     private func messageRow(_ message: FocusMessage) -> some View {
         let sender = senderInfo(message)
         let modeText = message.mode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
                 Text(sender.label)
-                    .ctrlFont(.smallSemibold)
-                    .foregroundStyle(CtrlDesign.color(sender.isHuman ? "accent" : "fg", palette: palette, dark: dark))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(
+                        CtrlDesign.color(sender.isHuman ? "accent" : "fg-body", palette: palette, dark: dark)
+                    )
+                    .lineLimit(1)
                 if !modeText.isEmpty && modeText.lowercased() != "normal" {
                     Text(modeText)
-                        .ctrlFont(.tinyMedium)
-                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(CtrlDesign.inset(palette: palette, dark: dark)))
+                        .font(.system(size: 12, weight: .regular, design: .monospaced))
+                        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Text(AppFormat.shortClock(message.createdAt))
-                    .font(.system(size: 11, weight: .regular, design: .monospaced))
-                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                     .lineLimit(1)
             }
-            CtrlMarkdownView(AppFormat.text(message.text))
+            FocusMarkdownView(
+                text: AppFormat.text(message.text),
+                fontSize: 16,
+                lineHeightFactor: 1.6,
+                headingSize: 17,
+                inlineCodeSize: 13,
+                fenceFontSize: 12,
+                blockSpacing: 6,
+                language: language
+            )
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     private func senderInfo(_ message: FocusMessage) -> (label: String, isHuman: Bool) {
@@ -1584,9 +1839,8 @@ private struct FocusTalkTab: View {
         }
     }
 
-    private var activityCard: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return VStack(alignment: .leading, spacing: 0) {
+    private var activitySection: some View {
+        VStack(alignment: .leading, spacing: 0) {
             Button {
                 activityExpanded.toggle()
             } label: {
@@ -1595,52 +1849,316 @@ private struct FocusTalkTab: View {
                         CtrlStrings.text("deck.recentActivity", language: language)
                             .replacingOccurrences(of: "{0}", with: String(snapshot.activity.count))
                     )
-                    .ctrlFont(.smallMedium)
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                     Spacer(minLength: 0)
                     Image(systemName: activityExpanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                         .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
+                .frame(minHeight: 36)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if activityExpanded {
-                CtrlHairline()
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(snapshot.activity.suffix(12).reversed().enumerated()), id: \.element.id) { index, entry in
+                Rectangle()
+                    .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                    .frame(height: 1)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(snapshot.activity.suffix(12).reversed().enumerated()), id: \.element.id) { _, entry in
                         HStack(alignment: .top, spacing: 8) {
                             Text(AppFormat.shortClock(entry.ts))
-                                .font(.system(size: 11, weight: .regular, design: .monospaced))
+                                .font(.system(size: 12, weight: .regular, design: .monospaced))
                                 .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
                                 .frame(width: 66, alignment: .leading)
                             if !entry.kind.isEmpty {
                                 Text(entry.kind)
-                                    .ctrlFont(.tinyMedium)
+                                    .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                             }
                             Text(entry.text)
-                                .ctrlFont(.micro)
+                                .font(.system(size: 12))
                                 .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        if index < min(snapshot.activity.count, 12) - 1 {
-                            CtrlHairline()
-                        }
                     }
                 }
-                .padding(12)
+                .padding(.top, 8)
             }
         }
-        .background(shape.fill(CtrlDesign.card(palette: palette, dark: dark)))
-        .overlay(shape.strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1))
-        .clipShape(shape)
+    }
+
+    private var composer: some View {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return HStack(alignment: .bottom, spacing: 8) {
+            TextField(placeholder, text: $draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .lineLimit(1...4)
+                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 12)
+                .frame(minHeight: 44, alignment: .topLeading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(CtrlDesign.page(palette: palette, dark: dark))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1)
+                )
+                .accessibilityLabel(Text(placeholder))
+                .accessibilityIdentifier("focus-talk-input")
+
+            Button {
+                send()
+            } label: {
+                HStack(spacing: 4) {
+                    if sending {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(Color.white)
+                    }
+                    Text(
+                        sending
+                            ? FocusDeckText.pick(language, zh: "发送中…", en: "Sending…")
+                            : FocusDeckText.pick(language, zh: "发送", en: "Send")
+                    )
+                }
+            }
+            .buttonStyle(
+                FocusFlatButtonStyle(
+                    kind: .primary,
+                    height: 44,
+                    horizontalPadding: 12,
+                    fontWeight: .semibold
+                )
+            )
+            .disabled(sending || trimmed.isEmpty)
+            .accessibilityIdentifier("focus-talk-send")
+        }
+    }
+
+    private func send() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !sending else { return }
+        sending = true
+        Task { @MainActor in
+            let ok = await model.sendFocusMessage(id: focusID, text: trimmed)
+            sending = false
+            if ok {
+                draft = ""
+            }
+        }
     }
 }
+
+// MARK: - Questions
+
+private struct FocusQuestionsCard: View {
+    let snapshot: FocusDetailSnapshot
+    let focusID: String
+    let language: CtrlLanguage
+    @Environment(AppModel.self) private var model
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
+    @State private var drafts: [String: String] = [:]
+
+    private var openQuestions: [FocusQuestionItem] {
+        snapshot.isTerminal ? [] : snapshot.openQuestions
+    }
+
+    private var closedQuestions: [FocusQuestionItem] {
+        snapshot.closedQuestions
+    }
+
+    private var heading: String {
+        if !openQuestions.isEmpty {
+            return CtrlStrings.text("deck.waitingForAnswer", language: language)
+        }
+        let anyAnswered = closedQuestions.contains { $0.status.lowercased() == "answered" || !($0.answer ?? "").isEmpty }
+        if anyAnswered {
+            return FocusDeckText.pick(language, zh: "已回答", en: "Answered")
+        }
+        return CtrlStrings.text("deck.questions", language: language)
+    }
+
+    var body: some View {
+        FocusSectionCard(title: heading) {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(Array(openQuestions.enumerated()), id: \.element.id) { index, question in
+                    openQuestionView(question)
+                    if index < openQuestions.count - 1 || !closedQuestions.isEmpty {
+                        Rectangle()
+                            .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                            .frame(height: 1)
+                    }
+                }
+                ForEach(Array(closedQuestions.enumerated()), id: \.element.id) { index, question in
+                    closedQuestionView(question)
+                    if index < closedQuestions.count - 1 {
+                        Rectangle()
+                            .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                            .frame(height: 1)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("focus-questions-card")
+    }
+
+    private func openQuestionView(_ question: FocusQuestionItem) -> some View {
+        let busy = model.isFocusActionBusy
+        let draft = drafts[question.id] ?? ""
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let placeholder: String = question.options.isEmpty
+            ? CtrlStrings.text("deck.questionPlaceholder", language: language)
+            : FocusDeckText.pick(language, zh: "或者自己写一句", en: "Or write your own answer")
+        return VStack(alignment: .leading, spacing: 8) {
+            FocusInlineTextView(
+                raw: question.text,
+                fontSize: 16,
+                weight: .semibold,
+                colorToken: "fg"
+            )
+
+            if !question.options.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
+                        Button {
+                            answer(question, text: option)
+                        } label: {
+                            Text(option)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 12)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(CtrlDesign.page(palette: palette, dark: dark))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+                        )
+                        .disabled(busy)
+                        .opacity(busy ? 0.5 : 1)
+                        .accessibilityIdentifier("focus-question-option-\(question.id)-\(index)")
+                    }
+                }
+            }
+
+            HStack(alignment: .center, spacing: 8) {
+                TextField(
+                    placeholder,
+                    text: Binding(
+                        get: { drafts[question.id] ?? "" },
+                        set: { drafts[question.id] = $0 }
+                    )
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                .focusFieldSurface(height: 44, radius: 8, borderToken: "line")
+                .accessibilityLabel(Text(placeholder))
+                .accessibilityIdentifier("focus-question-input-\(question.id)")
+
+                Button {
+                    answer(question, text: trimmed)
+                } label: {
+                    Text(CtrlStrings.text("deck.questionReply", language: language))
+                }
+                .buttonStyle(
+                    FocusFlatButtonStyle(
+                        kind: .primary,
+                        height: 44,
+                        horizontalPadding: 12,
+                        fontWeight: .semibold
+                    )
+                )
+                .disabled(busy || trimmed.isEmpty)
+                .accessibilityIdentifier("focus-question-answer-\(question.id)")
+            }
+
+            Button {
+                Task {
+                    _ = await model.withdrawQuestion(id: question.id, focusID: focusID)
+                }
+            } label: {
+                Text(CtrlStrings.text("deck.questionWithdraw", language: language))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+        }
+        .padding(.leading, 12)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(CtrlDesign.color("accent", palette: palette, dark: dark))
+                .frame(width: 2)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func closedQuestionView(_ question: FocusQuestionItem) -> some View {
+        let status = question.status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let stateWord: String
+        if status == "withdrawn" {
+            stateWord = FocusDeckText.pick(language, zh: "已撤回", en: "Withdrawn")
+        } else {
+            stateWord = FocusDeckText.pick(language, zh: "已回答", en: "Answered")
+        }
+        let answer = (question.answer ?? "")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let said = answer.isEmpty
+            ? stateWord
+            : (language == .zhCN ? "\(stateWord)：\(answer)" : "\(stateWord): \(answer)")
+        return VStack(alignment: .leading, spacing: 4) {
+            FocusInlineTextView(
+                raw: question.text,
+                fontSize: 14,
+                weight: .medium,
+                colorToken: "fg-muted"
+            )
+            Text(said)
+                .font(.system(size: 12))
+                .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.leading, 12)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                .frame(width: 2)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func answer(_ question: FocusQuestionItem, text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !model.isFocusActionBusy else { return }
+        Task {
+            if await model.answerQuestion(id: question.id, text: trimmed, focusID: focusID) {
+                drafts[question.id] = ""
+            }
+        }
+    }
+}
+
+// MARK: - Run tab
 
 private struct FocusRunSections: View {
     let snapshot: FocusDetailSnapshot
@@ -1651,7 +2169,7 @@ private struct FocusRunSections: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: FocusDeckMetrics.sectionSpacing) {
             if !snapshot.metaRows(language: language).isEmpty {
                 FocusMetaCard(snapshot: snapshot, language: language)
             }
@@ -1692,20 +2210,29 @@ private struct FocusMetaCard: View {
 
     var body: some View {
         let rows = snapshot.metaRows(language: language)
-        FocusCard(title: CtrlStrings.text("deck.info", language: language)) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                    HStack(alignment: .top, spacing: 10) {
+        FocusSectionCard(title: CtrlStrings.text("deck.info", language: language)) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    HStack(alignment: .top, spacing: 12) {
                         Text(row.key)
-                            .ctrlFont(.micro)
+                            .font(.system(size: 12))
                             .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                             .frame(width: 84, alignment: .leading)
                         Group {
                             if row.isMarkdown {
-                                CtrlMarkdownView(row.value)
+                                FocusMarkdownView(
+                                    text: row.value,
+                                    fontSize: 12,
+                                    lineHeightFactor: 1.65,
+                                    headingSize: 13,
+                                    inlineCodeSize: 12,
+                                    fenceFontSize: 12,
+                                    blockSpacing: 4,
+                                    language: language
+                                )
                             } else {
                                 Text(row.value)
-                                    .ctrlFont(.small)
+                                    .font(.system(size: 12))
                                     .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
                                     .textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -1713,10 +2240,7 @@ private struct FocusMetaCard: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.vertical, 7)
-                    if index < rows.count - 1 {
-                        CtrlHairline()
-                    }
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
@@ -1733,7 +2257,7 @@ private struct FocusDeliveryCard: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        FocusCard(title: CtrlStrings.text("deck.delivery", language: language)) {
+        FocusSectionCard(title: CtrlStrings.text("deck.delivery", language: language)) {
             VStack(alignment: .leading, spacing: 8) {
                 if !snapshot.deliveredAt.isEmpty {
                     let line: String = {
@@ -1745,26 +2269,35 @@ private struct FocusDeliveryCard: View {
                         }
                         return CtrlStrings.text("deck.delivered", language: language)
                     }()
-                    HStack(spacing: 6) {
-                        CtrlStatusDot(token: snapshot.unread ? "accent" : "conn-ok", size: 7)
+                    HStack(spacing: 8) {
+                        CtrlStatusDot(token: snapshot.unread ? "accent" : "conn-ok", size: 8)
                         Text(line)
-                            .ctrlFont(.smallMedium)
+                            .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
                     }
                     Text(AppFormat.absoluteTime(snapshot.deliveredAt))
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .font(.system(size: 12, weight: .regular, design: .monospaced))
                         .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                     if !snapshot.ackedAt.isEmpty {
                         Text(
                             CtrlStrings.text("deck.readAt", language: language)
                                 .replacingOccurrences(of: "{0}", with: AppFormat.absoluteTime(snapshot.ackedAt))
                         )
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .font(.system(size: 12, weight: .regular, design: .monospaced))
                         .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                     }
                 }
                 if !snapshot.noticeSummary.isEmpty {
-                    CtrlMarkdownView(snapshot.noticeSummary)
+                    FocusMarkdownView(
+                        text: snapshot.noticeSummary,
+                        fontSize: 14,
+                        lineHeightFactor: 1.65,
+                        headingSize: 15,
+                        inlineCodeSize: 12,
+                        fenceFontSize: 12,
+                        blockSpacing: 6,
+                        language: language
+                    )
                 }
                 if let seq = snapshot.noticeSeq {
                     Button(action: onJump) {
@@ -1772,13 +2305,12 @@ private struct FocusDeliveryCard: View {
                             CtrlStrings.text("deck.viewChatSeq", language: language)
                                 .replacingOccurrences(of: "{0}", with: String(seq))
                         )
-                        .ctrlFont(.microMedium)
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 44)
+                        .frame(minHeight: 36)
                         .contentShape(Rectangle())
                     }
-                    .ctrlNativeGlassButton(.standard)
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("focus-delivery-jump")
                 }
             }
@@ -1793,47 +2325,59 @@ private struct FocusRevisionsCard: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        FocusCard(title: CtrlStrings.text("deck.revisions", language: language), count: String(snapshot.revisions.count)) {
+        FocusSectionCard(
+            title: CtrlStrings.text("deck.revisions", language: language),
+            count: String(snapshot.revisions.count)
+        ) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(snapshot.revisions.enumerated()), id: \.element.id) { index, revision in
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(revisionLabel(revision.status))
-                                .ctrlFont(.tinyMedium)
-                                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                                .padding(.horizontal, 6)
-                                .frame(height: 22)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(CtrlDesign.inset(palette: palette, dark: dark))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(
+                                    CtrlDesign.color(
+                                        revision.status == "superseded" ? "fg-faint" : (revision.status == "pending" ? "fg-muted" : "fg"),
+                                        palette: palette,
+                                        dark: dark
+                                    )
                                 )
                             if !revision.kind.isEmpty {
                                 Text(revisionKindLabel(revision.kind))
-                                    .ctrlFont(.micro)
-                                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
                             }
                             if let jobId = revision.deliveredJobId, !jobId.isEmpty {
                                 Text("job \(jobId)")
-                                    .font(.system(size: 11, weight: .regular, design: .monospaced))
-                                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
                                     .lineLimit(1)
                             }
                             if let seq = revision.seq {
                                 Text("seq \(seq)")
-                                    .font(.system(size: 11, weight: .regular, design: .monospaced))
-                                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
                             }
                         }
                         if !revision.text.isEmpty {
-                            Text(revision.text)
-                                .ctrlFont(.small)
-                                .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
-                                .fixedSize(horizontal: false, vertical: true)
+                            FocusInlineTextView(
+                                raw: revision.text,
+                                fontSize: 14,
+                                colorToken: "fg-body"
+                            )
                         }
+                    }
+                    .padding(.leading, 12)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                            .frame(width: 2)
                     }
                     .padding(.vertical, 8)
                     if index < snapshot.revisions.count - 1 {
-                        CtrlHairline()
+                        Rectangle()
+                            .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                            .frame(height: 1)
                     }
                 }
             }
@@ -1866,31 +2410,30 @@ private struct FocusBlockedCard: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        FocusCard(title: CtrlStrings.text(snapshot.isTerminal ? "deck.blockingRecords" : "deck.waitingOn", language: language)) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(snapshot.blockedBy.enumerated()), id: \.element.id) { index, ref in
+        FocusSectionCard(
+            title: CtrlStrings.text(snapshot.isTerminal ? "deck.blockingRecords" : "deck.waitingOn", language: language)
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(snapshot.blockedBy) { ref in
                     HStack(alignment: .top, spacing: 8) {
-                        CtrlStatusDot(token: ref.met ? "conn-ok" : "danger", size: 7)
-                            .padding(.top, 5)
+                        CtrlStatusDot(token: ref.met ? "conn-ok" : "danger", size: 8)
+                            .padding(.top, 4)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(ref.kind) \(ref.refId)")
                                 .font(.system(size: 12, weight: .medium, design: .monospaced))
                                 .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
                             Text(CtrlStrings.text(ref.met ? "deck.met" : "deck.notMet", language: language))
-                                .ctrlFont(.micro)
+                                .font(.system(size: 12))
                                 .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                             if let detail = ref.detail, !detail.isEmpty {
                                 Text(detail)
-                                    .ctrlFont(.micro)
+                                    .font(.system(size: 12))
                                     .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
-                    .padding(.vertical, 7)
-                    if index < snapshot.blockedBy.count - 1 || !snapshot.isTerminal {
-                        CtrlHairline()
-                    }
+                    .accessibilityElement(children: .combine)
                 }
                 if !snapshot.isTerminal {
                     let readyText = snapshot.ready == false
@@ -1900,9 +2443,9 @@ private struct FocusBlockedCard: View {
                         CtrlStrings.text("deck.scheduling", language: language)
                             .replacingOccurrences(of: "{0}", with: readyText)
                     )
-                    .ctrlFont(.small)
+                    .font(.system(size: 14))
                     .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                    .padding(.vertical, 7)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -1917,7 +2460,10 @@ private struct FocusChildrenCard: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        FocusCard(title: CtrlStrings.text("deck.subItems", language: language), count: String(snapshot.children.count)) {
+        FocusSectionCard(
+            title: CtrlStrings.text("deck.subItems", language: language),
+            count: String(snapshot.children.count)
+        ) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(snapshot.children.enumerated()), id: \.offset) { index, childId in
                     let child = pool.first { $0.id == childId }
@@ -1928,21 +2474,24 @@ private struct FocusChildrenCard: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Text(child?.state ?? CtrlStrings.text("deck.childrenEmpty", language: language))
-                            .ctrlFont(.micro)
+                            .font(.system(size: 12))
                             .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                         Spacer(minLength: 4)
                         if let child {
                             Text(AppFormat.focusTitle(child))
-                                .ctrlFont(.micro)
+                                .font(.system(size: 12))
                                 .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
                                 .lineLimit(2)
                                 .multilineTextAlignment(.trailing)
                         }
                     }
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 8)
                     .frame(minHeight: 44)
+                    .accessibilityElement(children: .combine)
                     if index < snapshot.children.count - 1 {
-                        CtrlHairline()
+                        Rectangle()
+                            .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                            .frame(height: 1)
                     }
                 }
             }
@@ -1960,19 +2509,19 @@ private struct FocusJobsCard: View {
     var body: some View {
         let anyRunning = snapshot.jobs.contains { $0.state == "running" }
         let title = CtrlStrings.text(anyRunning ? "deck.runningJobs" : "deck.jobHistory", language: language)
-        FocusCard(title: title, count: String(snapshot.jobs.count)) {
+        FocusSectionCard(title: title, count: String(snapshot.jobs.count)) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(snapshot.jobs.enumerated()), id: \.element.id) { index, job in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .top, spacing: 8) {
-                            CtrlStatusDot(token: job.state == "running" ? "accent" : "fg-faint", size: 7, pulsing: job.state == "running")
-                                .padding(.top, 5)
+                            CtrlStatusDot(token: job.state == "running" ? "accent" : "fg-faint", size: 8, pulsing: job.state == "running")
+                                .padding(.top, 4)
                             Text(shortJobID(job.id))
                                 .font(.system(size: 12, weight: .medium, design: .monospaced))
                                 .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
                                 .lineLimit(1)
                             Text(job.state)
-                                .ctrlFont(.micro)
+                                .font(.system(size: 12))
                                 .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                             Spacer(minLength: 4)
                             if !job.task.isEmpty {
@@ -1984,23 +2533,23 @@ private struct FocusJobsCard: View {
                                     }
                                 } label: {
                                     Text(CtrlStrings.text("deck.fullTaskText", language: language))
-                                        .ctrlFont(.tinyMedium)
+                                        .font(.system(size: 12, weight: .medium))
                                         .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
                                         .padding(.horizontal, 6)
-                                        .frame(minHeight: 44)
+                                        .frame(minHeight: 36)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
                         Text(AppFormat.clipped(job.task, limit: 48))
-                            .ctrlFont(.small)
+                            .font(.system(size: 14))
                             .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if expandedJobs.contains(job.id) {
                             Text(job.task)
-                                .ctrlFont(.micro)
+                                .font(.system(size: 12, design: .monospaced))
                                 .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(8)
@@ -2012,8 +2561,11 @@ private struct FocusJobsCard: View {
                         }
                     }
                     .padding(.vertical, 8)
+                    .accessibilityElement(children: .contain)
                     if index < snapshot.jobs.count - 1 {
-                        CtrlHairline()
+                        Rectangle()
+                            .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                            .frame(height: 1)
                     }
                 }
             }
@@ -2028,6 +2580,8 @@ private struct FocusJobsCard: View {
     }
 }
 
+// MARK: - Side panels
+
 private struct FocusSignalsPanel: View {
     let snapshot: FocusDetailSnapshot
     let language: CtrlLanguage
@@ -2035,16 +2589,16 @@ private struct FocusSignalsPanel: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        FocusCard(title: CtrlStrings.text("deck.signals", language: language)) {
-            VStack(alignment: .leading, spacing: 6) {
+        FocusSectionCard(title: CtrlStrings.text("deck.signals", language: language)) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     HStack(alignment: .top, spacing: 8) {
                         Text(row.0)
-                            .ctrlFont(.micro)
+                            .font(.system(size: 12))
                             .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                         Spacer(minLength: 4)
                         Text(row.1)
-                            .ctrlFont(.microMedium)
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
                             .multilineTextAlignment(.trailing)
                             .fixedSize(horizontal: false, vertical: true)
@@ -2111,39 +2665,46 @@ private struct FocusWorkersPanel: View {
     var body: some View {
         let title = CtrlStrings.text("deck.workers", language: language)
             .replacingOccurrences(of: "{0}", with: String(snapshot.jobs.count))
-        FocusCard(title: title) {
+        FocusSectionCard(title: title) {
             if snapshot.jobs.isEmpty {
                 Text(CtrlStrings.text("deck.noWorkerAgent", language: language))
-                    .ctrlFont(.micro)
+                    .font(.system(size: 12))
                     .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(snapshot.jobs.enumerated()), id: \.element.id) { index, job in
                         HStack(alignment: .top, spacing: 8) {
-                            CtrlStatusDot(token: job.state == "running" ? "accent" : "fg-faint", size: 7, pulsing: job.state == "running")
-                                .padding(.top, 5)
+                            CtrlStatusDot(
+                                token: job.state == "running" ? "accent" : "fg-faint",
+                                size: 8,
+                                pulsing: job.state == "running"
+                            )
+                            .padding(.top, 4)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(shortID(job.id))
-                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                        .font(.system(size: 12, weight: .medium, design: .monospaced))
                                         .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
                                         .lineLimit(1)
                                     Text(job.state)
-                                        .ctrlFont(.micro)
+                                        .font(.system(size: 12))
                                         .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                                         .lineLimit(1)
                                 }
                                 Text(job.task)
-                                    .ctrlFont(.micro)
+                                    .font(.system(size: 12))
                                     .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 8)
                         .frame(minHeight: 44)
+                        .accessibilityElement(children: .combine)
                         if index < snapshot.jobs.count - 1 {
-                            CtrlHairline()
+                            Rectangle()
+                                .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                                .frame(height: 1)
                         }
                     }
                 }
@@ -2168,27 +2729,49 @@ private struct FocusTelemetryPanel: View {
     @State private var expandedAgents = false
     @State private var expandedLimits = false
 
-    private let columns = [GridItem(.adaptive(minimum: 78), spacing: 8, alignment: .leading)]
+    private let columns = [
+        GridItem(.flexible(), spacing: 8, alignment: .leading),
+        GridItem(.flexible(), spacing: 8, alignment: .leading),
+        GridItem(.flexible(), spacing: 8, alignment: .leading)
+    ]
 
     var body: some View {
-        FocusCard(title: CtrlStrings.text("deck.telemetry", language: language)) {
+        FocusSectionCard(title: CtrlStrings.text("deck.telemetry", language: language)) {
             if snapshot.usageValue == nil {
                 Text(CtrlStrings.text("deck.noTelemetryData", language: language))
-                    .ctrlFont(.micro)
+                    .font(.system(size: 12))
                     .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
             } else {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
-                        metric(title: CtrlStrings.text("deck.telemetry.steps", language: language), value: String(snapshot.usage?.steps ?? 0))
-                        metric(title: CtrlStrings.text("deck.telemetry.calls", language: language), value: String(snapshot.usage?.calls ?? 0))
-                        metric(title: CtrlStrings.text("deck.telemetry.token", language: language), value: FocusFieldFormatter.tokens(snapshot.totalTokens))
-                        metric(title: CtrlStrings.text("deck.telemetry.cache", language: language), value: "\(Int((snapshot.cacheRate * 100).rounded()))%")
-                        metric(title: CtrlStrings.text("deck.telemetry.duration", language: language), value: AppFormat.durationMs(snapshot.usage?.durationMs))
-                        metric(title: CtrlStrings.text("deck.telemetry.average", language: language), value: averageValue)
+                        metric(
+                            title: CtrlStrings.text("deck.telemetry.steps", language: language),
+                            value: String(snapshot.usage?.steps ?? 0)
+                        )
+                        metric(
+                            title: CtrlStrings.text("deck.telemetry.calls", language: language),
+                            value: String(snapshot.usage?.calls ?? 0)
+                        )
+                        metric(
+                            title: CtrlStrings.text("deck.telemetry.token", language: language),
+                            value: FocusFieldFormatter.tokens(snapshot.totalTokens)
+                        )
+                        metric(
+                            title: CtrlStrings.text("deck.telemetry.cache", language: language),
+                            value: "\(Int((snapshot.cacheRate * 100).rounded()))%"
+                        )
+                        metric(
+                            title: CtrlStrings.text("deck.telemetry.duration", language: language),
+                            value: AppFormat.durationMs(snapshot.usage?.durationMs)
+                        )
+                        metric(
+                            title: CtrlStrings.text("deck.telemetry.average", language: language),
+                            value: averageValue
+                        )
                     }
                     if !snapshot.modelName.isEmpty {
                         Text(snapshot.modelName)
-                            .font(.system(size: 11, weight: .regular, design: .monospaced))
+                            .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                             .lineLimit(2)
                     }
@@ -2254,7 +2837,7 @@ private struct FocusTelemetryPanel: View {
     private func metric(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .ctrlFont(.micro)
+                .font(.system(size: 12))
                 .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                 .lineLimit(1)
             Text(value)
@@ -2267,15 +2850,22 @@ private struct FocusTelemetryPanel: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func fold<Content: View>(title: String, expanded: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) -> some View {
+    private func fold<Content: View>(
+        title: String,
+        expanded: Binding<Bool>,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
+            Rectangle()
+                .fill(CtrlDesign.color("line", palette: palette, dark: dark))
+                .frame(height: 1)
             Button {
                 expanded.wrappedValue.toggle()
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Text(title)
-                        .ctrlFont(.microMedium)
-                        .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                     Spacer(minLength: 0)
                     Image(systemName: expanded.wrappedValue ? "chevron.up" : "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
@@ -2297,12 +2887,12 @@ private struct FocusTelemetryPanel: View {
     private func miniRow(key: String, value: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(key)
-                .font(.system(size: 11, weight: .regular, design: .monospaced))
+                .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                 .lineLimit(2)
             Spacer(minLength: 4)
             Text(value)
-                .font(.system(size: 11, weight: .regular, design: .monospaced))
+                .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
                 .multilineTextAlignment(.trailing)
                 .lineLimit(2)
@@ -2321,30 +2911,41 @@ private struct FocusActionsPanel: View {
     var body: some View {
         let actions = snapshot.availableActions
         if !actions.isEmpty {
-            FocusCard(title: CtrlStrings.text("deck.actions", language: language)) {
+            FocusSectionCard(title: CtrlStrings.text("deck.actions", language: language)) {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(actions, id: \.rawValue) { action in
                         Button {
                             onAction(action)
                         } label: {
                             Text(CtrlStrings.text(action.titleKey, language: language))
-                                .ctrlFont(.smallMedium)
+                                .font(.system(size: 14, weight: .medium))
                                 .foregroundStyle(
                                     CtrlDesign.color(action == .drop ? "danger" : "fg", palette: palette, dark: dark)
                                 )
                                 .padding(.horizontal, 12)
-                                .frame(minHeight: 44)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
-                        .ctrlNativeGlassButton(.standard)
+                        .buttonStyle(.plain)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(CtrlDesign.page(palette: palette, dark: dark))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(
+                                    CtrlDesign.color(action == .drop ? "danger" : "line-strong", palette: palette, dark: dark).opacity(action == .drop ? 0.6 : 1),
+                                    lineWidth: 1
+                                )
+                        )
                         .disabled(busy)
+                        .opacity(busy ? 0.5 : 1)
                         .accessibilityIdentifier("focus-action-\(action.rawValue)")
                     }
                 }
             }
             .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("focus-actions-panel")
+            .accessibilityIdentifier("focus-actions-panel")
         }
     }
 }
@@ -2359,7 +2960,7 @@ private struct FocusReceiptPanel: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        FocusCard(title: CtrlStrings.text("deck.receipt", language: language)) {
+        FocusSectionCard(title: CtrlStrings.text("deck.receipt", language: language)) {
             VStack(alignment: .leading, spacing: 8) {
                 if snapshot.deliveredAt.isEmpty {
                     Text(
@@ -2368,11 +2969,11 @@ private struct FocusReceiptPanel: View {
                             language: language
                         )
                     )
-                    .ctrlFont(.micro)
+                    .font(.system(size: 12))
                     .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                 } else {
-                    HStack(spacing: 6) {
-                        CtrlStatusDot(token: snapshot.unread ? "accent" : "conn-ok", size: 7)
+                    HStack(spacing: 8) {
+                        CtrlStatusDot(token: snapshot.unread ? "accent" : "conn-ok", size: 8)
                         Text(
                             CtrlStrings.text(
                                 snapshot.isTerminal
@@ -2381,18 +2982,18 @@ private struct FocusReceiptPanel: View {
                                 language: language
                             )
                         )
-                        .ctrlFont(.smallMedium)
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
                     }
                     Text(AppFormat.absoluteTime(snapshot.deliveredAt))
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                     if !snapshot.ackedAt.isEmpty {
                         Text(
                             CtrlStrings.text("deck.readAt", language: language)
                                 .replacingOccurrences(of: "{0}", with: AppFormat.absoluteTime(snapshot.ackedAt))
                         )
-                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                     }
                 }
@@ -2402,10 +3003,9 @@ private struct FocusReceiptPanel: View {
                             CtrlStrings.text("deck.viewChatSeq", language: language)
                                 .replacingOccurrences(of: "{0}", with: String(seq))
                         )
-                        .ctrlFont(.microMedium)
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
-                        .frame(minHeight: 44)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -2413,123 +3013,29 @@ private struct FocusReceiptPanel: View {
                 if snapshot.unread {
                     Button(action: onAck) {
                         Text(CtrlStrings.text("deck.markRead", language: language))
-                            .ctrlFont(.microMedium)
+                            .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 44)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.horizontal, 12)
                             .contentShape(Rectangle())
                     }
-                    .ctrlNativeGlassButton(.standard)
+                    .buttonStyle(.plain)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(CtrlDesign.page(palette: palette, dark: dark))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1)
+                    )
                     .disabled(busy)
+                    .opacity(busy ? 0.5 : 1)
                     .accessibilityIdentifier("focus-receipt-ack")
                 }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("focus-receipt-panel")
-    }
-}
-
-private struct FocusQuestionsCard: View {
-    let snapshot: FocusDetailSnapshot
-    let focusID: String
-    let language: CtrlLanguage
-    @Environment(AppModel.self) private var model
-    @Environment(\.ctrlPalette) private var palette
-    @Environment(\.ctrlDark) private var dark
-    @State private var drafts: [String: String] = [:]
-
-    var body: some View {
-        FocusCard(title: CtrlStrings.text("deck.questions", language: language), count: String(snapshot.openQuestions.count)) {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(snapshot.openQuestions) { question in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(question.text)
-                            .ctrlFont(.smallMedium)
-                            .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                            .fixedSize(horizontal: false, vertical: true)
-                        if !question.options.isEmpty {
-                            ForEach(question.options, id: \.self) { option in
-                                Button {
-                                    Task {
-                                        _ = await model.answerQuestion(id: question.id, text: option, focusID: focusID)
-                                    }
-                                } label: {
-                                    Text(option)
-                                        .ctrlFont(.small)
-                                        .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                                        .padding(.horizontal, 10)
-                                        .frame(minHeight: 44)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .contentShape(Rectangle())
-                                }
-                                .ctrlNativeGlassButton(.standard)
-                                .disabled(model.isFocusActionBusy)
-                            }
-                        }
-                        HStack(spacing: 8) {
-                            TextField(
-                                CtrlStrings.text("deck.questionPlaceholder", language: language),
-                                text: Binding(
-                                    get: { drafts[question.id] ?? "" },
-                                    set: { drafts[question.id] = $0 }
-                                )
-                            )
-                            .textFieldStyle(.plain)
-                            .ctrlFont(.small)
-                            .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 44)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(CtrlDesign.card(palette: palette, dark: dark))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
-                            )
-                            .accessibilityIdentifier("focus-question-input-\(question.id)")
-                            Button {
-                                let text = (drafts[question.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !text.isEmpty else { return }
-                                Task {
-                                    if await model.answerQuestion(id: question.id, text: text, focusID: focusID) {
-                                        drafts[question.id] = ""
-                                    }
-                                }
-                            } label: {
-                                Text(CtrlStrings.text("deck.questionReply", language: language))
-                                    .ctrlFont(.microMedium)
-                                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                                    .padding(.horizontal, 10)
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .ctrlNativeGlassButton(.prominent)
-                            .disabled(model.isFocusActionBusy)
-                            .accessibilityIdentifier("focus-question-answer-\(question.id)")
-                        }
-                        Button {
-                            Task {
-                                _ = await model.withdrawQuestion(id: question.id, focusID: focusID)
-                            }
-                        } label: {
-                            Text(CtrlStrings.text("deck.questionWithdraw", language: language))
-                                .ctrlFont(.microMedium)
-                                .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(model.isFocusActionBusy)
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("focus-questions-card")
     }
 }
 #else

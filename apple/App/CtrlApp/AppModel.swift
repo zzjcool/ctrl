@@ -96,6 +96,10 @@ final class AppModel {
     var focusActionError: String?
     var isFocusActionBusy = false
     var focusTabSelections: [String: String] = [:]
+    var focusCreateError: String?
+    var isCreatingFocus = false
+    var agentSendError: String?
+    var isSendingAgentMessage = false
 
     var agentEvents: [AgentEvent] = []
     var timelineItems: [TimelineItem] = []
@@ -629,6 +633,213 @@ final class AppModel {
         }
     }
 
+    func previewAuthorizationHeader() async -> String? {
+        guard let token = await session?.token,
+              !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return "Bearer \(token)"
+    }
+
+    func webClient() async -> CtrlAPIClient? {
+        await currentAuthorizedClient()
+    }
+
+    func webGet(_ path: String) async -> JSONValue? {
+        guard let client = await currentAuthorizedClient() else { return nil }
+        do {
+            return try await client.getJSON(path: path, acceptLanguage: effectiveLanguage.code)
+        } catch {
+            return nil
+        }
+    }
+
+    func createFocus(text: String, roleId: String?, machineId: String?, cwd: String?) async -> Bool {
+        let clean = Self.focusOneLine(text)
+        guard !clean.isEmpty else {
+            focusCreateError = bilingual("请先填写要做什么，并注明等到什么时候", "Enter what to do and when to wait until first")
+            return false
+        }
+        guard !isCreatingFocus else { return false }
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else {
+            focusCreateError = localized("errors.unauthorized")
+            return false
+        }
+        isCreatingFocus = true
+        focusCreateError = nil
+        defer {
+            if epoch == sessionEpoch {
+                isCreatingFocus = false
+            }
+        }
+        let body = focusCreateBody(clean: clean, roleId: roleId, machineId: machineId, cwd: cwd)
+        let languageCode = effectiveLanguage.code
+        do {
+            _ = try await client.createFocus(body: body, acceptLanguage: languageCode)
+            guard epoch == sessionEpoch, !Task.isCancelled else { return false }
+            await loadFocuses()
+            return epoch == sessionEpoch
+        } catch {
+            guard epoch == sessionEpoch else { return false }
+            if error is CancellationError || Task.isCancelled { return false }
+            let message = localizedError(error)
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.focusCreateError = message
+            }
+            if epoch == sessionEpoch, focusCreateError == nil {
+                focusCreateError = message
+            }
+            return false
+        }
+    }
+
+    func sendAgentMessage(text: String) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            agentSendError = bilingual("消息为空", "Message is empty")
+            return false
+        }
+        guard !isSendingAgentMessage else { return false }
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else {
+            agentSendError = localized("errors.unauthorized")
+            return false
+        }
+        isSendingAgentMessage = true
+        agentSendError = nil
+        defer {
+            if epoch == sessionEpoch {
+                isSendingAgentMessage = false
+            }
+        }
+        let idempotencyKey = "swiftui-\(UUID().uuidString)"
+        do {
+            _ = try await client.sendAgentMessage(text: trimmed, idempotencyKey: idempotencyKey)
+            guard epoch == sessionEpoch, !Task.isCancelled else { return false }
+            await refreshSessions()
+            return epoch == sessionEpoch
+        } catch {
+            guard epoch == sessionEpoch else { return false }
+            if error is CancellationError || Task.isCancelled { return false }
+            let message = localizedError(error)
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.agentSendError = message
+            }
+            if epoch == sessionEpoch, agentSendError == nil {
+                agentSendError = message
+            }
+            return false
+        }
+    }
+
+    func sendFocusMessage(id: String, text: String) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            focusActionError = bilingual("消息为空", "Message is empty")
+            return false
+        }
+        guard !isFocusActionBusy else { return false }
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else {
+            focusActionError = localized("errors.unauthorized")
+            return false
+        }
+        isFocusActionBusy = true
+        focusActionError = nil
+        defer {
+            if epoch == sessionEpoch {
+                isFocusActionBusy = false
+            }
+        }
+        let actorState = (focusEvents?.actorState ?? focusDetailItem?.actorState ?? "").lowercased()
+        let reopen: Bool? = (actorState == "done" || actorState == "dropped") ? true : nil
+        let languageCode = effectiveLanguage.code
+        do {
+            _ = try await client.postFocusMessage(
+                id: id,
+                text: trimmed,
+                mode: "normal",
+                reopen: reopen,
+                acceptLanguage: languageCode
+            )
+            guard epoch == sessionEpoch, !Task.isCancelled else { return false }
+            await loadFocusDetail(id: id)
+            return epoch == sessionEpoch
+        } catch {
+            guard epoch == sessionEpoch else { return false }
+            if error is CancellationError || Task.isCancelled { return false }
+            let message = localizedError(error)
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.focusActionError = message
+            }
+            if epoch == sessionEpoch, focusActionError == nil {
+                focusActionError = message
+            }
+            return false
+        }
+    }
+
+    func uploadAttachment(name: String, contentType: String, data: Data) async -> UploadResponse? {
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else { return nil }
+        do {
+            let response = try await client.uploadFile(name: name, contentType: contentType, body: data)
+            guard epoch == sessionEpoch, !Task.isCancelled else { return nil }
+            return response
+        } catch {
+            return nil
+        }
+    }
+
+    func updateSetting(key: String, value: JSONValue) async -> Bool {
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else {
+            settingsError = localized("errors.unauthorized")
+            return false
+        }
+        do {
+            let response = try await client.writeSettings(values: [key: value])
+            guard epoch == sessionEpoch, !Task.isCancelled else { return false }
+            applySettingsResponse(response)
+            return true
+        } catch {
+            guard epoch == sessionEpoch else { return false }
+            if error is CancellationError || Task.isCancelled { return false }
+            let message = localizedError(error)
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.settingsError = message
+            }
+            if epoch == sessionEpoch, settingsError == nil {
+                settingsError = message
+            }
+            return false
+        }
+    }
+
+    func deleteSetting(key: String) async -> Bool {
+        let epoch = sessionEpoch
+        guard let client = await currentAuthorizedClient() else {
+            settingsError = localized("errors.unauthorized")
+            return false
+        }
+        do {
+            let response = try await client.deleteSetting(key: key)
+            guard epoch == sessionEpoch, !Task.isCancelled else { return false }
+            applySettingsResponse(response)
+            return true
+        } catch {
+            guard epoch == sessionEpoch else { return false }
+            if error is CancellationError || Task.isCancelled { return false }
+            let message = localizedError(error)
+            await handleFailure(error, epoch: epoch) { [weak self] message in
+                self?.settingsError = message
+            }
+            if epoch == sessionEpoch, settingsError == nil {
+                settingsError = message
+            }
+            return false
+        }
+    }
+
     func loadFocusDetail(id: String) async {
         let generation = UUID()
         focusDetailGeneration = generation
@@ -793,6 +1004,58 @@ final class AppModel {
                 await self.loadFocusDetail(id: id)
             }
         }
+    }
+
+    private func applySettingsResponse(_ response: SettingsResponse) {
+        settingsResponse = response
+        serverAppearance = CtrlAppearance(settings: response)
+        settingsError = nil
+        noteSuccess()
+    }
+
+    private func bilingual(_ zh: String, _ en: String) -> String {
+        effectiveLanguage == .zhCN ? zh : en
+    }
+
+    private func focusCreateBody(clean: String, roleId: String?, machineId: String?, cwd: String?) -> [String: JSONValue] {
+        let role = roleId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let machineRaw = machineId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let workdir = cwd?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let remote = !machineRaw.isEmpty && machineRaw != "local"
+        let actorPath = !role.isEmpty || !workdir.isEmpty || remote
+        let title = Self.focusTitleFor(clean)
+        if actorPath {
+            let stages: [JSONValue] = effectiveLanguage == .zhCN
+                ? [.string("执行"), .string("验收")]
+                : [.string("Execute"), .string("Verify")]
+            var body: [String: JSONValue] = [
+                "title": .string(title),
+                "goal": .string(clean),
+                "stages": .array(stages),
+                "machine": .string(machineRaw.isEmpty ? "local" : machineRaw)
+            ]
+            if !role.isEmpty {
+                body["role"] = .string(role)
+            }
+            if !workdir.isEmpty {
+                body["cwd"] = .string(workdir)
+            }
+            return body
+        }
+        return [
+            "text": .string(clean),
+            "title": .string(title)
+        ]
+    }
+
+    private static func focusOneLine(_ text: String) -> String {
+        text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    private static func focusTitleFor(_ text: String) -> String {
+        let line = focusOneLine(text)
+        guard line.count > 60 else { return line }
+        return String(line.prefix(59)) + "…"
     }
 
     private static func makeTokenStore() -> KeychainTokenStore {
@@ -1184,6 +1447,10 @@ final class AppModel {
         focusEvents = nil
         isLoadingFocusDetail = false
         focusDetailError = nil
+        focusCreateError = nil
+        isCreatingFocus = false
+        agentSendError = nil
+        isSendingAgentMessage = false
         agentEvents = []
         timelineItems = []
         agentEventsTotal = 0

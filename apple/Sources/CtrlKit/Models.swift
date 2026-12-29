@@ -254,6 +254,13 @@ public struct FocusItem: Codable, Equatable, Sendable {
     public var children: [String]?
     public var stats: JSONValue?
     public var usage: JSONValue?
+    public var questions: JSONValue?
+    public var blockedBy: JSONValue?
+    public var asking: Bool?
+    public var ready: Bool?
+    public var noticeSeq: Int?
+    public var source: String?
+    public var jobs: JSONValue?
 
     public init(
         id: String,
@@ -277,7 +284,14 @@ public struct FocusItem: Codable, Equatable, Sendable {
         unread: Bool? = nil,
         children: [String]? = nil,
         stats: JSONValue? = nil,
-        usage: JSONValue? = nil
+        usage: JSONValue? = nil,
+        questions: JSONValue? = nil,
+        blockedBy: JSONValue? = nil,
+        asking: Bool? = nil,
+        ready: Bool? = nil,
+        noticeSeq: Int? = nil,
+        source: String? = nil,
+        jobs: JSONValue? = nil
     ) {
         self.id = id
         self.text = text
@@ -301,6 +315,13 @@ public struct FocusItem: Codable, Equatable, Sendable {
         self.children = children
         self.stats = stats
         self.usage = usage
+        self.questions = questions
+        self.blockedBy = blockedBy
+        self.asking = asking
+        self.ready = ready
+        self.noticeSeq = noticeSeq
+        self.source = source
+        self.jobs = jobs
     }
 }
 

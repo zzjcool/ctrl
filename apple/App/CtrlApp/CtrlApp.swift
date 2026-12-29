@@ -11,7 +11,7 @@ struct CtrlApp: App {
         WindowGroup {
             rootContent
         }
-        .defaultSize(width: 1180, height: 760)
+        .defaultSize(width: 1280, height: 900)
         .windowResizability(.contentMinSize)
         .commands {
             CtrlAppCommands(model: model, commands: commands)
@@ -43,6 +43,10 @@ struct CtrlAppCommands: Commands {
     let model: AppModel
     let commands: AppCommands
 
+    private func title(for section: AppSection) -> String {
+        section.displayTitle(language: model.effectiveLanguage)
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .newItem) {}
         CommandGroup(replacing: .appSettings) {
@@ -69,14 +73,39 @@ struct CtrlAppCommands: Commands {
                 commands.select(.sessions)
             }
             .keyboardShortcut("1", modifiers: .command)
-            Button(model.localized("nav.focus")) {
+            Button(title(for: .focus)) {
                 commands.select(.focus)
             }
             .keyboardShortcut("2", modifiers: .command)
-            Button(model.localized("nav.settings")) {
+            Button(title(for: .settings)) {
                 commands.select(.settings)
             }
             .keyboardShortcut("3", modifiers: .command)
+            Divider()
+            Button(title(for: .roles)) {
+                commands.select(.roles)
+            }
+            .keyboardShortcut("4", modifiers: .command)
+            Button(title(for: .machines)) {
+                commands.select(.machines)
+            }
+            .keyboardShortcut("5", modifiers: .command)
+            Button(title(for: .capabilities)) {
+                commands.select(.capabilities)
+            }
+            .keyboardShortcut("6", modifiers: .command)
+            Button(title(for: .triggers)) {
+                commands.select(.triggers)
+            }
+            .keyboardShortcut("7", modifiers: .command)
+            Button(title(for: .memory)) {
+                commands.select(.memory)
+            }
+            .keyboardShortcut("8", modifiers: .command)
+            Button(title(for: .observe)) {
+                commands.select(.observe)
+            }
+            .keyboardShortcut("9", modifiers: .command)
         }
     }
 }

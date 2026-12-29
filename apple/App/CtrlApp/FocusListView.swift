@@ -3,281 +3,347 @@ import SwiftUI
 import Foundation
 import CtrlKit
 
-private enum FocusStateFilter: String, CaseIterable, Identifiable {
-    case all
-    case running
-    case waiting
-    case done
-
-    var id: String { rawValue }
-
-    var labelKey: String {
-        switch self {
-        case .all:
-            return "focus.filterAll"
-        case .running:
-            return "focus.filterRunning"
-        case .waiting:
-            return "focus.filterWaiting"
-        case .done:
-            return "focus.filterDone"
-        }
-    }
-}
-
-private enum FocusStateBucket {
-    case running
-    case waiting
-    case done
-    case other
-
-    static func bucket(for state: String) -> FocusStateBucket {
-        switch state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "active", "running", "doing", "in_progress", "in-progress":
-            return .running
-        case "blocked", "waiting", "waiting_human", "waiting-human", "blocked_user", "ask_user", "review":
-            return .waiting
-        case "done", "completed", "closed":
-            return .done
-        default:
-            return .other
-        }
-    }
-}
-
-private struct FocusSectionGroup: Identifiable {
-    let id: String
-    let title: String
-    let items: [FocusItem]
-}
-
 private struct FocusRowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.92 : 1)
+            .opacity(configuration.isPressed ? 0.94 : 1)
     }
+}
+
+private struct FocusGroups {
+    var waiting: [FocusItem] = []
+    var running: [FocusItem] = []
+    var queued: [FocusItem] = []
+    var review: [FocusItem] = []
+    var unread: [FocusItem] = []
+    var rest: [FocusItem] = []
+}
+
+private struct FocusFinishedPage: Decodable {
+    let items: [FocusItem]?
+    let total: Int?
 }
 
 struct FocusListView: View {
     var selectedID: String? = nil
     var onSelect: ((String) -> Void)? = nil
+    var onClose: (() -> Void)? = nil
     var embedded: Bool = false
+
     @Environment(AppModel.self) private var model
     @Environment(AppCommands.self) private var commands
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
-    @State private var query = ""
-    @State private var unreadOnly = false
-    @State private var selectedMachine: String? = nil
-    @State private var stateFilter: FocusStateFilter = .all
-    @FocusState private var searchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
-    init(selectedID: String? = nil, onSelect: ((String) -> Void)? = nil, embedded: Bool = false) {
+    @State private var query = ""
+    @State private var selectedMachine: String? = nil
+    @State private var machines: [FocusListMachine] = []
+    @State private var roles: [FocusListRole] = []
+    @State private var optionsLoaded = false
+
+    @State private var addTitle = ""
+    @State private var addRoleId = ""
+    @State private var addMachineId = "local"
+    @State private var addCwd = ""
+    @State private var localCreateError: String? = nil
+
+    @State private var doneItems: [FocusItem] = []
+    @State private var doneTotal: Int? = nil
+    @State private var doneLoaded = false
+    @State private var doneLoading = false
+    @State private var doneError = false
+    @State private var doneExpanded = false
+    @State private var didStartLoad = false
+
+    @State private var ackAllBusy = false
+    @State private var ackAllError: String? = nil
+    @State private var focusExtras: [String: FocusListExtra] = [:]
+
+    @FocusState private var searchFocused: Bool
+    @FocusState private var addTitleFocused: Bool
+
+    init(
+        selectedID: String? = nil,
+        onSelect: ((String) -> Void)? = nil,
+        onClose: (() -> Void)? = nil,
+        embedded: Bool = false
+    ) {
         self.selectedID = selectedID
         self.onSelect = onSelect
+        self.onClose = onClose
         self.embedded = embedded
     }
 
-    var body: some View {
-        scrollContent
-        .navigationTitle(model.localized("focus.title"))
-        .task {
-            if model.focuses.isEmpty && !model.isLoadingFocuses && model.focusListError == nil {
-                await model.loadFocuses()
-            }
-        }
-        .task(id: commands.pendingFind) {
-            guard commands.pendingFind else { return }
-            #if os(macOS)
-            try? await Task.sleep(nanoseconds: 50_000_000)
-            searchFocused = true
-            #endif
-            commands.pendingFind = false
-        }
+    private var language: CtrlLanguage {
+        model.effectiveLanguage
     }
 
-    private var scrollContent: some View {
+    private var pageColor: Color {
+        CtrlDesign.page(palette: palette, dark: dark)
+    }
+
+    private var fgColor: Color {
+        CtrlDesign.color("fg", palette: palette, dark: dark)
+    }
+
+    private var mutedColor: Color {
+        CtrlDesign.color("fg-muted", palette: palette, dark: dark)
+    }
+
+    private var faintColor: Color {
+        CtrlDesign.color("fg-faint", palette: palette, dark: dark)
+    }
+
+    private var lineColor: Color {
+        CtrlDesign.color("line", palette: palette, dark: dark)
+    }
+
+    private var lineStrongColor: Color {
+        CtrlDesign.color("line-strong", palette: palette, dark: dark)
+    }
+
+    private var accentColor: Color {
+        CtrlDesign.color("accent", palette: palette, dark: dark)
+    }
+
+    private var onAccentColor: Color {
+        CtrlDesign.color("on-accent", palette: palette, dark: dark)
+    }
+
+    private var insetColor: Color {
+        CtrlDesign.color("panel-2", palette: palette, dark: dark)
+    }
+
+    private var useStackedLocation: Bool {
+        #if os(iOS)
+        return horizontalSizeClass == .compact
+        #else
+        return false
+        #endif
+    }
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var isSearching: Bool {
+        !trimmedQuery.isEmpty
+    }
+
+    private var isFiltering: Bool {
+        isSearching || selectedMachine != nil
+    }
+
+    private var searchTokens: [String] {
+        let normalized = FocusListFormat.normalizedSearch(trimmedQuery)
+        guard !normalized.isEmpty else { return [] }
+        return normalized.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    }
+
+    private var unreadDeliveredIDs: [String] {
+        model.focuses.filter { FocusListState.isUnreadDelivered($0) }.map(\.id)
+    }
+
+    private var unreadIDsKey: String {
+        unreadDeliveredIDs.sorted().joined(separator: ",")
+    }
+
+    var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: CtrlDesign.s3) {
-                if !embedded {
-                    pageHeader
-                }
-                searchBox
-                filterBar
-                if model.isOffline {
-                    OfflineBanner {
-                        Task { await model.loadFocuses() }
-                    }
-                }
-                if let error = model.focusListError, !error.isEmpty {
-                    ErrorBanner(message: error, retry: {
-                        Task { await model.loadFocuses() }
-                    })
-                }
-                focusContent
+            VStack(alignment: .leading, spacing: 8) {
+                searchField
+                machineFilterRow
+                addForm
+                content
             }
-            .frame(maxWidth: CtrlDesign.contentMax, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.horizontal, CtrlDesign.listPadding)
-            .padding(.top, CtrlDesign.s4)
-            .padding(.bottom, CtrlDesign.s7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 32)
         }
-        .background(CtrlDesign.page(palette: palette, dark: dark))
+        .background(pageColor)
         .ctrlScrollEdgeEffect()
         .ctrlDismissKeyboardOnScroll()
         .refreshable {
+            await reloadAll()
+        }
+        .task {
+            await initialLoad()
+        }
+        .task(id: unreadIDsKey) {
+            await loadUnreadExtras()
+        }
+        .task(id: commands.pendingFind) {
+            guard commands.pendingFind else { return }
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            searchFocused = true
+            commands.pendingFind = false
+        }
+        .onChange(of: addRoleId) { _, _ in
+            normalizeAddMachineSelection()
+        }
+        .onChange(of: addTitle) { _, _ in
+            if localCreateError != nil {
+                localCreateError = nil
+            }
+        }
+        .onChange(of: query) { _, newValue in
+            let searching = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            guard searching else { return }
+            if !doneLoaded && !doneLoading {
+                Task { await loadDoneItems() }
+            }
+            if !filteredDoneFocuses.isEmpty && !doneExpanded {
+                doneExpanded = true
+            }
+        }
+    }
+
+    @MainActor
+    private func initialLoad() async {
+        if model.focuses.isEmpty && !model.isLoadingFocuses && model.focusListError == nil {
             await model.loadFocuses()
         }
+        didStartLoad = true
+        await loadFormOptions()
+        await loadDoneItems()
     }
 
-    private var pageHeader: some View {
-        HStack(alignment: .center, spacing: CtrlDesign.s3) {
-            if onSelect != nil {
-                CtrlIconTile(systemName: "checklist", token: "series-4", size: 38)
-                HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.s2) {
-                    Text(model.localized("focus.title"))
-                        .ctrlFont(.display)
-                        .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    countBadge
-                }
-            } else {
-                countBadge
-            }
-            Spacer(minLength: CtrlDesign.s2)
-            CtrlIconButton(
-                systemName: "arrow.clockwise",
-                accessibilityLabel: model.localized("accessibility.refreshButton"),
-                action: {
-                    Task { await model.loadFocuses() }
-                }
+    @MainActor
+    private func reloadAll() async {
+        await model.loadFocuses()
+        await loadUnreadExtras()
+        await loadFormOptions(force: true)
+        await loadDoneItems(force: true)
+    }
+
+    @MainActor
+    private func loadUnreadExtras() async {
+        let ids = unreadDeliveredIDs
+        guard !ids.isEmpty else { return }
+        for id in ids where focusExtras[id] == nil {
+            if Task.isCancelled { return }
+            let encoded = CtrlAPIClient.percentEncodedRFC3986(id)
+            guard let raw = await model.webGet("/api/v1/focus/\(encoded)") else { continue }
+            let item = raw["item"]
+            let notice = item?["noticeSummary"]?.stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let delivered = item?["deliveredAt"]?.stringValue?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            focusExtras[id] = FocusListExtra(
+                noticeSummary: notice.isEmpty ? nil : notice,
+                deliveredAt: delivered.isEmpty ? nil : delivered
             )
-            .disabled(model.isLoadingFocuses)
         }
-        .frame(minHeight: 44)
     }
 
-    private var countBadge: some View {
-        Text(countText)
-            .ctrlFont(.monoMeta)
-            .monospacedDigit()
-            .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
-            .lineLimit(1)
+    private var isInitialLoading: Bool {
+        model.focuses.isEmpty
+            && model.focusListError == nil
+            && (model.isLoadingFocuses || !didStartLoad)
     }
 
-    private var countText: String {
-        if model.isLoadingFocuses && model.focuses.isEmpty {
-            return "—"
-        }
-        return "\(filteredFocuses.count) / \(model.focuses.count)"
-    }
-
-    private var searchBox: some View {
-        CtrlInputBox(palette: palette, dark: dark, focused: searchFocused) {
-            HStack(spacing: CtrlDesign.s2) {
-                Image(systemName: "magnifyingglass")
-                    .ctrlSymbol(size: 15, weight: .medium)
-                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                    .accessibilityHidden(true)
-                TextField(
-                    model.localized("focus.filterPlaceholder"),
-                    text: $query,
-                    prompt: Text(model.localized("focus.filterPlaceholder"))
-                        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                )
-                .textFieldStyle(.plain)
-                .focused($searchFocused)
-                .submitLabel(.search)
-                .accessibilityIdentifier("focus-search-field")
-                .accessibilityLabel(Text(model.localized("a11y.focusSearch")))
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .ctrlSymbol(size: CtrlDesign.iconCompact)
-                            .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("focus-search-clear")
-                    .accessibilityLabel(Text(model.localized("focus.clearSearch")))
-                } else {
-                    #if os(macOS)
-                    Text("⌘F")
-                        .ctrlFont(.monoMeta)
-                        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(CtrlDesign.inset(palette: palette, dark: dark)))
-                        .accessibilityHidden(true)
-                    #endif
-                }
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(faintColor)
+                .accessibilityHidden(true)
+            TextField(
+                "",
+                text: $query,
+                prompt: Text(FocusListString.searchPlaceholder.text(language))
+                    .foregroundStyle(faintColor)
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 16))
+            .foregroundStyle(fgColor)
+            .focused($searchFocused)
+            .submitLabel(.search)
+            .autocorrectionDisabled()
+            .onSubmit {
+                searchFocused = false
             }
-        }
-    }
-
-    private var filterBar: some View {
-        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                CtrlGlassContainer(spacing: 8) {
-                    HStack(spacing: CtrlDesign.s2) {
-                        machineFilterMenu
-                        unreadChip
-                    }
-                }
-            }
-            statusFilterRow
-        }
-    }
-
-    private var machineFilterMenu: some View {
-        Menu {
-            Button {
-                selectedMachine = nil
-            } label: {
-                machineMenuOptionLabel(
-                    model.localized("focus.allMachines"),
-                    selected: selectedMachine == nil
-                )
-            }
-            ForEach(machineLabels, id: \.self) { label in
+            .accessibilityIdentifier("focus-search-field")
+            .accessibilityLabel(Text(model.localized("a11y.focusSearch")))
+            if !query.isEmpty {
                 Button {
-                    selectedMachine = label
+                    query = ""
                 } label: {
-                    machineMenuOptionLabel(label, selected: selectedMachine == label)
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(faintColor)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("focus-search-clear")
+                .accessibilityLabel(Text(model.localized("focus.clearSearch")))
             }
-        } label: {
-            HStack(spacing: CtrlDesign.s2) {
-                Image(systemName: "desktopcomputer")
-                    .ctrlSymbol(size: 13, weight: .medium)
-                    .foregroundStyle(CtrlDesign.color("series-4", palette: palette, dark: dark))
-                    .accessibilityHidden(true)
-                Text(selectedMachine ?? model.localized("focus.allMachines"))
-                    .ctrlFont(.smallMedium)
-                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .ctrlSymbol(size: 10, weight: .semibold)
-                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                    .accessibilityHidden(true)
-            }
-            .frame(minHeight: 44, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .ctrlNativeGlassButton(.standard)
-        .accessibilityLabel(Text(model.localized("a11y.machineFilter")))
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .fill(pageColor)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .strokeBorder(searchFocused ? accentColor : lineStrongColor, lineWidth: searchFocused ? 1.5 : 1)
+                .allowsHitTesting(false)
+        )
+        .animation(CtrlDesign.animation(reduceMotion: reduceMotion, CtrlDesign.quick), value: searchFocused)
     }
 
-    private func machineMenuOptionLabel(_ title: String, selected: Bool) -> some View {
-        HStack(spacing: CtrlDesign.s2) {
+    private var machineFilterRow: some View {
+        HStack(spacing: 8) {
+            Text(model.localized("focus.machine"))
+                .font(.system(size: 12))
+                .foregroundStyle(mutedColor)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Menu {
+                Button {
+                    selectedMachine = nil
+                } label: {
+                    menuCheckLabel(model.localized("focus.allMachines"), selected: selectedMachine == nil)
+                }
+                Button {
+                    selectedMachine = "local"
+                } label: {
+                    menuCheckLabel(model.localized("focus.localMachine"), selected: selectedMachine == "local")
+                }
+                ForEach(remoteMachineOptions) { machine in
+                    Button {
+                        selectedMachine = machine.id
+                    } label: {
+                        menuCheckLabel(machine.name, selected: selectedMachine == machine.id)
+                    }
+                }
+            } label: {
+                FocusListSelectLabel(
+                    title: filterMachineTitle,
+                    height: 44,
+                    fillToken: "bg",
+                    fontSize: 16
+                )
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel(Text(model.localized("a11y.machineFilter")))
+            .accessibilityIdentifier("focus-machine-filter")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func menuCheckLabel(_ title: String, selected: Bool) -> some View {
+        HStack(spacing: 8) {
             Text(title)
             if selected {
                 Image(systemName: "checkmark")
@@ -286,105 +352,751 @@ struct FocusListView: View {
         }
     }
 
-    private var unreadChip: some View {
-        CtrlFilterChip(
-            label: model.localized("focus.filterUnread"),
-            selected: unreadOnly,
-            count: model.unreadCount > 0 ? String(model.unreadCount) : nil
-        ) {
-            unreadOnly.toggle()
+    private var filterMachineTitle: String {
+        guard let selectedMachine else {
+            return model.localized("focus.allMachines")
+        }
+        if selectedMachine == "local" {
+            return model.localized("focus.localMachine")
+        }
+        return remoteMachineOptions.first(where: { $0.id == selectedMachine })?.name ?? selectedMachine
+    }
+
+    private var addForm: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField(
+                "",
+                text: $addTitle,
+                prompt: Text(FocusListString.addPlaceholder.text(language))
+                    .foregroundStyle(faintColor)
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 16))
+            .foregroundStyle(fgColor)
+            .autocorrectionDisabled()
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(
+                RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                    .fill(pageColor)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                    .strokeBorder(addTitleFocused ? accentColor : Color.clear, lineWidth: 1)
+                    .allowsHitTesting(false)
+            )
+            .padding(.trailing, 44)
+            .focused($addTitleFocused)
+            .submitLabel(.done)
+            .onSubmit {
+                submitAdd()
+            }
+            .overlay(alignment: .trailing) {
+                Button {
+                    submitAdd()
+                } label: {
+                    Text(FocusListString.save.text(language))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(fgColor)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isCreatingFocus)
+                .opacity(model.isCreatingFocus ? 0.5 : 1)
+                .accessibilityIdentifier("focus-submit")
+            }
+            .accessibilityIdentifier("focus-add-field")
+            .accessibilityLabel(Text(FocusListString.addLabel.text(language)))
+
+            VStack(spacing: 8) {
+                roleMenu
+                machineMenu
+            }
+
+            cwdField
+
+            Text(FocusListString.locationHint.text(language))
+                .font(.system(size: 12))
+                .foregroundStyle(mutedColor)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let errorText = localCreateError ?? model.focusCreateError, !errorText.isEmpty {
+                Text(errorText)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(CtrlDesign.color("danger", palette: palette, dark: dark))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("focus-create-error")
+            }
         }
     }
 
-    private var statusFilterRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            CtrlGlassContainer(spacing: 8) {
-                HStack(spacing: CtrlDesign.s2) {
-                    ForEach(FocusStateFilter.allCases) { filter in
-                        CtrlFilterChip(
-                            label: model.localized(filter.labelKey),
-                            selected: stateFilter == filter,
-                            count: String(statusCount(for: filter))
-                        ) {
-                            stateFilter = filter
-                        }
-                    }
+    private var roleMenu: some View {
+        Menu {
+            Button {
+                addRoleId = ""
+            } label: {
+                menuCheckLabel(FocusListString.roleNone.text(language), selected: addRoleId.isEmpty)
+            }
+            ForEach(roleOptions) { role in
+                Button {
+                    addRoleId = role.id
+                } label: {
+                    menuCheckLabel(role.name, selected: addRoleId == role.id)
                 }
             }
+        } label: {
+            FocusListSelectLabel(title: selectedRoleTitle)
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(model.localized("a11y.focusFilter")))
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel(Text(language == .zhCN ? "角色" : "Role"))
+        .accessibilityIdentifier("focus-role-select")
+    }
+
+    private var machineMenu: some View {
+        Menu {
+            Button {
+                addMachineId = "local"
+            } label: {
+                menuCheckLabel(model.localized("focus.localMachine"), selected: addMachineId == "local")
+            }
+            ForEach(formMachineOptions) { machine in
+                Button {
+                    addMachineId = machine.id
+                } label: {
+                    menuCheckLabel(machine.name, selected: addMachineId == machine.id)
+                }
+            }
+        } label: {
+            FocusListSelectLabel(title: selectedFormMachineTitle)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel(Text(model.localized("focus.machine")))
+        .accessibilityIdentifier("focus-machine-select")
+    }
+
+    private var cwdField: some View {
+        TextField(
+            "",
+            text: $addCwd,
+            prompt: Text(FocusListString.cwdPlaceholder.text(language))
+                .foregroundStyle(faintColor)
+        )
+        .textFieldStyle(.plain)
+        .font(.system(size: 16))
+        .foregroundStyle(fgColor)
+        .autocorrectionDisabled()
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .fill(insetColor)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .strokeBorder(lineStrongColor, lineWidth: 1)
+                .allowsHitTesting(false)
+        )
+        .accessibilityIdentifier("focus-cwd-field")
+        .accessibilityLabel(Text(FocusListString.cwdLabel.text(language)))
+    }
+
+    private var selectedRoleTitle: String {
+        if let role = roleOptions.first(where: { $0.id == addRoleId }) {
+            return role.name
+        }
+        return FocusListString.roleNone.text(language)
+    }
+
+    private var selectedFormMachineTitle: String {
+        if addMachineId == "local" {
+            return language == .zhCN ? "本机（默认）" : "Local (default)"
+        }
+        return formMachineOptions.first(where: { $0.id == addMachineId })?.name
+            ?? remoteMachineOptions.first(where: { $0.id == addMachineId })?.name
+            ?? model.localized("focus.localMachine")
+    }
+
+    private var roleOptions: [FocusListRole] {
+        if !roles.isEmpty { return roles }
+        var seen = Set<String>()
+        var result: [FocusListRole] = []
+        for focus in model.focuses {
+            let id = focus.roleId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name = focus.roleName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !id.isEmpty, !name.isEmpty, seen.insert(id).inserted else { continue }
+            result.append(FocusListRole(id: id, name: name, machines: nil))
+        }
+        return result
+    }
+
+    private var remoteMachineOptions: [FocusListMachine] {
+        var result: [FocusListMachine] = []
+        var seenIDs = Set<String>()
+        var seenNames = Set<String>()
+        func append(_ id: String, _ name: String) {
+            let cleanID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanID.isEmpty, cleanID != "local" else { return }
+            let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let display = cleanName.isEmpty ? cleanID : cleanName
+            let nameKey = display.lowercased()
+            guard seenIDs.insert(cleanID).inserted, seenNames.insert(nameKey).inserted else { return }
+            result.append(FocusListMachine(id: cleanID, name: display))
+        }
+        for machine in machines {
+            append(machine.id, machine.name)
+        }
+        for focus in model.focuses + doneItems {
+            let key = FocusListFormat.machineKey(for: focus, language: language)
+            if key == "local" { continue }
+            let apiName = machines.first(where: { $0.id == key })?.name
+            let focusName = focus.machineName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name = apiName ?? (focusName.isEmpty ? key : focusName)
+            append(key, name)
+        }
+        return result
+    }
+
+    private var formMachineOptions: [FocusListMachine] {
+        let all = remoteMachineOptions
+        guard let role = roleOptions.first(where: { $0.id == addRoleId }), let allowed = role.machines else {
+            return all
+        }
+        let allowedSet = Set(allowed)
+        return all.filter { allowedSet.contains($0.id) }
+    }
+
+    private func normalizeAddMachineSelection() {
+        guard addMachineId != "local" else { return }
+        if !formMachineOptions.contains(where: { $0.id == addMachineId }) {
+            addMachineId = "local"
+        }
+    }
+
+    private func parseMachines(_ raw: JSONValue?) -> [FocusListMachine] {
+        guard let raw, !raw.isNull else { return [] }
+        let rows = raw["machines"]?.arrayValue ?? raw.arrayValue ?? []
+        var result: [FocusListMachine] = []
+        var seen = Set<String>()
+        for row in rows {
+            guard let id = row["id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+                continue
+            }
+            let nameRaw = row["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name = nameRaw.isEmpty ? id : nameRaw
+            if seen.insert(id).inserted {
+                result.append(FocusListMachine(id: id, name: name))
+            }
+        }
+        return result
+    }
+
+    private func parseRoles(_ raw: JSONValue?) -> [FocusListRole] {
+        guard let raw, !raw.isNull else { return [] }
+        let rows = raw["roles"]?.arrayValue ?? raw.arrayValue ?? []
+        var result: [FocusListRole] = []
+        var seen = Set<String>()
+        for row in rows {
+            guard let id = row["id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+                continue
+            }
+            let nameRaw = row["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let name = nameRaw.isEmpty ? id : nameRaw
+            var allowedMachines: [String]? = nil
+            if let machineArray = row["machines"]?.arrayValue {
+                allowedMachines = machineArray.compactMap { entry in
+                    let value = entry.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    return value.isEmpty ? nil : value
+                }
+            }
+            if seen.insert(id).inserted {
+                result.append(FocusListRole(id: id, name: name, machines: allowedMachines))
+            }
+        }
+        return result
+    }
+
+    @MainActor
+    private func loadFormOptions(force: Bool = false) async {
+        if optionsLoaded && !force { return }
+        let machinesRaw: JSONValue? = await model.webGet("/api/v1/machines")
+        let rolesRaw: JSONValue? = await model.webGet("/api/v1/roles")
+        if let machinesRaw, !machinesRaw.isNull {
+            machines = parseMachines(machinesRaw)
+        }
+        if let rolesRaw, !rolesRaw.isNull {
+            roles = parseRoles(rolesRaw)
+        }
+        optionsLoaded = true
+        normalizeAddMachineSelection()
+    }
+
+    private func decodeFinishedPage(_ raw: JSONValue?) -> (items: [FocusItem], total: Int?)? {
+        guard let raw, !raw.isNull else { return nil }
+        guard let data = try? JSONEncoder().encode(raw) else { return nil }
+        guard let page = try? JSONDecoder().decode(FocusFinishedPage.self, from: data) else { return nil }
+        return (page.items ?? [], page.total)
+    }
+
+    @MainActor
+    private func loadDoneItems(force: Bool = false) async {
+        guard !doneLoading else { return }
+        if doneLoaded && !force { return }
+        guard let client = await model.webClient() else {
+            doneError = true
+            return
+        }
+        doneLoading = true
+        doneError = false
+        defer { doneLoading = false }
+        do {
+            let request = client.buildRequest(
+                method: "GET",
+                path: "/api/v1/focus",
+                query: [
+                    URLQueryItem(name: "view", value: "finished"),
+                    URLQueryItem(name: "limit", value: "50")
+                ]
+            )
+            let raw = try await client.send(request, decoding: JSONValue.self)
+            guard let page = decodeFinishedPage(raw) else {
+                doneError = true
+                return
+            }
+            doneItems = page.items
+            doneTotal = page.total
+            doneLoaded = true
+            doneError = false
+            if isSearching && !filteredDoneFocuses.isEmpty && !doneExpanded {
+                doneExpanded = true
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            doneError = true
+        }
+    }
+
+    private func submitAdd() {
+        Task {
+            await performSubmitAdd()
+        }
+    }
+
+    @MainActor
+    private func performSubmitAdd() async {
+        let text = addTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            localCreateError = FocusListString.enterTitle.text(language)
+            return
+        }
+        guard !model.isCreatingFocus else { return }
+        localCreateError = nil
+        let role = addRoleId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cwd = addCwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        let machine = addMachineId == "local" ? nil : addMachineId
+        let created = await model.createFocus(
+            text: text,
+            roleId: role.isEmpty ? nil : role,
+            machineId: machine,
+            cwd: cwd.isEmpty ? nil : cwd
+        )
+        if created {
+            addTitle = ""
+            addCwd = ""
+            localCreateError = nil
+            addTitleFocused = false
+        }
+    }
+
+    private func markAllRead() {
+        guard !ackAllBusy else { return }
+        Task {
+            await performAckAllUnread()
+        }
+    }
+
+    @MainActor
+    private func performAckAllUnread() async {
+        let ids = model.focuses.filter { FocusListState.isUnreadDelivered($0) }.map(\.id)
+        guard !ids.isEmpty else { return }
+        ackAllBusy = true
+        ackAllError = nil
+        defer { ackAllBusy = false }
+        if let client = await model.webClient() {
+            do {
+                _ = try await client.postJSON(path: "/api/v1/focus/ack", body: [:])
+                await model.loadFocuses()
+                await loadDoneItems(force: true)
+                return
+            } catch is CancellationError {
+                return
+            } catch {
+            }
+        }
+        for id in ids {
+            let acked = await model.performFocusAction(id: id, action: "ack")
+            if !acked {
+                let detail = model.focusActionError ?? FocusListString.errorFallback.text(language)
+                let template = FocusListString.ackFailed.text(language)
+                ackAllError = template.replacingOccurrences(of: "{0}", with: detail)
+                return
+            }
+        }
+        await loadDoneItems(force: true)
+    }
+
+    private var offlineText: String {
+        "\(model.localized("state.offline")) · \(model.localized("errors.transport"))"
+    }
+
+    private var retryTitle: String {
+        model.localized("actions.retry")
+    }
+
+    private var focusGroups: FocusGroups {
+        var groups = FocusGroups()
+        for focus in model.focuses where matchesMachine(focus) && matchesSearch(focus) {
+            if FocusListState.isUnreadDelivered(focus) {
+                groups.unread.append(focus)
+                continue
+            }
+            switch FocusListState.kind(focus.state) {
+            case .waiting:
+                groups.waiting.append(focus)
+            case .doing:
+                groups.running.append(focus)
+            case .queued:
+                groups.queued.append(focus)
+            case .review:
+                groups.review.append(focus)
+            case .done, .dropped, .failed:
+                break
+            case .blocked, .open, .paused, .other:
+                groups.rest.append(focus)
+            }
+        }
+        groups.unread.sort { unreadSortKey($0) > unreadSortKey($1) }
+        return groups
+    }
+
+    private func unreadSortKey(_ focus: FocusItem) -> String {
+        if let delivered = focusExtras[focus.id]?.deliveredAt, !delivered.isEmpty {
+            return delivered
+        }
+        return focus.updatedAt ?? ""
+    }
+
+    private var fallbackFinishedFocuses: [FocusItem] {
+        model.focuses.filter { focus in
+            FocusListState.isFinished(focus.state) && !FocusListState.isUnreadDelivered(focus)
+        }
+    }
+
+    private var mergedDoneFocuses: [FocusItem] {
+        let unreadIDs = Set(model.focuses.filter { FocusListState.isUnreadDelivered($0) }.map(\.id))
+        let activeIDs = Set(model.focuses.filter { !FocusListState.isFinished($0.state) }.map(\.id))
+        var seen = Set<String>()
+        var result: [FocusItem] = []
+        for item in doneItems + fallbackFinishedFocuses {
+            guard FocusListState.isFinished(item.state) else { continue }
+            guard !unreadIDs.contains(item.id), !activeIDs.contains(item.id) else { continue }
+            if seen.insert(item.id).inserted {
+                result.append(item)
+            }
+        }
+        return result
+    }
+
+    private var filteredDoneFocuses: [FocusItem] {
+        mergedDoneFocuses.filter { matchesMachine($0) && matchesSearch($0) }
+    }
+
+    private var doneSectionCount: Int {
+        if isFiltering {
+            return filteredDoneFocuses.count
+        }
+        if doneLoaded || doneTotal != nil {
+            return max(doneTotal ?? 0, mergedDoneFocuses.count)
+        }
+        return fallbackFinishedFocuses.count
+    }
+
+    private var hasVisibleContent: Bool {
+        let groups = focusGroups
+        return !groups.waiting.isEmpty
+            || !groups.running.isEmpty
+            || !groups.queued.isEmpty
+            || !groups.review.isEmpty
+            || !groups.unread.isEmpty
+            || !groups.rest.isEmpty
+            || doneSectionCount > 0
+    }
+
+    private func matchesMachine(_ focus: FocusItem) -> Bool {
+        guard let selected = selectedMachine else { return true }
+        let key = FocusListFormat.machineKey(for: focus, language: language)
+        if selected == "local" {
+            return key == "local"
+        }
+        if key == selected { return true }
+        let focusId = focus.machineId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !focusId.isEmpty { return focusId == selected }
+        if let option = remoteMachineOptions.first(where: { $0.id == selected }) {
+            let focusName = focus.machineName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return !focusName.isEmpty && (focusName == option.name || focusName == selected)
+        }
+        return false
+    }
+
+    private func matchesSearch(_ focus: FocusItem) -> Bool {
+        let tokens = searchTokens
+        guard !tokens.isEmpty else { return true }
+        var haystack = FocusListFormat.searchText(for: focus, language: language)
+        if let summary = focusExtras[focus.id]?.noticeSummary, !summary.isEmpty {
+            haystack += "\n" + FocusListFormat.normalizedSearch(summary)
+        }
+        return tokens.allSatisfy { haystack.contains($0) }
     }
 
     @ViewBuilder
-    private var focusContent: some View {
-        if model.isLoadingFocuses && model.focuses.isEmpty {
-            VStack(spacing: CtrlDesign.s3) {
-                ForEach(0..<4, id: \.self) { _ in
-                    CtrlSkeletonCard()
-                }
-            }
-            .padding(.top, CtrlDesign.s1)
-        } else if model.focuses.isEmpty {
-            CtrlEmptyState(
-                systemImage: "checklist",
-                token: "series-4",
-                title: model.localized("focus.empty"),
-                message: model.localized("focus.pullRefresh"),
-                actionTitle: model.localized("actions.retry"),
-                action: {
-                    Task { await model.loadFocuses() }
-                }
+    private var content: some View {
+        if isInitialLoading {
+            loadingContent
+        } else if !hasVisibleContent {
+            emptyContent
+        } else {
+            groupsContent
+        }
+    }
+
+    private var loadingContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            groupHeading(FocusListString.runningLoading.text(language), colorToken: "fg-faint")
+            FocusListSkeletonRow(showWorkers: true)
+            groupHeading(FocusListString.reviewLoading.text(language), colorToken: "fg-faint")
+                .padding(.top, 4)
+            FocusListSkeletonRow()
+        }
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private var emptyContent: some View {
+        if model.focuses.isEmpty, let error = model.focusListError, !error.isEmpty {
+            FocusListPanelNote(
+                text: error,
+                isFail: true,
+                actionTitle: retryTitle,
+                action: { Task { await reloadAll() } }
             )
-        } else if filteredFocuses.isEmpty {
-            CtrlEmptyState(
-                systemImage: "magnifyingglass",
-                token: "fg-muted",
-                title: model.localized("focus.noMatch"),
-                actionTitle: model.localized(clearActionKey),
-                action: {
-                    resetFilters()
-                }
+        } else if model.focuses.isEmpty && model.isOffline {
+            FocusListPanelNote(
+                text: offlineText,
+                actionTitle: retryTitle,
+                action: { Task { await reloadAll() } }
+            )
+        } else if isSearching {
+            FocusListPanelEmpty(
+                text: FocusListString.noMatch(trimmedQuery, language),
+                actionTitle: model.localized("focus.clearSearch"),
+                action: { query = "" }
+            )
+        } else if selectedMachine != nil {
+            FocusListPanelEmpty(
+                text: FocusListString.noFocusOnThisMachine.text(language),
+                actionTitle: FocusListString.viewAllMachines.text(language),
+                action: { selectedMachine = nil }
             )
         } else {
-            VStack(alignment: .leading, spacing: CtrlDesign.s4) {
-                ForEach(focusGroups) { group in
-                    VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-                        CtrlSectionHeader(
-                            title: group.title,
-                            count: "\(group.items.count)",
-                            token: groupToken(group.id)
-                        )
-                        ForEach(group.items, id: \.id) { focus in
-                            focusCard(focus)
-                        }
+            FocusListPanelEmpty(text: FocusListString.empty.text(language))
+        }
+    }
+
+    private var groupsContent: some View {
+        let groups = focusGroups
+        return VStack(alignment: .leading, spacing: 12) {
+            if let error = model.focusListError, !error.isEmpty {
+                FocusListPanelNote(
+                    text: error,
+                    isFail: true,
+                    actionTitle: retryTitle,
+                    action: { Task { await reloadAll() } }
+                )
+            }
+            if model.isOffline {
+                FocusListPanelNote(
+                    text: offlineText,
+                    actionTitle: retryTitle,
+                    action: { Task { await reloadAll() } }
+                )
+            }
+            if !groups.waiting.isEmpty {
+                groupSection(FocusListString.waitingGroup.text(language), items: groups.waiting)
+            }
+            if !groups.running.isEmpty {
+                groupSection(FocusListString.runningGroup.text(language), items: groups.running)
+            }
+            if !groups.queued.isEmpty {
+                groupSection(FocusListString.queuedGroup.text(language), items: groups.queued)
+            }
+            if !groups.review.isEmpty {
+                groupSection(FocusListString.reviewGroup.text(language), items: groups.review)
+            }
+            if !groups.unread.isEmpty {
+                unreadSection(groups.unread)
+            }
+            if !groups.rest.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(groups.rest, id: \.id) { focus in
+                        focusCard(focus)
                     }
+                }
+            }
+            if doneSectionCount > 0 || doneExpanded {
+                doneSection
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func groupHeading(_ title: String, colorToken: String = "fg-muted") -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+            .foregroundStyle(CtrlDesign.color(colorToken, palette: palette, dark: dark))
+            .lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func groupSection(_ title: String, items: [FocusItem]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            groupHeading("\(title) \(items.count)")
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(items, id: \.id) { focus in
+                    focusCard(focus)
                 }
             }
         }
     }
 
-    private func groupToken(_ id: String) -> String {
-        switch id {
-        case "waiting", "waitingHuman":
-            return "danger"
-        case "running":
-            return "accent"
-        case "done":
-            return "conn-ok"
-        case "all":
-            return "accent"
-        default:
-            return "fg-muted"
+    private func unreadSection(_ items: [FocusItem]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                groupHeading("\(FocusListString.unreadGroup.text(language)) \(items.count)")
+                Spacer(minLength: 0)
+                Button {
+                    markAllRead()
+                } label: {
+                    Text(FocusListString.markAllRead.text(language))
+                        .font(.system(size: 12))
+                        .foregroundStyle(mutedColor)
+                        .frame(minHeight: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(ackAllBusy)
+                .opacity(ackAllBusy ? 0.5 : 1)
+                .accessibilityIdentifier("focus-unread-all")
+            }
+            if let ackAllError, !ackAllError.isEmpty {
+                FocusListPanelNote(text: ackAllError, isFail: true)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(items, id: \.id) { focus in
+                    focusCard(focus)
+                }
+            }
+        }
+    }
+
+    private var doneTitle: String {
+        language == .zhCN ? "已完成 \(doneSectionCount)" : "Done: \(doneSectionCount)"
+    }
+
+    private var doneSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                toggleDone()
+            } label: {
+                HStack(alignment: .center, spacing: 8) {
+                    groupHeading(doneTitle, colorToken: "fg-muted")
+                    Spacer(minLength: 0)
+                    Text((doneExpanded ? FocusListString.collapse : FocusListString.expand).text(language))
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(faintColor)
+                }
+                .frame(minHeight: 32)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("focus-done-toggle")
+            .accessibilityValue(Text(doneExpanded ? FocusListString.collapse.text(language) : FocusListString.expand.text(language)))
+
+            if doneExpanded {
+                if !filteredDoneFocuses.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(filteredDoneFocuses, id: \.id) { focus in
+                            focusCard(focus, isDone: true)
+                        }
+                    }
+                    if doneError {
+                        FocusListPanelNote(
+                            text: FocusListString.doneLoadError.text(language),
+                            actionTitle: retryTitle,
+                            action: { Task { await loadDoneItems(force: true) } }
+                        )
+                    }
+                    if doneLoaded && !doneLoading && !doneError && doneSectionCount <= mergedDoneFocuses.count {
+                        Text(FocusListString.allLoaded.text(language))
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(faintColor)
+                            .padding(.top, 4)
+                    }
+                } else if doneLoading {
+                    FocusListSkeletonRow()
+                } else if doneError {
+                    FocusListPanelNote(
+                        text: FocusListString.doneLoadError.text(language),
+                        actionTitle: retryTitle,
+                        action: { Task { await loadDoneItems(force: true) } }
+                    )
+                }
+            }
+        }
+    }
+
+    private func toggleDone() {
+        if doneExpanded {
+            doneExpanded = false
+            return
+        }
+        doneExpanded = true
+        if !doneLoaded || doneError {
+            Task {
+                await loadDoneItems(force: doneError)
+            }
         }
     }
 
     @ViewBuilder
-    private func focusCard(_ focus: FocusItem) -> some View {
+    private func focusCard(_ focus: FocusItem, isDone: Bool = false) -> some View {
+        let extra = focusExtras[focus.id]
         Button {
             onSelect?(focus.id)
         } label: {
-            FocusRow(focus: focus, selected: selectedID == focus.id)
+            FocusRow(
+                focus: focus,
+                selected: selectedID == focus.id,
+                isDone: isDone,
+                summaryOverride: extra?.noticeSummary,
+                timeOverride: extra?.deliveredAt
+            )
         }
         .buttonStyle(FocusRowButtonStyle())
         .accessibilityIdentifier("focus-row-\(focus.id)")
@@ -397,364 +1109,6 @@ struct FocusListView: View {
                 CtrlPasteboard.copy(focus.id)
             }
         }
-    }
-
-    private var clearActionKey: String {
-        query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "focus.clearFilters"
-            : "focus.clearSearch"
-    }
-
-    private var machineLabels: [String] {
-        let localLabel = model.localized("focus.localMachine")
-        var seen = Set<String>()
-        var labels: [String] = []
-        for focus in model.focuses {
-            guard let label = AppFormat.machineLabel(focus, localLabel: localLabel) else { continue }
-            if seen.insert(label).inserted {
-                labels.append(label)
-            }
-        }
-        return labels
-    }
-
-    private var baseFilteredFocuses: [FocusItem] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let localLabel = model.localized("focus.localMachine")
-        return model.focuses.filter { focus in
-            if unreadOnly && focus.unread != true {
-                return false
-            }
-            if let selectedMachine,
-               AppFormat.machineLabel(focus, localLabel: localLabel) != selectedMachine {
-                return false
-            }
-            guard !trimmed.isEmpty else { return true }
-            let stateLabel = model.localized(AppFormat.stateKey(focus.state))
-            let haystack = [
-                AppFormat.focusTitle(focus),
-                focus.title ?? "",
-                focus.text,
-                focus.stageSummary ?? "",
-                focus.roleName ?? "",
-                focus.machineName ?? "",
-                focus.id,
-                focus.key ?? "",
-                focus.cwd ?? "",
-                stateLabel
-            ].joined(separator: " ").lowercased()
-            return haystack.contains(trimmed)
-        }
-    }
-
-    private var filteredFocuses: [FocusItem] {
-        baseFilteredFocuses.filter { focus in
-            switch stateFilter {
-            case .all:
-                return true
-            case .running:
-                return FocusStateBucket.bucket(for: focus.state) == .running
-            case .waiting:
-                return FocusStateBucket.bucket(for: focus.state) == .waiting
-            case .done:
-                return FocusStateBucket.bucket(for: focus.state) == .done
-            }
-        }
-    }
-
-    private func statusCount(for filter: FocusStateFilter) -> Int {
-        let items = baseFilteredFocuses
-        switch filter {
-        case .all:
-            return items.count
-        case .running:
-            return items.filter { FocusStateBucket.bucket(for: $0.state) == .running }.count
-        case .waiting:
-            return items.filter { FocusStateBucket.bucket(for: $0.state) == .waiting }.count
-        case .done:
-            return items.filter { FocusStateBucket.bucket(for: $0.state) == .done }.count
-        }
-    }
-
-    private var focusGroups: [FocusSectionGroup] {
-        let items = filteredFocuses
-        if stateFilter != .all {
-            guard !items.isEmpty else { return [] }
-            return [
-                FocusSectionGroup(
-                    id: stateFilter.rawValue,
-                    title: model.localized(stateFilter.labelKey),
-                    items: items
-                )
-            ]
-        }
-        let waiting = items.filter { FocusStateBucket.bucket(for: $0.state) == .waiting }
-        let running = items.filter { FocusStateBucket.bucket(for: $0.state) == .running }
-        let done = items.filter { FocusStateBucket.bucket(for: $0.state) == .done }
-        let other = items.filter { FocusStateBucket.bucket(for: $0.state) == .other }
-        var groups: [FocusSectionGroup] = []
-        if !waiting.isEmpty {
-            groups.append(
-                FocusSectionGroup(
-                    id: "waiting",
-                    title: model.localized("state.waitingHuman"),
-                    items: waiting
-                )
-            )
-        }
-        if !running.isEmpty {
-            groups.append(
-                FocusSectionGroup(
-                    id: "running",
-                    title: model.localized("state.running"),
-                    items: running
-                )
-            )
-        }
-        if !done.isEmpty {
-            groups.append(
-                FocusSectionGroup(
-                    id: "done",
-                    title: model.localized("state.done"),
-                    items: done
-                )
-            )
-        }
-        if !other.isEmpty {
-            groups.append(
-                FocusSectionGroup(
-                    id: "other",
-                    title: model.localized("focus.items"),
-                    items: other
-                )
-            )
-        }
-        return groups
-    }
-
-    private func resetFilters() {
-        query = ""
-        selectedMachine = nil
-        stateFilter = .all
-        unreadOnly = false
-        searchFocused = false
-    }
-}
-
-struct FocusRow: View {
-    let focus: FocusItem
-    var selected: Bool = false
-    @Environment(AppModel.self) private var model
-    @Environment(\.ctrlPalette) private var palette
-    @Environment(\.ctrlDark) private var dark
-    @State private var hovered = false
-
-    var body: some View {
-        HStack(spacing: 0) {
-            if isWaiting {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(CtrlDesign.color("danger", palette: palette, dark: dark))
-                    .frame(width: 3)
-                    .padding(.vertical, CtrlDesign.s3)
-            }
-            VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-                HStack(alignment: .top, spacing: CtrlDesign.s2) {
-                    CtrlIconTile(systemName: stateIcon, token: stateToken, size: 32)
-                    VStack(alignment: .leading, spacing: CtrlDesign.s1) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(AppFormat.focusTitle(focus))
-                                .ctrlFont(focus.unread == true ? .heading : .bodyMedium)
-                                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if focus.unread == true {
-                                Circle()
-                                    .fill(CtrlDesign.color("accent", palette: palette, dark: dark))
-                                    .frame(width: 6, height: 6)
-                                    .accessibilityLabel(Text(model.localized("a11y.unreadBadge")))
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        if let summary = AppFormat.focusSummary(focus) {
-                            Text(summary)
-                                .ctrlFont(.small)
-                                .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-                metadataBlock
-                    .padding(.leading, 40)
-            }
-            .padding(CtrlDesign.s3)
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(CtrlDesign.card(palette: palette, dark: dark))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(
-                            selected
-                                ? CtrlDesign.color("accent", palette: palette, dark: dark).opacity(0.12)
-                                : (hovered ? CtrlDesign.wash("fg", 0.03, palette: palette, dark: dark) : Color.clear)
-                        )
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(
-                    selected
-                        ? CtrlDesign.color("accent", palette: palette, dark: dark).opacity(0.65)
-                        : CtrlDesign.color("line", palette: palette, dark: dark),
-                    lineWidth: selected ? 1 : 0.5
-                )
-                .allowsHitTesting(false)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .onHover { hovering in
-            hovered = hovering
-        }
-        .animation(CtrlDesign.quick, value: hovered)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(accessibilitySummary))
-    }
-
-    private var metadataBlock: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: CtrlDesign.s2) {
-                stateBadge
-                roleLabel
-                machineLine
-                stageLine
-                Spacer(minLength: CtrlDesign.s1)
-                timeLabel
-            }
-            VStack(alignment: .leading, spacing: CtrlDesign.s1) {
-                HStack(spacing: CtrlDesign.s2) {
-                    stateBadge
-                    roleLabel
-                    Spacer(minLength: CtrlDesign.s1)
-                    timeLabel
-                }
-                HStack(spacing: CtrlDesign.s2) {
-                    machineLine
-                    stageLine
-                }
-            }
-        }
-    }
-
-    private var stateBadge: some View {
-        CtrlStatusBadge(label: stateLabel, token: stateToken, pulsing: isRunning)
-    }
-
-    @ViewBuilder
-    private var roleLabel: some View {
-        if let role = AppFormat.roleLabel(focus) {
-            metadataLabel(systemImage: "person.fill", text: role, token: "fg-muted")
-        }
-    }
-
-    @ViewBuilder
-    private var machineLine: some View {
-        if let machine = machineLabel {
-            metadataLabel(systemImage: "desktopcomputer", text: machine, token: "fg-muted")
-        }
-    }
-
-    @ViewBuilder
-    private var stageLine: some View {
-        if let stage = stageLabel {
-            metadataLabel(systemImage: "flag.fill", text: stage, token: "fg-muted")
-        }
-    }
-
-    private func metadataLabel(systemImage: String, text: String, token: String) -> some View {
-        HStack(spacing: 3) {
-            Image(systemName: systemImage)
-                .font(.system(size: 10, weight: .medium))
-                .accessibilityHidden(true)
-            Text(text)
-                .ctrlFont(.micro)
-                .lineLimit(1)
-        }
-        .foregroundStyle(CtrlDesign.color(token, palette: palette, dark: dark))
-    }
-
-    private var timeLabel: some View {
-        HStack(spacing: 3) {
-            Image(systemName: "clock")
-                .font(.system(size: 10, weight: .medium))
-                .accessibilityHidden(true)
-            Text(AppFormat.relativeTime(focus.updatedAt, language: model.effectiveLanguage))
-                .ctrlFont(.micro)
-                .monospacedDigit()
-                .lineLimit(1)
-        }
-        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-        .layoutPriority(1)
-    }
-
-    private var stateLabel: String {
-        model.localized(AppFormat.stateKey(focus.state))
-    }
-
-    private var stateToken: String {
-        AppFormat.stateToken(focus.state)
-    }
-
-    private var isRunning: Bool {
-        FocusStateBucket.bucket(for: focus.state) == .running
-    }
-
-    private var isWaiting: Bool {
-        FocusStateBucket.bucket(for: focus.state) == .waiting
-    }
-
-    private var stateIcon: String {
-        switch FocusStateBucket.bucket(for: focus.state) {
-        case .waiting:
-            return "hand.raised.fill"
-        case .running:
-            return "bolt.fill"
-        case .done:
-            return "checkmark"
-        case .other:
-            return "circle"
-        }
-    }
-
-    private var machineLabel: String? {
-        AppFormat.machineLabel(focus, localLabel: model.localized("focus.localMachine"))
-    }
-
-    private var stageLabel: String? {
-        let value = focus.stageCurrent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return value.isEmpty ? nil : value
-    }
-
-    private var accessibilitySummary: String {
-        var parts: [String] = [AppFormat.focusTitle(focus), stateLabel]
-        if let role = AppFormat.roleLabel(focus) {
-            parts.append(role)
-        }
-        if let machine = machineLabel {
-            parts.append(machine)
-        }
-        if let stage = stageLabel {
-            parts.append(stage)
-        }
-        let relative = AppFormat.relativeTime(focus.updatedAt, language: model.effectiveLanguage)
-        if !relative.isEmpty && relative != AppFormat.dash {
-            parts.append(relative)
-        }
-        if focus.unread == true {
-            parts.append(model.localized("a11y.unreadBadge"))
-        }
-        return parts.joined(separator: ", ")
     }
 }
 #else

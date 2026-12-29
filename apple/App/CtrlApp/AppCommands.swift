@@ -17,6 +17,9 @@ final class AppCommands {
     var focusSerial = 0
 
     func select(_ section: AppSection) {
+        if section == .focus || section == .sessions {
+            requestedFocusID = nil
+        }
         requestedSection = section
         sectionSerial += 1
         #if os(macOS)
@@ -41,9 +44,9 @@ final class AppCommands {
     }
 
     func openFocus(_ id: String) {
+        select(.focus)
         requestedFocusID = id
         focusSerial += 1
-        select(.focus)
     }
 }
 #else

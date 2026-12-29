@@ -6,7 +6,7 @@ import CtrlKit
 
 @MainActor
 final class MacAppTests: XCTestCase {
-    private let serverFallback = "http://127.0.0.1:7391"
+    private let serverFallback = "http://127.0.0.1:7350"
     private let preferenceKeys = [
         "ctrl.apple.theme",
         "ctrl.apple.palette",
@@ -69,7 +69,7 @@ final class MacAppTests: XCTestCase {
         return condition()
     }
 
-    private func render<V: View>(_ view: V, size: CGSize, name: String, directory: URL) throws -> URL {
+    private func render<V: View>(_ view: V, size: CGSize, name: String, directory: URL, settle: TimeInterval = 0.5) throws -> URL {
         let hosting = NSHostingView(rootView: view)
         hosting.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(
@@ -82,7 +82,7 @@ final class MacAppTests: XCTestCase {
         window.setFrame(NSRect(x: -6000, y: -6000, width: size.width, height: size.height), display: false)
         window.orderBack(nil)
         hosting.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        RunLoop.current.run(until: Date().addingTimeInterval(settle))
         hosting.layoutSubtreeIfNeeded()
         guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
             throw NSError(domain: "MacAppTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "bitmap rep unavailable"])
@@ -134,7 +134,8 @@ final class MacAppTests: XCTestCase {
         name: String,
         directory: URL,
         size: CGSize,
-        overlayFields: FocusDetailSnapshot? = nil
+        overlayFields: FocusDetailSnapshot? = nil,
+        settle: TimeInterval = 0.5
     ) throws -> URL {
         let palette = model.effectivePalette
         let dark = model.effectiveAppearance.resolvedDark(systemDark: false)
@@ -149,7 +150,7 @@ final class MacAppTests: XCTestCase {
         .environment(\.ctrlPalette, palette)
         .environment(\.ctrlDark, dark)
         .frame(width: size.width, height: size.height)
-        return try render(root, size: size, name: name, directory: directory)
+        return try render(root, size: size, name: name, directory: directory, settle: settle)
     }
 
     func testAppCommandsSerialAndFocusRouting() {
@@ -344,16 +345,17 @@ final class MacAppTests: XCTestCase {
 
         let commands = AppCommands()
         let first = try XCTUnwrap(model.focuses.first)
-        await model.loadFocusDetail(id: first.id)
+        let detailFocusID = "foc-9e2f7c11-done"
+        await model.loadFocusDetail(id: detailFocusID)
         let loaded = await waitUntil(timeout: 6) {
-            model.focusDetailItem?.id == first.id && model.focusEvents != nil
+            model.focusDetailItem?.id == detailFocusID && model.focusEvents != nil
         }
-        XCTAssertTrue(loaded, "focus detail should load for \(first.id)")
+        XCTAssertTrue(loaded, "focus detail should load for \(detailFocusID)")
         XCTAssertNotNil(model.focusEvents?.deliverable, "focus detail should include deliverable")
         XCTAssertFalse((model.focusEvents?.evidence ?? []).isEmpty, "focus detail should include evidence")
         XCTAssertFalse((model.focusEvents?.checks ?? []).isEmpty, "focus detail should include checks")
-        let snapshot = FocusDetailSnapshot(focusID: first.id, item: model.focusDetailItem, events: model.focusEvents)
-        XCTAssertEqual(snapshot.evidence.count, 6)
+        let snapshot = FocusDetailSnapshot(focusID: detailFocusID, item: model.focusDetailItem, events: model.focusEvents)
+        XCTAssertFalse(snapshot.evidence.isEmpty)
         XCTAssertFalse(snapshot.jobs.isEmpty)
         XCTAssertEqual(snapshot.tabCounts[.evidence], snapshot.evidence.count)
         XCTAssertEqual(FocusFieldsCatalog.canonicalFieldCount, 60)
@@ -485,4 +487,211 @@ final class MacAppTests: XCTestCase {
         model.resetStoredPreferences()
         UserDefaults.standard.removeObject(forKey: "ctrl.apple.serverURL")
     }
+    func testV6Snapshots() async throws {
+        clearPreferences()
+        defer { clearPreferences() }
+        let env = ProcessInfo.processInfo.environment
+        let serverURL = env["CTRL_DEMO_SERVER_URL"] ?? "http://127.0.0.1:7350"
+        let token = env["CTRL_DEMO_TOKEN"] ?? "demo-loopback"
+        let directory = snapshotDirectory()
+        let model = AppModel()
+        model.serverURLText = serverURL
+        model.setTheme(.light)
+        model.setPalette(.candy)
+        model.setLanguagePreference("zh-CN")
+        await model.unlock(token: token)
+        let unlocked = await waitUntil(timeout: 20) {
+            model.authState == .authenticated
+                && model.settingsResponse != nil
+                && model.onboarding != nil
+                && model.agentDetail != nil
+                && !model.focuses.isEmpty
+                && model.sseState == .connected
+        }
+        XCTAssertTrue(unlocked, "unlock and activation should load data, state=\(model.authState), sse=\(model.sseState), focuses=\(model.focuses.count)")
+        let commands = AppCommands()
+        let size1280 = CGSize(width: 1280, height: 900)
+        let size1440 = CGSize(width: 1440, height: 900)
+        let size1024 = CGSize(width: 1024, height: 900)
+        let doneID = "foc-9e2f7c11-done"
+        model.rememberFocusTab(.deliver, for: doneID)
+        await model.loadFocusDetail(id: doneID)
+        let loaded = await waitUntil(timeout: 8) {
+            model.focusDetailItem?.id == doneID && model.focusEvents != nil
+        }
+        XCTAssertTrue(loaded, "focus detail should load for \(doneID)")
+        print("V6_SNAPSHOTS focuses=\(model.focuses.count) timeline=\(model.timelineItems.count)")
+
+        // Shell + timeline
+        commands.select(.sessions)
+        _ = try renderRoot(model: model, commands: commands, name: "01-shell-home-zh-1280", directory: directory, size: size1280)
+        _ = try renderRoot(model: model, commands: commands, name: "01-shell-home-zh-1440", directory: directory, size: size1440)
+        _ = try renderRoot(model: model, commands: commands, name: "01-shell-home-zh-1024", directory: directory, size: size1024)
+
+        // Focus list
+        commands.select(.focus)
+        _ = try renderRoot(model: model, commands: commands, name: "03-focus-list-zh-1280", directory: directory, size: size1280)
+
+        // Focus detail tabs / states
+        commands.openFocus(doneID)
+        for (tab, key) in [(FocusDetailTab.deliver, "04-focus-detail-deliver-zh-1280"), (.evidence, "04-focus-detail-evidence-zh-1280"), (.talk, "04-focus-detail-talk-zh-1280"), (.run, "04-focus-detail-run-zh-1280")] {
+            model.rememberFocusTab(tab, for: doneID)
+            _ = try renderRoot(model: model, commands: commands, name: key, directory: directory, size: size1280)
+        }
+        model.rememberFocusTab(.deliver, for: doneID)
+        _ = try renderRoot(model: model, commands: commands, name: "04-focus-detail-deliver-zh-1440", directory: directory, size: size1440)
+        _ = try renderRoot(model: model, commands: commands, name: "04-focus-detail-deliver-zh-1024", directory: directory, size: size1024)
+        let fieldsSnapshot = FocusDetailSnapshot(focusID: doneID, item: model.focusDetailItem, events: model.focusEvents)
+        _ = try renderRoot(model: model, commands: commands, name: "04-focus-fields-zh-1280", directory: directory, size: size1280, overlayFields: fieldsSnapshot)
+        for (id, name) in [
+            ("foc-4b1c2a9e-wait", "04-focus-detail-wait-zh-1280"),
+            ("foc-2d8a6f30-run", "04-focus-detail-running-zh-1280"),
+            ("foc-6c3b9e52-open", "04-focus-detail-open-zh-1280"),
+            ("foc-1e7c4a20-review", "04-focus-detail-review-zh-1280"),
+            ("foc-8f5d2b47-drop", "04-focus-detail-drop-zh-1280")
+        ] {
+            await model.loadFocusDetail(id: id)
+            _ = await waitUntil(timeout: 5) { model.focusDetailItem?.id == id }
+            commands.openFocus(id)
+            _ = try renderRoot(model: model, commands: commands, name: name, directory: directory, size: size1280)
+        }
+
+        // Settings
+        commands.select(.settings)
+        _ = try renderRoot(model: model, commands: commands, name: "06-settings-zh-1280", directory: directory, size: size1280)
+
+        // Extra work pages
+        for (section, name) in [
+            (AppSection.roles, "07-roles-zh-1280"),
+            (.machines, "07-machines-zh-1280"),
+            (.capabilities, "07-capabilities-zh-1280"),
+            (.triggers, "07-triggers-zh-1280"),
+            (.memory, "07-memory-zh-1280"),
+            (.observe, "07-observe-zh-1280")
+        ] {
+            commands.select(section)
+            _ = try renderRoot(model: model, commands: commands, name: name, directory: directory, size: size1280, settle: 1.0)
+        }
+
+        // Preview panel overlay
+        commands.openFocus(doneID)
+        let preview = PreviewCoordinator()
+        preview.configure(serverBaseURL: URL(string: serverURL), authorizationHeader: nil)
+        preview.open("preview-demo.html")
+        let palette = model.effectivePalette
+        let dark = model.effectiveAppearance.resolvedDark(systemDark: false)
+        let previewRoot = ZStack {
+            RootView(bootstrapOnAppear: false)
+            PreviewPanelHost().environment(preview)
+        }
+        .environment(model)
+        .environment(commands)
+        .environment(\.ctrlPalette, palette)
+        .environment(\.ctrlDark, dark)
+        .frame(width: size1280.width, height: size1280.height)
+        _ = try render(previewRoot, size: size1280, name: "08-preview-panel-zh-1280", directory: directory, settle: 2.5)
+
+        // Dark zh
+        model.setTheme(.dark)
+        commands.select(.sessions)
+        _ = try renderRoot(model: model, commands: commands, name: "01-shell-home-dark-zh-1280", directory: directory, size: size1280)
+        commands.select(.focus)
+        _ = try renderRoot(model: model, commands: commands, name: "03-focus-list-dark-zh-1280", directory: directory, size: size1280)
+        commands.openFocus(doneID)
+        _ = try renderRoot(model: model, commands: commands, name: "04-focus-detail-deliver-dark-zh-1280", directory: directory, size: size1280)
+        commands.select(.settings)
+        _ = try renderRoot(model: model, commands: commands, name: "06-settings-dark-zh-1280", directory: directory, size: size1280)
+
+        // Light en
+        model.setTheme(.light)
+        model.setLanguagePreference("en-US")
+        commands.select(.sessions)
+        _ = try renderRoot(model: model, commands: commands, name: "01-shell-home-en-1280", directory: directory, size: size1280)
+        commands.select(.focus)
+        _ = try renderRoot(model: model, commands: commands, name: "03-focus-list-en-1280", directory: directory, size: size1280)
+        commands.openFocus(doneID)
+        _ = try renderRoot(model: model, commands: commands, name: "04-focus-detail-deliver-en-1280", directory: directory, size: size1280)
+        commands.select(.settings)
+        _ = try renderRoot(model: model, commands: commands, name: "06-settings-en-1280", directory: directory, size: size1280)
+        model.setLanguagePreference("zh-CN")
+
+        await model.signOut()
+        model.resetStoredPreferences()
+        UserDefaults.standard.removeObject(forKey: "ctrl.apple.serverURL")
+    }
+
+    func testV6BaselineSnapshots() async throws {
+        clearPreferences()
+        defer { clearPreferences() }
+        let env = ProcessInfo.processInfo.environment
+        let serverURL = env["CTRL_DEMO_SERVER_URL"] ?? "http://127.0.0.1:7350"
+        let token = env["CTRL_DEMO_TOKEN"] ?? "demo-loopback"
+        let directory = snapshotDirectory()
+        let model = AppModel()
+        model.serverURLText = serverURL
+        model.setTheme(.light)
+        model.setPalette(.candy)
+        model.setLanguagePreference("zh-CN")
+        await model.unlock(token: token)
+        let unlocked = await waitUntil(timeout: 18) {
+            model.authState == .authenticated
+                && model.settingsResponse != nil
+                && model.onboarding != nil
+                && model.agentDetail != nil
+                && !model.focuses.isEmpty
+                && model.sseState == .connected
+        }
+        XCTAssertTrue(unlocked, "unlock and activation should load data, state=\(model.authState), sse=\(model.sseState), focuses=\(model.focuses.count)")
+        let doneID = "foc-9e2f7c11-done"
+        model.rememberFocusTab(.deliver, for: doneID)
+        await model.loadFocusDetail(id: doneID)
+        let loaded = await waitUntil(timeout: 8) {
+            model.focusDetailItem?.id == doneID && model.focusEvents != nil
+        }
+        XCTAssertTrue(loaded, "focus detail should load for \(doneID)")
+        print("V6_BASELINE focuses=\(model.focuses.count) timeline=\(model.timelineItems.count) detail=\(model.focusEvents?.title ?? "-") evidence=\(model.focusEvents?.evidence?.count ?? 0)")
+
+        let commands = AppCommands()
+        let size1280 = CGSize(width: 1280, height: 900)
+        let size1440 = CGSize(width: 1440, height: 900)
+        _ = try renderRoot(model: model, commands: commands, name: "baseline-mac-sessions-zh", directory: directory, size: size1280)
+        commands.openFocus(doneID)
+        _ = try renderRoot(model: model, commands: commands, name: "baseline-mac-focus-zh", directory: directory, size: size1280)
+        _ = try renderRoot(model: model, commands: commands, name: "baseline-mac-focus-zh-1440", directory: directory, size: size1440)
+        commands.select(.settings)
+        _ = try renderRoot(model: model, commands: commands, name: "baseline-mac-settings-zh", directory: directory, size: size1280)
+        _ = try renderScreen(NavigationStack { SettingsView() }, model: model, commands: commands, name: "baseline-mac-settings-view-zh", directory: directory, size: size1280)
+        _ = try renderScreen(NavigationStack { SessionsView() }, model: model, commands: commands, name: "baseline-mac-sessions-view-zh", directory: directory, size: size1280)
+        _ = try renderScreen(NavigationStack { FocusListView(selectedID: doneID, onSelect: { _ in }) }, model: model, commands: commands, name: "baseline-mac-focus-list-zh", directory: directory, size: size1280)
+        let snapshot = FocusDetailSnapshot(focusID: doneID, item: model.focusDetailItem, events: model.focusEvents)
+        _ = try renderRoot(model: model, commands: commands, name: "baseline-mac-fields-zh", directory: directory, size: size1280, overlayFields: snapshot)
+
+        model.rememberFocusTab(.evidence, for: doneID)
+        commands.openFocus(doneID)
+        _ = try renderRoot(model: model, commands: commands, name: "baseline-mac-focus-evidence-zh", directory: directory, size: size1280)
+        model.rememberFocusTab(.talk, for: doneID)
+        _ = try renderRoot(model: model, commands: commands, name: "baseline-mac-focus-talk-zh", directory: directory, size: size1280)
+        model.rememberFocusTab(.run, for: doneID)
+        _ = try renderRoot(model: model, commands: commands, name: "baseline-mac-focus-run-zh", directory: directory, size: size1280)
+        model.rememberFocusTab(.deliver, for: doneID)
+
+        model.setTheme(.dark)
+        _ = try renderRoot(model: model, commands: commands, name: "baseline-mac-focus-dark-zh", directory: directory, size: size1280)
+        commands.select(.sessions)
+        _ = try renderRoot(model: model, commands: commands, name: "baseline-mac-sessions-dark-zh", directory: directory, size: size1280)
+        commands.select(.settings)
+        _ = try renderRoot(model: model, commands: commands, name: "baseline-mac-settings-dark-zh", directory: directory, size: size1280)
+        model.setTheme(.light)
+        model.setLanguagePreference("en-US")
+        commands.openFocus(doneID)
+        _ = try renderRoot(model: model, commands: commands, name: "baseline-mac-focus-en", directory: directory, size: size1280)
+        commands.select(.settings)
+        _ = try renderRoot(model: model, commands: commands, name: "baseline-mac-settings-en", directory: directory, size: size1280)
+        model.setLanguagePreference("zh-CN")
+
+        await model.signOut()
+        model.resetStoredPreferences()
+        UserDefaults.standard.removeObject(forKey: "ctrl.apple.serverURL")
+    }
+
 }

@@ -197,6 +197,13 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
         if dict["children"] == nil, let value = item?.children { dict["children"] = .array(value.map { .string($0) }) }
         if dict["stats"] == nil, let value = item?.stats { dict["stats"] = value }
         if dict["usage"] == nil, let value = item?.usage { dict["usage"] = value }
+        if dict["questions"] == nil, let value = item?.questions { dict["questions"] = value }
+        if dict["blockedBy"] == nil, let value = item?.blockedBy { dict["blockedBy"] = value }
+        if dict["asking"] == nil, let value = item?.asking { dict["asking"] = .bool(value) }
+        if dict["ready"] == nil, let value = item?.ready { dict["ready"] = .bool(value) }
+        if dict["noticeSeq"] == nil, let value = item?.noticeSeq { dict["noticeSeq"] = .number(Double(value)) }
+        if dict["source"]?.stringValue == nil, let value = item?.source { dict["source"] = .string(value) }
+        if dict["jobs"]?.arrayValue?.isEmpty ?? true, let value = item?.jobs { dict["jobs"] = value }
         merged = dict
     }
 
@@ -489,7 +496,7 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
     }
 
     var questions: [FocusQuestionItem] {
-        rawArray("questions").enumerated().compactMap { index, entry in
+        var result: [FocusQuestionItem] = rawArray("questions").enumerated().compactMap { index, entry in
             guard let object = entry.objectValue else { return nil }
             let id = object["id"]?.stringValue ?? "q-\(index)"
             let text = object["text"]?.stringValue ?? ""
@@ -505,10 +512,52 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
                 closedAt: object["closedAt"]?.stringValue
             )
         }
+        // blockedBy user refs can carry the full question object; merge them like web detailQuestionList.
+        for entry in rawArray("blockedBy") {
+            guard let object = entry.objectValue else { continue }
+            let kind = object["kind"]?.stringValue ?? ""
+            guard kind == "user" else { continue }
+            let id = object["id"]?.stringValue ?? (object["id"]?.intValue.map(String.init) ?? "")
+            guard !id.isEmpty, let question = object["question"]?.objectValue else { continue }
+            let text = question["text"]?.stringValue ?? ""
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let met = object["met"]?.boolValue ?? false
+            let options = (question["options"]?.arrayValue ?? []).compactMap { $0.stringValue }
+            let rawStatus = question["status"]?.stringValue ?? ""
+            let status = rawStatus.isEmpty ? (met ? "answered" : "open") : (met && rawStatus == "open" ? "answered" : rawStatus)
+            let item = FocusQuestionItem(
+                id: id,
+                text: text,
+                options: options,
+                status: status,
+                answer: question["answer"]?.stringValue,
+                askedAt: question["askedAt"]?.stringValue,
+                closedAt: question["closedAt"]?.stringValue
+            )
+            if let index = result.firstIndex(where: { $0.id == id }) {
+                let existing = result[index]
+                result[index] = FocusQuestionItem(
+                    id: id,
+                    text: existing.text.isEmpty ? item.text : existing.text,
+                    options: existing.options.isEmpty ? item.options : existing.options,
+                    status: item.status == "open" && met ? "answered" : (item.status.isEmpty ? existing.status : item.status),
+                    answer: item.answer ?? existing.answer,
+                    askedAt: existing.askedAt ?? item.askedAt,
+                    closedAt: existing.closedAt ?? item.closedAt
+                )
+            } else {
+                result.append(item)
+            }
+        }
+        return result
     }
 
     var openQuestions: [FocusQuestionItem] {
         questions.filter { $0.isOpen }
+    }
+
+    var closedQuestions: [FocusQuestionItem] {
+        questions.filter { !$0.isOpen }
     }
 
     var hasOpenQuestion: Bool {
@@ -644,6 +693,45 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
         }
     }
 
+    func statusDisplayLabel(language: CtrlLanguage) -> String {
+        if unread && isTerminal {
+            return language == .zhCN ? "刚交付 · 未读" : "Just delivered · unread"
+        }
+        switch state {
+        case "blocked":
+            return language == .zhCN ? "等你处理" : "Waiting for you"
+        case "queued":
+            return language == .zhCN ? "排队中" : "Queued"
+        case "doing":
+            return language == .zhCN ? "在跑" : "Running"
+        default:
+            return CtrlStrings.text(stateLabelKey, language: language)
+        }
+    }
+
+    /// Machine chip label; local machines are intentionally omitted like Web focusMachineInfo.
+    var machineChipLabel: String {
+        let name = machineName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = machineId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let localNames: Set<String> = ["local", "本机", "Local"]
+        let isLocalName = name.isEmpty || localNames.contains(name)
+        if id == "local" || (id.isEmpty && isLocalName) {
+            return ""
+        }
+        if !name.isEmpty && !localNames.contains(name) {
+            return name
+        }
+        return id
+    }
+
+    func cwdShort(max limit: Int = 36) -> String {
+        let raw = cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard raw.count > limit, limit > 8 else { return raw }
+        let head = max(4, Int(ceil(Double(limit - 1) / 2.0)))
+        let tail = max(4, limit - 1 - head)
+        return "\(raw.prefix(head))…\(raw.suffix(tail))"
+    }
+
     var stateToken: String {
         switch state {
         case "doing": return "accent"
@@ -699,8 +787,8 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
         if !updatedAt.isEmpty {
             rows.append((CtrlStrings.text("deck.meta.updated", language: language), AppFormat.absoluteTime(updatedAt), false))
         }
-        if !machineName.isEmpty {
-            rows.append((CtrlStrings.text("deck.meta.machine", language: language), machineName, false))
+        if !machineChipLabel.isEmpty {
+            rows.append((CtrlStrings.text("deck.meta.machine", language: language), machineChipLabel, false))
         }
         if !repo.isEmpty {
             rows.append((CtrlStrings.text("deck.meta.directory", language: language), repo, false))
@@ -858,6 +946,23 @@ enum FocusFieldsCatalog {
         return groups.reduce(0) { partial, group in
             partial + group.rows.filter { canonicalKeys.contains($0.key) }.count
         }
+    }
+
+    static func isMonospacedValue(for key: String, value: String) -> Bool {
+        let monoKeys: Set<String> = [
+            "focusId", "roleId", "parent", "children", "originSeqs", "seq",
+            "jobId", "questionId", "proposalId", "stages", "activeSubagents",
+            "proposals", "repo", "cwd", "sessionDir", "limits", "stats",
+            "updatedAt", "deliveredAt", "ackedAt", "ackedBy", "nextCheckAt", "lease",
+            "head", "key", "blockedBy", "revisions", "jobs", "messages", "activity",
+            "checks", "questions", "evidence", "dependsOn", "waitingOn", "queuedAt",
+            "childProgress", "usage"
+        ]
+        if monoKeys.contains(key) { return true }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("[") || trimmed.hasPrefix("{") { return true }
+        if key.lowercased().hasSuffix("id") { return true }
+        return false
     }
 
     static func value(for key: String, snapshot: FocusDetailSnapshot, language: CtrlLanguage) -> String {
