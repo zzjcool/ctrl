@@ -152,6 +152,37 @@ test("local sends stay unread-free and the last rendered row covers its trailing
   progress.pauseReadingProgress()
 })
 
+test("reaching the bottom advances seen through the newest durable row and clears stale unread counts", () => {
+  const rows = [node(11, 380, 100), node(12, 390, 100), node(13, 400, 100)]
+  setup(rows, 10)
+  store.state.stickToBottom = true
+  store.state.pendingNewCount = 5
+  progress.markReadingAtBottom()
+  assert.equal(progress.readingProgressSeen(), 13, "the bottom advances seen to the newest durable row")
+  assert.equal(store.state.pendingNewCount, 0, "the bottom clears the pending count")
+  store.state.stickToBottom = false
+  progress.refreshReadingUnreadCount()
+  assert.equal(store.state.pendingNewCount, 0, "leaving the bottom cannot resurrect read rows")
+  rows.push(node(14, 410, 100))
+  progress.refreshReadingUnreadCount()
+  assert.equal(store.state.pendingNewCount, 1, "only rows newer than the bottom read position count")
+  progress.pauseReadingProgress()
+})
+
+test("a hidden page never advances bottom seen or clears frozen unread progress", () => {
+  const rows = [node(11, 380, 100), node(12, 390, 100)]
+  setup(rows, 10)
+  store.state.stickToBottom = true
+  g.document.hidden = true
+  progress.markReadingAtBottom()
+  progress.refreshReadingUnreadCount()
+  assert.equal(progress.readingProgressSeen(), 10, "hidden bottom keeps the cursor frozen")
+  g.document.hidden = false
+  progress.markReadingAtBottom()
+  assert.equal(progress.readingProgressSeen(), 12, "visible bottom catches up")
+  progress.pauseReadingProgress()
+})
+
 test("a local sent row and a live streaming reply count once, never per chunk or as the sender's message", () => {
   const own = node(11, 380, 100, "row-user")
   own.dataset.localSend = "true"

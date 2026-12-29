@@ -13,7 +13,7 @@ import { openPreview, previewBind } from "./preview.js"
 import { escapeTaken, overlayDepth } from "./overlay.js"
 import { closeJobDetail, openJobDetail, refreshLocaleViews } from "./lazy-views.js"
 import { STREAM_SAFETY_MS, startStream, stopStream, streamLive, wireStream } from "./stream.js"
-import { applyInitialReadingPosition, noteReadingSnapshot, noteReadingStream, noteReadingStreamLive, prepareReadingPosition, wireReadingPosition } from "./reading-position.js"
+import { applyInitialReadingPosition, noteReadingBottomReached, noteReadingSnapshot, noteReadingStream, noteReadingStreamLive, prepareReadingPosition, wireReadingPosition } from "./reading-position.js"
 import { withReadingLayout } from "./reading-layout.js"
 import { wireTimelineSearch } from "./timeline-search.js"
 import { appendEvents, buildRow, flushTimelineLocale, jumpToTimelineSeq, loadTail, prependEvents, recordOf, refreshTimelineLocale, revealTimeline, separator, trimTimeline, wireTimeline } from "./timeline.js"
@@ -76,7 +76,7 @@ wireFocusWorkerNotes(focusWorkersEl)
 wireCards({ invalidatePillAnchor, badgeText, scheduleJobRefresh })
 wireJobs({ updateHead, scheduleStickToBottom, renderFocusCards: renderFocus })
 wirePending({ syncPartial, now: syncedNow, ticker: timeTicker })
-wireScroll({ scheduleTaskMeasure })
+wireScroll({ scheduleTaskMeasure, onBottomReached: noteReadingBottomReached })
 wireReadingPosition()
 wireFocusDelivery({
   refreshCounts: () => countsRail.refreshCounts(),

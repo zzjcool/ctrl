@@ -14,6 +14,7 @@ const FOLLOW_SNAP_PX = 0.35
 const FOLLOW_CLAMP_SLACK_PX = 12
 
 let stickObserver = null
+let onBottomReached = null
 let stickPoll = 0
 let stickFrame = 0
 let scrollFrame = 0
@@ -390,11 +391,16 @@ function followFrame(stamp) {
   if (live || followActive) scheduleFollowFrame()
 }
 
+function notifyBottomReached() {
+  if (typeof onBottomReached === "function") onBottomReached()
+}
+
 function jumpToLatest() {
   state.pendingNewCount = 0
   state.stickToBottom = true
   scrollToBottom()
   watchTimelineGrowth()
+  notifyBottomReached()
   updateJumpPill()
 }
 
@@ -469,6 +475,7 @@ function processTimelineScroll() {
     state.stickToBottom = true
     state.pendingNewCount = 0
     watchTimelineGrowth()
+    notifyBottomReached()
   }
   state.lastTimelineScrollTop = top
   updateJumpPill()
@@ -527,6 +534,7 @@ function setBooting(value) {
 
 export function wireScroll(deps) {
   ({ settingsNotesFit, scheduleTaskMeasure } = deps)
+  if (typeof deps.onBottomReached === "function") onBottomReached = deps.onBottomReached
   watchTimelineFrame()
   if (els.timeline && typeof els.timeline.addEventListener === "function") {
     els.timeline.addEventListener("wheel", (event) => {

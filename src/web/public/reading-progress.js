@@ -23,6 +23,10 @@ function normalizeSeq(raw) {
   return typeof raw === "number" && Number.isInteger(raw) && raw >= 0 ? raw : null
 }
 
+function isPageHidden() {
+  return typeof document !== "undefined" && document.hidden === true
+}
+
 function nowMs() {
   return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()
 }
@@ -72,6 +76,21 @@ function rowNodes(rows) {
     }
   }
   return out
+}
+
+function latestDurableSeq(rows) {
+  let max = null
+  for (const node of rowNodes(rows)) {
+    if (!node || !node.classList || !node.classList.contains("row")) continue
+    if (node.classList.contains("row-pending") || node.classList.contains("row-optimistic") || node.classList.contains("row-partial")) continue
+    if (node.isConnected === false) continue
+    const raw = node.dataset ? node.dataset.seq : undefined
+    if (raw === undefined || raw === "") continue
+    const seq = Number(raw)
+    if (!Number.isInteger(seq) || seq < 0) continue
+    if (max === null || seq > max) max = seq
+  }
+  return max
 }
 
 function eligibleRow(node) {
@@ -192,9 +211,31 @@ function observeRows() {
 export function refreshReadingUnreadCount() {
   if (activeSeen === null) return
   observeRows()
-  const count = state.stickToBottom === true ? 0 : countUnreadRows(els.rows, activeSeen) + liveReplyCount(els.rows)
+  if (state.stickToBottom === true) {
+    if (!isPageHidden()) {
+      const latest = latestDurableSeq(els.rows)
+      if (latest !== null && latest > activeSeen) {
+        activeSeen = latest
+        clearCandidate()
+      }
+    }
+    if (state.pendingNewCount !== 0) state.pendingNewCount = 0
+    updateJumpPill()
+    return
+  }
+  const count = countUnreadRows(els.rows, activeSeen) + liveReplyCount(els.rows)
   if (state.pendingNewCount !== count) state.pendingNewCount = count
   updateJumpPill()
+}
+
+export function markReadingAtBottom() {
+  if (isPageHidden()) return
+  const latest = latestDurableSeq(els.rows)
+  if (latest !== null && (activeSeen === null || latest > activeSeen)) {
+    activeSeen = latest
+    clearCandidate()
+  }
+  refreshReadingUnreadCount()
 }
 
 export function evaluateReadingProgress() {

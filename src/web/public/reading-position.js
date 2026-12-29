@@ -9,7 +9,7 @@ import { clearPointerDown, extendLeaderNow, leaderUntilNow, localOverrideNow, ma
 import { READING_POSITION_PATH, POSITION_CACHE_KEY, ensureOrigin, getOrigin, getClientId, readCache, writeCache, createOwnerLink } from "./reading-ownership.js"
 import { appliedKeyValue, baselineKeyValue, setAppliedKey, setBaselineKey, isRestoring, programmaticTopValue, programmaticUntilValue, clearProgrammaticTop, resetProgrammaticInput, noteProgrammaticScroll, applyPositionToTimeline, applyUnreadPosition, ensureReadingAnchorLoaded, finishRestore, clearUnreadLock, cancelSmoothFollow, finishSmoothFollow, isSmoothFollowing } from "./reading-apply.js"
 import { bindReadingPosition } from "./reading-wire.js"
-import { configureReadingProgress, evaluateReadingProgress, pauseReadingProgress, queueReadingProgressCheck, readingBaselineSeen, readingProgressSeen, resetReadingProgress, syncReadingProgressSeen } from "./reading-progress.js"
+import { configureReadingProgress, evaluateReadingProgress, markReadingAtBottom, pauseReadingProgress, queueReadingProgressCheck, readingBaselineSeen, readingProgressSeen, resetReadingProgress, syncReadingProgressSeen } from "./reading-progress.js"
 import { noteLayoutUserInput, noteObservedSnapshot, observeBottomViewport, remoteRegressesLocal, shouldSkipStaleUnread, wireReadingLayout } from "./reading-guard.js"
 export { noteProgrammaticScroll }
 export const REPORT_DEBOUNCE_MS = 420
@@ -22,7 +22,7 @@ let sendToken = 0, retryStep = 0, conflictRetries = 0, userIntent = false, pendi
 let lastBroadcastAt = 0
 let broadcastBridge = null, followTimer = 0, resyncPromise = null, pendingRemote = null, owner = null
 let claimRetryTimer = 0, resyncRetryTimer = 0, resyncRetryHidden = false, sawRemoteOwner = false
-let knownUpdatedAt = null, pendingInvalidCapture = false
+let knownUpdatedAt = null, pendingInvalidCapture = false, bottomReachedPending = false
 function nowMs() { return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now() }
 function parseIsoMs(value) { if (typeof value !== "string" || value === "") return null; const parsed = Date.parse(value); return Number.isFinite(parsed) ? parsed : null }
 function newestUpdatedAt(previous, next) { const nextMs = parseIsoMs(next); if (nextMs === null) return previous; const prevMs = parseIsoMs(previous); return prevMs === null || nextMs >= prevMs ? next : previous }
@@ -337,13 +337,11 @@ function commitCapture(options = {}) {
   const fromUser = userIntent
   const fromAuto = !fromUser && autoReport
   if (isHidden() && !allowHidden) {
-    autoReport = false
-    userIntent = false
+    autoReport = false; userIntent = false; bottomReachedPending = false
     return
   }
   if (isRestoring() || !prepared || !state.loaded || isLocked()) {
-    userIntent = false
-    autoReport = false
+    userIntent = false; autoReport = false; bottomReachedPending = false
     return
   }
   const link = ensureOwner()
@@ -355,7 +353,8 @@ function commitCapture(options = {}) {
     return
   }
   const active = typeof document !== "undefined" ? document.activeElement : null
-  if (editingTarget(active) || selectionActive()) {
+  const fromBottom = bottomReachedPending; bottomReachedPending = false
+  if ((editingTarget(active) && !((fromUser && state.stickToBottom === true) || fromBottom)) || selectionActive()) {
     userIntent = false
     autoReport = false
     return
@@ -636,6 +635,9 @@ export function noteReadingStreamLive() {
   if (isHidden()) return false
   void resyncReadingPosition({ force: false })
   return true
+}
+export function noteReadingBottomReached() {
+  markReadingAtBottom(); observeBottomViewport(true); bottomReachedPending = true; scheduleReport()
 }
 async function settleResync(serverRaw, force, fromHidden) {
 const server = normalizeReadingPosition(serverRaw)

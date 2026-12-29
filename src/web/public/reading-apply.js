@@ -2,7 +2,7 @@ import { els, state } from "./store.js"
 import { scrollToBottom, stopStickToBottom, updateJumpPill } from "./scroll.js"
 import { adoptViewportAnchor, holdEarlierForRestore, loadEarlier, noteProgrammaticTop, releaseEarlierHold } from "./timeline-earlier.js"
 import { countUnreadRows, effectiveSeenSeq, pickRowForAnchor, positionKey, resolveReadingTarget } from "./reading-anchor.js"
-import { readingBaselineSeen, refreshReadingUnreadCount, resetReadingProgress } from "./reading-progress.js"
+import { markReadingAtBottom, readingBaselineSeen, refreshReadingUnreadCount, resetReadingProgress } from "./reading-progress.js"
 import { smoothFollowDuration, smoothFollowEase, smoothFollowMaxStep } from "./reading-smooth.js"
 
 const RESTORE_KEEPER_MS = 2600
@@ -159,6 +159,7 @@ export function finishSmoothFollow() {
     state.pendingNewCount = 0
     appliedKey = positionKey(position)
     scrollToBottom()
+    markReadingAtBottom()
     updateJumpPill()
     restoring = false
     return true
@@ -336,6 +337,7 @@ function applyBottom(position) {
   state.stickToBottom = true
   state.pendingNewCount = 0
   scrollToBottom()
+  markReadingAtBottom()
   updateJumpPill()
   appliedKey = positionKey(position)
   restoring = false

@@ -2,6 +2,7 @@ import { els, state } from "./store.js"
 import { captureReadingSnapshot, effectiveSeenSeq, maxDurableSeq, resolveReadingTarget } from "./reading-anchor.js"
 import { noteProgrammaticScroll, setTimelineTop } from "./reading-apply.js"
 import { scrollToBottom } from "./scroll.js"
+import { readingProgressSeen } from "./reading-progress.js"
 import { setReadingLayoutHooks } from "./reading-layout.js"
 
 let observedBottomSeen = null
@@ -39,6 +40,8 @@ export function observeBottomViewport(force = false) {
 
 function localBottomSeen(allowLive) {
   let seen = observedBottomSeen
+  const progress = readingProgressSeen()
+  if (progress !== null && (seen === null || progress > seen)) seen = progress
   if (allowLive && !isHiddenNow()) {
     const latest = maxDurableSeq(els.rows)
     if (state.stickToBottom === true && latest !== null && (seen === null || latest > seen)) seen = latest
