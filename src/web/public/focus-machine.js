@@ -1,5 +1,6 @@
 import { t } from "./i18n.js"
 import { el } from "./web-utils.js"
+import { decorateFocusTag } from "./focus-tag.js"
 
 const CWD_MAX = 36
 
@@ -39,7 +40,7 @@ function focusMachineNode(item, className) {
   if (!info.remote) return null
   const node = el("span", className || "focus-machine", info.name)
   node.dataset.machineId = info.id
-  if (info.id !== "") node.title = info.id === info.name ? t("focus.machine-0", [info.name]) : t("focus.machine-0-1", [info.name, info.id])
+  if (typeof decorateFocusTag === "function") decorateFocusTag(node, { kind: "machine", value: info.name, icon: "machine", label: t("focus.machine-tip-0", [info.name]) })
   return node
 }
 
@@ -50,7 +51,7 @@ function focusCwdNode(item, className) {
   if (raw === "") return null
   const node = el("span", className || "focus-cwd", focusCwdShort(raw))
   node.dataset.cwd = raw
-  node.title = raw
+  if (typeof decorateFocusTag === "function") decorateFocusTag(node, { kind: "cwd", value: raw, icon: "folder", label: t("focus.cwd-tip-0", [raw]) })
   return node
 }
 

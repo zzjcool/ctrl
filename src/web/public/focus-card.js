@@ -9,6 +9,7 @@ import { focusStageInfo } from "./focus-stage.js"
 import { FOCUS_STATE_LABEL, focusStatusLabel } from "./focus-status.js"
 import { installFocusCardStats, rememberFocusStats } from "./focus-stats.js"
 import { focusCwdNode, focusMachineNode } from "./focus-machine.js"
+import { decorateFocusTag, focusStateIconName } from "./focus-tag.js"
 
 const FOCUS_UNREAD_GONE_FALLBACK_MS = 120
 const expandedAnswered = new Set()
@@ -92,6 +93,7 @@ function focusCardChipEl(item, label, tone) {
   if (roleLabel !== "") {
     const role = el("span", "focus-role", roleLabel)
     if (roleId !== "") role.dataset.roleId = roleId
+    if (typeof decorateFocusTag === "function") decorateFocusTag(role, { kind: "role", value: roleLabel, icon: "roles", label: t("focus.role-0", [roleLabel]) })
     tags.append(role)
   }
   const triggerName = typeof item.triggerName === "string" ? item.triggerName.trim() : ""
@@ -100,6 +102,7 @@ function focusCardChipEl(item, label, tone) {
   if (triggerLabel !== "") {
     const trigger = el("span", "focus-role focus-trigger", t("focus.trigger-0", [triggerLabel]))
     if (triggerId !== "") trigger.dataset.triggerId = triggerId
+    if (typeof decorateFocusTag === "function") decorateFocusTag(trigger, { kind: "trigger", value: triggerLabel, icon: "trigger", label: t("focus.trigger-tip-0", [triggerLabel]) })
     tags.append(trigger)
   }
   if (typeof focusMachineNode === "function") {
@@ -111,9 +114,14 @@ function focusCardChipEl(item, label, tone) {
     if (cwd !== null) tags.append(cwd)
   }
   if (chip !== null) {
+    const state = typeof item.state === "string" ? item.state : ""
+    const unread = item.unread === true && (state === "done" || state === "dropped" || state === "failed")
+    const action = running ? t("focus.live-data") : t("focus.usage")
+    const icon = typeof focusStateIconName === "function" ? focusStateIconName(state) : ""
+    if (typeof decorateFocusTag === "function") decorateFocusTag(chip, { kind: "state", value: text, state, unread, icon, label: t("focus.state-aria-tip", [text, action]) })
     chip.tabIndex = 0
     chip.setAttribute("role", "button")
-    chip.setAttribute("aria-label", t("focus.0-view-1", [text, running ? t("focus.live-data") : t("focus.usage")]))
+    chip.setAttribute("aria-label", t("focus.state-aria-tip", [text, action]))
     tags.append(chip)
   }
   return tags

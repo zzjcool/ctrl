@@ -90,3 +90,39 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+.focus-tag-tip {
+  position: fixed;
+  z-index: 55;
+  display: grid;
+  gap: var(--space-1);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+  max-height: var(--clamp-mention);
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-overlay);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: var(--text-micro);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.focus-tag-tip[hidden] {
+  display: none;
+}
+
+.focus-tag-tip-title {
+  color: var(--fg);
+  font-weight: var(--weight-medium);
+}
+
+.focus-tag-tip-desc {
+  color: var(--fg-muted);
+}
