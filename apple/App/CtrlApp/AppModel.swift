@@ -321,7 +321,7 @@ final class AppModel {
         }
         serverURLText = url.absoluteString
         serverURL = url
-        let newSession = AuthSession(serverURL: url, tokenStore: KeychainTokenStore())
+        let newSession = AuthSession(serverURL: url, tokenStore: Self.makeTokenStore())
         session = newSession
         authState = .checking
         do {
@@ -391,7 +391,7 @@ final class AppModel {
             return
         }
         if serverURL != url {
-            try? KeychainTokenStore().delete()
+            try? Self.makeTokenStore().delete()
         }
         serverURLText = url.absoluteString
         serverURL = url
@@ -650,6 +650,29 @@ final class AppModel {
         await loadOnboarding()
     }
 
+    func handleRefreshCommand() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard self.authState == .authenticated else {
+                await self.probeAuthStatus()
+                return
+            }
+            await self.refreshSessions()
+            if Task.isCancelled { return }
+            await self.loadFocuses()
+            if Task.isCancelled { return }
+            await self.refreshSettingsData()
+            if Task.isCancelled { return }
+            if let id = self.focusDetailItem?.id {
+                await self.loadFocusDetail(id: id)
+            }
+        }
+    }
+
+    private static func makeTokenStore() -> KeychainTokenStore {
+        KeychainTokenStore(service: CtrlPlatform.tokenService)
+    }
+
     private func performUnlock(token rawToken: String) async {
         let trimmed = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = normalizedURL(from: serverURLText) else {
@@ -660,7 +683,7 @@ final class AppModel {
         }
         let previousURL = serverURL
         if previousURL != url {
-            try? KeychainTokenStore().delete()
+            try? Self.makeTokenStore().delete()
         }
         serverURLText = url.absoluteString
         serverURL = url
@@ -678,7 +701,7 @@ final class AppModel {
         authState = .checking
         isAuthenticating = true
         defer { isAuthenticating = false }
-        let newSession = AuthSession(serverURL: url, tokenStore: KeychainTokenStore())
+        let newSession = AuthSession(serverURL: url, tokenStore: Self.makeTokenStore())
         session = newSession
         let epoch = sessionEpoch
         do {
@@ -859,7 +882,7 @@ final class AppModel {
         authState = .checking
         isAuthenticating = true
         defer { isAuthenticating = false }
-        let newSession = AuthSession(serverURL: url, tokenStore: KeychainTokenStore())
+        let newSession = AuthSession(serverURL: url, tokenStore: Self.makeTokenStore())
         session = newSession
         let epoch = sessionEpoch
         do {

@@ -26,7 +26,7 @@ struct UnlockView: View {
             .frame(maxWidth: .infinity)
         }
         .background(CtrlDesign.color("bg", palette: palette, dark: dark).ignoresSafeArea())
-        .scrollDismissesKeyboard(.interactively)
+        .ctrlDismissKeyboardOnScroll()
         .task(id: model.serverURLText) {
             do {
                 try await Task.sleep(nanoseconds: 350_000_000)
@@ -64,9 +64,10 @@ struct UnlockView: View {
             TextField(model.localized("auth.serverURL"), text: urlBinding)
                 .textFieldStyle(.roundedBorder)
                 .font(CtrlDesign.mono(13))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.URL)
+                .ctrlURLInput()
+                .onSubmit {
+                    Task { await model.probeAuthStatus() }
+                }
                 .frame(minHeight: 44)
                 .accessibilityLabel(Text(model.localized("auth.serverURL")))
             HStack(spacing: CtrlDesign.space("2")) {
@@ -110,9 +111,11 @@ struct UnlockView: View {
             SecureField(model.localized("unlock.tokenPlaceholder"), text: $tokenInput)
                 .textFieldStyle(.roundedBorder)
                 .font(CtrlDesign.mono(13))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+                .ctrlTokenInput()
                 .privacySensitive()
+                .onSubmit {
+                    submit()
+                }
                 .frame(minHeight: 44)
                 .accessibilityLabel(Text(model.localized("unlock.tokenLabel")))
                 .accessibilityHint(Text(model.localized("unlock.subtitle")))
@@ -131,6 +134,7 @@ struct UnlockView: View {
             .buttonStyle(.borderedProminent)
             .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
             .disabled(!canSubmit)
+            .keyboardShortcut(.defaultAction)
             .accessibilityLabel(Text(model.localized("unlock.submit")))
         }
         .padding(CtrlDesign.space("4"))

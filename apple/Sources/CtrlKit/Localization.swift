@@ -204,6 +204,8 @@ public enum CtrlStrings {
         "actions.skip": ["zh-CN": "跳过", "en-US": "Skip"],
         "actions.done": ["zh-CN": "完成", "en-US": "Done"],
         "actions.copy": ["zh-CN": "复制", "en-US": "Copy"],
+        "actions.copyID": ["zh-CN": "复制 ID", "en-US": "Copy ID"],
+        "actions.copyTitle": ["zh-CN": "复制标题", "en-US": "Copy title"],
         "actions.dismiss": ["zh-CN": "忽略", "en-US": "Dismiss"],
         "actions.signIn": ["zh-CN": "登录", "en-US": "Sign in"],
         "actions.signOut": ["zh-CN": "退出登录", "en-US": "Sign out"],

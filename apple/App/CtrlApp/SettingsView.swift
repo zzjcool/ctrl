@@ -38,7 +38,7 @@ struct SettingsView: View {
             await model.refreshSettingsData()
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .ctrlTrailing) {
                 Button {
                     Task { await model.refreshSettingsData() }
                 } label: {

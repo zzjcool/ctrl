@@ -35,7 +35,10 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppCommands.self) private var commands
+    #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var section: AppSection = .sessions
 
@@ -59,15 +62,27 @@ struct RootView: View {
         .task {
             await model.bootstrap()
         }
+        .onChange(of: commands.sectionSerial) { _, _ in
+            if let requested = commands.requestedSection {
+                section = requested
+            }
+        }
+        .onChange(of: commands.refreshSerial) { _, _ in
+            model.handleRefreshCommand()
+        }
     }
 
     @ViewBuilder
     private func mainShell(palette: CtrlPalette, dark: Bool) -> some View {
+        #if os(macOS)
+        splitLayout(palette: palette, dark: dark)
+        #else
         if horizontalSizeClass == .regular {
             splitLayout(palette: palette, dark: dark)
         } else {
             tabLayout
         }
+        #endif
     }
 
     private var sidebarSelection: Binding<AppSection?> {
@@ -112,10 +127,11 @@ struct RootView: View {
                 screen(for: section)
                     .navigationTitle(model.localized(section.titleKey))
                     .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
+                        ToolbarItem(placement: .ctrlTrailing) {
                             ConnectionStatusBadge(compact: true)
                         }
                     }
+                    .ctrlInlineNavigationTitle()
             }
         }
         .navigationSplitViewStyle(.balanced)
@@ -128,10 +144,11 @@ struct RootView: View {
                     screen(for: item)
                         .navigationTitle(model.localized(item.titleKey))
                         .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
+                            ToolbarItem(placement: .ctrlTrailing) {
                                 ConnectionStatusBadge(compact: true)
                             }
                         }
+                        .ctrlInlineNavigationTitle()
                 }
                 .tabItem {
                     Label {

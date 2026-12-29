@@ -22,9 +22,9 @@ struct FocusDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(CtrlDesign.color("bg", palette: palette, dark: dark))
         .navigationTitle(model.localized("focus.detail"))
-        .navigationBarTitleDisplayMode(.inline)
+        .ctrlInlineNavigationTitle()
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .ctrlTrailing) {
                 Button {
                     Task { await model.loadFocusDetail(id: focusID) }
                 } label: {

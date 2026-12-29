@@ -39,7 +39,7 @@ struct SessionsView: View {
             await model.refreshSessions()
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .ctrlTrailing) {
                 Button {
                     Task { await model.refreshSessions() }
                 } label: {
@@ -263,6 +263,18 @@ struct TimelineRow: View {
                 .stroke(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.radius("sm"), style: .continuous))
+        .contextMenu {
+            if !item.text.isEmpty {
+                Button(model.localized("actions.copy")) {
+                    CtrlPasteboard.copy(item.text)
+                }
+            }
+            if !item.title.isEmpty && item.title != item.text {
+                Button(model.localized("actions.copyTitle")) {
+                    CtrlPasteboard.copy(item.title)
+                }
+            }
+        }
         .accessibilityElement(children: .contain)
     }
 

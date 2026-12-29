@@ -5,10 +5,12 @@ import CtrlKit
 
 struct FocusListView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppCommands.self) private var commands
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
     @State private var query = ""
     @State private var unreadOnly = false
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         List {
@@ -51,12 +53,12 @@ struct FocusListView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(CtrlDesign.color("bg", palette: palette, dark: dark))
-        .searchable(text: $query, prompt: Text(model.localized("focus.filterPlaceholder")))
+        .ctrlSearchable(text: $query, prompt: model.localized("focus.filterPlaceholder"))
         .refreshable {
             await model.loadFocuses()
         }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .ctrlTrailing) {
                 Button {
                     Task { await model.loadFocuses() }
                 } label: {
@@ -75,10 +77,39 @@ struct FocusListView: View {
                 await model.loadFocuses()
             }
         }
+        .task(id: commands.pendingFind) {
+            guard commands.pendingFind else { return }
+            #if os(macOS)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            searchFocused = true
+            #endif
+            commands.pendingFind = false
+        }
     }
 
     private var filterControls: some View {
         VStack(alignment: .leading, spacing: CtrlDesign.space("2")) {
+            #if os(macOS)
+            HStack(spacing: CtrlDesign.space("2")) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                    .accessibilityHidden(true)
+                TextField(model.localized("focus.filterPlaceholder"), text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($searchFocused)
+                    .accessibilityLabel(Text(model.localized("focus.filterPlaceholder")))
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(model.localized("actions.dismiss")))
+                }
+            }
+            #endif
             Toggle(isOn: $unreadOnly) {
                 Text(model.localized("focus.unreadOnly"))
                     .font(CtrlDesign.font("small"))
@@ -127,6 +158,14 @@ struct FocusListView: View {
                 }
                 .frame(minHeight: 44)
                 .accessibilityHint(Text(model.localized("focus.detail")))
+                .contextMenu {
+                    Button(model.localized("actions.copyTitle")) {
+                        CtrlPasteboard.copy(AppFormat.focusTitle(focus))
+                    }
+                    Button(model.localized("actions.copyID")) {
+                        CtrlPasteboard.copy(focus.id)
+                    }
+                }
                 .listRowBackground(CtrlDesign.color("bg", palette: palette, dark: dark))
             }
         }
