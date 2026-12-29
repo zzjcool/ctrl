@@ -4,6 +4,10 @@ export const MACHINE_NAME_MAX = 80
 
 export const MACHINE_TAGS_MAX = 12
 
+export const MACHINE_FORWARDS_MAX = 16
+
+export const MACHINE_FORWARD_LABEL_MAX = 64
+
 export const MACHINE_ERROR_CODES = [
   "MACHINE_UNKNOWN",
   "MACHINE_DISABLED",
@@ -79,6 +83,28 @@ export interface MachineProxySocks5 {
 
 export type MachineProxy = MachineProxyJump | MachineProxyCommand | MachineProxySocks5
 
+export interface MachineForward {
+  id: string
+  label?: string
+  localPort: number
+  targetHost: string
+  targetPort: number
+  autoStart: boolean
+}
+
+export type PortForwardState = "stopped" | "starting" | "running" | "error"
+
+export interface PortForwardRuntime {
+  state: PortForwardState
+  pid?: number
+  lastError?: string
+  errorCode?: string
+  since: string
+  lastAttempt?: string
+  attempts: number
+  nextRetryAt?: string
+}
+
 export interface Machine {
   id: string
   name: string
@@ -91,6 +117,7 @@ export interface Machine {
   hasCredential?: boolean
   credentialHint?: string
   proxy?: MachineProxy
+  forwards?: MachineForward[]
   tags: string[]
   policy: MachinePolicy
   state: MachineState

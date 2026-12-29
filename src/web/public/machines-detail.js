@@ -10,6 +10,7 @@ import { formatHash } from "./route.js"
 import { absoluteTime } from "./time-format.js"
 import { actionLabel, auditDetailText, conflictReasons, credentialText, fetchLocalSshStatus, fetchSshAgentStatus, healthSummary, hostKeyText, localSshHintText, proxySummary, sshAgentHintText, stepTone, stepWord } from "./machines-format.js"
 import { machineCredentialForm, machineEditForm, editDraftProblem } from "./machines-edit-ui.js"
+import { machineForwardsSection } from "./machines-forwards.js"
 import { machineErrorDetail } from "./machines-draft-test.js"
 import { createVirtualList } from "./virtual-list.js"
 import { proxyFieldsFrom, proxyPayload } from "./machines-proxy.js"
@@ -31,11 +32,9 @@ function configureMachineDetail(next) {
   if (typeof next.removeMachine === "function") hooks.removeMachine = next.removeMachine
   if (typeof next.machineById === "function") hooks.machineById = next.machineById
 }
-
 function byId(id) {
   return typeof document === "undefined" ? null : document.getElementById(id)
 }
-
 function detailState(id, machine) {
   return {
     id,
@@ -62,6 +61,7 @@ function detailState(id, machine) {
     trust: null,
     auditVirtual: null,
     refs: {},
+    forwardsNode: null,
   }
 }
 
@@ -72,14 +72,12 @@ function machineAuditPath(id, limit, offset) {
   const query = params.toString()
   return `${MACHINES_API}/${encodeURIComponent(id)}/audit${query === "" ? "" : `?${query}`}`
 }
-
 function auditPayload(data) {
   const value = data !== null && typeof data === "object" ? data : {}
   const items = Array.isArray(value.items) ? value.items : []
   const total = typeof value.total === "number" && Number.isFinite(value.total) ? Math.max(items.length, Math.floor(value.total)) : items.length
   return { items, total }
 }
-
 function auditRowNode(item) {
   const row = el("li", "machine-audit-row")
   if (item && item.id !== undefined && item.id !== null) row.dataset.auditId = String(item.id)
@@ -91,7 +89,6 @@ function auditRowNode(item) {
   if (detail !== "") row.append(el("span", "machine-audit-detail", detail))
   return row
 }
-
 async function fetchAllAudit(id) {
   const seen = new Map()
   let offset = 0
@@ -116,9 +113,7 @@ function machinePath(id) {
   return `${MACHINES_API}/${encodeURIComponent(id)}`
 }
 
-
-
-
+function stopForwardsPolling(state) { if (state && state.forwardsNode && state.forwardsNode.stopForwardsPolling) state.forwardsNode.stopForwardsPolling() }
 
 function sectionNode(title, children) {
   const section = el("section", "machine-detail-section")
@@ -135,8 +130,6 @@ function infoRow(label, value, title) {
   row.append(key, val)
   return row
 }
-
-
 
 function testStepsNode(result) {
   const steps = result && result.steps && typeof result.steps === "object" ? result.steps : {}
@@ -246,7 +239,6 @@ function rolesSection(state) {
   }
   return sectionNode(t("machines.linked-role"), children)
 }
-
 
 function auditSection(state) {
   const audit = state.audit
@@ -417,6 +409,8 @@ function renderDetail(state) {
   const host = byId("machines-detail")
   if (!host || detail !== state) return
   clearLoading(host)
+  stopForwardsPolling(state)
+  state.forwardsNode = null
   const active = typeof document === "undefined" ? null : document.activeElement
   const restoreAuditFocus = Boolean(active && active.classList && active.classList.contains("machine-audit-toggle"))
   const wrap = el("div", "machine-detail")
@@ -430,6 +424,13 @@ function renderDetail(state) {
     }))
   }
   wrap.append(connectionSection(state))
+  if (isRemoteMachine(state.machine)) {
+    state.forwardsNode = machineForwardsSection(state, {
+      refreshAudit: () => void refreshAudit(state),
+      isActive: () => detail === state,
+    })
+    wrap.append(state.forwardsNode)
+  }
   wrap.append(rolesSection(state))
   wrap.append(auditSection(state))
   destroyAuditVirtual(state)
@@ -531,11 +532,13 @@ export async function openMachineDetail(id) {
   const existing = hooks.machineById(key)
   const machine = existing ? normalizeMachine(existing) : null
   const opened = openDetail("machines", key, () => {
+    if (detail) stopForwardsPolling(detail)
     if (detail) destroyAuditVirtual(detail)
     detail = null
   }, machine ? machine.name : t("focus.machine"))
   if (!opened) return false
   const state = detailState(key, machine)
+  stopForwardsPolling(detail)
   detail = state
   const target = host()
   if (target === null) return true
@@ -730,7 +733,6 @@ async function saveEdit(state) {
     renderDetail(state)
   }
 }
-
 
 async function deleteMachine(state) {
   if (state.busy !== "") return

@@ -30,6 +30,12 @@ let ACTION_LABELS = {
   trust: t("machines.trust-host-key"),
   retrust: t("machines.retrust-host-key"),
   credential: t("machines.update-credentials"),
+  "forward.create": t("machines.forward-action-create"),
+  "forward.update": t("machines.forward-action-update"),
+  "forward.delete": t("machines.forward-action-delete"),
+  "forward.start": t("machines.forward-action-start"),
+  "forward.stop": t("machines.forward-action-stop"),
+  "forward.reconnect": t("machines.forward-action-reconnect"),
 }
 onLocaleChange(() => { ACTION_LABELS = {
   create: t("machines.create"),
@@ -40,6 +46,12 @@ onLocaleChange(() => { ACTION_LABELS = {
   trust: t("machines.trust-host-key"),
   retrust: t("machines.retrust-host-key"),
   credential: t("machines.update-credentials"),
+  "forward.create": t("machines.forward-action-create"),
+  "forward.update": t("machines.forward-action-update"),
+  "forward.delete": t("machines.forward-action-delete"),
+  "forward.start": t("machines.forward-action-start"),
+  "forward.stop": t("machines.forward-action-stop"),
+  "forward.reconnect": t("machines.forward-action-reconnect"),
 } })
 
 function actionLabel(action) {
@@ -71,10 +83,10 @@ function hostKeyText(machine) {
 function auditDetailText(detail) {
   if (detail === null || typeof detail !== "object" || Array.isArray(detail)) return ""
   const parts = []
-  for (const key of ["name", "authType", "state", "errorCode", "fields", "algo", "fingerprint", "replaced"]) {
+  for (const key of ["name", "authType", "state", "errorCode", "fields", "algo", "fingerprint", "replaced", "forwardId", "label", "localPort", "targetHost", "targetPort", "autoStart", "attempts", "nextRetryAt", "source", "reason"]) {
     const value = detail[key]
     if (value === undefined || value === null || value === "") continue
-    if (typeof value === "string" || typeof value === "boolean") parts.push(`${key}=${String(value)}`)
+    if (typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) parts.push(`${key}=${String(value)}`)
     else if (Array.isArray(value)) parts.push(`${key}=${value.map(String).join(",")}`)
   }
   return parts.join(" · ")

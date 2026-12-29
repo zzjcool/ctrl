@@ -77,6 +77,59 @@ function normalizeHostKey(raw) {
   }
 }
 
+function normalizeForwardRuntime(raw) {
+  const value = objectOf(raw)
+  const states = ["stopped", "starting", "running", "error"]
+  const rawState = textOf(value.state)
+  const runtime = {
+    state: states.includes(rawState) ? rawState : "stopped",
+    since: textOf(value.since),
+    attempts: typeof value.attempts === "number" && Number.isFinite(value.attempts) && value.attempts > 0 ? Math.trunc(value.attempts) : 0,
+  }
+  if (typeof value.pid === "number" && Number.isFinite(value.pid) && value.pid > 0) runtime.pid = Math.trunc(value.pid)
+  for (const key of ["lastError", "errorCode", "lastAttempt", "nextRetryAt"]) {
+    const item = textOf(value[key])
+    if (item !== "") runtime[key] = item
+  }
+  return runtime
+}
+
+function normalizeForward(raw) {
+  const value = objectOf(raw)
+  const id = textOf(value.id)
+  if (id === "") return undefined
+  const label = textOf(value.label)
+  const localPort = typeof value.localPort === "number" && Number.isFinite(value.localPort) ? Math.trunc(value.localPort) : Number.parseInt(textOf(value.localPort), 10)
+  const targetPort = typeof value.targetPort === "number" && Number.isFinite(value.targetPort) ? Math.trunc(value.targetPort) : Number.parseInt(textOf(value.targetPort), 10)
+  return {
+    id,
+    ...(label === "" ? {} : { label }),
+    localPort: Number.isFinite(localPort) ? localPort : 0,
+    targetHost: textOf(value.targetHost) || "127.0.0.1",
+    targetPort: Number.isFinite(targetPort) ? targetPort : 0,
+    autoStart: value.autoStart === true,
+    runtime: normalizeForwardRuntime(value.runtime),
+  }
+}
+
+function normalizeForwards(raw) {
+  let source = raw
+  if (typeof source === "string") {
+    try {
+      source = JSON.parse(source)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(source)) return []
+  const forwards = []
+  for (const entry of source) {
+    const forward = normalizeForward(entry)
+    if (forward !== undefined) forwards.push(forward)
+  }
+  return forwards
+}
+
 function normalizeRoleRefs(raw) {
   if (!Array.isArray(raw)) return []
   const refs = []
@@ -114,6 +167,7 @@ function normalizeMachine(raw) {
     hasCredential: value.hasCredential === true,
     credentialHint,
     ...(proxy === undefined ? {} : { proxy }),
+    forwards: normalizeForwards(value.forwards),
     tags: normalizeTags(value.tags),
     policy: {
       disabled: policy.disabled === true,
@@ -189,6 +243,8 @@ export {
   LOCAL_ID,
   STATE_LABELS,
   normalizeMachine,
+  normalizeForward,
+  normalizeForwards,
   normalizeProxy,
   normalizeTags,
   normalizeRoleRefs,

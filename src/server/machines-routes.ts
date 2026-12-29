@@ -48,7 +48,13 @@ function metricsCollectorFor(ctx: AppContext): MachineMetricsCollector {
 function machinesService(ctx: AppContext): MachineService {
   const db = ctx.memory.handle()
   if (db === undefined) throw new HttpError(503, "memory database is unavailable")
-  return new MachineService({ db, ctrlRoot: ctx.root, homeDir: sshConfigHome(ctx.env), metrics: metricsCollectorFor(ctx) })
+  return new MachineService({
+    db,
+    ctrlRoot: ctx.root,
+    homeDir: sshConfigHome(ctx.env),
+    metrics: metricsCollectorFor(ctx),
+    ...(ctx.portForwards === undefined ? {} : { portForwards: ctx.portForwards }),
+  })
 }
 
 async function withMachineErrors<T>(run: () => T | Promise<T>): Promise<T> {
@@ -159,6 +165,65 @@ async function handleAction(
   return true
 }
 
+async function handleForwardsRoute(
+  request: IncomingMessage,
+  response: ServerResponse,
+  service: MachineService,
+  segments: string[],
+  method: string,
+): Promise<void> {
+  const machineId = decodeMachineId(segments[2] as string)
+  const forwardId = segments[4] === undefined ? undefined : decodeMachineId(segments[4])
+  const action = segments[5]
+  if (forwardId === undefined) {
+    if (method === "GET") {
+      const detail = await withMachineErrors(() => service.view(machineId, { detail: true }))
+      sendJson(response, 200, { forwards: Array.isArray(detail.forwards) ? detail.forwards : [] })
+      return
+    }
+    if (method === "POST") {
+      const body = await readJson(request)
+      sendJson(response, 201, await withMachineErrors(() => service.forwards.create(machineId, body)))
+      return
+    }
+    methodNotAllowed(response, method)
+    return
+  }
+  if (action === undefined) {
+    if (method === "GET") {
+      const detail = await withMachineErrors(() => service.view(machineId, { detail: true }))
+      const list = Array.isArray(detail.forwards) ? detail.forwards as Array<Record<string, unknown>> : []
+      const found = list.find((item) => item.id === forwardId)
+      if (found === undefined) throw new HttpError(404, `port forward not found: ${forwardId}`)
+      sendJson(response, 200, found)
+      return
+    }
+    if (method === "PATCH") {
+      const body = await readJson(request)
+      sendJson(response, 200, await withMachineErrors(() => service.forwards.update(machineId, forwardId, body)))
+      return
+    }
+    if (method === "DELETE") {
+      sendJson(response, 200, await withMachineErrors(() => service.forwards.delete(machineId, forwardId)))
+      return
+    }
+    methodNotAllowed(response, method)
+    return
+  }
+  if (action === "start" || action === "stop") {
+    if (method !== "POST") {
+      methodNotAllowed(response, method)
+      return
+    }
+    const result = action === "start"
+      ? await withMachineErrors(() => service.forwards.start(machineId, forwardId))
+      : await withMachineErrors(() => service.forwards.stop(machineId, forwardId))
+    sendJson(response, 200, result)
+    return
+  }
+  notFound(response)
+}
+
 async function handleSshInspectionRoute(
   request: IncomingMessage,
   response: ServerResponse,
@@ -215,7 +280,7 @@ export async function handleMachinesRoutes(
   segments: string[],
 ): Promise<boolean> {
   if (!isMachinesPath(url.pathname, segments)) return false
-  if (segments.length > 4) {
+  if (segments.length > 6) {
     notFound(response)
     return true
   }
@@ -223,6 +288,14 @@ export async function handleMachinesRoutes(
   const id = segments[2] === undefined ? undefined : decodeMachineId(segments[2])
   const action = segments[3]
   try {
+    if (id !== undefined && action === "forwards") {
+      await handleForwardsRoute(request, response, service, segments, method)
+      return true
+    }
+    if (segments.length > 4) {
+      notFound(response)
+      return true
+    }
     if (await handleSshInspectionRoute(request, response, ctx, url, method, segments, service)) return true
     if (segments.length === 3 && segments[2] === "test") {
       if (method !== "POST") {

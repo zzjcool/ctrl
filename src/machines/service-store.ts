@@ -15,6 +15,7 @@ import {
 import { parseStoredRoleMachines } from "../shared/role-machines.ts"
 import { hasMachineProxyPassword, machineCredentialMask } from "./secrets.ts"
 import { maskProxyForList, parseStoredProxy } from "./proxy.ts"
+import { parseStoredForwards } from "./port-forward-config.ts"
 
 export class MachineError extends Error {
   readonly status: number
@@ -59,6 +60,7 @@ interface MachineRow {
   username: string
   credential_ref: string | null
   proxy_json: string | null
+  forwards_json: string | null
   tags_json: string
   policy_json: string
   state: string
@@ -83,6 +85,7 @@ function rowToMachine(row: MachineRow): Machine {
   const health = parseJson<MachineHealth | null>(row.health_json, null)
   const hostKey = parseJson<MachineHostKey | null>(row.host_key_json, null)
   const proxy = parseStoredProxy(row.proxy_json)
+  const forwards = parseStoredForwards(row.forwards_json)
   const kind: MachineKind = row.kind === "ssh" ? "ssh" : "ssh"
   return {
     id: String(row.id),
@@ -93,6 +96,7 @@ function rowToMachine(row: MachineRow): Machine {
     username: String(row.username),
     ...(row.credential_ref === null || row.credential_ref === "" ? {} : { credentialRef: String(row.credential_ref) }),
     ...(proxy === undefined ? {} : { proxy }),
+    ...(forwards.length === 0 ? {} : { forwards }),
     tags: Array.isArray(tags) ? tags.filter((tag): tag is string => typeof tag === "string") : [],
     policy: {
       disabled: policyRaw.disabled === true,

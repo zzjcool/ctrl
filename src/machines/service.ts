@@ -60,6 +60,8 @@ import {
 import type { ParsedAuth } from "./service-parse.ts"
 import { testMachineDraft } from "./draft-test.ts"
 import { createMachineMetricsCollector, type MachineMetricsCollector, type MachineMetricsPayload } from "./metrics.ts"
+import { PortForwardService } from "./port-forward-service.ts"
+import type { PortForwardManager } from "./port-forward-manager.ts"
 import {
   encryptedPrivateKey,
   importSshConfigIdentity,
@@ -88,6 +90,7 @@ export interface MachineServiceOptions {
   homeDir?: string
   now?: () => Date
   metrics?: MachineMetricsCollector
+  portForwards?: PortForwardManager
 }
 
 export interface MachineCredentialInput {
@@ -111,6 +114,7 @@ export class MachineService {
   private readonly homeDir: string
   private readonly now: () => Date
   private readonly metricsCollector: MachineMetricsCollector
+  readonly forwards: PortForwardService
 
   constructor(options: MachineServiceOptions) {
     this.db = options.db
@@ -118,6 +122,13 @@ export class MachineService {
     this.homeDir = options.homeDir ?? sshConfigHome(process.env)
     this.now = options.now ?? (() => new Date())
     this.metricsCollector = options.metrics ?? createMachineMetricsCollector({ ctrlRoot: this.ctrlRoot, homeDir: this.homeDir })
+    this.forwards = new PortForwardService({
+      db: this.db,
+      ctrlRoot: this.ctrlRoot,
+      ...(options.portForwards === undefined ? {} : { manager: options.portForwards }),
+      now: () => this.now(),
+      getOrThrow: (ref) => this.getOrThrow(ref),
+    })
   }
 
   private stamp(): string {
@@ -152,7 +163,9 @@ export class MachineService {
 
   view(ref: string, options: { detail?: boolean } = {}): Record<string, unknown> {
     const machine = this.getOrThrow(ref)
-    return machineView(machine, this.ctrlRoot, { ...options, roles: this.rolesFor(machine) })
+    const view = machineView(machine, this.ctrlRoot, { ...options, roles: this.rolesFor(machine) })
+    if (options.detail === true) view.forwards = this.forwards.viewsFor(machine)
+    return view
   }
 
   rolesFor(machine: Machine): RoleMachineRef[] {
@@ -379,10 +392,11 @@ export class MachineService {
     const healthJson: string | null = endpointChanged ? null : existing.health === undefined ? null : JSON.stringify(existing.health) ?? null
     if (hostChanged) this.removeKnownHostsEntry(existing)
     const stamp = this.stamp()
+    const nextForwards = nextPolicy.disabled ? [] : existing.forwards ?? []
     try {
       this.db
         .prepare(
-          `UPDATE machines SET name = ?, host = ?, port = ?, username = ?, proxy_json = ?, tags_json = ?, policy_json = ?, state = ?, health_json = ?, host_key_json = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE machines SET name = ?, host = ?, port = ?, username = ?, proxy_json = ?, tags_json = ?, policy_json = ?, forwards_json = ?, state = ?, health_json = ?, host_key_json = ?, updated_at = ? WHERE id = ?`,
         )
         .run(
           nextName,
@@ -392,6 +406,7 @@ export class MachineService {
           JSON.stringify(nextProxy ?? {}),
           JSON.stringify(nextTags),
           JSON.stringify(nextPolicy),
+          JSON.stringify(nextForwards),
           state,
           healthJson,
           hostKeyJson,
@@ -410,6 +425,7 @@ export class MachineService {
       }
     }
     recordMachineAudit(this.db, { machineId: existing.id, actor, action: "update", detail: { fields: Object.keys(patch), hostChanged, ...(proxyChanged ? { proxyChanged: true } : {}) } })
+    this.forwards.afterMachineUpdate(existing.id, { endpointChanged: endpointChanged || nextUsername !== existing.username, disabledChanged: existing.policy.disabled !== nextPolicy.disabled })
     return this.view(existing.id, { detail: true })
   }
 
@@ -450,6 +466,7 @@ export class MachineService {
     deleteMachineCredential(this.ctrlRoot, machineProxyPasswordRef(machine.id))
     this.removeKnownHostsEntry(machine)
     recordMachineAudit(this.db, { machineId: machine.id, actor, action: "delete", detail: { name: machine.name } })
+    this.forwards.afterMachineDelete(machine)
     return { deleted: true, id: machine.id, name: machine.name }
   }
 
@@ -491,6 +508,7 @@ export class MachineService {
       action: "credential",
       detail: { authType: nextRef === null ? "agent" : nextRef === LOCAL_SSH_AUTH_REF ? "local" : "key" },
     })
+    this.forwards.afterCredentialChange(machine.id)
     return this.view(machine.id, { detail: true })
   }
 
@@ -564,6 +582,7 @@ export class MachineService {
         ...(result.errorCode === undefined ? {} : { errorCode: result.errorCode }),
       },
     })
+    if (result.state === "online") this.forwards.afterMachineAvailable(machine.id)
     return {
       ok: result.state === "online",
       state: result.state,
@@ -645,6 +664,7 @@ export class MachineService {
       action: pinned !== undefined && pinned.fingerprint !== candidate.fingerprint ? "retrust" : "trust",
       detail: { algo: candidate.algo, fingerprint: candidate.fingerprint, replaced: replace },
     })
+    this.forwards.afterMachineAvailable(machine.id)
     return {
       ok: true,
       trusted: true,
@@ -687,6 +707,7 @@ export class MachineService {
       .prepare("UPDATE machines SET state = ?, health_json = ?, updated_at = ? WHERE id = ?")
       .run("online", JSON.stringify(health), health.checkedAt, machine.id)
     recordMachineAudit(this.db, { machineId: machine.id, actor: "human", action: "probe", ok: true, detail: { latencyMs: outcome.latencyMs } })
+    this.forwards.afterMachineAvailable(machine.id)
     return {
       ok: true,
       latencyMs: outcome.latencyMs,

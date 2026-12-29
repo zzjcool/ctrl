@@ -29,6 +29,8 @@ export {
   ensureSshControlDir,
   execSsh,
   isSshMuxFailure,
+  prepareSshInvocation,
+  sshForwardArgs,
   removeStaleSshControlSocket,
   resolveEffectiveProxy,
   scrubProxyDiagnostic,
@@ -39,6 +41,8 @@ export {
   type EffectiveProxyInfo,
   type SshBaseOptions,
   type SshExecOptions,
+  type SshLocalForwardSpec,
+  type SshPreparedInvocation,
   type SshExecResult,
 } from "./ssh-exec.ts"
 export {

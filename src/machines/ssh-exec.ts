@@ -12,6 +12,7 @@ import { proxySocksHostPort } from "./proxy.ts"
 import { SSH_CONNECT_TIMEOUT_SEC, machineFailure, shellQuote, validateSshPrivateKey } from "./ssh-core.ts"
 import { inspectLocalSshEnvironment, localIdentityArgs, localSshEnv, localSshHome, localSshUnavailableMessage, readableLocalConfigPath, resolveLocalSshConfig } from "./ssh-local.ts"
 import { inspectSshAgent, sshAgentUnavailableMessage } from "./ssh-tool.ts"
+import { formatForwardTargetHost } from "./port-forward-config.ts"
 
 export const SSH_CONTROL_PERSIST_SEC = 120
 export const SSH_CONTROL_PATH_MAX = 100
@@ -63,6 +64,12 @@ function cleanupKeyFile(prepared: PreparedKey | undefined): void {
   } catch {}
 }
 
+export interface SshLocalForwardSpec {
+  localPort: number
+  targetHost: string
+  targetPort: number
+}
+
 export interface SshBaseOptions {
   localConfig?: string
   defaultIdentityFiles?: string[]
@@ -72,6 +79,8 @@ export interface SshBaseOptions {
   controlPersistSec?: number
   authFingerprint?: string
   proxyPasswordDigest?: string
+  clearAllForwardings?: boolean
+  localForward?: SshLocalForwardSpec
 }
 
 function sha256Hex(value: string | Buffer): string {
@@ -195,13 +204,13 @@ async function runExecSsh(
   baseOptions: SshBaseOptions,
   reuse: boolean,
   remoteCommand: string,
-  prepared: PreparedKey | undefined,
+  keyFile: string | undefined,
   timeoutMs: number,
   maxOutputBytes: number,
   options: SshExecOptions,
   env: NodeJS.ProcessEnv,
 ): Promise<SshExecResult> {
-  const buildArgs = (reuseEnabled: boolean): string[] => [...sshBaseArgs(machine, ctrlRoot, prepared?.file, { ...baseOptions, reuse: reuseEnabled }), remoteCommand]
+  const buildArgs = (reuseEnabled: boolean): string[] => [...sshBaseArgs(machine, ctrlRoot, keyFile, { ...baseOptions, reuse: reuseEnabled }), remoteCommand]
   let result = await runSshProcess(buildArgs(reuse), timeoutMs, maxOutputBytes, options, env)
   if (reuse && !result.aborted && !result.timedOut && result.exitCode === 255 && options.signal?.aborted !== true) {
     const stderrText = result.stderr.toString("utf8")
@@ -243,16 +252,18 @@ export function sshBaseArgs(machine: Machine, ctrlRoot: string, keyFile?: string
   if (!localMode) args.push("-F", "/dev/null")
   else args.push("-F", options.localConfig ?? "/dev/null")
   args.push(...proxySshArgs(machine.proxy))
-  const reuse = options.reuse !== false
+  const forward = options.localForward
+  const reuse = forward === undefined && options.reuse !== false
   const controlPath = reuse ? sshControlPath(machine, ctrlRoot, options) : undefined
   const persistSec = Math.max(1, Math.floor(options.controlPersistSec ?? SSH_CONTROL_PERSIST_SEC))
+  const clearAll = forward !== undefined ? false : options.clearAllForwardings !== false
   args.push(
     "-o", "BatchMode=yes",
     "-o", `StrictHostKeyChecking=${options.strictHostKeyChecking ?? "yes"}`,
     "-o", `UserKnownHostsFile=${knownHosts}`,
     "-o", "GlobalKnownHostsFile=none",
     "-o", `HostKeyAlias=${alias}`,
-    "-o", "ClearAllForwardings=yes",
+    "-o", `ClearAllForwardings=${clearAll ? "yes" : "no"}`,
     "-o", "ForwardAgent=no",
     "-o", "ForwardX11=no",
     "-o", "PermitLocalCommand=no",
@@ -275,8 +286,25 @@ export function sshBaseArgs(machine: Machine, ctrlRoot: string, keyFile?: string
   } else {
     args.push("-o", "IdentityFile=none")
   }
+  if (forward !== undefined) {
+    args.push(
+      "-N",
+      "-o", "ExitOnForwardFailure=yes",
+      "-L", `127.0.0.1:${forward.localPort}:${formatForwardTargetHost(forward.targetHost)}:${forward.targetPort}`,
+    )
+  }
   args.push("-p", String(port), "-l", username, "--", host)
   return args
+}
+
+export function sshForwardArgs(
+  machine: Machine,
+  ctrlRoot: string,
+  keyFile: string | undefined,
+  forward: SshLocalForwardSpec,
+  options: SshBaseOptions = {},
+): string[] {
+  return sshBaseArgs(machine, ctrlRoot, keyFile, { ...options, reuse: false, clearAllForwardings: false, localForward: forward })
 }
 
 function abortedSshResult(): SshExecResult {
@@ -398,16 +426,22 @@ function runSshProcess(
   })
 }
 
-export async function execSsh(
+export interface SshPreparedInvocation {
+  keyFile?: string
+  env: NodeJS.ProcessEnv
+  baseOptions: SshBaseOptions
+  localMode: boolean
+  cleanup: () => void
+}
+
+export async function prepareSshInvocation(
   machine: Machine,
   ctrlRoot: string,
-  remoteCommand: string,
   options: SshExecOptions = {},
-): Promise<SshExecResult> {
+): Promise<SshPreparedInvocation> {
   if (machine.kind !== "ssh" || machine.host === undefined || machine.host === "") {
     throw machineFailure("MACHINE_UNKNOWN", "not an SSH machine")
   }
-  if (options.signal?.aborted) return abortedSshResult()
   const localMode = options.credential === undefined && machine.credentialRef === LOCAL_SSH_AUTH_REF
   const usesKey = options.credential !== undefined || (!localMode && machine.credentialRef !== undefined && machine.credentialRef !== "")
   const homeDir = localSshHome(options.env, options.homeDir)
@@ -423,33 +457,36 @@ export async function execSsh(
   let prepared: PreparedKey | undefined
   let localConfig: string | undefined
   let defaultIdentityFiles: string[] = []
-  if (usesKey) {
-    const credential = options.credential !== undefined
-      ? options.credential
-      : readMachineCredential(ctrlRoot, machine.credentialRef ?? machineCredentialRef(machine.id))
-    if (credential === undefined) {
-      throw machineFailure("AUTH_KEY_INVALID", "private key credential is missing or unreadable; re-import the private key")
+  try {
+    if (usesKey) {
+      const credential = options.credential !== undefined
+        ? options.credential
+        : readMachineCredential(ctrlRoot, machine.credentialRef ?? machineCredentialRef(machine.id))
+      if (credential === undefined) {
+        throw machineFailure("AUTH_KEY_INVALID", "private key credential is missing or unreadable; re-import the private key")
+      }
+      const invalid = validateSshPrivateKey(credential)
+      if (invalid !== undefined) throw machineFailure("AUTH_KEY_INVALID", invalid)
+      prepared = prepareKeyFile(credential)
+      authFingerprint = sha256Hex(`key\u0000${credential}`)
+    } else if (localMode) {
+      const status = await inspectLocalSshEnvironment(env, homeDir)
+      if (!status.available) {
+        throw machineFailure("AUTH_LOCAL_UNAVAILABLE", localSshUnavailableMessage(status))
+      }
+      localConfig = readableLocalConfigPath(homeDir)
+      defaultIdentityFiles = localIdentityArgs(homeDir)
+      authFingerprint = localAuthFingerprint(homeDir, localConfig, defaultIdentityFiles)
+    } else {
+      const agent = await inspectSshAgent(env)
+      if (!agent.available) {
+        throw machineFailure("AUTH_AGENT_UNAVAILABLE", sshAgentUnavailableMessage(agent.reason ?? "unavailable"))
+      }
+      authFingerprint = sha256Hex(`agent\u0000${env.SSH_AUTH_SOCK ?? ""}`)
     }
-    const invalid = validateSshPrivateKey(credential)
-    if (invalid !== undefined) throw machineFailure("AUTH_KEY_INVALID", invalid)
-    prepared = prepareKeyFile(credential)
-    authFingerprint = sha256Hex(`key\u0000${credential}`)
-  } else if (localMode) {
-    const status = await inspectLocalSshEnvironment(env, homeDir)
-    if (!status.available) {
-      throw machineFailure("AUTH_LOCAL_UNAVAILABLE", localSshUnavailableMessage(status))
-    }
-    localConfig = readableLocalConfigPath(homeDir)
-    defaultIdentityFiles = localIdentityArgs(homeDir)
-    authFingerprint = localAuthFingerprint(homeDir, localConfig, defaultIdentityFiles)
-    if (options.signal?.aborted) return abortedSshResult()
-  } else {
-    const agent = await inspectSshAgent(env)
-    if (!agent.available) {
-      throw machineFailure("AUTH_AGENT_UNAVAILABLE", sshAgentUnavailableMessage(agent.reason ?? "unavailable"))
-    }
-    authFingerprint = sha256Hex(`agent\u0000${env.SSH_AUTH_SOCK ?? ""}`)
-    if (options.signal?.aborted) return abortedSshResult()
+  } catch (error) {
+    cleanupKeyFile(prepared)
+    throw error
   }
   const reuseAllowed = options.reuse !== false && options.strictHostKeyChecking !== "accept-new" && (options.knownHostsRoot === undefined || path.resolve(options.knownHostsRoot) === path.resolve(ctrlRoot))
   const reuse = reuseAllowed && ensureSshControlDir() !== undefined
@@ -462,12 +499,37 @@ export async function execSsh(
     authFingerprint,
     proxyPasswordDigest,
   }
+  return {
+    ...(prepared === undefined ? {} : { keyFile: prepared.file }),
+    env,
+    baseOptions,
+    localMode,
+    cleanup: () => cleanupKeyFile(prepared),
+  }
+}
+
+export async function execSsh(
+  machine: Machine,
+  ctrlRoot: string,
+  remoteCommand: string,
+  options: SshExecOptions = {},
+): Promise<SshExecResult> {
+  if (machine.kind !== "ssh" || machine.host === undefined || machine.host === "") {
+    throw machineFailure("MACHINE_UNKNOWN", "not an SSH machine")
+  }
+  if (options.signal?.aborted) return abortedSshResult()
+  const prepared = await prepareSshInvocation(machine, ctrlRoot, options)
+  if (options.signal?.aborted) {
+    prepared.cleanup()
+    return abortedSshResult()
+  }
+  const reuse = prepared.baseOptions.reuse !== false
   const timeoutMs = options.timeoutMs ?? 20_000
   const maxOutputBytes = options.maxOutputBytes ?? Number.POSITIVE_INFINITY
   try {
-    return await runExecSsh(machine, ctrlRoot, baseOptions, reuse, remoteCommand, prepared, timeoutMs, maxOutputBytes, options, env)
+    return await runExecSsh(machine, ctrlRoot, prepared.baseOptions, reuse, remoteCommand, prepared.keyFile, timeoutMs, maxOutputBytes, options, prepared.env)
   } finally {
-    cleanupKeyFile(prepared)
+    prepared.cleanup()
   }
 }
 

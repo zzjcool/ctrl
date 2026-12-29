@@ -17,6 +17,7 @@ import type { FocusSpeedTracker, GlobalTokenSpeed } from "./token-speed.ts"
 import { HttpError, sendJson } from "./http.ts"
 import type { TriggerService } from "../triggers/service-types.ts"
 import type { TriggerScheduler } from "../triggers/scheduler.ts"
+import type { PortForwardManager } from "../machines/port-forward-manager.ts"
 import type { TurnAbortReason, TurnRegistry } from "./turns.ts"
 import { errorMessage } from "../shared/strings.ts"
 
@@ -90,6 +91,7 @@ export interface AppContext {
   jobSummaries?: SummaryCache
   snapshots?: SnapshotPool
   retryLoop?: { stop: () => void }
+  portForwards?: PortForwardManager
 }
 
 export const MAX_EVENTS_PER_CALL = 200

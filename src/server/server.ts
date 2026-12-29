@@ -93,6 +93,8 @@ import { pendingWakeNotice, writeFocusNotice } from "./focus-notice.ts"
 import { RESUME_TEXT, takeRetryableTurn } from "./pending-turns.ts"
 import { usageTimeZone } from "./usage-zone.ts"
 import { errorMessage } from "../shared/strings.ts"
+import { PortForwardManager } from "../machines/port-forward-manager.ts"
+import { sshConfigHome } from "../machines/ssh-config.ts"
 
 export const DEFAULT_PORT = 7333
 export const DEFAULT_HOST = "127.0.0.1"
@@ -427,7 +429,7 @@ export function buildContext(config: ServerConfig = {}): AppContext {
     env,
     createLlm: (requested: string, kind?: UsageKind) => createSpeedObservedLlm(baseCreateLlm(requested, kind), speed),
   }
-  speed.start()
+  ctx.portForwards = new PortForwardManager({ ctrlRoot: root, homeDir: sshConfigHome(env), env, db: () => memory.handle() }); speed.start()
 
   const repoRoot = config.selfEdit?.repoRoot ?? defaultRepoRoot()
   ctx.repoRoot = repoRoot
@@ -875,7 +877,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       resolve()
     })
   })
-  bootTrace("listen:ready")
+  bootTrace("listen:ready"); void ctx.portForwards?.recoverAutoStart().catch((error: unknown) => process.stderr.write(`ctrl: port forwards could not autostart: ${errorMessage(error)}\n`))
   const address = server.address()
   const port = typeof address === "object" && address !== null ? address.port : requestedPort
   try {
@@ -910,7 +912,7 @@ export async function startServer(config: ServerConfig = {}): Promise<RunningSer
       ctx.jobs.detachAll()
       stopNoticeReport(ctx); ctx.wake.stop()
       ctx.heartbeat.stop()
-      ctx.triggerScheduler?.stop()
+      ctx.triggerScheduler?.stop(); await ctx.portForwards?.shutdown().catch((error: unknown) => warn(`ctrl: port forwards could not close: ${errorMessage(error)}`))
       await ctx.focusActors?.close().catch((error: unknown) => warn(`ctrl: focus actors could not close: ${errorMessage(error)}`))
       setProposalFocusListener(undefined)
       ctx.stopSettingsPump?.()
