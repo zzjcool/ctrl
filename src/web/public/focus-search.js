@@ -5,6 +5,7 @@ import { request } from "./api.js"
 import { readFocus } from "./focus-read.js"
 import { FOCUS_STATE_LABEL } from "./focus-status.js"
 import { syncFocusList } from "./focus-sync.js"
+import { focusFilterItems } from "./focus-machine-filter.js"
 const FOCUS_SEARCH_DEBOUNCE_MS = 280
 const FOCUS_SEARCH_HISTORY_LIMIT = 200
 const FOCUS_SEARCH_HISTORY_INITIAL_PAGES = 2
@@ -189,7 +190,7 @@ export function focusSearchView(state) {
   const query = typeof state?.focusQuery === "string" ? state.focusQuery.trim() : ""
   if (query === "") return null
   const context = state.focusSearchContext && typeof state.focusSearchContext.matches === "function" ? state.focusSearchContext : createFocusSearchContext(query)
-  const allLive = Array.isArray(state.focus) ? state.focus : []
+  const allLive = focusFilterItems(state.focus)
   const live = allLive.filter((item) => context.matches(item))
   const waiting = live.filter((item) => focusAsksUser(item))
   const waitingIds = new Set(waiting.map((item) => item.id))
@@ -198,9 +199,8 @@ export function focusSearchView(state) {
   const liveIds = new Set(allLive.map((item) => String(item.id)))
   const seen = new Set()
   const pick = (raw) => {
-    if (!Array.isArray(raw)) return []
     const out = []
-    for (const item of raw) {
+    for (const item of focusFilterItems(raw)) {
       if (!item || typeof item !== "object") continue
       const id = String(item.id)
       if (id === "" || seen.has(id) || liveIds.has(id) || !context.matches(item)) continue

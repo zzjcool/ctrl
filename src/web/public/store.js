@@ -74,6 +74,8 @@ const state = {
 
   focusUnread: 0,
 
+  focusMachineFilter: "",
+
   focusDoneOpen: false,
 
   focusDoneItems: [],
@@ -251,6 +253,9 @@ const els = {
   focusSearchDoneList: document.getElementById("focus-search-done-list"),
   focusSearchArchiveHead: document.getElementById("focus-search-archive-head"),
   focusSearchArchiveList: document.getElementById("focus-search-archive-list"),
+  focusMachineFilter: document.getElementById("focus-machine-filter"),
+  focusFilterEmpty: document.getElementById("focus-filter-empty"),
+  focusFilterEmptyReset: document.getElementById("focus-filter-empty-reset"),
   focusAnswered: document.getElementById("focus-answered"),
   focusAnsweredToggle: document.getElementById("focus-answered-toggle"),
   focusAnsweredList: document.getElementById("focus-answered-list"),

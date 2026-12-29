@@ -5,8 +5,10 @@ import { request } from "./api.js"
 import { numberOf } from "./time-format.js"
 import { readFocus } from "./focus-read.js"
 import { syncFocusList } from "./focus-sync.js"
+import { focusMachineFilterActive } from "./focus-machine-filter.js"
 
 const FOCUS_DONE_LIMIT = 20
+const FOCUS_DONE_FILTER_LIMIT = 999
 const FOCUS_DONE_MARGIN = 160
 const FOCUS_DONE_FINISHED = new Set(["done", "dropped", "failed"])
 
@@ -14,6 +16,7 @@ let renderDoneHook = () => {}
 let observer = null
 let bound = false
 let headBusy = false
+let doneGeneration = 0
 
 function renderDone() {
   if (typeof renderDoneHook === "function") renderDoneHook()
@@ -106,7 +109,8 @@ function maybeLoadMore(fromIntersect) {
 }
 
 export function focusDonePageUrl(cursor) {
-  const base = `${FOCUS_API}?view=finished&limit=${FOCUS_DONE_LIMIT}`
+  const limit = focusMachineFilterActive() ? FOCUS_DONE_FILTER_LIMIT : FOCUS_DONE_LIMIT
+  const base = `${FOCUS_API}?view=finished&limit=${limit}`
   if (typeof cursor !== "string" || cursor === "") return base
   return `${base}&cursor=${encodeURIComponent(cursor)}`
 }
@@ -154,12 +158,14 @@ export async function loadFocusDonePage(cursor) {
   const target = cursor === undefined ? fallback : cursor
   const token = typeof target === "string" && target !== "" ? target : null
   if (!first && token === null) return false
+  const generation = (doneGeneration += 1)
   state.focusDoneLoading = true
   state.focusDoneError = false
   renderDone()
   let ok = false
   try {
     const data = await request(focusDonePageUrl(token))
+    if (generation !== doneGeneration) return false
     const page = readPage(data)
     if (page === null) throw new Error("bad focus finished page")
     if (first) {
@@ -173,6 +179,7 @@ export async function loadFocusDonePage(cursor) {
     state.focusDoneError = false
     ok = true
   } catch {
+    if (generation !== doneGeneration) return false
     state.focusDoneError = true
   }
   state.focusDoneLoading = false
@@ -195,8 +202,10 @@ export async function toggleFocusDone() {
 export async function refreshFocusDoneHead() {
   if (headBusy || state.focusDoneOpen !== true || state.focusDoneLoaded !== true) return false
   headBusy = true
+  const generation = doneGeneration
   try {
     const data = await request(focusDonePageUrl(null))
+    if (generation !== doneGeneration) return false
     const page = readPage(data)
     if (page === null || state.focusDoneOpen !== true) return false
     const stale = staleFinishedIds()
@@ -213,6 +222,24 @@ export async function refreshFocusDoneHead() {
   } finally {
     headBusy = false
   }
+}
+
+export function ensureFocusDoneForFilter() {
+  if (!focusMachineFilterActive()) return Promise.resolve(false)
+  if (state.focusDoneLoaded === true || state.focusDoneLoading === true) return Promise.resolve(false)
+  return loadFocusDonePage(null)
+}
+
+export function resetFocusDoneForFilter() {
+  doneGeneration += 1
+  state.focusDoneLoaded = false
+  state.focusDoneItems = []
+  state.focusDoneCursor = null
+  state.focusDoneError = false
+  state.focusDoneLoading = false
+  if (focusMachineFilterActive() || state.focusDoneOpen === true) return loadFocusDonePage(null)
+  renderDone()
+  return Promise.resolve(true)
 }
 
 export function installFocusDone(deps) {

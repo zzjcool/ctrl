@@ -17,11 +17,12 @@ import { normalizeFocusState, readFocus, readFocusJobs, readFocusParent, readFoc
 import { ackAllUnread, installFocusUnread, reconcileFocusAcks } from "./focus-unread.js"
 import { answeredRowEl, deliveredCardEl, doneCardEl, focusAnsweredBlockEl, focusBucketRows, focusCardBandEl, focusCardChipEl, focusCardEl, focusCardStageInfo, focusOrphanAnswered, FOCUS_STATE_LABEL } from "./focus-card.js"
 import { fitFocusSkeleton, focusSkeletonCardEl } from "./focus-skeleton.js"
-import { installFocusDone, refreshFocusDoneHead, renderFocusDoneControls } from "./focus-done.js"
+import { ensureFocusDoneForFilter, installFocusDone, refreshFocusDoneHead, renderFocusDoneControls, resetFocusDoneForFilter } from "./focus-done.js"
 import { focusSearchView, hideFocusDoneControls, paintFocusSearch, wireFocusSearch } from "./focus-search.js"
 import { paintPendingDot } from "./rail-marks.js"
 import { clearLoading, markLoading } from "./skeleton.js"
 import { loadFocusMachines, wireFocusLocation } from "./focus-location.js"
+import { focusFilterItems, focusMachineFilterActive, installFocusMachineFilter, paintFocusFilterEmpty, syncFocusMachineFilter } from "./focus-machine-filter.js"
 
 const FOCUS_NEXT = { open: "doing", queued: "open", waiting: "doing", doing: "done", blocked: "doing", review: "done", done: "open", dropped: "open", failed: "open" }
 const FOCUS_CHAIN_DEPTH = 3
@@ -492,6 +493,7 @@ if (els.focusUnreadAll) els.focusUnreadAll.addEventListener("click", () => void 
 installFocusDone({ renderFocus })
 
 wireFocusSearch({ renderFocus })
+installFocusMachineFilter({ renderFocus, refreshFocus, ensureDone: ensureFocusDoneForFilter, resetDone: resetFocusDoneForFilter })
 
 function readPreviousFocusCards() {
   const prevCards = new Map()
@@ -522,7 +524,7 @@ function renderFocus() {
   const usedNodes = new Set(), baseSigs = new Map()
   const baseSig = (item) => { const id = String(item.id), hit = baseSigs.get(id); if (hit !== undefined) return hit; const workers = typeof focusWorkerNotes === "function" && typeof focusWorkerNotes.signature === "function" ? focusWorkerNotes.signature(item) : ""; const collapsed = state.focusCollapsed instanceof Set && state.focusCollapsed.has(id) ? "c" : "o"; const sig = `${JSON.stringify(item)}\u0001${workers}\u0001${collapsed}${expandedFocusJobs.has(id) ? "j" : ""}`; baseSigs.set(id, sig); return sig }
   const cachedNode = (key, item, tail, build) => { const sig = `${baseSig(item)}\u0001${tail}`, hit = nodeCache.get(key), parent = hit && hit.node ? hit.node.parentElement : null; if (hit && hit.sig === sig && !usedNodes.has(hit.node) && parent !== null && parent !== undefined && parent.children && Array.from(parent.children).includes(hit.node)) { usedNodes.add(hit.node); return hit.node } const node = build(); nodeCache.set(key, { sig, node }); usedNodes.add(node); return node }
-  const allLive = Array.isArray(state.focus) ? state.focus : []
+  const allLive = typeof focusFilterItems === "function" ? focusFilterItems(state.focus) : (Array.isArray(state.focus) ? state.focus : [])
   const search = typeof focusSearchView === "function" ? focusSearchView(state) : null, searching = search !== null
   const allWaiting = allLive.filter((item) => item.state === "blocked" && askRefs(item).length > 0), allWaitingIds = new Set(allWaiting.map((item) => item.id))
   const needsHuman = (item) => item.asking === true || ((item.state === "blocked" || item.state === "waiting_human" || item.state === "blocked_user") && Array.isArray(item.blockedBy) && item.blockedBy.some((ref) => ref !== null && typeof ref === "object" && ref.met !== true && ref.kind === "user"))
@@ -540,8 +542,8 @@ function renderFocus() {
   const rows = focusChainRows(live.filter((item) => !unreadIds.has(item.id)))
   const shownIds = new Set(rows.filter((entry) => entry.item).map((entry) => entry.item.id))
   const activeIds = new Set(allLive.filter((item) => item !== null && typeof item === "object" && !isFocusFinished(item)).map((item) => item.id))
-  const doneLoaded = (Array.isArray(state.focusDoneItems) ? state.focusDoneItems : []).filter((item) => item !== null && typeof item === "object" && !(item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) && !unreadIds.has(item.id) && !shownIds.has(item.id) && !activeIds.has(item.id))
-  const doneCount = Number.isFinite(Number(state.focusDoneTotal)) ? Math.max(0, Math.trunc(Number(state.focusDoneTotal))) : 0
+  const doneLoaded = (typeof focusFilterItems === "function" ? focusFilterItems(state.focusDoneItems) : (Array.isArray(state.focusDoneItems) ? state.focusDoneItems : [])).filter((item) => item !== null && typeof item === "object" && !(item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) && !unreadIds.has(item.id) && !shownIds.has(item.id) && !activeIds.has(item.id))
+  const doneCount = typeof focusMachineFilterActive === "function" && focusMachineFilterActive() ? doneLoaded.length : (Number.isFinite(Number(state.focusDoneTotal)) ? Math.max(0, Math.trunc(Number(state.focusDoneTotal))) : 0)
   const searchFinished = searching ? search.finished : [], searchArchived = searching ? search.archived : [], totalMatches = searching ? search.total : 0
   const { waitRows, queuedRows, runRows, reviewRows, restRows } = focusBucketRows(rows, waitingIds, queuedIds, runRoots, reviewRoots)
   const limit = Number.isFinite(Number(state.workQueueLimit)) && Number(state.workQueueLimit) >= 1 ? Math.trunc(Number(state.workQueueLimit)) : FOCUS_MAX
@@ -568,7 +570,9 @@ function renderFocus() {
   if (searching) { if (typeof hideFocusDoneControls === "function") hideFocusDoneControls() } else { renderFocusDoneControls(doneLoaded, doneCount, (item) => doneCardEl(item, focusCardNotes, renderFocus, prevOf(item))) }
   state.focusWaiting = pending; state.focusUnread = allUnread.length
   if (typeof state.onFocusTally === "function") state.onFocusTally()
-  els.focusEmpty.hidden = shown.length + waitRows.length + queuedRows.length + runRows.length + reviewRows.length + unread.length + doneCount > 0 || state.focusError || !state.focusLoaded
+  const panelHasContent = shown.length + waitRows.length + queuedRows.length + runRows.length + reviewRows.length + unread.length + doneCount > 0 || state.focusError || !state.focusLoaded
+  els.focusEmpty.hidden = panelHasContent
+  if (typeof paintFocusFilterEmpty === "function") paintFocusFilterEmpty(els, panelHasContent)
   if (typeof paintFocusSearch === "function") paintFocusSearch({ query: search ? search.query : "", total: totalMatches, finished: searchFinished, archived: searchArchived, loaded: state.focusLoaded, error: state.focusError, cardFor: (item, origin) => cachedNode(`search:${origin}:${item.id}`, item, `search:${origin}`, () => doneCardEl(item, focusCardNotes, renderFocus, prevOf(item))) })
   els.focusError.hidden = !state.focusError
   if (state.focusError && els.focusError) { focusRetryControl = focusRetryControl ?? retryButton(focusRetryAsk); const message = el("span", "focus-error-text", state.focusErrorText || t("focus.failed-to-load-focus-list-please-try-again-l")); els.focusError.replaceChildren(message, focusRetryControl) }
@@ -635,7 +639,7 @@ async function refreshFocus(options) {
     state.focusError = false
     state.focusErrorText = ""
     state.focusPayloadSig = payloadSig
-    if (typeof loadFocusMachines === "function") await loadFocusMachines()
+    if (typeof loadFocusMachines === "function") { await loadFocusMachines(); if (typeof syncFocusMachineFilter === "function") syncFocusMachineFilter() }
     if (answeredTask !== null) await answeredTask
     if (!unchanged) renderFocus()
     try {

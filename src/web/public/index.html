@@ -228,6 +228,12 @@
               <p class="panel-empty" id="focus-search-empty-text"></p>
               <button class="focus-search-reset" id="focus-search-reset" type="button">清空搜索</button>
             </div>
+            <div class="focus-machine-filter" id="focus-machine-filter-row">
+              <label class="focus-machine-filter-label" for="focus-machine-filter" data-i18n="focus.machine">机器</label>
+              <select class="focus-machine-filter-select" id="focus-machine-filter" data-i18n-aria-label="focus.machine-filter-label" aria-label="按机器筛选 Focus">
+                <option value="" data-i18n="focus.machine-filter-all">全部机器</option>
+              </select>
+            </div>
             <form class="focus-add" id="focus-add" autocomplete="off">
               <input
                 class="focus-input"
@@ -269,6 +275,10 @@
             <ul class="focus-list" id="focus-list"></ul>
             <p class="panel-note" id="focus-more" hidden></p>
             <p class="panel-empty" id="focus-empty" hidden>没有 Focus，在上方输入，回车就建一条</p>
+            <div class="focus-filter-empty" id="focus-filter-empty" hidden>
+              <p class="panel-empty" id="focus-filter-empty-text" data-i18n="focus.no-focus-on-this-machine">这台机器还没有 Focus</p>
+              <button class="focus-search-more focus-filter-reset" id="focus-filter-empty-reset" type="button" data-i18n="focus.view-all-machines">查看全部机器</button>
+            </div>
             <p class="panel-note is-fail" id="focus-error" role="alert" hidden>Focus 列表加载失败，请稍后重试。</p>
             <section class="focus-search-history" id="focus-search-history" hidden aria-label="搜索历史">
               <p class="focus-run-head" id="focus-search-done-head" hidden></p>
