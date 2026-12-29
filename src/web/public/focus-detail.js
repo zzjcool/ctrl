@@ -13,6 +13,7 @@ import { focusAgentLinkEl } from "./focus-agent.js"
 import { ackFocusItem, openTimelineAt } from "./focus-unread.js"
 import { focusStageInfo } from "./focus-stage.js"
 import { focusMachineHeaderNodes } from "./focus-machine.js"
+import { decorateFocusTag } from "./focus-tag.js"
 import { FOCUS_STATE_LABEL, focusStatusLabel } from "./focus-status.js"
 import { clearLoading } from "./skeleton.js"
 import { paintFocusDetailSkeleton } from "./detail-skeleton.js"
@@ -434,8 +435,8 @@ function paintDetailHeader(data, nodes, fold, rolling) {
     const parts = []
     if (roleLabel !== "") {
       const role = el("span", "focus-detail-role", roleLabel)
-      role.title = roleName !== "" && roleId !== "" ? t("focus.role-0-1", [roleName, roleId]) : t("focus.role-0", [roleLabel])
       if (roleId !== "") role.dataset.roleId = roleId
+      if (typeof decorateFocusTag === "function") decorateFocusTag(role, { kind: "role", value: roleLabel, icon: "roles", label: t("focus.role-0", [roleLabel]) })
       parts.push(role)
     }
     parts.push(...focusMachineHeaderNodes(data), focusAgentLinkEl(data))

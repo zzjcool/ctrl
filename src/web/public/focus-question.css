@@ -228,7 +228,64 @@
 .focus-item[data-card="large"] .focus-state[data-chip="fail"]::before {
   background: var(--fail);
 }
-
+.focus-tag-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: var(--space-4);
+  height: var(--space-4);
+  margin-right: var(--space-1);
+  color: currentColor;
+  line-height: 1;
+  vertical-align: -2px;
+  pointer-events: none;
+}
+.focus-tag-icon svg {
+  display: block;
+  width: var(--space-4);
+  height: var(--space-4);
+}
+.focus-machine,
+.focus-cwd,
+.focus-detail-machine,
+.focus-detail-cwd,
+.focus-detail-role {
+  gap: var(--space-1);
+}
+.focus-machine > .focus-tag-icon,
+.focus-cwd > .focus-tag-icon,
+.focus-detail-machine > .focus-tag-icon,
+.focus-detail-cwd > .focus-tag-icon,
+.focus-detail-role > .focus-tag-icon,
+.focus-state > .focus-tag-icon {
+  margin-right: 0;
+  vertical-align: 0;
+}
+[data-tag-kind]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.focus-item[data-card="large"] .focus-state[data-tag-kind]::before {
+  display: none;
+}
+.focus-item[data-card="large"] .focus-state[data-tag-kind] .focus-tag-icon {
+  color: var(--fg-faint);
+}
+.focus-item[data-card="large"] .focus-state[data-tag-kind].is-running .focus-tag-icon,
+.focus-item[data-card="large"] .focus-state[data-tag-kind][data-chip="busy"] .focus-tag-icon {
+  color: var(--accent);
+}
+.focus-item[data-card="large"] .focus-state[data-tag-kind].is-running .focus-tag-icon {
+  animation: job-pulse var(--motion-pulse) ease-in-out infinite;
+}
+.focus-item[data-card="large"] .focus-state[data-tag-kind][data-chip="warn"] .focus-tag-icon {
+  color: var(--warn);
+}
+.focus-item[data-card="large"] .focus-state[data-tag-kind][data-chip="ok"] .focus-tag-icon {
+  color: var(--ok);
+}
+.focus-item[data-card="large"] .focus-state[data-tag-kind][data-chip="fail"] .focus-tag-icon {
+  color: var(--fail);
+}
 .focus-item[data-card="large"] .focus-agent-link {
   margin-top: 0;
   margin-left: 0;

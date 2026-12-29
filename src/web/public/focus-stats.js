@@ -1,6 +1,7 @@
 import { t } from "./i18n.js"
 import { FOCUS_API } from "./constants.js"
 import { subscribeTime, syncedNow } from "./time-sync.js"
+import { closeFocusTagTip, installFocusTagTips } from "./focus-tag-tip.js"
 const STATS_TIP_ID = "focus-card-stats-tip"
 const TITLE_TIP_ID = "focus-card-title-tip"
 const TEXT_TIP_ID = "focus-card-text-tip"
@@ -189,7 +190,6 @@ function closestCard(target) {
   }
   return null
 }
-
 function cardTriggerOf(target, card) {
   let node = elementOf(target)
   while (node && node !== card) {
@@ -202,7 +202,6 @@ function cardTriggerOf(target, card) {
   }
   return null
 }
-
 function cardStateChipOf(target, card) {
   let node = elementOf(target)
   while (node && node !== card) {
@@ -212,15 +211,12 @@ function cardStateChipOf(target, card) {
   }
   return null
 }
-
 function containsNode(root, node) {
   let current = node
   while (current) { if (current === root) return true; current = current.parentElement || null }
   return false
 }
-
 function cardId(card) { const dataset = card && card.dataset ? card.dataset : null; return dataset ? String(dataset.focusId ?? "").trim() : "" }
-
 function recordForCard(card) {
   const id = cardId(card)
   if (id === "") return null
@@ -229,15 +225,12 @@ function recordForCard(card) {
   const state = card.dataset && typeof card.dataset.state === "string" ? card.dataset.state : ""
   return { id, item: null, state, stats: null }
 }
-
 function appendNode(parent, child) { if (typeof parent.append === "function") parent.append(child); else if (typeof parent.appendChild === "function") parent.appendChild(child) }
-
 function setDescribedOn(node, id, on) {
   if (!node) return
   if (on) { if (typeof node.setAttribute === "function") node.setAttribute("aria-describedby", id); return }
   if (typeof node.getAttribute === "function" && node.getAttribute("aria-describedby") === id && typeof node.removeAttribute === "function") node.removeAttribute("aria-describedby")
 }
-
 function addDescribed(list, node, id) {
   if (!node) return
   setDescribedOn(node, id, true)
@@ -335,6 +328,7 @@ function showHoverTip(card, mode, anchor) {
   const d = doc()
   const node = ensureTip(d, mode)
   if (!d || !node) return
+  closeFocusTagTip()
   closeStatsPopover()
   if (hoverActive !== null) clearDescribed(hoverActive.described)
   hideHoverTips()
@@ -615,10 +609,12 @@ function openStatsPopover(card, chip) {
   const record = recordForCard(card)
   if (record === null || statsRows(record).length === 0) {
     closeStatsPopover()
+    closeFocusTagTip()
     return
   }
   if (statsActive !== null) closeStatsPopover()
   closeHoverTip()
+  closeFocusTagTip()
   const d = doc()
   const node = ensureTip(d, "stats")
   if (!d || !node) return
@@ -658,6 +654,7 @@ function toggleStatsPopover(card, chip) {
 function closeFocusCardStats() {
   closeHoverTip()
   closeStatsPopover()
+  closeFocusTagTip()
 }
 
 function onPointerDown(event) {
@@ -766,14 +763,17 @@ function onFocusOut(event) {
   }
 }
 
+function onFocusTagTipOpen() { closeHoverTip(); closeStatsPopover() }
 function installFocusCardStats() {
   const d = doc()
   if (!d || typeof d.addEventListener !== "function") return false
   ensureTip(d, "title")
   ensureTip(d, "text")
   ensureTip(d, "stats")
+  installFocusTagTips()
   if (wired) return true
   wired = true
+  d.addEventListener("focus-tag-tip-open", onFocusTagTipOpen)
   d.addEventListener("pointerover", onPointerOver)
   d.addEventListener("pointermove", onPointerMove)
   d.addEventListener("pointerout", onPointerOut)
