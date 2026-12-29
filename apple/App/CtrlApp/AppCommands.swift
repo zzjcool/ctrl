@@ -12,6 +12,9 @@ final class AppCommands {
     var sectionSerial = 0
     var refreshSerial = 0
     var pendingFind = false
+    var paletteSerial = 0
+    var requestedFocusID: String?
+    var focusSerial = 0
 
     func select(_ section: AppSection) {
         requestedSection = section
@@ -31,6 +34,16 @@ final class AppCommands {
     func find() {
         select(.focus)
         pendingFind = true
+    }
+
+    func openPalette() {
+        paletteSerial += 1
+    }
+
+    func openFocus(_ id: String) {
+        requestedFocusID = id
+        focusSerial += 1
+        select(.focus)
     }
 }
 #else

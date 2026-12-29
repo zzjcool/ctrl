@@ -334,6 +334,15 @@ final class MacAppTests: XCTestCase {
             .frame(width: rootSize.width, height: rootSize.height)
         _ = try render(focusRoot, size: rootSize, name: "mac-root-focus", directory: directory)
 
+        let paletteCommands = AppCommands()
+        paletteCommands.select(.focus)
+        paletteCommands.openPalette()
+        let paletteRoot = RootView()
+            .environment(model)
+            .environment(paletteCommands)
+            .frame(width: rootSize.width, height: rootSize.height)
+        _ = try render(paletteRoot, size: rootSize, name: "mac-command-palette", directory: directory)
+
         model.setTheme(.dark)
         model.setPalette(.forest)
         let darkPalette = model.effectivePalette

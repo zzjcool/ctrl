@@ -272,4 +272,65 @@ final class CtrlAppUITests: XCTestCase {
             XCTAssertTrue(app.secureTextFields.firstMatch.waitForExistence(timeout: 8), "sign out should return to unlock")
         }
     }
+
+    func testChineseCoreScreens() throws {
+        guard let token = loadDemoToken() else {
+            throw XCTSkip("demo token not available; run with isolated ctrl backend")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ctrl.apple.serverURL", demoServerURL(),
+            "-ctrl.apple.language", "zh-CN"
+        ]
+        app.launch()
+
+        let tokenField = app.secureTextFields.firstMatch
+        if !tokenField.waitForExistence(timeout: 8) {
+            XCTAssertTrue(signOutIfAuthenticated(app: app), "should reach unlock screen")
+        }
+        XCTAssertTrue(tokenField.waitForExistence(timeout: 20), "unlock screen should appear")
+        attachScreenshot("ios-unlock-zh", app: app)
+        tokenField.tap()
+        tokenField.typeText(token)
+        let unlockButton = button(matching: ["解锁", "Unlock"], in: app)
+        XCTAssertTrue(unlockButton.waitForExistence(timeout: 5), "unlock button should exist")
+        unlockButton.tap()
+
+        let sessionsTab = button(matching: ["会话", "Sessions"], in: app)
+        XCTAssertTrue(sessionsTab.waitForExistence(timeout: 20), "sessions tab should appear")
+        sleep(1)
+        dismissPasswordPromptIfNeeded(app: app)
+        sleep(1)
+        attachScreenshot("ios-sessions-zh", app: app)
+
+        let focusTab = button(matching: ["焦点", "Focus"], in: app)
+        XCTAssertTrue(focusTab.waitForExistence(timeout: 5), "focus tab should exist")
+        dismissPasswordPromptIfNeeded(app: app)
+        focusTab.tap()
+        sleep(2)
+        dismissPasswordPromptIfNeeded(app: app)
+        attachScreenshot("ios-focus-list-zh", app: app)
+
+        let row = focusRow(in: app)
+        if row.waitForExistence(timeout: 8) {
+            tapReliably(row)
+            sleep(2)
+            attachScreenshot("ios-focus-detail-zh", app: app)
+            let backButton = app.navigationBars.buttons.element(boundBy: 0)
+            if backButton.exists {
+                backButton.tap()
+            } else {
+                app.swipeRight()
+            }
+            sleep(1)
+        }
+
+        let settingsTab = button(matching: ["设置", "Settings"], in: app)
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: 5), "settings tab should exist")
+        tapReliably(settingsTab)
+        sleep(1)
+        attachScreenshot("ios-settings-zh", app: app)
+
+        XCTAssertTrue(signOutIfAuthenticated(app: app), "sign out should return to unlock")
+    }
 }

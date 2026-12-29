@@ -93,6 +93,44 @@ enum CtrlDesign {
         Color(token: token, palette: palette, dark: dark)
     }
 
+    static func page(palette: CtrlPalette, dark: Bool) -> Color {
+        dark ? color("bg", palette: palette, dark: dark) : color("bg-soft", palette: palette, dark: dark)
+    }
+
+    static func sidebar(palette: CtrlPalette, dark: Bool) -> Color {
+        color("surface", palette: palette, dark: dark)
+    }
+
+    static func card(palette: CtrlPalette, dark: Bool) -> Color {
+        color("surface", palette: palette, dark: dark)
+    }
+
+    static func inset(palette: CtrlPalette, dark: Bool) -> Color {
+        color(dark ? "panel-2" : "surface-soft", palette: palette, dark: dark)
+    }
+
+    static func wash(_ token: String, _ alpha: Double, palette: CtrlPalette, dark: Bool) -> Color {
+        color(token, palette: palette, dark: dark).opacity(min(1.0, dark ? alpha * 1.35 : alpha))
+    }
+
+    static func shadow(palette: CtrlPalette, dark: Bool, strong: Bool = false) -> Color {
+        dark
+            ? Color.black.opacity(strong ? 0.48 : 0.30)
+            : Color.black.opacity(strong ? 0.12 : 0.06)
+    }
+
+    static var easeOut: Animation {
+        .timingCurve(0.2, 0.7, 0.3, 1, duration: 0.22)
+    }
+
+    static var easeSoft: Animation {
+        .timingCurve(0.33, 1, 0.68, 1, duration: 0.28)
+    }
+
+    static var quick: Animation {
+        .timingCurve(0.2, 0.7, 0.3, 1, duration: 0.12)
+    }
+
     static func space(_ key: String) -> CGFloat {
         CGFloat(CtrlDesignTokens.spacing[key] ?? 8)
     }
@@ -126,7 +164,7 @@ enum CtrlDesign {
         return .system(.footnote, design: .monospaced)
     }
 
-    static func animation(reduceMotion: Bool, _ animation: Animation = .easeInOut(duration: 0.2)) -> Animation? {
+    static func animation(reduceMotion: Bool, _ animation: Animation = CtrlDesign.easeOut) -> Animation? {
         reduceMotion ? nil : animation
     }
 

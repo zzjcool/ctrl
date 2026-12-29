@@ -25,11 +25,11 @@ struct UnlockView: View {
                 hint
             }
             .padding(.horizontal, CtrlDesign.s4)
-            .padding(.vertical, CtrlDesign.s5)
+            .padding(.vertical, CtrlDesign.s6)
             .frame(maxWidth: contentMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .background(c("bg").ignoresSafeArea())
+        .background(backgroundView)
         .ctrlDismissKeyboardOnScroll()
         .task(id: model.serverURLText) {
             do {
@@ -67,68 +67,106 @@ struct UnlockView: View {
         CtrlDesign.color(token, palette: palette, dark: dark)
     }
 
+    private var backgroundView: some View {
+        ZStack {
+            CtrlDesign.page(palette: palette, dark: dark)
+            RadialGradient(
+                colors: [
+                    c("accent").opacity(dark ? 0.16 : 0.08),
+                    Color.clear
+                ],
+                center: .top,
+                startRadius: 20,
+                endRadius: 420
+            )
+        }
+        .ignoresSafeArea()
+    }
+
     private var header: some View {
-        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-            HStack(spacing: CtrlDesign.s2) {
-                Text("Ctrl")
-                    .ctrlFont(.display)
-                    .foregroundStyle(c("fg"))
-                CtrlStatusDot(token: probeToken, size: 8, pulsing: probePulsing)
+        VStack(alignment: .leading, spacing: CtrlDesign.s3) {
+            HStack(spacing: CtrlDesign.s3) {
+                CtrlBrandMark(size: 46)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Ctrl")
+                        .ctrlFont(.display)
+                        .foregroundStyle(c("fg"))
+                    HStack(spacing: 5) {
+                        CtrlStatusDot(token: probeToken, size: 6, pulsing: probePulsing)
+                        Text(probeText)
+                            .ctrlFont(.tinyMedium)
+                            .foregroundStyle(c("fg-muted"))
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
             }
-            Text(model.localized("unlock.title"))
-                .ctrlFont(.title)
-                .foregroundStyle(c("fg"))
-            Text(model.localized("unlock.subtitle"))
-                .ctrlFont(.small)
-                .foregroundStyle(c("fg-dim"))
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: CtrlDesign.s1) {
+                Text(model.localized("unlock.title"))
+                    .ctrlFont(.title)
+                    .foregroundStyle(c("fg"))
+                Text(model.localized("unlock.subtitle"))
+                    .ctrlFont(.small)
+                    .foregroundStyle(c("fg-dim"))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func panel(urlBinding: Binding<String>) -> some View {
-        CtrlCard(fill: "card-bg", padding: CtrlDesign.s4) {
+        CtrlCard(padding: CtrlDesign.s5, radius: CtrlDesign.rSheet) {
             VStack(alignment: .leading, spacing: 0) {
                 serverSection(urlBinding: urlBinding)
                 CtrlHairline()
-                    .padding(.vertical, CtrlDesign.s3)
+                    .padding(.vertical, CtrlDesign.s4)
                 tokenSection
                 CtrlHairline()
-                    .padding(.vertical, CtrlDesign.s3)
+                    .padding(.vertical, CtrlDesign.s4)
                 pairingSection
             }
         }
     }
 
+    private func fieldLabel(_ text: String) -> some View {
+        Text(text)
+            .ctrlFont(.microMedium)
+            .foregroundStyle(c("fg-muted"))
+    }
+
     private func serverSection(urlBinding: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-            Text(model.localized("auth.serverURL"))
-                .ctrlFont(.micro)
-                .foregroundStyle(c("fg-muted"))
-            CtrlInputBox(palette: palette, dark: dark, focused: focusedField == .server) {
-                TextField(model.localized("auth.serverURL"), text: urlBinding)
-                    .textFieldStyle(.plain)
-                    .ctrlFont(.monoSmall)
-                    .ctrlURLInput()
-                    .focused($focusedField, equals: .server)
-                    .onSubmit {
-                        Task { await model.probeAuthStatus() }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityLabel(Text(model.localized("auth.serverURL")))
+            fieldLabel(model.localized("auth.serverURL"))
+            CtrlInputBox(palette: palette, dark: dark, focused: focusedField == .server, fillInset: true) {
+                HStack(spacing: CtrlDesign.s2) {
+                    Image(systemName: "server.rack")
+                        .ctrlSymbol(size: 13, weight: .medium)
+                        .foregroundStyle(c("fg-muted"))
+                        .accessibilityHidden(true)
+                    TextField(model.localized("auth.serverURL"), text: urlBinding)
+                        .textFieldStyle(.plain)
+                        .ctrlFont(.monoSmall)
+                        .ctrlURLInput()
+                        .focused($focusedField, equals: .server)
+                        .onSubmit {
+                            Task { await model.probeAuthStatus() }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityLabel(Text(model.localized("auth.serverURL")))
+                }
             }
             HStack(spacing: CtrlDesign.s2) {
-                CtrlStatusDot(token: probeToken, size: 8, pulsing: probePulsing)
+                CtrlStatusDot(token: probeToken, size: 7, pulsing: probePulsing)
                 Text(probeText)
                     .ctrlFont(.micro)
                     .foregroundStyle(c(probeToken))
+                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(Text(model.localized("a11y.status")))
                 Spacer(minLength: CtrlDesign.s2)
-                CtrlIconButton(
+                iconActionButton(
                     systemName: "arrow.clockwise",
-                    accessibilityLabel: model.localized("a11y.refresh"),
-                    token: "fg-dim"
+                    accessibilityLabel: model.localized("a11y.refresh")
                 ) {
                     Task { await model.probeAuthStatus() }
                 }
@@ -136,24 +174,49 @@ struct UnlockView: View {
         }
     }
 
+    private func iconActionButton(systemName: String, accessibilityLabel: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .ctrlSymbol(size: 13, weight: .medium)
+                .foregroundStyle(c("fg-dim"))
+                .frame(width: 32, height: 32)
+                .background(
+                    RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous)
+                        .fill(CtrlDesign.inset(palette: palette, dark: dark))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous)
+                        .strokeBorder(c("line"), lineWidth: 1)
+                )
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(CtrlPressButtonStyle(palette: palette, dark: dark))
+        .accessibilityLabel(Text(accessibilityLabel))
+    }
+
     private var tokenSection: some View {
         VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-            Text(model.localized("unlock.tokenLabel"))
-                .ctrlFont(.micro)
-                .foregroundStyle(c("fg-muted"))
-            CtrlInputBox(palette: palette, dark: dark, focused: focusedField == .token) {
-                SecureField(model.localized("unlock.tokenPlaceholder"), text: $tokenInput)
-                    .textFieldStyle(.plain)
-                    .ctrlFont(.monoSmall)
-                    .ctrlTokenInput()
-                    .privacySensitive()
-                    .focused($focusedField, equals: .token)
-                    .onSubmit {
-                        submit()
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityLabel(Text(model.localized("unlock.tokenLabel")))
-                    .accessibilityHint(Text(model.localized("unlock.subtitle")))
+            fieldLabel(model.localized("unlock.tokenLabel"))
+            CtrlInputBox(palette: palette, dark: dark, focused: focusedField == .token, fillInset: true) {
+                HStack(spacing: CtrlDesign.s2) {
+                    Image(systemName: "key")
+                        .ctrlSymbol(size: 13, weight: .medium)
+                        .foregroundStyle(c("fg-muted"))
+                        .accessibilityHidden(true)
+                    SecureField(model.localized("unlock.tokenPlaceholder"), text: $tokenInput)
+                        .textFieldStyle(.plain)
+                        .ctrlFont(.monoSmall)
+                        .ctrlTokenInput()
+                        .privacySensitive()
+                        .focused($focusedField, equals: .token)
+                        .onSubmit {
+                            submit()
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityLabel(Text(model.localized("unlock.tokenLabel")))
+                        .accessibilityHint(Text(model.localized("unlock.subtitle")))
+                }
             }
             if let message = model.authErrorMessage, !message.isEmpty {
                 ErrorBanner(message: message, retry: { submit() })
@@ -174,16 +237,23 @@ struct UnlockView: View {
             .disabled(!canSubmit)
             .keyboardShortcut(.defaultAction)
             .accessibilityLabel(Text(model.localized("unlock.submit")))
+            .padding(.top, CtrlDesign.s1)
         }
     }
 
     @ViewBuilder
     private var pairingSection: some View {
         CtrlDisclosure(expanded: $pairExpanded) {
-            Text(model.localized("pair.title"))
-                .ctrlFont(.smallSemibold)
-                .foregroundStyle(c("fg"))
-            Spacer(minLength: CtrlDesign.s2)
+            HStack(spacing: CtrlDesign.s2) {
+                Image(systemName: "link")
+                    .ctrlSymbol(size: 13, weight: .semibold)
+                    .foregroundStyle(c("accent"))
+                    .accessibilityHidden(true)
+                Text(model.localized("pair.title"))
+                    .ctrlFont(.smallSemibold)
+                    .foregroundStyle(c("fg"))
+                Spacer(minLength: CtrlDesign.s2)
+            }
         } content: {
             VStack(alignment: .leading, spacing: CtrlDesign.s3) {
                 Text(model.localized("pair.subtitle"))
@@ -192,6 +262,7 @@ struct UnlockView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 pairPhaseContent
             }
+            .padding(.top, CtrlDesign.s1)
         }
     }
 
@@ -239,7 +310,7 @@ struct UnlockView: View {
             if let code = model.pairCode {
                 VStack(alignment: .leading, spacing: CtrlDesign.s2) {
                     Text(model.localized("pair.codeLabel"))
-                        .ctrlFont(.micro)
+                        .ctrlFont(.microMedium)
                         .foregroundStyle(c("fg-muted"))
                     Text(code)
                         .ctrlFont(.monoTitle)
@@ -249,17 +320,28 @@ struct UnlockView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(CtrlDesign.s3)
-                .background(c("surface-soft"))
-                .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous))
+                .background(
+                    RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                        .fill(CtrlDesign.inset(palette: palette, dark: dark))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                        .strokeBorder(c("line"), lineWidth: 1)
+                )
             }
             if let expiresAt = model.pairExpiresAt {
                 TimelineView(.periodic(from: Date(), by: 1)) { context in
                     let remaining = max(0, Int(expiresAt.timeIntervalSince(context.date).rounded(.up)))
                     HStack(spacing: CtrlDesign.s2) {
+                        Image(systemName: "clock")
+                            .ctrlSymbol(size: 12, weight: .medium)
+                            .accessibilityHidden(true)
                         Text(model.localized("pair.expires"))
                             .ctrlFont(.small)
+                        Spacer(minLength: CtrlDesign.s2)
                         Text(AppFormat.countdown(remaining))
                             .ctrlFont(.monoSmall)
+                            .monospacedDigit()
                     }
                     .foregroundStyle(c("fg-dim"))
                     .accessibilityElement(children: .ignore)
@@ -281,10 +363,21 @@ struct UnlockView: View {
                         Image(systemName: "safari")
                         Text(model.localized("pair.open"))
                         Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right")
+                            .ctrlSymbol(size: 11, weight: .semibold)
                     }
                     .ctrlFont(.smallMedium)
                     .foregroundStyle(c("accent"))
+                    .padding(.horizontal, CtrlDesign.s3)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                            .fill(CtrlDesign.wash("accent", dark ? 0.12 : 0.06, palette: palette, dark: dark))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                            .strokeBorder(CtrlDesign.wash("accent", 0.24, palette: palette, dark: dark), lineWidth: 1)
+                    )
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel(Text(model.localized("pair.open")))
@@ -321,12 +414,20 @@ struct UnlockView: View {
     }
 
     private var hint: some View {
-        Text(model.localized("unlock.hint"))
-            .ctrlFont(.monoSmall)
-            .foregroundStyle(c("fg-faint"))
-            .lineLimit(3)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(alignment: .top, spacing: CtrlDesign.s2) {
+            Image(systemName: "info.circle")
+                .ctrlSymbol(size: 12, weight: .medium)
+                .foregroundStyle(c("fg-faint"))
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+            Text(model.localized("unlock.hint"))
+                .ctrlFont(.monoSmall)
+                .foregroundStyle(c("fg-faint"))
+                .lineLimit(4)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, CtrlDesign.s1)
     }
 
     private func expandsPairing(_ phase: PairPhase) -> Bool {

@@ -88,7 +88,7 @@ extension View {
         #if os(iOS)
         self.navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
-            .toolbarBackground(CtrlDesign.color("bg", palette: palette, dark: dark), for: .navigationBar)
+            .toolbarBackground(CtrlDesign.page(palette: palette, dark: dark), for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
         #else
         self

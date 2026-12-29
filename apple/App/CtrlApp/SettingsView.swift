@@ -20,7 +20,7 @@ struct SettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: CtrlDesign.s4) {
+            VStack(alignment: .leading, spacing: CtrlDesign.s5) {
                 pageHeader
 
                 if model.isOffline {
@@ -43,14 +43,18 @@ struct SettingsView: View {
                 appearanceSection
                 serverSection
                 signOutCard
+                #if os(macOS)
+                shortcutsSection
+                #endif
                 advancedSection
             }
-            .frame(maxWidth: 720, alignment: .leading)
+            .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, CtrlDesign.pagePadding)
-            .padding(.vertical, CtrlDesign.s4)
+            .padding(.top, CtrlDesign.s4)
+            .padding(.bottom, CtrlDesign.s8)
         }
-        .background(c("bg").ignoresSafeArea())
+        .background(CtrlDesign.page(palette: palette, dark: dark).ignoresSafeArea())
         .refreshable {
             await model.refreshSettingsData()
         }
@@ -86,9 +90,10 @@ struct SettingsView: View {
     }
 
     private var pageHeader: some View {
-        HStack(alignment: .center, spacing: CtrlDesign.s2) {
+        HStack(alignment: .center, spacing: CtrlDesign.s3) {
+            CtrlIconTile(systemName: "gearshape", token: "series-5", size: 38)
             Text(model.localized("nav.settings"))
-                .ctrlFont(.title)
+                .ctrlFont(.display)
                 .foregroundStyle(c("fg"))
             Spacer(minLength: CtrlDesign.s2)
             CtrlIconButton(
@@ -98,17 +103,17 @@ struct SettingsView: View {
                 Task { await model.refreshSettingsData() }
             }
             .disabled(isRefreshing)
-            .opacity(isRefreshing ? 0.4 : 1)
         }
+        .frame(minHeight: 44)
     }
 
     // MARK: - Appearance
 
     private var appearanceSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
             CtrlSectionHeader(title: model.localized("settings.appearance"))
-            CtrlCard(fill: "card-bg", padding: CtrlDesign.s4) {
-                VStack(alignment: .leading, spacing: 0) {
+            CtrlCard(padding: CtrlDesign.s4, radius: CtrlDesign.rMD) {
+                VStack(alignment: .leading, spacing: CtrlDesign.s4) {
                     themeRow
                     CtrlHairline()
                     paletteRow
@@ -124,22 +129,8 @@ struct SettingsView: View {
             Text(model.localized("settings.theme"))
                 .ctrlFont(.smallSemibold)
                 .foregroundStyle(c("fg"))
-            CtrlSegmentedControl(
-                options: [
-                    CtrlSegmentOption<String>(value: "auto", label: themeLabel(.auto)),
-                    CtrlSegmentOption<String>(value: "light", label: themeLabel(.light)),
-                    CtrlSegmentOption<String>(value: "dark", label: themeLabel(.dark))
-                ],
-                selection: Binding(
-                    get: { model.selectedThemePreference.rawValue },
-                    set: { value in
-                        model.setTheme(CtrlThemePreference(rawValue: value) ?? .auto)
-                    }
-                ),
-                accessibilityLabel: model.localized("a11y.themePicker")
-            )
+            ThemePreviewPicker()
         }
-        .padding(.vertical, CtrlDesign.s3)
     }
 
     private var paletteRow: some View {
@@ -149,7 +140,6 @@ struct SettingsView: View {
                 .foregroundStyle(c("fg"))
             PalettePickerView()
         }
-        .padding(.vertical, CtrlDesign.s3)
     }
 
     private var languageRow: some View {
@@ -159,7 +149,7 @@ struct SettingsView: View {
                 .foregroundStyle(c("fg"))
             CtrlSegmentedControl(
                 options: languageOptions.map { preference in
-                    CtrlSegmentOption(value: preference, label: languageLabel(preference))
+                    CtrlSegmentOption(value: preference, label: languageShortLabel(preference))
                 },
                 selection: Binding(
                     get: { model.selectedLanguagePreference },
@@ -170,15 +160,14 @@ struct SettingsView: View {
                 accessibilityLabel: model.localized("a11y.languagePicker")
             )
         }
-        .padding(.vertical, CtrlDesign.s3)
     }
 
     // MARK: - Server & session
 
     private var serverSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
             CtrlSectionHeader(title: model.localized("settings.serverInfo"))
-            CtrlCard(fill: "card-bg", padding: CtrlDesign.s4) {
+            CtrlCard(padding: CtrlDesign.s4, radius: CtrlDesign.rMD) {
                 VStack(alignment: .leading, spacing: 0) {
                     infoRow(
                         label: model.localized("settings.serverURL"),
@@ -203,10 +192,11 @@ struct SettingsView: View {
                         dotPulsing: model.sseState == .connecting || model.sseState == .reconnecting
                     )
                     CtrlHairline()
-                    Text(model.localized("settings.agentSession"))
-                        .ctrlFont(.microMedium)
+                    Text(model.localized("settings.agentSession").uppercased())
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(0.6)
                         .foregroundStyle(c("fg-muted"))
-                        .padding(.top, CtrlDesign.s3)
+                        .padding(.top, CtrlDesign.s4)
                         .padding(.bottom, CtrlDesign.s1)
                     infoRow(
                         label: model.localized("nav.agent"),
@@ -256,47 +246,110 @@ struct SettingsView: View {
     }
 
     private var signOutCard: some View {
-        CtrlCard(fill: "card-bg", padding: CtrlDesign.s3) {
-            Button(role: .destructive) {
-                showSignOutConfirmation = true
-            } label: {
-                HStack(spacing: CtrlDesign.s2) {
-                    if model.isSigningOut {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(c("danger"))
-                    }
-                    Text(model.localized("auth.signOut"))
-                        .ctrlFont(.smallSemibold)
-                        .foregroundStyle(c("danger"))
+        Button(role: .destructive) {
+            showSignOutConfirmation = true
+        } label: {
+            HStack(spacing: CtrlDesign.s3) {
+                if model.isSigningOut {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(c("danger"))
+                } else {
+                    CtrlIconTile(systemName: "rectangle.portrait.and.arrow.right", token: "danger", size: 28)
                 }
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(Rectangle())
+                Text(model.localized("auth.signOut"))
+                    .ctrlFont(.smallSemibold)
+                    .foregroundStyle(c("danger"))
+                Spacer(minLength: CtrlDesign.s2)
+                Image(systemName: "chevron.right")
+                    .ctrlSymbol(size: 11, weight: .semibold)
+                    .foregroundStyle(CtrlDesign.wash("danger", 0.5, palette: palette, dark: dark))
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(CtrlPressButtonStyle(palette: palette, dark: dark, radius: CtrlDesign.rSM))
-            .disabled(model.isSigningOut)
-            .accessibilityLabel(Text(model.localized("a11y.signOut")))
+            .padding(.horizontal, CtrlDesign.s3)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(
+                RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous)
+                    .fill(CtrlDesign.wash("danger", dark ? 0.10 : 0.045, palette: palette, dark: dark))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous)
+                    .strokeBorder(CtrlDesign.wash("danger", dark ? 0.28 : 0.18, palette: palette, dark: dark), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(CtrlPressButtonStyle(palette: palette, dark: dark, radius: CtrlDesign.rMD))
+        .disabled(model.isSigningOut)
+        .accessibilityLabel(Text(model.localized("a11y.signOut")))
+    }
+
+    #if os(macOS)
+    private var shortcutsSection: some View {
+        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+            CtrlSectionHeader(title: model.localized("settings.shortcuts"))
+            CtrlCard(padding: CtrlDesign.s4, radius: CtrlDesign.rMD) {
+                VStack(alignment: .leading, spacing: 0) {
+                    shortcutRow(label: model.localized("palette.title"), keys: ["⌘", "K"])
+                    CtrlHairline()
+                    shortcutRow(label: model.localized("actions.refresh"), keys: ["⌘", "R"])
+                    CtrlHairline()
+                    shortcutRow(label: model.localized("actions.find"), keys: ["⌘", "F"])
+                    CtrlHairline()
+                    shortcutRow(label: model.localized("nav.sessions"), keys: ["⌘", "1"])
+                    CtrlHairline()
+                    shortcutRow(label: model.localized("nav.focus"), keys: ["⌘", "2"])
+                    CtrlHairline()
+                    shortcutRow(label: model.localized("nav.settings"), keys: ["⌘", "3"])
+                }
+            }
         }
     }
+
+    private func shortcutRow(label: String, keys: [String]) -> some View {
+        HStack(spacing: CtrlDesign.s2) {
+            Text(label)
+                .ctrlFont(.small)
+                .foregroundStyle(c("fg"))
+            Spacer(minLength: CtrlDesign.s2)
+            HStack(spacing: 4) {
+                ForEach(keys, id: \.self) { key in
+                    Text(key)
+                        .ctrlFont(.monoMeta)
+                        .foregroundStyle(c("fg-dim"))
+                        .frame(minWidth: 22, minHeight: 22)
+                        .padding(.horizontal, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(CtrlDesign.inset(palette: palette, dark: dark))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(c("line-strong"), lineWidth: 1)
+                        )
+                }
+            }
+        }
+        .frame(minHeight: 36)
+        .accessibilityElement(children: .combine)
+    }
+    #endif
 
     // MARK: - Advanced
 
     private var advancedSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            CtrlCard(fill: "card-bg", padding: CtrlDesign.s4) {
-                CtrlFold(
-                    title: model.localized("settings.advanced"),
-                    initiallyExpanded: false
-                ) {
-                    VStack(alignment: .leading, spacing: CtrlDesign.s4) {
-                        onboardingSubsection
-                        CtrlHairline()
-                        serverSettingsSubsection
-                        CtrlHairline()
-                        diagnosticsSubsection
-                    }
-                    .padding(.top, CtrlDesign.s1)
+        CtrlCard(padding: CtrlDesign.s4, radius: CtrlDesign.rMD) {
+            CtrlFold(
+                title: model.localized("settings.advanced"),
+                initiallyExpanded: false
+            ) {
+                VStack(alignment: .leading, spacing: CtrlDesign.s4) {
+                    onboardingSubsection
+                    CtrlHairline()
+                    serverSettingsSubsection
+                    CtrlHairline()
+                    diagnosticsSubsection
                 }
+                .padding(.top, CtrlDesign.s1)
             }
         }
     }
@@ -381,7 +434,7 @@ struct SettingsView: View {
             } else if let response = model.settingsResponse, !response.settings.isEmpty {
                 VStack(alignment: .leading, spacing: CtrlDesign.s3) {
                     ForEach(groupedSettings(response.settings)) { group in
-                        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+                        VStack(alignment: .leading, spacing: CtrlDesign.s1) {
                             Text(group.title)
                                 .ctrlFont(.microMedium)
                                 .foregroundStyle(c("fg-muted"))
@@ -484,9 +537,9 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: CtrlDesign.s3) {
             ForEach(0..<4, id: \.self) { index in
                 HStack(spacing: CtrlDesign.s3) {
-                    CtrlSkeletonBlock(height: 12, width: index % 2 == 0 ? 112 : 88)
+                    CtrlSkeletonBlock(height: 10, width: index % 2 == 0 ? 112 : 88)
                     Spacer(minLength: CtrlDesign.s2)
-                    CtrlSkeletonBlock(height: 12, width: index % 2 == 0 ? 148 : 116)
+                    CtrlSkeletonBlock(height: 10, width: index % 2 == 0 ? 148 : 116)
                 }
                 .frame(minHeight: 28)
             }
@@ -509,10 +562,9 @@ struct SettingsView: View {
                 .layoutPriority(1)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: CtrlDesign.s2)
-            HStack(alignment: .center, spacing: CtrlDesign.s2) {
-                if let dotToken {
-                    CtrlStatusDot(token: dotToken, size: 8, pulsing: dotPulsing)
-                }
+            if let dotToken {
+                CtrlStatusBadge(label: value, token: dotToken, pulsing: dotPulsing)
+            } else {
                 Text(value)
                     .ctrlFont(mono ? .monoSmall : .smallMedium)
                     .foregroundStyle(c(token))
@@ -522,7 +574,8 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .frame(minHeight: 36)
+        .frame(minHeight: 38)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Values and labels
@@ -562,23 +615,12 @@ struct SettingsView: View {
         }
     }
 
-    private func themeLabel(_ theme: CtrlThemePreference) -> String {
-        switch theme {
-        case .auto:
-            return model.localized("theme.auto")
-        case .light:
-            return model.localized("theme.light")
-        case .dark:
-            return model.localized("theme.dark")
-        }
-    }
-
-    private func languageLabel(_ preference: String) -> String {
+    private func languageShortLabel(_ preference: String) -> String {
         switch preference {
         case "auto":
-            return model.localized("language.auto")
+            return model.localized("language.autoShort")
         case "zh-CN":
-            return model.localized("language.zhCN")
+            return model.localized("language.zhCNShort")
         case "en-US":
             return model.localized("language.enUS")
         default:
@@ -587,16 +629,15 @@ struct SettingsView: View {
     }
 
     private func settingGroupTitle(_ name: String) -> String {
-        let chinese = model.effectiveLanguage == .zhCN
         switch name {
         case "core":
-            return chinese ? "核心" : "Core"
+            return model.localized("settings.group.core")
         case "model":
-            return chinese ? "模型" : "Model"
+            return model.localized("settings.group.model")
         case "automation":
-            return chinese ? "自动化" : "Automation"
+            return model.localized("settings.group.automation")
         default:
-            return chinese ? "其他" : "Other"
+            return model.localized("settings.group.other")
         }
     }
 
@@ -643,10 +684,6 @@ struct SettingRowView: View {
         CtrlDesign.color(token, palette: palette, dark: dark)
     }
 
-    private var isChinese: Bool {
-        model?.effectiveLanguage == .zhCN
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: CtrlDesign.s1) {
             HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.s2) {
@@ -656,10 +693,10 @@ struct SettingRowView: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 if setting.overridden {
-                    badge(isChinese ? "已改" : "Override", token: "accent")
+                    badge(model?.localized("settings.overridden") ?? "Modified", token: "accent")
                 }
                 if setting.restartRequired == true {
-                    badge(isChinese ? "需重启" : "Restart", token: "fg-faint")
+                    badge(model?.localized("settings.restartRequired") ?? "Restart required", token: "fg-faint")
                 }
                 Spacer(minLength: CtrlDesign.s2)
                 Text(valueText)
@@ -676,18 +713,23 @@ struct SettingRowView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, CtrlDesign.s1)
+        .padding(.vertical, CtrlDesign.s2)
         .accessibilityElement(children: .combine)
     }
 
     private func badge(_ text: String, token: String) -> some View {
         Text(text)
-            .ctrlFont(.microMedium)
+            .ctrlFont(.tinyMedium)
             .foregroundStyle(c(token))
-            .padding(.horizontal, CtrlDesign.s1)
+            .padding(.horizontal, 6)
             .frame(minHeight: 20)
-            .background(c("surface-soft"))
-            .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.s1, style: .continuous))
+            .background(Capsule().fill(CtrlDesign.wash(token, dark ? 0.16 : 0.09, palette: palette, dark: dark)))
+            .overlay(
+                Capsule().strokeBorder(
+                    CtrlDesign.wash(token, dark ? 0.26 : 0.16, palette: palette, dark: dark),
+                    lineWidth: 1
+                )
+            )
     }
 
     private var valueText: String {
@@ -697,6 +739,122 @@ struct SettingRowView: View {
             return "\(formatted) \(unit)"
         }
         return formatted
+    }
+}
+
+struct ThemePreviewPicker: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
+    @Environment(\.colorScheme) private var systemColorScheme
+    private let options: [CtrlThemePreference] = [.auto, .light, .dark]
+
+    var body: some View {
+        HStack(spacing: CtrlDesign.s2) {
+            ForEach(options, id: \.rawValue) { option in
+                let selected = model.selectedThemePreference == option
+                Button {
+                    model.setTheme(option)
+                } label: {
+                    VStack(spacing: CtrlDesign.s2) {
+                        preview(option)
+                        Text(themeLabel(option))
+                            .ctrlFont(selected ? .tinyMedium : .tiny)
+                            .foregroundStyle(CtrlDesign.color(selected ? "fg" : "fg-dim", palette: palette, dark: dark))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .padding(6)
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                            .fill(
+                                selected
+                                    ? CtrlDesign.wash("accent", dark ? 0.14 : 0.07, palette: palette, dark: dark)
+                                    : CtrlDesign.inset(palette: palette, dark: dark)
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                            .strokeBorder(
+                                selected
+                                    ? CtrlDesign.wash("accent", 0.50, palette: palette, dark: dark)
+                                    : CtrlDesign.color("line", palette: palette, dark: dark),
+                                lineWidth: selected ? 1.5 : 1
+                            )
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(themeLabel(option)))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(model.localized("a11y.themePicker")))
+    }
+
+    private func themeLabel(_ option: CtrlThemePreference) -> String {
+        switch option {
+        case .auto:
+            return model.localized("theme.auto")
+        case .light:
+            return model.localized("theme.light")
+        case .dark:
+            return model.localized("theme.dark")
+        }
+    }
+
+    private func preview(_ option: CtrlThemePreference) -> some View {
+        let previewDark: Bool
+        switch option {
+        case .dark:
+            previewDark = true
+        case .light:
+            previewDark = false
+        case .auto:
+            previewDark = systemColorScheme == .dark
+        }
+        let bg = CtrlDesign.page(palette: palette, dark: previewDark)
+        let card = CtrlDesign.card(palette: palette, dark: previewDark)
+        let accent = CtrlDesign.color("accent", palette: palette, dark: previewDark)
+        let line = CtrlDesign.color("line", palette: palette, dark: previewDark)
+        return ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(bg)
+            HStack(spacing: 3) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(card)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .strokeBorder(line, lineWidth: 0.5)
+                    )
+                    .frame(width: 9)
+                VStack(alignment: .leading, spacing: 3) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(card)
+                        .frame(height: 7)
+                    HStack(spacing: 2) {
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(accent)
+                            .frame(width: 10, height: 4)
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(card)
+                            .frame(height: 4)
+                    }
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(card)
+                        .frame(height: 10)
+                }
+            }
+            .padding(5)
+        }
+        .frame(height: 46)
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(line, lineWidth: 1)
+        )
+        .accessibilityHidden(true)
     }
 }
 
@@ -724,33 +882,49 @@ struct PalettePickerView: View {
                     HStack(spacing: CtrlDesign.s2) {
                         Circle()
                             .fill(c("swatch-\(option.rawValue)"))
-                            .frame(width: 20, height: 20)
+                            .frame(width: 22, height: 22)
                             .overlay(
                                 Circle()
-                                    .stroke(c("line-strong"), lineWidth: 1)
+                                    .stroke(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1)
+                            )
+                            .overlay(
+                                Circle()
+                                    .fill(Color.white.opacity(0.28))
+                                    .frame(width: 7, height: 7)
+                                    .offset(x: -4, y: -4)
                             )
                             .accessibilityHidden(true)
                         Text(paletteLabel(option))
-                            .ctrlFont(selected ? .smallSemibold : .small)
+                            .ctrlFont(selected ? .smallSemibold : .smallMedium)
                             .foregroundStyle(c("fg"))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                         Spacer(minLength: CtrlDesign.s1)
                         if selected {
                             Image(systemName: "checkmark")
-                                .ctrlFont(.microSemibold)
+                                .ctrlSymbol(size: 11, weight: .bold)
                                 .foregroundStyle(c("accent"))
                                 .accessibilityHidden(true)
                         }
                     }
                     .padding(.horizontal, CtrlDesign.s3)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .background(selected ? c("surface-soft") : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
+                    .background(
+                        RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                            .fill(
+                                selected
+                                    ? CtrlDesign.wash("accent", dark ? 0.14 : 0.07, palette: palette, dark: dark)
+                                    : CtrlDesign.inset(palette: palette, dark: dark)
+                            )
+                    )
                     .overlay(
                         RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                            .stroke(c("accent"), lineWidth: 1)
-                            .opacity(selected ? 0.6 : 0)
+                            .strokeBorder(
+                                selected
+                                    ? CtrlDesign.wash("accent", 0.50, palette: palette, dark: dark)
+                                    : CtrlDesign.color("line", palette: palette, dark: dark),
+                                lineWidth: selected ? 1.5 : 1
+                            )
                     )
                     .contentShape(Rectangle())
                 }

@@ -56,10 +56,14 @@ struct CtrlAppCommands: Commands {
                 commands.refresh()
             }
             .keyboardShortcut("r", modifiers: .command)
-            Button(model.localized("focus.filterPlaceholder")) {
+            Button(model.localized("actions.find")) {
                 commands.find()
             }
             .keyboardShortcut("f", modifiers: .command)
+            Button(model.localized("palette.title") + "…") {
+                commands.openPalette()
+            }
+            .keyboardShortcut("k", modifiers: .command)
             Divider()
             Button(model.localized("nav.sessions")) {
                 commands.select(.sessions)

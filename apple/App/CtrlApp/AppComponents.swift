@@ -291,17 +291,14 @@ struct NoticeBanner: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: CtrlDesign.s2) {
-            Image(systemName: iconName)
-                .ctrlSymbol()
-                .foregroundStyle(CtrlDesign.color(token, palette: palette, dark: dark))
-                .frame(width: 18, height: 22)
-                .accessibilityHidden(true)
+        HStack(alignment: .top, spacing: CtrlDesign.s3) {
+            CtrlIconTile(systemName: iconName, token: token, size: 28)
             Text(message)
                 .ctrlFont(.small)
                 .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
             if let retry {
                 Button(action: retry) {
                     Text(model?.localized("actions.retry") ?? "Retry")
@@ -310,10 +307,15 @@ struct NoticeBanner: View {
                 .accessibilityLabel(Text(model?.localized("actions.retry") ?? "Retry"))
             }
         }
-        .padding(.horizontal, CtrlDesign.s3)
-        .padding(.vertical, CtrlDesign.s2)
-        .background(CtrlDesign.color("surface-soft", palette: palette, dark: dark))
-        .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
+        .padding(CtrlDesign.s3)
+        .background(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .fill(CtrlDesign.wash(token, dark ? 0.12 : 0.07, palette: palette, dark: dark))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .strokeBorder(CtrlDesign.wash(token, dark ? 0.28 : 0.20, palette: palette, dark: dark), lineWidth: 1)
+        )
         .transition(CtrlDesign.transition(reduceMotion: reduceMotion))
     }
 }
@@ -400,9 +402,14 @@ struct PillBadge: View {
             .foregroundStyle(CtrlDesign.color(token, palette: palette, dark: dark))
             .padding(.horizontal, CtrlDesign.s2)
             .padding(.vertical, CtrlDesign.s1)
+            .background(
+                Capsule().fill(CtrlDesign.wash(token, dark ? 0.16 : 0.10, palette: palette, dark: dark))
+            )
             .overlay(
-                RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous)
-                    .stroke(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+                Capsule().strokeBorder(
+                    CtrlDesign.wash(token, dark ? 0.28 : 0.20, palette: palette, dark: dark),
+                    lineWidth: 1
+                )
             )
             .accessibilityLabel(Text(text))
     }
@@ -447,31 +454,71 @@ struct ConnectionStatusBadge: View {
         self.compact = compact
     }
 
+    private var authToken: String {
+        CtrlDesign.token(for: model.authState)
+    }
+
+    private var sseToken: String {
+        CtrlDesign.token(for: model.sseState)
+    }
+
+    private var ssePulsing: Bool {
+        model.sseState == .connecting || model.sseState == .reconnecting
+    }
+
     var body: some View {
-        HStack(spacing: CtrlDesign.s2) {
-            CtrlStatusDot(
-                token: CtrlDesign.token(for: model.authState),
-                size: 8,
-                pulsing: model.authState == .checking
-            )
-            CtrlStatusDot(
-                token: CtrlDesign.token(for: model.sseState),
-                size: 8,
-                pulsing: model.sseState == .connecting || model.sseState == .reconnecting
-            )
-            if model.isOffline {
-                CtrlStatusDot(token: "conn-down", size: 8)
-            }
-            if !compact {
-                Text(model.authStateLabel)
-                    .ctrlFont(.micro)
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                Text(model.sseStateLabel)
-                    .ctrlFont(.micro)
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+        Group {
+            if compact {
+                HStack(spacing: 6) {
+                    CtrlStatusDot(
+                        token: authToken,
+                        size: 7,
+                        pulsing: model.authState == .checking
+                    )
+                    CtrlStatusDot(
+                        token: sseToken,
+                        size: 7,
+                        pulsing: ssePulsing
+                    )
+                    if model.isOffline {
+                        CtrlStatusDot(token: "conn-down", size: 7)
+                    }
+                    Text(model.sseStateLabel)
+                        .ctrlFont(.microMedium)
+                        .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .frame(minHeight: 28)
+                .background(
+                    Capsule().fill(CtrlDesign.card(palette: palette, dark: dark))
+                )
+                .overlay(
+                    Capsule().strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+                )
+            } else {
+                HStack(spacing: CtrlDesign.s3) {
+                    HStack(spacing: 6) {
+                        CtrlStatusDot(token: authToken, size: 7, pulsing: model.authState == .checking)
+                        Text(model.authStateLabel)
+                            .ctrlFont(.micro)
+                            .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                            .lineLimit(1)
+                    }
+                    HStack(spacing: 6) {
+                        CtrlStatusDot(token: sseToken, size: 7, pulsing: ssePulsing)
+                        Text(model.sseStateLabel)
+                            .ctrlFont(.micro)
+                            .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                            .lineLimit(1)
+                    }
+                    if model.isOffline {
+                        CtrlStatusDot(token: "conn-down", size: 7)
+                    }
+                }
+                .frame(minHeight: 44, alignment: .trailing)
             }
         }
-        .frame(minHeight: 44, alignment: .trailing)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(model.localized("a11y.status")))
         .accessibilityValue(Text(statusAccessibilityValue))
@@ -491,33 +538,59 @@ struct SidebarConnectionBadge: View {
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
 
+    private var host: String {
+        model.serverURL.host ?? model.serverURL.absoluteString
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-            Text(model.serverURL.host ?? model.serverURL.absoluteString)
-                .ctrlFont(.monoSmall)
-                .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                .lineLimit(1)
             HStack(spacing: CtrlDesign.s2) {
-                CtrlStatusDot(token: CtrlDesign.token(for: model.authState), size: 8)
-                Text(model.authStateLabel)
-                    .ctrlFont(.micro)
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                CtrlIconTile(systemName: "server.rack", token: "accent", size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.localized("sidebar.connection"))
+                        .ctrlFont(.tinyMedium)
+                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                    Text(host)
+                        .ctrlFont(.monoSmall)
+                        .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
             }
-            HStack(spacing: CtrlDesign.s2) {
-                CtrlStatusDot(token: CtrlDesign.token(for: model.sseState), size: 8)
-                Text(model.sseStateLabel)
-                    .ctrlFont(.micro)
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-            }
+            statusLine(token: CtrlDesign.token(for: model.authState), label: model.authStateLabel, pulsing: model.authState == .checking)
+            statusLine(
+                token: CtrlDesign.token(for: model.sseState),
+                label: model.sseStateLabel,
+                pulsing: model.sseState == .connecting || model.sseState == .reconnecting
+            )
             if model.isOffline {
                 Text(model.localized("state.offline"))
                     .ctrlFont(.micro)
                     .foregroundStyle(CtrlDesign.color("conn-warn", palette: palette, dark: dark))
             }
         }
-        .frame(minHeight: 44, alignment: .leading)
+        .padding(CtrlDesign.s3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .fill(CtrlDesign.inset(palette: palette, dark: dark))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+        )
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(model.localized("a11y.status")))
+    }
+
+    private func statusLine(token: String, label: String, pulsing: Bool) -> some View {
+        HStack(spacing: 6) {
+            CtrlStatusDot(token: token, size: 7, pulsing: pulsing)
+            Text(label)
+                .ctrlFont(.micro)
+                .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                .lineLimit(1)
+        }
     }
 }
 #else

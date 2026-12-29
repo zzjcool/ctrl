@@ -17,13 +17,15 @@ extension CtrlDesign {
     static let rSM: CGFloat = 12
     static let rMD: CGFloat = 16
     static let rLG: CGFloat = 24
+    static let rSheet: CGFloat = 20
 
     static let controlHeight: CGFloat = 44
+    static let controlLarge: CGFloat = 50
     static let icon: CGFloat = 18
     static let iconCompact: CGFloat = 16
     static let iconTiny: CGFloat = 12
-    static let contentMax: CGFloat = 760
-    static let focusListWidth: CGFloat = 340
+    static let contentMax: CGFloat = 820
+    static let focusListWidth: CGFloat = 344
     static let pagePadding: CGFloat = {
         #if os(macOS)
         return 24
@@ -31,6 +33,7 @@ extension CtrlDesign {
         return 16
         #endif
     }()
+    static let listPadding: CGFloat = 16
 }
 
 enum CtrlTextStyle: Hashable {
@@ -47,30 +50,40 @@ enum CtrlTextStyle: Hashable {
     case micro
     case microMedium
     case microSemibold
+    case tiny
+    case tinyMedium
+    case eyebrow
     case mono
     case monoMedium
     case monoSmall
     case monoTitle
+    case monoMeta
     case code
 
     var size: CGFloat {
         switch self {
         case .display:
-            return 28
+            return 26
         case .brand:
-            return 22
+            return 21
         case .title:
-            return 18
-        case .heading, .body, .bodyMedium, .read:
+            return 20
+        case .heading:
+            return 17
+        case .body, .bodyMedium, .read:
             return 16
         case .small, .smallMedium, .smallSemibold:
             return 14
         case .micro, .microMedium, .microSemibold:
             return 12
+        case .tiny, .tinyMedium, .eyebrow:
+            return 11
         case .mono, .monoMedium:
             return 14
         case .monoSmall, .code:
             return 12
+        case .monoMeta:
+            return 11
         case .monoTitle:
             return 24
         }
@@ -78,20 +91,20 @@ enum CtrlTextStyle: Hashable {
 
     var weight: Font.Weight {
         switch self {
-        case .display, .brand, .title, .heading, .smallSemibold, .microSemibold:
+        case .display, .brand:
+            return .bold
+        case .title, .heading, .smallSemibold, .microSemibold, .eyebrow, .monoTitle:
             return .semibold
-        case .bodyMedium, .smallMedium, .microMedium, .monoMedium:
+        case .bodyMedium, .smallMedium, .microMedium, .tinyMedium, .monoMedium:
             return .medium
-        case .monoTitle:
-            return .semibold
-        case .body, .read, .small, .micro, .mono, .monoSmall, .code:
+        case .body, .read, .small, .micro, .tiny, .mono, .monoSmall, .monoMeta, .code:
             return .regular
         }
     }
 
     var design: Font.Design {
         switch self {
-        case .mono, .monoMedium, .monoSmall, .monoTitle, .code:
+        case .mono, .monoMedium, .monoSmall, .monoTitle, .monoMeta, .code:
             return .monospaced
         default:
             return .default
@@ -100,13 +113,21 @@ enum CtrlTextStyle: Hashable {
 
     var lineSpacing: CGFloat {
         switch self {
+        case .display, .title:
+            return 2
+        case .heading:
+            return 2
         case .read:
-            return 6
+            return 7
         case .body, .bodyMedium:
-            return 4
+            return 5
         case .small, .smallMedium, .smallSemibold:
             return 3
-        case .code:
+        case .micro, .microMedium, .microSemibold:
+            return 2
+        case .mono, .monoMedium, .code:
+            return 3
+        case .monoSmall, .monoMeta:
             return 2
         default:
             return 0
@@ -198,7 +219,7 @@ struct CtrlStatusDot: View {
         Circle()
             .fill(CtrlDesign.color(token, palette: palette, dark: dark))
             .frame(width: size, height: size)
-            .opacity(pulsing && !reduceMotion && dim ? 0.4 : 1)
+            .opacity(pulsing && !reduceMotion && dim ? 0.38 : 1)
             .animation(
                 pulsing && !reduceMotion
                     ? .easeInOut(duration: 0.75).repeatForever(autoreverses: true)
@@ -223,11 +244,11 @@ struct CtrlPressButtonStyle: ButtonStyle {
         configuration.label
             .background(
                 configuration.isPressed
-                    ? CtrlDesign.color("surface-soft", palette: palette, dark: dark)
+                    ? CtrlDesign.wash("fg", 0.06, palette: palette, dark: dark)
                     : Color.clear
             )
             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .opacity(configuration.isPressed ? 0.86 : 1)
+            .opacity(configuration.isPressed ? 0.82 : 1)
     }
 }
 
@@ -235,7 +256,7 @@ struct CtrlEnabledDim: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
 
     func body(content: Content) -> some View {
-        content.opacity(isEnabled ? 1 : 0.4)
+        content.opacity(isEnabled ? 1 : 0.42)
     }
 }
 
@@ -246,12 +267,32 @@ struct CtrlPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .ctrlFont(.bodyMedium)
+            .fontWeight(.semibold)
             .foregroundStyle(CtrlDesign.color("on-accent", palette: palette, dark: dark))
             .padding(.horizontal, CtrlDesign.s4)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background(CtrlDesign.color("accent", palette: palette, dark: dark))
+            .frame(maxWidth: .infinity, minHeight: CtrlDesign.controlLarge)
+            .background(
+                RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                    .fill(CtrlDesign.color("accent", palette: palette, dark: dark))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.16), Color.clear],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                    )
+            )
             .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
-            .opacity(configuration.isPressed ? 0.82 : 1)
+            .shadow(
+                color: CtrlDesign.color("accent", palette: palette, dark: dark).opacity(dark ? 0.24 : 0.22),
+                radius: 12,
+                x: 0,
+                y: 5
+            )
+            .opacity(configuration.isPressed ? 0.84 : 1)
             .modifier(CtrlEnabledDim())
     }
 }
@@ -266,17 +307,22 @@ struct CtrlSecondaryButtonStyle: ButtonStyle {
             .ctrlFont(.smallMedium)
             .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
             .padding(.horizontal, CtrlDesign.s4)
-            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: CtrlDesign.controlHeight)
             .background(
-                configuration.isPressed
-                    ? CtrlDesign.color("surface-soft", palette: palette, dark: dark)
-                    : Color.clear
+                RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                    .fill(
+                        configuration.isPressed
+                            ? CtrlDesign.inset(palette: palette, dark: dark)
+                            : CtrlDesign.card(palette: palette, dark: dark)
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                    .stroke(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1)
+                    .strokeBorder(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
+            .shadow(color: CtrlDesign.shadow(palette: palette, dark: dark), radius: 6, x: 0, y: 2)
+            .opacity(configuration.isPressed ? 0.88 : 1)
             .modifier(CtrlEnabledDim())
     }
 }
@@ -305,14 +351,12 @@ struct CtrlCardButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
-                CtrlDesign.color(
-                    configuration.isPressed ? "card-bg-hover" : "card-bg",
-                    palette: palette,
-                    dark: dark
-                )
+                configuration.isPressed
+                    ? CtrlDesign.inset(palette: palette, dark: dark)
+                    : CtrlDesign.card(palette: palette, dark: dark)
             )
-            .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
-            .opacity(configuration.isPressed ? 0.92 : 1)
+            .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous))
+            .opacity(configuration.isPressed ? 0.94 : 1)
     }
 }
 
@@ -320,7 +364,7 @@ struct CtrlIconButton: View {
     let systemName: String
     let accessibilityLabel: String
     var token: String = "fg-dim"
-    var size: CGFloat = 18
+    var size: CGFloat = 16
     let action: () -> Void
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
@@ -328,62 +372,237 @@ struct CtrlIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemName)
-                .ctrlSymbol(size: size)
+                .ctrlSymbol(size: size, weight: .medium)
                 .symbolRenderingMode(.monochrome)
                 .foregroundStyle(CtrlDesign.color(token, palette: palette, dark: dark))
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(CtrlDesign.card(palette: palette, dark: dark)))
+                .overlay(
+                    Circle()
+                        .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+                )
+                .shadow(color: CtrlDesign.shadow(palette: palette, dark: dark), radius: 5, x: 0, y: 2)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(CtrlPressButtonStyle(palette: palette, dark: dark))
+        .buttonStyle(CtrlPressButtonStyle(palette: palette, dark: dark, radius: 22))
         .accessibilityLabel(Text(accessibilityLabel))
     }
 }
 
 struct CtrlCard<Content: View>: View {
-    var fill: String = "card-bg"
-    var padding: CGFloat = CtrlDesign.s3
+    var fill: String = "surface"
+    var padding: CGFloat = CtrlDesign.s4
+    var radius: CGFloat = CtrlDesign.rMD
+    var elevated: Bool = true
     let content: () -> Content
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
 
     init(
-        fill: String = "card-bg",
-        padding: CGFloat = CtrlDesign.s3,
+        fill: String = "surface",
+        padding: CGFloat = CtrlDesign.s4,
+        radius: CGFloat = CtrlDesign.rMD,
+        elevated: Bool = true,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.fill = fill
         self.padding = padding
+        self.radius = radius
+        self.elevated = elevated
         self.content = content
+    }
+
+    private var isTransparent: Bool {
+        fill == "clear"
+    }
+
+    private var surfaceColor: Color {
+        switch fill {
+        case "surface", "card-bg":
+            return CtrlDesign.card(palette: palette, dark: dark)
+        case "inset", "surface-soft", "bg-soft", "panel-2":
+            return CtrlDesign.inset(palette: palette, dark: dark)
+        case "clear":
+            return Color.clear
+        default:
+            return CtrlDesign.color(fill, palette: palette, dark: dark)
+        }
     }
 
     var body: some View {
         content()
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(padding)
-            .background(CtrlDesign.color(fill, palette: palette, dark: dark))
-            .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(surfaceColor)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(dark ? 0.035 : 0.22),
+                                Color.clear
+                            ],
+                            startPoint: .top,
+                            endPoint: .center
+                        )
+                    )
+                    .allowsHitTesting(false)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(
+                        isTransparent
+                            ? Color.clear
+                            : CtrlDesign.color("line", palette: palette, dark: dark),
+                        lineWidth: 1
+                    )
+                    .allowsHitTesting(false)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .shadow(
+                color: elevated && !isTransparent
+                    ? CtrlDesign.shadow(palette: palette, dark: dark)
+                    : Color.clear,
+                radius: elevated ? (dark ? 12 : 9) : 0,
+                x: 0,
+                y: elevated ? 3 : 0
+            )
+    }
+}
+
+struct CtrlIconTile: View {
+    let systemName: String
+    var token: String = "accent"
+    var size: CGFloat = 32
+    var filled: Bool = true
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
+
+    private var tint: Color {
+        CtrlDesign.color(token, palette: palette, dark: dark)
+    }
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.system(size: max(11, size * 0.46), weight: .semibold))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background(
+                RoundedRectangle(cornerRadius: max(7, size * 0.3), style: .continuous)
+                    .fill(
+                        filled
+                            ? CtrlDesign.wash(token, dark ? 0.20 : 0.11, palette: palette, dark: dark)
+                            : Color.clear
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: max(7, size * 0.3), style: .continuous)
+                    .strokeBorder(
+                        filled
+                            ? CtrlDesign.wash(token, dark ? 0.26 : 0.16, palette: palette, dark: dark)
+                            : Color.clear,
+                        lineWidth: 1
+                    )
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+private struct CtrlMarkArc: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let radius = min(rect.width, rect.height) * 0.27
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        path.addArc(
+            center: center,
+            radius: radius,
+            startAngle: .degrees(42),
+            endAngle: .degrees(318),
+            clockwise: false
+        )
+        return path
+    }
+}
+
+struct CtrlBrandMark: View {
+    var size: CGFloat = 30
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
+
+    var body: some View {
+        let accent = CtrlDesign.color("accent", palette: palette, dark: dark)
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [accent, accent.opacity(0.84)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.22), Color.clear],
+                        startPoint: .top,
+                        endPoint: .center
+                    )
+                )
+            CtrlMarkArc()
+                .stroke(
+                    CtrlDesign.color("on-accent", palette: palette, dark: dark),
+                    style: StrokeStyle(lineWidth: max(2, size * 0.12), lineCap: .round)
+                )
+        }
+        .frame(width: size, height: size)
+        .shadow(color: accent.opacity(0.26), radius: 8, x: 0, y: 3)
+        .accessibilityHidden(true)
     }
 }
 
 struct CtrlSectionHeader: View {
     let title: String
     var count: String? = nil
+    var token: String? = nil
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
 
+    private var displayTitle: String {
+        let isAscii = title.unicodeScalars.allSatisfy { $0.isASCII }
+        return isAscii ? title.uppercased() : title
+    }
+
+    private var tracking: CGFloat {
+        title.unicodeScalars.allSatisfy { $0.isASCII } ? 0.6 : 0
+    }
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.s2) {
-            Text(title)
-                .ctrlFont(.microMedium)
+        HStack(alignment: .center, spacing: 6) {
+            if let token {
+                CtrlStatusDot(token: token, size: 6)
+            }
+            Text(displayTitle)
+                .font(.system(size: 11, weight: .semibold))
+                .tracking(tracking)
                 .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
             if let count, !count.isEmpty {
                 Text(count)
-                    .ctrlFont(.monoSmall)
-                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                    .ctrlFont(.monoMeta)
+                    .monospacedDigit()
+                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(CtrlDesign.inset(palette: palette, dark: dark))
+                    .clipShape(Capsule())
             }
             Spacer(minLength: 0)
         }
-        .padding(.top, CtrlDesign.s2)
+        .padding(.top, CtrlDesign.s1)
         .padding(.bottom, CtrlDesign.s1)
         .accessibilityElement(children: .combine)
     }
@@ -397,22 +616,55 @@ struct CtrlStatusBadge: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        HStack(spacing: 6) {
-            CtrlStatusDot(token: token, size: 8, pulsing: pulsing)
+        let tint = CtrlDesign.color(token, palette: palette, dark: dark)
+        HStack(spacing: 5) {
+            CtrlStatusDot(token: token, size: 7, pulsing: pulsing)
             Text(label)
                 .ctrlFont(.microMedium)
-                .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                .foregroundStyle(tint)
                 .lineLimit(1)
         }
         .padding(.horizontal, CtrlDesign.s2)
         .padding(.vertical, CtrlDesign.s1)
         .frame(minHeight: 24)
+        .background(Capsule().fill(CtrlDesign.wash(token, dark ? 0.18 : 0.11, palette: palette, dark: dark)))
         .overlay(
-            RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous)
-                .stroke(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+            Capsule()
+                .strokeBorder(CtrlDesign.wash(token, dark ? 0.30 : 0.20, palette: palette, dark: dark), lineWidth: 1)
         )
+        .fixedSize(horizontal: true, vertical: false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(label))
+    }
+}
+
+struct CtrlTag: View {
+    let text: String
+    var token: String = "fg-dim"
+    var systemImage: String? = nil
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
+
+    var body: some View {
+        let tint = CtrlDesign.color(token, palette: palette, dark: dark)
+        HStack(spacing: 4) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 10, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            Text(text)
+                .ctrlFont(.tinyMedium)
+                .lineLimit(1)
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(CtrlDesign.inset(palette: palette, dark: dark))
+        )
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -429,27 +681,42 @@ struct CtrlSegmentedControl<Value: Hashable>: View {
     let accessibilityLabel: String
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var namespace
 
     var body: some View {
-        HStack(spacing: CtrlDesign.s1) {
+        HStack(spacing: 2) {
             ForEach(options) { option in
                 let selected = option.value == selection
                 Button {
-                    selection = option.value
+                    withAnimation(CtrlDesign.animation(reduceMotion: reduceMotion, CtrlDesign.easeOut)) {
+                        selection = option.value
+                    }
                 } label: {
                     Text(option.label)
-                        .ctrlFont(selected ? .smallSemibold : .small)
-                        .foregroundStyle(CtrlDesign.color(selected ? "fg" : "fg-dim", palette: palette, dark: dark))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .padding(.horizontal, CtrlDesign.s2)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(
-                            selected
-                                ? CtrlDesign.color(dark ? "card-bg" : "bg", palette: palette, dark: dark)
-                                : Color.clear
+                        .ctrlFont(selected ? .smallSemibold : .smallMedium)
+                        .foregroundStyle(
+                            CtrlDesign.color(selected ? "fg" : "fg-dim", palette: palette, dark: dark)
                         )
-                        .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous)
+                                    .fill(CtrlDesign.card(palette: palette, dark: dark))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous)
+                                            .strokeBorder(
+                                                CtrlDesign.color("line", palette: palette, dark: dark),
+                                                lineWidth: 1
+                                            )
+                                    )
+                                    .shadow(color: CtrlDesign.shadow(palette: palette, dark: dark), radius: 4, x: 0, y: 1)
+                                    .matchedGeometryEffect(id: "ctrl.segment.selection", in: namespace)
+                            }
+                        }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -457,9 +724,15 @@ struct CtrlSegmentedControl<Value: Hashable>: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(CtrlDesign.s1)
-        .background(CtrlDesign.color("surface-soft", palette: palette, dark: dark))
-        .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .fill(CtrlDesign.inset(palette: palette, dark: dark))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+        )
         .frame(minHeight: 44)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(accessibilityLabel))
@@ -476,28 +749,48 @@ struct CtrlFilterChip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: CtrlDesign.s1) {
+            HStack(spacing: 6) {
                 Text(label)
                     .ctrlFont(selected ? .smallSemibold : .smallMedium)
-                    .foregroundStyle(CtrlDesign.color(selected ? "accent" : "fg-dim", palette: palette, dark: dark))
+                    .foregroundStyle(
+                        CtrlDesign.color(selected ? "accent" : "fg-dim", palette: palette, dark: dark)
+                    )
                     .lineLimit(1)
                 if let count, !count.isEmpty {
                     Text(count)
-                        .ctrlFont(.monoSmall)
-                        .foregroundStyle(CtrlDesign.color(selected ? "accent" : "fg-faint", palette: palette, dark: dark))
+                        .ctrlFont(.monoMeta)
+                        .monospacedDigit()
+                        .foregroundStyle(
+                            CtrlDesign.color(selected ? "accent" : "fg-muted", palette: palette, dark: dark)
+                        )
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule().fill(
+                                selected
+                                    ? CtrlDesign.wash("accent", 0.14, palette: palette, dark: dark)
+                                    : CtrlDesign.inset(palette: palette, dark: dark)
+                            )
+                        )
                 }
             }
             .padding(.horizontal, CtrlDesign.s3)
-            .frame(minHeight: 36)
-            .background(selected ? CtrlDesign.color("accent-soft", palette: palette, dark: dark) : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous))
+            .frame(height: 32)
+            .background(
+                Capsule().fill(
+                    selected
+                        ? CtrlDesign.wash("accent", dark ? 0.16 : 0.10, palette: palette, dark: dark)
+                        : CtrlDesign.card(palette: palette, dark: dark)
+                )
+            )
             .overlay(
-                RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous)
-                    .stroke(
-                        CtrlDesign.color(selected ? "accent" : "line", palette: palette, dark: dark),
+                Capsule()
+                    .strokeBorder(
+                        selected
+                            ? CtrlDesign.wash("accent", 0.42, palette: palette, dark: dark)
+                            : CtrlDesign.color("line-strong", palette: palette, dark: dark),
                         lineWidth: 1
                     )
-                    .opacity(selected ? 0.55 : 1)
             )
             .frame(minHeight: 44)
             .contentShape(Rectangle())
@@ -513,6 +806,8 @@ struct CtrlInputBox<Content: View>: View {
     let dark: Bool
     var focused: Bool = false
     var minHeight: CGFloat = CtrlDesign.controlHeight
+    var fillInset: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewBuilder let content: () -> Content
 
     init(
@@ -520,12 +815,14 @@ struct CtrlInputBox<Content: View>: View {
         dark: Bool,
         focused: Bool = false,
         minHeight: CGFloat = CtrlDesign.controlHeight,
+        fillInset: Bool = false,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.palette = palette
         self.dark = dark
         self.focused = focused
         self.minHeight = minHeight
+        self.fillInset = fillInset
         self.content = content
     }
 
@@ -536,11 +833,17 @@ struct CtrlInputBox<Content: View>: View {
             .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
             .padding(.horizontal, CtrlDesign.s3)
             .frame(minHeight: minHeight)
-            .background(CtrlDesign.color("bg-soft", palette: palette, dark: dark))
-            .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                    .fill(
+                        fillInset
+                            ? CtrlDesign.inset(palette: palette, dark: dark)
+                            : CtrlDesign.card(palette: palette, dark: dark)
+                    )
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                    .stroke(
+                    .strokeBorder(
                         CtrlDesign.color(focused ? "accent" : "line-strong", palette: palette, dark: dark),
                         lineWidth: focused ? 1.5 : 1
                     )
@@ -548,19 +851,22 @@ struct CtrlInputBox<Content: View>: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: CtrlDesign.rSM + 2, style: .continuous)
-                    .stroke(
-                        CtrlDesign.color("accent-soft", palette: palette, dark: dark),
+                    .strokeBorder(
+                        CtrlDesign.wash("accent", 0.18, palette: palette, dark: dark),
                         lineWidth: 4
                     )
-                    .padding(-4)
+                    .padding(-3)
                     .opacity(focused ? 1 : 0)
                     .allowsHitTesting(false)
             )
+            .shadow(color: CtrlDesign.shadow(palette: palette, dark: dark), radius: 5, x: 0, y: 2)
+            .animation(CtrlDesign.animation(reduceMotion: reduceMotion, CtrlDesign.quick), value: focused)
     }
 }
 
 struct CtrlEmptyState: View {
     var systemImage: String? = nil
+    var token: String = "fg-muted"
     let title: String
     var message: String? = nil
     var actionTitle: String? = nil
@@ -569,30 +875,29 @@ struct CtrlEmptyState: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        VStack(spacing: CtrlDesign.s2) {
+        VStack(spacing: CtrlDesign.s3) {
             if let systemImage {
-                Image(systemName: systemImage)
-                    .ctrlSymbol(size: CtrlDesign.icon)
-                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                    .accessibilityHidden(true)
+                CtrlIconTile(systemName: systemImage, token: token, size: 44)
             }
-            Text(title)
-                .ctrlFont(.smallMedium)
-                .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            if let message, !message.isEmpty {
-                Text(message)
-                    .ctrlFont(.micro)
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+            VStack(spacing: CtrlDesign.s1) {
+                Text(title)
+                    .ctrlFont(.smallSemibold)
+                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                if let message, !message.isEmpty {
+                    Text(message)
+                        .ctrlFont(.small)
+                        .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if let actionTitle, let action {
                 Button(action: action) {
                     Text(actionTitle)
                 }
-                .buttonStyle(CtrlTextButtonStyle(palette: palette, dark: dark))
+                .buttonStyle(CtrlSecondaryButtonStyle(palette: palette, dark: dark))
             }
         }
         .frame(maxWidth: .infinity)
@@ -605,7 +910,7 @@ struct CtrlEmptyState: View {
 struct CtrlSkeletonBlock: View {
     var height: CGFloat = 12
     var width: CGFloat? = nil
-    var radius: CGFloat = 6
+    var radius: CGFloat = CtrlDesign.rXS
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -613,11 +918,11 @@ struct CtrlSkeletonBlock: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .fill(CtrlDesign.color("surface-soft", palette: palette, dark: dark))
+            .fill(CtrlDesign.inset(palette: palette, dark: dark))
             .frame(width: width, height: height)
-            .opacity(dim ? 0.55 : 1)
+            .opacity(dim ? 0.5 : 1)
             .animation(
-                reduceMotion ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+                reduceMotion ? nil : .easeInOut(duration: 0.75).repeatForever(autoreverses: true),
                 value: dim
             )
             .onAppear {
@@ -634,15 +939,13 @@ struct CtrlSkeletonCard: View {
     @Environment(\.ctrlDark) private var dark
 
     var body: some View {
-        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-            CtrlSkeletonBlock(height: 14, width: 190)
-            CtrlSkeletonBlock(height: 12)
-            CtrlSkeletonBlock(height: 12, width: 120)
+        CtrlCard(padding: CtrlDesign.s4, radius: CtrlDesign.rMD) {
+            VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+                CtrlSkeletonBlock(height: 14, width: 190)
+                CtrlSkeletonBlock(height: 10)
+                CtrlSkeletonBlock(height: 10, width: 120)
+            }
         }
-        .padding(CtrlDesign.s4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CtrlDesign.color("card-bg", palette: palette, dark: dark))
-        .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
     }
 }
 
@@ -667,19 +970,19 @@ struct CtrlDisclosure<Label: View, Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(CtrlDesign.animation(reduceMotion: reduceMotion, .easeOut(duration: 0.18))) {
+                withAnimation(CtrlDesign.animation(reduceMotion: reduceMotion, CtrlDesign.easeOut)) {
                     expanded.toggle()
                 }
             } label: {
                 HStack(spacing: CtrlDesign.s2) {
                     label()
                     Image(systemName: "chevron.down")
-                        .ctrlSymbol(size: CtrlDesign.iconTiny, weight: .medium)
+                        .ctrlSymbol(size: CtrlDesign.iconTiny, weight: .semibold)
                         .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                         .accessibilityHidden(true)
                 }
-                .frame(minHeight: 44)
+                .frame(minHeight: 40)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -730,38 +1033,58 @@ struct CtrlTabs<Value: Hashable>: View {
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var namespace
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(items) { item in
-                    let selected = item.value == selection
-                    Button {
-                        withAnimation(CtrlDesign.animation(reduceMotion: reduceMotion, .easeOut(duration: 0.16))) {
-                            selection = item.value
-                        }
-                    } label: {
-                        VStack(spacing: 0) {
-                            Text(item.label)
-                                .ctrlFont(selected ? .smallSemibold : .small)
-                                .foregroundStyle(CtrlDesign.color(selected ? "fg" : "fg-muted", palette: palette, dark: dark))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.78)
-                                .padding(.horizontal, CtrlDesign.s1)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                            Rectangle()
-                                .fill(selected ? CtrlDesign.color("accent", palette: palette, dark: dark) : Color.clear)
-                                .frame(height: 2)
+        HStack(spacing: 2) {
+            ForEach(items) { item in
+                let selected = item.value == selection
+                Button {
+                    withAnimation(CtrlDesign.animation(reduceMotion: reduceMotion, CtrlDesign.easeOut)) {
+                        selection = item.value
+                    }
+                } label: {
+                    Text(item.label)
+                        .ctrlFont(selected ? .smallSemibold : .smallMedium)
+                        .foregroundStyle(
+                            CtrlDesign.color(selected ? "accent" : "fg-dim", palette: palette, dark: dark)
+                        )
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.68)
+                        .padding(.horizontal, 4)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous)
+                                    .fill(CtrlDesign.card(palette: palette, dark: dark))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous)
+                                            .strokeBorder(
+                                                CtrlDesign.color("line", palette: palette, dark: dark),
+                                                lineWidth: 1
+                                            )
+                                    )
+                                    .shadow(color: CtrlDesign.shadow(palette: palette, dark: dark), radius: 4, x: 0, y: 1)
+                                    .matchedGeometryEffect(id: "ctrl.tab.selection", in: namespace)
+                            }
                         }
                         .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(item.label))
-                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(item.label))
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            CtrlHairline()
         }
+        .padding(4)
+        .background(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .fill(CtrlDesign.inset(palette: palette, dark: dark))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+        )
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -773,12 +1096,21 @@ struct CtrlCodeBlock: View {
     @Environment(AppModel.self) private var model: AppModel?
     @State private var copied = false
 
+    private var resolvedLanguage: String {
+        let trimmed = language.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed.uppercased()
+        }
+        return (model?.localized("actions.code") ?? "Code").uppercased()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: CtrlDesign.s2) {
-                Text(language.isEmpty ? "code" : language)
-                    .ctrlFont(.monoSmall)
-                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                Text(resolvedLanguage)
+                    .ctrlFont(.monoMeta)
+                    .tracking(0.5)
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                     .lineLimit(1)
                 Spacer(minLength: CtrlDesign.s2)
                 Button {
@@ -789,23 +1121,30 @@ struct CtrlCodeBlock: View {
                         copied = false
                     }
                 } label: {
-                    HStack(spacing: CtrlDesign.s1) {
+                    HStack(spacing: 4) {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .ctrlSymbol(size: CtrlDesign.iconTiny)
+                            .ctrlSymbol(size: CtrlDesign.iconTiny, weight: .medium)
                         Text(model?.localized(copied ? "actions.copied" : "actions.copy") ?? "Copy")
-                            .ctrlFont(.microMedium)
+                            .ctrlFont(.tinyMedium)
                     }
                     .foregroundStyle(CtrlDesign.color(copied ? "accent" : "fg-dim", palette: palette, dark: dark))
                     .padding(.horizontal, CtrlDesign.s2)
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 32)
+                    .background(
+                        Capsule().fill(CtrlDesign.card(palette: palette, dark: dark))
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+                    )
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(model?.localized("actions.copy") ?? "Copy"))
             }
             .padding(.leading, CtrlDesign.s3)
-            .padding(.trailing, CtrlDesign.s1)
-            .padding(.top, CtrlDesign.s1)
+            .padding(.trailing, CtrlDesign.s2)
+            .padding(.vertical, CtrlDesign.s1)
+            .frame(minHeight: 40)
             CtrlHairline()
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
@@ -817,7 +1156,14 @@ struct CtrlCodeBlock: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(CtrlDesign.color("code-bg", palette: palette, dark: dark))
+        .background(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .fill(CtrlDesign.inset(palette: palette, dark: dark))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+        )
         .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
     }
 }
@@ -972,9 +1318,9 @@ struct CtrlMarkdownView: View {
         case .listItem(let marker, let text, let level):
             HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.s2) {
                 Text(marker)
-                    .ctrlFont(.body)
-                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                    .frame(minWidth: 16, alignment: .leading)
+                    .ctrlFont(.smallSemibold)
+                    .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
+                    .frame(minWidth: 14, alignment: .leading)
                 Text(inline(text))
                     .ctrlFont(.read)
                     .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
@@ -986,15 +1332,20 @@ struct CtrlMarkdownView: View {
             .padding(.leading, CGFloat(level) * CtrlDesign.s4)
         case .quote(let text):
             HStack(alignment: .top, spacing: CtrlDesign.s3) {
-                Rectangle()
-                    .fill(CtrlDesign.color("line-strong", palette: palette, dark: dark))
-                    .frame(width: 2)
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(CtrlDesign.color("accent", palette: palette, dark: dark))
+                    .frame(width: 3)
                 Text(inline(text))
                     .ctrlFont(.small)
                     .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.vertical, CtrlDesign.s1)
+            .padding(CtrlDesign.s3)
+            .background(
+                RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                    .fill(CtrlDesign.inset(palette: palette, dark: dark))
+            )
         case .code(let language, let code):
             CtrlCodeBlock(language: language, code: code)
         case .rule:

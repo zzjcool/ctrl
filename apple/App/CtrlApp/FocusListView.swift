@@ -51,7 +51,15 @@ private struct FocusSectionGroup: Identifiable {
     let items: [FocusItem]
 }
 
+private struct FocusRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.92 : 1)
+    }
+}
+
 struct FocusListView: View {
+    var selectedID: String? = nil
     var onSelect: ((String) -> Void)? = nil
     @Environment(AppModel.self) private var model
     @Environment(AppCommands.self) private var commands
@@ -63,7 +71,8 @@ struct FocusListView: View {
     @State private var stateFilter: FocusStateFilter = .all
     @FocusState private var searchFocused: Bool
 
-    init(onSelect: ((String) -> Void)? = nil) {
+    init(selectedID: String? = nil, onSelect: ((String) -> Void)? = nil) {
+        self.selectedID = selectedID
         self.onSelect = onSelect
     }
 
@@ -114,11 +123,11 @@ struct FocusListView: View {
             }
             .frame(maxWidth: CtrlDesign.contentMax, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.horizontal, CtrlDesign.pagePadding)
+            .padding(.horizontal, CtrlDesign.listPadding)
             .padding(.top, CtrlDesign.s4)
-            .padding(.bottom, CtrlDesign.s5)
+            .padding(.bottom, CtrlDesign.s7)
         }
-        .background(CtrlDesign.color("bg", palette: palette, dark: dark))
+        .background(CtrlDesign.page(palette: palette, dark: dark))
         .ctrlDismissKeyboardOnScroll()
         .refreshable {
             await model.loadFocuses()
@@ -126,13 +135,23 @@ struct FocusListView: View {
     }
 
     private var pageHeader: some View {
-        HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.s2) {
-            Text(model.localized("focus.title"))
-                .ctrlFont(.title)
-                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-            Text("\(filteredFocuses.count) / \(model.focuses.count)")
-                .ctrlFont(.monoSmall)
-                .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+        HStack(alignment: .center, spacing: CtrlDesign.s3) {
+            CtrlIconTile(systemName: "checklist", token: "series-4", size: 38)
+            HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.s2) {
+                Text(model.localized("focus.title"))
+                    .ctrlFont(.display)
+                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                Text(countText)
+                    .ctrlFont(.monoMeta)
+                    .monospacedDigit()
+                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(CtrlDesign.card(palette: palette, dark: dark)))
+                    .overlay(
+                        Capsule().strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+                    )
+            }
             Spacer(minLength: CtrlDesign.s2)
             CtrlIconButton(
                 systemName: "arrow.clockwise",
@@ -143,14 +162,22 @@ struct FocusListView: View {
             )
             .disabled(model.isLoadingFocuses)
         }
+        .frame(minHeight: 44)
+    }
+
+    private var countText: String {
+        if model.isLoadingFocuses && model.focuses.isEmpty {
+            return "—"
+        }
+        return "\(filteredFocuses.count) / \(model.focuses.count)"
     }
 
     private var searchBox: some View {
         CtrlInputBox(palette: palette, dark: dark, focused: searchFocused) {
             HStack(spacing: CtrlDesign.s2) {
                 Image(systemName: "magnifyingglass")
-                    .ctrlSymbol()
-                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                    .ctrlSymbol(size: 15, weight: .medium)
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                     .accessibilityHidden(true)
                 TextField(
                     model.localized("focus.filterPlaceholder"),
@@ -167,24 +194,36 @@ struct FocusListView: View {
                     Button {
                         query = ""
                     } label: {
-                        Image(systemName: "xmark")
+                        Image(systemName: "xmark.circle.fill")
                             .ctrlSymbol(size: CtrlDesign.iconCompact)
                             .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                            .frame(width: 44, height: 44)
+                            .frame(width: 36, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("focus-search-clear")
                     .accessibilityLabel(Text(model.localized("focus.clearSearch")))
+                } else {
+                    #if os(macOS)
+                    Text("⌘F")
+                        .ctrlFont(.monoMeta)
+                        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(CtrlDesign.inset(palette: palette, dark: dark)))
+                        .accessibilityHidden(true)
+                    #endif
                 }
             }
         }
     }
 
     private var filterBar: some View {
-        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+        VStack(alignment: .leading, spacing: CtrlDesign.s1) {
             HStack(spacing: CtrlDesign.s2) {
                 machineFilterMenu
                 unreadChip
+                Spacer(minLength: 0)
             }
             statusFilterRow
         }
@@ -210,28 +249,25 @@ struct FocusListView: View {
         } label: {
             HStack(spacing: CtrlDesign.s2) {
                 Image(systemName: "desktopcomputer")
-                    .ctrlSymbol()
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                    .ctrlSymbol(size: 13, weight: .medium)
+                    .foregroundStyle(CtrlDesign.color("series-4", palette: palette, dark: dark))
                     .accessibilityHidden(true)
                 Text(selectedMachine ?? model.localized("focus.allMachines"))
                     .ctrlFont(.smallMedium)
                     .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
                     .lineLimit(1)
-                Spacer(minLength: CtrlDesign.s2)
                 Image(systemName: "chevron.down")
-                    .ctrlSymbol(size: CtrlDesign.iconTiny, weight: .medium)
+                    .ctrlSymbol(size: 10, weight: .semibold)
                     .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, CtrlDesign.s3)
-            .frame(minHeight: CtrlDesign.controlHeight)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(CtrlDesign.color("surface-soft", palette: palette, dark: dark))
-            .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
+            .frame(height: 32)
+            .background(Capsule().fill(CtrlDesign.card(palette: palette, dark: dark)))
             .overlay(
-                RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                    .stroke(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1)
+                Capsule().strokeBorder(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1)
             )
+            .frame(minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
         .menuStyle(.button)
@@ -280,14 +316,16 @@ struct FocusListView: View {
     @ViewBuilder
     private var focusContent: some View {
         if model.isLoadingFocuses && model.focuses.isEmpty {
-            VStack(spacing: CtrlDesign.s2) {
+            VStack(spacing: CtrlDesign.s3) {
                 ForEach(0..<4, id: \.self) { _ in
                     CtrlSkeletonCard()
                 }
             }
+            .padding(.top, CtrlDesign.s1)
         } else if model.focuses.isEmpty {
             CtrlEmptyState(
                 systemImage: "checklist",
+                token: "series-4",
                 title: model.localized("focus.empty"),
                 message: model.localized("focus.pullRefresh"),
                 actionTitle: model.localized("actions.retry"),
@@ -298,6 +336,7 @@ struct FocusListView: View {
         } else if filteredFocuses.isEmpty {
             CtrlEmptyState(
                 systemImage: "magnifyingglass",
+                token: "fg-muted",
                 title: model.localized("focus.noMatch"),
                 actionTitle: model.localized(clearActionKey),
                 action: {
@@ -308,7 +347,11 @@ struct FocusListView: View {
             VStack(alignment: .leading, spacing: CtrlDesign.s4) {
                 ForEach(focusGroups) { group in
                     VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-                        CtrlSectionHeader(title: group.title, count: "\(group.items.count)")
+                        CtrlSectionHeader(
+                            title: group.title,
+                            count: "\(group.items.count)",
+                            token: groupToken(group.id)
+                        )
                         ForEach(group.items, id: \.id) { focus in
                             focusCard(focus)
                         }
@@ -318,15 +361,30 @@ struct FocusListView: View {
         }
     }
 
+    private func groupToken(_ id: String) -> String {
+        switch id {
+        case "waiting", "waitingHuman":
+            return "danger"
+        case "running":
+            return "accent"
+        case "done":
+            return "conn-ok"
+        case "all":
+            return "accent"
+        default:
+            return "fg-muted"
+        }
+    }
+
     @ViewBuilder
     private func focusCard(_ focus: FocusItem) -> some View {
         if let onSelect {
             Button {
                 onSelect(focus.id)
             } label: {
-                FocusRow(focus: focus)
+                FocusRow(focus: focus, selected: selectedID == focus.id)
             }
-            .buttonStyle(CtrlCardButtonStyle(palette: palette, dark: dark))
+            .buttonStyle(FocusRowButtonStyle())
             .accessibilityIdentifier("focus-row-\(focus.id)")
             .accessibilityHint(Text(model.localized("focus.detail")))
             .contextMenu {
@@ -339,9 +397,9 @@ struct FocusListView: View {
             }
         } else {
             NavigationLink(value: focus.id) {
-                FocusRow(focus: focus)
+                FocusRow(focus: focus, selected: false)
             }
-            .buttonStyle(CtrlCardButtonStyle(palette: palette, dark: dark))
+            .buttonStyle(FocusRowButtonStyle())
             .accessibilityIdentifier("focus-row-\(focus.id)")
             .accessibilityHint(Text(model.localized("focus.detail")))
             .contextMenu {
@@ -394,6 +452,9 @@ struct FocusListView: View {
                 focus.stageSummary ?? "",
                 focus.roleName ?? "",
                 focus.machineName ?? "",
+                focus.id,
+                focus.key ?? "",
+                focus.cwd ?? "",
                 stateLabel
             ].joined(separator: " ").lowercased()
             return haystack.contains(trimmed)
@@ -496,62 +557,139 @@ struct FocusListView: View {
 
 struct FocusRow: View {
     let focus: FocusItem
+    var selected: Bool = false
     @Environment(AppModel.self) private var model
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
+    @State private var hovered = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-            HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.s2) {
-                CtrlStatusDot(token: stateToken, size: 8, pulsing: isRunning)
-                Text(AppFormat.focusTitle(focus))
-                    .ctrlFont(focus.unread == true ? .smallSemibold : .smallMedium)
-                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                    .lineLimit(2)
-                Spacer(minLength: CtrlDesign.s2)
-                Text(stateLabel)
-                    .ctrlFont(.microMedium)
-                    .foregroundStyle(CtrlDesign.color(stateToken, palette: palette, dark: dark))
-                    .lineLimit(1)
-                if focus.unread == true {
-                    Circle()
-                        .fill(CtrlDesign.color("accent", palette: palette, dark: dark))
-                        .frame(width: 8, height: 8)
-                        .accessibilityLabel(Text(model.localized("a11y.unreadBadge")))
-                }
+        HStack(spacing: 0) {
+            if isWaiting {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(CtrlDesign.color("danger", palette: palette, dark: dark))
+                    .frame(width: 3)
+                    .padding(.vertical, CtrlDesign.s3)
             }
-            if let summary = AppFormat.focusSummary(focus) {
-                Text(summary)
-                    .ctrlFont(.small)
-                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                    .lineLimit(2)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.s2) {
-                if let role = AppFormat.roleLabel(focus) {
-                    Text(role)
-                        .ctrlFont(.micro)
-                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                        .lineLimit(1)
+            VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+                HStack(alignment: .top, spacing: CtrlDesign.s2) {
+                    CtrlIconTile(systemName: stateIcon, token: stateToken, size: 32)
+                    VStack(alignment: .leading, spacing: CtrlDesign.s1) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(AppFormat.focusTitle(focus))
+                                .ctrlFont(focus.unread == true ? .smallSemibold : .smallMedium)
+                                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if focus.unread == true {
+                                Circle()
+                                    .fill(CtrlDesign.color("accent", palette: palette, dark: dark))
+                                    .frame(width: 6, height: 6)
+                                    .accessibilityLabel(Text(model.localized("a11y.unreadBadge")))
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        if let summary = AppFormat.focusSummary(focus) {
+                            Text(summary)
+                                .ctrlFont(.small)
+                                .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
-                if let machine = machineLabel {
-                    Text(machine)
-                        .ctrlFont(.micro)
-                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                        .lineLimit(1)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: CtrlDesign.s2) {
+                        stateBadge
+                        roleTag
+                        machineLine
+                        Spacer(minLength: CtrlDesign.s1)
+                        timeLabel
+                    }
+                    VStack(alignment: .leading, spacing: CtrlDesign.s1) {
+                        HStack(spacing: CtrlDesign.s2) {
+                            stateBadge
+                            roleTag
+                            Spacer(minLength: CtrlDesign.s1)
+                            timeLabel
+                        }
+                        machineLine
+                    }
                 }
-                Spacer(minLength: CtrlDesign.s2)
-                Text(AppFormat.relativeTime(focus.updatedAt, language: model.effectiveLanguage))
-                    .ctrlFont(.monoSmall)
-                    .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                    .lineLimit(1)
-                    .layoutPriority(1)
+                .padding(.leading, 40)
             }
+            .padding(CtrlDesign.s3)
         }
-        .padding(.vertical, CtrlDesign.s3)
-        .padding(.horizontal, CtrlDesign.s4)
+        .background(
+            RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous)
+                .fill(CtrlDesign.card(palette: palette, dark: dark))
+                .overlay(
+                    RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous)
+                        .fill(
+                            selected
+                                ? CtrlDesign.wash("accent", dark ? 0.10 : 0.05, palette: palette, dark: dark)
+                                : (hovered ? CtrlDesign.wash("fg", 0.03, palette: palette, dark: dark) : Color.clear)
+                        )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous)
+                .strokeBorder(
+                    selected
+                        ? CtrlDesign.wash("accent", 0.62, palette: palette, dark: dark)
+                        : CtrlDesign.color("line", palette: palette, dark: dark),
+                    lineWidth: selected ? 1.5 : 1
+                )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous))
+        .shadow(
+            color: CtrlDesign.shadow(palette: palette, dark: dark, strong: selected),
+            radius: selected ? 10 : 6,
+            x: 0,
+            y: selected ? 3 : 2
+        )
+        .onHover { hovering in
+            hovered = hovering
+        }
+        .animation(CtrlDesign.quick, value: hovered)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(accessibilitySummary))
+    }
+
+    private var stateBadge: some View {
+        CtrlStatusBadge(label: stateLabel, token: stateToken, pulsing: isRunning)
+    }
+
+    @ViewBuilder
+    private var roleTag: some View {
+        if let role = AppFormat.roleLabel(focus) {
+            CtrlTag(text: role, token: "fg-dim")
+        }
+    }
+
+    @ViewBuilder
+    private var machineLine: some View {
+        if let machine = machineLabel {
+            HStack(spacing: 3) {
+                Image(systemName: "desktopcomputer")
+                    .font(.system(size: 10, weight: .medium))
+                    .accessibilityHidden(true)
+                Text(machine)
+                    .ctrlFont(.micro)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+        }
+    }
+
+    private var timeLabel: some View {
+        Text(AppFormat.relativeTime(focus.updatedAt, language: model.effectiveLanguage))
+            .ctrlFont(.monoMeta)
+            .monospacedDigit()
+            .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+            .lineLimit(1)
+            .layoutPriority(1)
     }
 
     private var stateLabel: String {
@@ -564,6 +702,23 @@ struct FocusRow: View {
 
     private var isRunning: Bool {
         FocusStateBucket.bucket(for: focus.state) == .running
+    }
+
+    private var isWaiting: Bool {
+        FocusStateBucket.bucket(for: focus.state) == .waiting
+    }
+
+    private var stateIcon: String {
+        switch FocusStateBucket.bucket(for: focus.state) {
+        case .waiting:
+            return "hand.raised.fill"
+        case .running:
+            return "bolt.fill"
+        case .done:
+            return "checkmark"
+        case .other:
+            return "circle"
+        }
     }
 
     private var machineLabel: String? {
