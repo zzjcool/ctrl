@@ -620,6 +620,142 @@ final class MacAppTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: "ctrl.apple.serverURL")
     }
 
+    func testV7Snapshots() async throws {
+        clearPreferences()
+        defer { clearPreferences() }
+        FocusTagTipCenter.shared.hide()
+        let env = ProcessInfo.processInfo.environment
+        let serverURL = env["CTRL_DEMO_SERVER_URL"] ?? "http://127.0.0.1:7350"
+        let token = env["CTRL_DEMO_TOKEN"] ?? "demo-loopback"
+        let directory = snapshotDirectory()
+        let model = AppModel()
+        model.serverURLText = serverURL
+        model.setTheme(.light)
+        model.setPalette(.candy)
+        model.setLanguagePreference("zh-CN")
+        await model.unlock(token: token)
+        let unlocked = await waitUntil(timeout: 20) {
+            model.authState == .authenticated
+                && model.settingsResponse != nil
+                && model.onboarding != nil
+                && model.agentDetail != nil
+                && !model.focuses.isEmpty
+                && model.sseState == .connected
+        }
+        XCTAssertTrue(unlocked, "unlock should load v7 fixture state")
+        let commands = AppCommands()
+        let size1280 = CGSize(width: 1280, height: 900)
+
+        let waitItem = model.focuses.first(where: { $0.id == "foc-4b1c2a9e-wait" })
+        let stoppedItem = model.focuses.first(where: { $0.id == "foc-3a7c9d11-stop" })
+        let budgetItem = model.focuses.first(where: { $0.id == "foc-5b8e2f44-budget" })
+        let legacyStopItem = model.focuses.first(where: { $0.id == "foc-7c9a1e55-legacy" })
+        let legacyBlockedItem = model.focuses.first(where: { $0.id == "foc-8d1b3c66-blocked" })
+        XCTAssertNotNil(waitItem)
+        XCTAssertNotNil(stoppedItem)
+        XCTAssertNotNil(budgetItem)
+        XCTAssertNotNil(legacyStopItem)
+        XCTAssertNotNil(legacyBlockedItem)
+        if let waitItem {
+            XCTAssertTrue(FocusStatusRules.needsHuman(focus: waitItem))
+            XCTAssertTrue(FocusStatusRules.asksUser(focus: waitItem))
+            XCTAssertEqual(FocusStatusRules.statusLabel(focus: waitItem, language: .zhCN), "等你处理")
+        }
+        if let stoppedItem {
+            XCTAssertFalse(FocusStatusRules.needsHuman(focus: stoppedItem))
+            XCTAssertEqual(FocusStatusRules.statusLabel(focus: stoppedItem, language: .zhCN), "已停止 · 步数超限")
+            XCTAssertEqual(FocusStatusRules.statusLabel(focus: stoppedItem, language: .enUS), "Stopped · step limit reached")
+        }
+        if let budgetItem {
+            XCTAssertEqual(FocusStatusRules.statusLabel(focus: budgetItem, language: .zhCN), "已停止 · 预算耗尽")
+            XCTAssertEqual(FocusStatusRules.statusLabel(focus: budgetItem, language: .enUS), "Stopped · budget exhausted")
+        }
+        if let legacyStopItem {
+            XCTAssertEqual(FocusStatusRules.statusLabel(focus: legacyStopItem, language: .zhCN), "已停止 · 步数超限")
+        }
+        if let legacyBlockedItem {
+            XCTAssertFalse(FocusStatusRules.needsHuman(focus: legacyBlockedItem))
+            XCTAssertEqual(FocusStatusRules.statusLabel(focus: legacyBlockedItem, language: .zhCN), "已阻塞")
+        }
+        let pendingCount = model.focuses.filter { FocusStatusRules.needsHuman(focus: $0) }.count
+        XCTAssertEqual(pendingCount, 1, "only real open question counts toward pending")
+        print("V7_SNAPSHOT focuses=\(model.focuses.count) pending=\(pendingCount)")
+
+        // Focus list with tag icons and tooltip
+        commands.select(.focus)
+        _ = try renderRoot(model: model, commands: commands, name: "v7-focus-list-tags-zh-1280", directory: directory, size: size1280)
+        FocusTagTipCenter.shared.show(
+            id: "v7-role-tip",
+            title: "角色：CTRL 专家",
+            desc: "负责执行此 Focus 的角色",
+            anchor: CGRect(x: 115, y: 520, width: 100, height: 24),
+            pinned: true
+        )
+        _ = try renderRoot(model: model, commands: commands, name: "v7-focus-list-tagtip-role-zh-1280", directory: directory, size: size1280)
+        FocusTagTipCenter.shared.hide()
+
+        // Stopped cards panel
+        let stoppedCards = [stoppedItem, budgetItem, legacyStopItem, legacyBlockedItem].compactMap { $0 }
+        let palette = model.effectivePalette
+        let dark = model.effectiveAppearance.resolvedDark(systemDark: false)
+        let cardsView = VStack(alignment: .leading, spacing: 12) {
+            ForEach(stoppedCards, id: \.id) { item in
+                FocusRow(focus: item)
+            }
+        }
+        .padding(16)
+        .frame(width: 440, height: 900, alignment: .top)
+        .background(CtrlDesign.color("bg", palette: palette, dark: dark))
+        .environment(model)
+        .environment(commands)
+        .environment(\.ctrlPalette, palette)
+        .environment(\.ctrlDark, dark)
+        .overlay {
+            FocusTagTooltipOverlay(center: FocusTagTipCenter.shared)
+                .environment(\.ctrlPalette, palette)
+                .environment(\.ctrlDark, dark)
+        }
+        _ = try render(cardsView, size: CGSize(width: 440, height: 900), name: "v7-focus-list-stopped-cards-zh-1280", directory: directory)
+        FocusTagTipCenter.shared.show(
+            id: "v7-state-tip",
+            title: "状态：已停止",
+            desc: "此 Focus 的当前状态",
+            anchor: CGRect(x: 280, y: 136, width: 100, height: 24),
+            pinned: true
+        )
+        _ = try render(cardsView, size: CGSize(width: 440, height: 900), name: "v7-focus-list-stopped-tagtip-state-zh-1280", directory: directory)
+        FocusTagTipCenter.shared.hide()
+
+        // Details
+        func renderDetail(_ id: String, _ name: String) async throws {
+            await model.loadFocusDetail(id: id)
+            _ = await waitUntil(timeout: 6) { model.focusDetailItem?.id == id }
+            commands.openFocus(id)
+            _ = try renderRoot(model: model, commands: commands, name: name, directory: directory, size: size1280)
+        }
+        try await renderDetail("foc-3a7c9d11-stop", "v7-focus-detail-stopped-step-zh-1280")
+        try await renderDetail("foc-5b8e2f44-budget", "v7-focus-detail-stopped-budget-zh-1280")
+        try await renderDetail("foc-8d1b3c66-blocked", "v7-focus-detail-blocked-zh-1280")
+        try await renderDetail("foc-4b1c2a9e-wait", "v7-focus-detail-wait-zh-1280")
+        try await renderDetail("foc-9e2f7c11-done", "v7-focus-detail-tags-done-zh-1280")
+
+        // Dark + English samples
+        model.setTheme(.dark)
+        commands.select(.focus)
+        _ = try renderRoot(model: model, commands: commands, name: "v7-focus-list-tags-dark-zh-1280", directory: directory, size: size1280)
+        try await renderDetail("foc-3a7c9d11-stop", "v7-focus-detail-stopped-dark-zh-1280")
+        model.setTheme(.light)
+        model.setLanguagePreference("en-US")
+        commands.select(.focus)
+        _ = try renderRoot(model: model, commands: commands, name: "v7-focus-list-tags-en-1280", directory: directory, size: size1280)
+        try await renderDetail("foc-3a7c9d11-stop", "v7-focus-detail-stopped-en-1280")
+        model.setLanguagePreference("zh-CN")
+
+        await model.signOut()
+        model.resetStoredPreferences()
+        UserDefaults.standard.removeObject(forKey: "ctrl.apple.serverURL")
+    }
+
     func testV6BaselineSnapshots() async throws {
         clearPreferences()
         defer { clearPreferences() }

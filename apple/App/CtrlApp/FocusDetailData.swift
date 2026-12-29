@@ -203,6 +203,10 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
         if dict["ready"] == nil, let value = item?.ready { dict["ready"] = .bool(value) }
         if dict["noticeSeq"] == nil, let value = item?.noticeSeq { dict["noticeSeq"] = .number(Double(value)) }
         if dict["source"]?.stringValue == nil, let value = item?.source { dict["source"] = .string(value) }
+        if dict["triggerId"]?.stringValue == nil, let value = item?.triggerId { dict["triggerId"] = .string(value) }
+        if dict["triggerName"]?.stringValue == nil, let value = item?.triggerName { dict["triggerName"] = .string(value) }
+        if dict["reason"]?.stringValue == nil, let value = item?.reason { dict["reason"] = .string(value) }
+        if dict["why"]?.stringValue == nil, let value = item?.why { dict["why"] = .string(value) }
         if dict["jobs"]?.arrayValue?.isEmpty ?? true, let value = item?.jobs { dict["jobs"] = value }
         merged = dict
     }
@@ -262,16 +266,37 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
             return actorStatusValue == "running" ? "doing" : "waiting"
         }
         if actorState == "waiting_human" { return "blocked" }
+        if actorState == "stopped" { return "stopped" }
         if actorState == "queued" { return "queued" }
         if actorState == "done" || actorState == "dropped" { return actorState }
-        return base.lowercased()
+        let normalized = base.lowercased()
+        if normalized == "stopped" { return "stopped" }
+        return normalized
     }
 
     var actorState: String { rawString("actorState") ?? "" }
     var actorStatus: String { rawString("actorStatus") ?? "" }
     var isTerminal: Bool {
-        let value = state
-        return value == "done" || value == "dropped" || value == "failed"
+        FocusStatusRules.isTerminal(state: state, actorState: actorState)
+    }
+
+    var isUnreadDelivered: Bool {
+        FocusStatusRules.isUnreadDelivered(state: state, actorState: actorState, unread: unread)
+    }
+
+    var isStopped: Bool {
+        FocusStatusRules.isStopped(state: state, actorState: actorState)
+    }
+
+    var blockedRefInfos: [FocusBlockedRefInfo] {
+        blockedBy.map { ref in
+            let status = questions.first(where: { $0.id == ref.refId })?.status
+            return FocusBlockedRefInfo(kind: ref.kind, met: ref.met, questionStatus: status, questionText: nil, questionOptions: [])
+        }
+    }
+
+    var needsHuman: Bool {
+        FocusStatusRules.needsHuman(state: state, actorState: actorState, asking: asking, blockedBy: blockedRefInfos)
     }
 
     var unread: Bool {
@@ -347,7 +372,7 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
         let current = stageCurrent
         let index = names.firstIndex(of: current) ?? (isTerminal ? names.count - 1 : 0)
         let clamped = min(max(index, 0), names.count - 1)
-        let percent = Int((Double(clamped + 1) / Double(names.count) * 100).rounded())
+        let percent = Int((Double(clamped) / Double(names.count) * 100).rounded())
         return FocusStageProgress(names: names, index: clamped, percent: percent)
     }
 
@@ -561,7 +586,9 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
     }
 
     var hasOpenQuestion: Bool {
-        !openQuestions.isEmpty || asking || blockedBy.contains { $0.kind == "user" && !$0.met }
+        if isStopped { return false }
+        if state == "blocked" && needsHuman { return true }
+        return !openQuestions.isEmpty || asking
     }
 
     var usageValue: JSONValue? {
@@ -638,6 +665,7 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
     var primaryAction: FocusPrimaryAction? {
         let state = state
         if unread && isTerminal { return .ack }
+        if isStopped { return .reopen }
         if state == "blocked" && hasOpenQuestion { return .answer }
         if state == "done" || state == "dropped" || state == "failed" { return .reopen }
         if state == "doing" || state == "waiting" || state == "review" { return .complete }
@@ -647,6 +675,7 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
     }
 
     var availableActions: [FocusPrimaryAction] {
+        if isStopped { return [.reopen] }
         switch state {
         case "blocked":
             var actions: [FocusPrimaryAction] = []
@@ -689,24 +718,22 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
         case "done": return "deck.state.done"
         case "dropped": return "deck.state.dropped"
         case "failed": return "deck.state.failed"
+        case "stopped": return "deck.state.stopped"
         default: return "deck.state.open"
         }
     }
 
     func statusDisplayLabel(language: CtrlLanguage) -> String {
-        if unread && isTerminal {
-            return language == .zhCN ? "刚交付 · 未读" : "Just delivered · unread"
-        }
-        switch state {
-        case "blocked":
-            return language == .zhCN ? "等你处理" : "Waiting for you"
-        case "queued":
-            return language == .zhCN ? "排队中" : "Queued"
-        case "doing":
-            return language == .zhCN ? "在跑" : "Running"
-        default:
-            return CtrlStrings.text(stateLabelKey, language: language)
-        }
+        FocusStatusRules.statusLabel(
+            state: state,
+            actorState: actorState,
+            unread: unread,
+            asking: asking,
+            blockedBy: blockedRefInfos,
+            reason: reason,
+            why: why,
+            language: language
+        )
     }
 
     /// Machine chip label; local machines are intentionally omitted like Web focusMachineInfo.
@@ -738,7 +765,7 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
         case "blocked": return "danger"
         case "review", "waiting": return "conn-warn"
         case "done": return "conn-ok"
-        case "dropped", "failed": return "fg-faint"
+        case "dropped", "failed", "stopped": return "fg-faint"
         case "queued": return "series-4"
         default: return "fg-dim"
         }
@@ -760,6 +787,9 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
         if !why.isEmpty {
             rows.append(("deck.reason", why))
         }
+        if isStopped && !reason.isEmpty && reason != why {
+            rows.append(("deck.reason", reason))
+        }
         if !checks.isEmpty {
             rows.append(("deck.acceptance", "items:\(checks.count)"))
         }
@@ -777,7 +807,7 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
 
     func metaRows(language: CtrlLanguage) -> [(key: String, value: String, isMarkdown: Bool)] {
         var rows: [(String, String, Bool)] = []
-        let statusText = "\(state) · \(CtrlStrings.text(stateLabelKey, language: language))"
+        let statusText = "\(statusDisplayLabel(language: language)) · \(state)"
         rows.append((CtrlStrings.text("deck.meta.status", language: language), statusText, false))
         if let progress = stageProgress {
             rows.append((CtrlStrings.text("deck.meta.stage", language: language), progress.valueText, false))
@@ -827,11 +857,12 @@ struct FocusDetailSnapshot: Identifiable, Equatable {
         if !accept.isEmpty {
             rows.append((CtrlStrings.text("deck.meta.acceptance", language: language), accept, true))
         }
-        if !why.isEmpty && !isTerminal {
+        if !why.isEmpty {
             rows.append((CtrlStrings.text("deck.meta.stuckAt", language: language), why, true))
         }
         if !reason.isEmpty {
-            rows.append((CtrlStrings.text("deck.meta.dropReason", language: language), reason, true))
+            let reasonKey = isStopped ? "deck.meta.stopReason" : "deck.meta.dropReason"
+            rows.append((CtrlStrings.text(reasonKey, language: language), reason, true))
         }
         if !checkpoint.isEmpty {
             let checkpointText = checkpoint

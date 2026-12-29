@@ -767,9 +767,15 @@ struct FocusListView: View {
                 groups.unread.append(focus)
                 continue
             }
-            switch FocusListState.kind(focus.state) {
-            case .waiting:
+            if FocusStatusRules.isStopped(focus: focus) {
+                groups.rest.append(focus)
+                continue
+            }
+            if FocusStatusRules.asksUser(focus: focus) {
                 groups.waiting.append(focus)
+                continue
+            }
+            switch FocusListState.kind(focus.state) {
             case .doing:
                 groups.running.append(focus)
             case .queued:
@@ -778,7 +784,7 @@ struct FocusListView: View {
                 groups.review.append(focus)
             case .done, .dropped, .failed:
                 break
-            case .blocked, .open, .paused, .other:
+            case .waiting, .blocked, .stopped, .open, .paused, .other:
                 groups.rest.append(focus)
             }
         }
@@ -1087,28 +1093,22 @@ struct FocusListView: View {
     @ViewBuilder
     private func focusCard(_ focus: FocusItem, isDone: Bool = false) -> some View {
         let extra = focusExtras[focus.id]
-        Button {
+        FocusRow(
+            focus: focus,
+            selected: selectedID == focus.id,
+            isDone: isDone,
+            summaryOverride: extra?.noticeSummary,
+            timeOverride: extra?.deliveredAt
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .onTapGesture {
+            FocusTagTipCenter.shared.hide()
             onSelect?(focus.id)
-        } label: {
-            FocusRow(
-                focus: focus,
-                selected: selectedID == focus.id,
-                isDone: isDone,
-                summaryOverride: extra?.noticeSummary,
-                timeOverride: extra?.deliveredAt
-            )
         }
-        .buttonStyle(FocusRowButtonStyle())
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("focus-row-\(focus.id)")
         .accessibilityHint(Text(model.localized("focus.detail")))
-        .contextMenu {
-            Button(model.localized("actions.copyTitle")) {
-                CtrlPasteboard.copy(AppFormat.focusTitle(focus))
-            }
-            Button(model.localized("actions.copyID")) {
-                CtrlPasteboard.copy(focus.id)
-            }
-        }
     }
 }
 #else

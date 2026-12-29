@@ -305,6 +305,7 @@ private struct TimelineScrollSection: View {
     @Environment(\.ctrlDark) private var dark
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var atBottom = true
+    @State private var anchorSeq: Int? = nil
 
     private let bottomAnchorID = "ctrl-timeline-bottom"
     private let scrollSpaceName = "ctrl-timeline-scroll"
@@ -337,16 +338,30 @@ private struct TimelineScrollSection: View {
                 }
                 .coordinateSpace(name: scrollSpaceName)
                 .ctrlDismissKeyboardOnScroll()
-                .defaultScrollAnchor(.bottom)
                 .overlay(alignment: .bottom) {
                     if !atBottom {
                         jumpPill(proxy: proxy)
                     }
                 }
                 .onPreferenceChange(TimelineBottomMaxYKey.self) { maxY in
-                    let isBottom = maxY <= viewport.size.height + 40
+                    let isBottom = maxY <= viewport.size.height + 4
                     if isBottom != atBottom {
                         atBottom = isBottom
+                    }
+                }
+                .onPreferenceChange(TimelineRowTopKey.self) { tops in
+                    updateAnchor(tops: tops, viewportHeight: viewport.size.height)
+                }
+                .onChange(of: viewport.size) { oldSize, newSize in
+                    guard oldSize != .zero, newSize != oldSize else { return }
+                    let keepBottom = atBottom
+                    let seq = anchorSeq
+                    DispatchQueue.main.async {
+                        if keepBottom {
+                            scrollToBottom(proxy: proxy, animated: false)
+                        } else if let seq {
+                            proxy.scrollTo("timeline-row-\(seq)", anchor: .top)
+                        }
                     }
                 }
                 .onChange(of: model.timelineItems.last) { oldValue, newValue in
@@ -416,6 +431,15 @@ private struct TimelineScrollSection: View {
                     TimelineDaySeparator(label: label)
                 case .row(let item, let thinking):
                     SessionTimelineRow(item: item, thinking: thinking, compact: compact)
+                        .id("timeline-row-\(item.seq)")
+                        .background(
+                            GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: TimelineRowTopKey.self,
+                                    value: [item.seq: geo.frame(in: .named(scrollSpaceName)).minY]
+                                )
+                            }
+                        )
                 }
             }
         }
@@ -514,6 +538,13 @@ private struct TimelineScrollSection: View {
         .accessibilityLabel(Text(SessionsText.t(model, "回到最新", "Back to latest")))
     }
 
+    private func updateAnchor(tops: [Int: CGFloat], viewportHeight: CGFloat) {
+        guard !tops.isEmpty, viewportHeight > 0 else { return }
+        if let picked = TimelineAnchor.pick(tops: tops, viewportHeight: viewportHeight) {
+            anchorSeq = picked
+        }
+    }
+
     private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
         let anchorAction = {
             proxy.scrollTo(bottomAnchorID, anchor: .bottom)
@@ -572,3 +603,10 @@ private struct SessionInlineBanner: View {
 #else
 struct SessionsViewPlaceholder {}
 #endif
+
+private struct TimelineRowTopKey: PreferenceKey {
+    static let defaultValue: [Int: CGFloat] = [:]
+    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}

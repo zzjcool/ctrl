@@ -346,11 +346,24 @@ struct FocusDetailView: View {
                     token: badgeToken(snapshot),
                     pulsing: snapshot.state == "doing" || snapshot.actorStatus == "running"
                 )
+                .accessibilityIdentifier("focus-detail-badge")
                 if !snapshot.roleDisplay.isEmpty {
-                    FocusChipText(text: snapshot.roleDisplay, mono: false, maxWidth: 180)
+                    FocusTagChip(
+                        kind: .role,
+                        label: snapshot.roleDisplay,
+                        value: snapshot.roleDisplay,
+                        language: language,
+                        maxWidth: 112
+                    )
                 }
                 if !snapshot.machineChipLabel.isEmpty {
-                    FocusChipText(text: snapshot.machineChipLabel, mono: true, maxWidth: 180)
+                    FocusTagChip(
+                        kind: .machine,
+                        label: snapshot.machineChipLabel,
+                        value: snapshot.machineChipLabel,
+                        language: language,
+                        maxWidth: 160
+                    )
                 }
                 Spacer(minLength: 0)
             }
@@ -358,23 +371,13 @@ struct FocusDetailView: View {
 
             HStack(spacing: 8) {
                 if !pathText.isEmpty {
-                    Text(pathText)
-                        .font(.system(size: 12, weight: .regular, design: .monospaced))
-                        .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(CtrlDesign.inset(palette: palette, dark: dark))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
-                        )
-                        .frame(maxWidth: 220, alignment: .leading)
-                        .accessibilityLabel(Text(pathText))
+                    FocusTagChip(
+                        kind: .cwd,
+                        label: snapshot.cwdShort(max: 36),
+                        value: pathText,
+                        language: language,
+                        maxWidth: 216
+                    )
                 }
                 Button {
                     switchTab(.talk)
@@ -404,6 +407,36 @@ struct FocusDetailView: View {
                 .accessibilityIdentifier("focus-detail-title")
 
             metaLine(snapshot)
+
+            if snapshot.isStopped {
+                let stoppedReason = snapshot.reason.trimmingCharacters(in: .whitespacesAndNewlines)
+                let stoppedWhy = snapshot.why.trimmingCharacters(in: .whitespacesAndNewlines)
+                let reasonText = stoppedReason.isEmpty ? stoppedWhy : stoppedReason
+                if !reasonText.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.localized("deck.meta.stopReason"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                        Text(reasonText)
+                            .font(.system(size: 12, weight: .regular, design: .monospaced))
+                            .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("focus-detail-stop-reason")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(CtrlDesign.inset(palette: palette, dark: dark))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+                    )
+                }
+            }
 
             if !snapshot.cwd.isEmpty {
                 Text(snapshot.cwd)
@@ -442,6 +475,8 @@ struct FocusDetailView: View {
             return "conn-ok"
         case "failed":
             return "danger"
+        case "stopped":
+            return "fg-faint"
         default:
             return "fg-faint"
         }
@@ -610,9 +645,10 @@ struct FocusDetailView: View {
 
     private func shouldShowQuestions(_ snapshot: FocusDetailSnapshot) -> Bool {
         guard !snapshot.questions.isEmpty else { return false }
+        if snapshot.isStopped { return false }
         if !snapshot.isTerminal && !snapshot.openQuestions.isEmpty { return true }
         if currentTab == .talk { return true }
-        return snapshot.state == "blocked" || snapshot.state == "waiting"
+        return (snapshot.state == "blocked" && snapshot.needsHuman) || snapshot.state == "waiting"
     }
 
     private func rightColumn(snapshot: FocusDetailSnapshot, layout: FocusDeckLayout) -> some View {
@@ -782,7 +818,7 @@ private struct FocusRibbonCard: View {
     private var cells: [Cell] {
         var dirty: [String] = []
         if snapshot.unread { dirty.append(model.localized("deck.unread")) }
-        if snapshot.state == "blocked" { dirty.append(model.localized("deck.waitingForAnswer")) }
+        if snapshot.state == "blocked" && snapshot.needsHuman { dirty.append(model.localized("deck.waitingForAnswer")) }
         if snapshot.actorStatus == "running" { dirty.append(model.localized("deck.running")) }
         let statusSub = dirty.isEmpty ? (snapshot.state.isEmpty ? "—" : snapshot.state) : dirty.joined(separator: " · ")
 
@@ -1326,7 +1362,11 @@ private struct FocusProgressCard: View {
         case "queued":
             return CtrlStrings.text("deck.state.queued", language: language)
         case "waiting_human":
-            return CtrlStrings.text("deck.waitingForAnswer", language: language)
+            return snapshot.needsHuman
+                ? CtrlStrings.text("deck.waitingForAnswer", language: language)
+                : FocusListString.statusBlockedFallback.text(language)
+        case "stopped":
+            return FocusListString.statusStopped.text(language)
         case "done":
             return CtrlStrings.text("deck.state.done", language: language)
         case "dropped":

@@ -5,6 +5,7 @@ final class CtrlAppUITests: XCTestCase {
     private let serverFallback = "http://127.0.0.1:7350"
     private let doneFocusID = "foc-9e2f7c11-done"
     private let waitFocusID = "foc-4b1c2a9e-wait"
+    private let stoppedFocusID = "foc-3a7c9d11-stop"
 
     // MARK: - Launch / demo helpers
 
@@ -232,7 +233,7 @@ final class CtrlAppUITests: XCTestCase {
         }
         XCTAssertTrue(row.waitForExistence(timeout: 10), "focus row \(id) should exist")
         XCTAssertTrue(bringIntoView(row, in: app), "focus row \(id) should become hittable")
-        tapReliably(row)
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.14)).tap()
         let title = app.staticTexts["focus-detail-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 10), "focus detail should load for \(id)")
         XCTAssertTrue(app.staticTexts["focus-drawer-title"].waitForExistence(timeout: 5), "detail drawer header should exist")
@@ -718,5 +719,106 @@ final class CtrlAppUITests: XCTestCase {
         closeWorkSheet(app)
         assertTimelineVisible(app)
         XCTAssertTrue(signOutIfAuthenticated(app: app), "sign out should return to unlock")
+    }
+
+    // MARK: - 6) V7 tag icon tooltips & stopped terminal state
+
+    func testV7TagTipsAndStoppedFocus() throws {
+        guard let token = loadDemoToken() else {
+            throw XCTSkip("demo token not available; run with isolated ctrl backend")
+        }
+        let app = launchApp(language: "zh-CN", theme: "light")
+        unlockIfNeeded(app: app, token: token)
+        assertTimelineShell(app, language: "zh-CN")
+        openFocusList(app)
+
+        XCTAssertTrue(app.staticTexts["等你处理 1"].waitForExistence(timeout: 8), "only the true open question should count as waiting")
+        let stoppedRow = identified(app, "focus-row-\(stoppedFocusID)")
+        XCTAssertTrue(stoppedRow.waitForExistence(timeout: 10), "stopped focus row should exist")
+        XCTAssertTrue(bringIntoView(stoppedRow, in: app), "stopped focus row should be reachable")
+        let stoppedChip = stoppedRow.buttons["focus-tag-state"].firstMatch
+        XCTAssertTrue(stoppedChip.waitForExistence(timeout: 5), "stopped card should expose a state chip")
+        XCTAssertTrue(stoppedChip.label.contains("状态"), "state chip should expose accessible status label, got \(stoppedChip.label)")
+
+        // Tap tag -> tooltip only, no accidental card navigation.
+        let roleTag = stoppedRow.buttons["focus-tag-role"].firstMatch
+        XCTAssertTrue(roleTag.waitForExistence(timeout: 6), "role tag should exist")
+        tapReliably(roleTag)
+        let tipTitle = app.staticTexts["focus-tag-tip-title"]
+        let tipDesc = app.staticTexts["focus-tag-tip-desc"]
+        XCTAssertTrue(tipTitle.waitForExistence(timeout: 4), "role tag tooltip title should appear")
+        XCTAssertTrue(tipTitle.label.contains("角色"), "role tooltip title should be localized, got \(tipTitle.label)")
+        XCTAssertTrue(tipDesc.exists && !tipDesc.label.isEmpty, "role tooltip description should appear")
+        XCTAssertFalse(app.staticTexts["focus-detail-title"].exists, "tag tap must not open focus detail")
+        attachScreenshot("ios-v7-focus-list-tagtip-role-zh-390", app: app)
+        tapReliably(roleTag)
+        XCTAssertTrue(waitFor(timeout: 3) { !tipTitle.exists }, "tag tap again should dismiss tooltip")
+
+        // Long press tag -> pinned tooltip, still no navigation.
+        let stateTag = stoppedRow.buttons["focus-tag-state"].firstMatch
+        XCTAssertTrue(stateTag.waitForExistence(timeout: 5), "state tag should exist")
+        stateTag.press(forDuration: 0.65)
+        XCTAssertTrue(tipTitle.waitForExistence(timeout: 4), "long press should show tag tooltip")
+        XCTAssertFalse(app.staticTexts["focus-detail-title"].exists, "long press on tag must not open focus detail")
+        attachScreenshot("ios-v7-focus-list-tagtip-longpress-zh-390", app: app)
+        tapReliably(stateTag)
+        _ = waitFor(timeout: 2) { !tipTitle.exists }
+
+        // Stopped detail: badge, reason, reopen only, no questions/answer.
+        let stoppedTitle = stoppedRow.staticTexts["步数超限停止 Focus"]
+        XCTAssertTrue(stoppedTitle.waitForExistence(timeout: 5), "stopped card title should exist")
+        tapReliably(stoppedTitle)
+        let detailTitle = app.staticTexts["focus-detail-title"]
+        XCTAssertTrue(detailTitle.waitForExistence(timeout: 10), "stopped detail should open")
+        let badge = identified(app, "focus-detail-badge")
+        XCTAssertTrue(badge.waitForExistence(timeout: 5), "stopped badge should exist")
+        XCTAssertTrue(badge.label.contains("已停止 · 步数超限"), "stopped badge should show reason label, got \(badge.label)")
+        let primary = app.buttons["focus-detail-primary"]
+        XCTAssertTrue(primary.waitForExistence(timeout: 5), "stopped primary action should exist")
+        XCTAssertTrue(primary.label.contains("重开"), "stopped primary should be reopen, got \(primary.label)")
+        XCTAssertFalse(identified(app, "focus-questions-card").exists, "stopped detail must not show question card")
+        let reasonText = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "focus steps 215 reached limit 200")).firstMatch
+        XCTAssertTrue(reasonText.waitForExistence(timeout: 5), "stopped detail should show raw reason")
+        attachScreenshot("ios-v7-focus-detail-stopped-zh-390", app: app)
+
+        // Detail cwd tag tooltip.
+        let cwdTag = app.buttons["focus-tag-cwd"].firstMatch
+        XCTAssertTrue(cwdTag.waitForExistence(timeout: 5), "detail cwd tag should exist")
+        tapReliably(cwdTag)
+        XCTAssertTrue(tipTitle.waitForExistence(timeout: 4), "detail cwd tooltip should appear")
+        XCTAssertTrue(tipTitle.label.contains("工作目录"), "cwd tooltip should show path label, got \(tipTitle.label)")
+        attachScreenshot("ios-v7-focus-detail-tagtip-cwd-zh-390", app: app)
+        tapReliably(cwdTag)
+        _ = waitFor(timeout: 2) { !tipTitle.exists }
+
+        // Dark English pass: tags tooltip + stopped detail.
+        app.terminate()
+        let dark = launchApp(language: "en-US", theme: "dark")
+        unlockIfNeeded(app: dark, token: token)
+        assertTimelineShell(dark, language: "en-US")
+        openFocusList(dark)
+        let darkStopped = identified(dark, "focus-row-\(stoppedFocusID)")
+        XCTAssertTrue(darkStopped.waitForExistence(timeout: 10), "dark stopped row should exist")
+        XCTAssertTrue(bringIntoView(darkStopped, in: dark), "dark stopped row should be reachable")
+        let darkRoleTag = darkStopped.buttons["focus-tag-role"].firstMatch
+        XCTAssertTrue(darkRoleTag.waitForExistence(timeout: 6), "dark role tag should exist")
+        darkRoleTag.press(forDuration: 0.65)
+        let darkTipTitle = dark.staticTexts["focus-tag-tip-title"]
+        XCTAssertTrue(darkTipTitle.waitForExistence(timeout: 4), "dark tag tooltip should appear")
+        XCTAssertTrue(darkTipTitle.label.contains("Role"), "English tooltip title expected, got \(darkTipTitle.label)")
+        attachScreenshot("ios-v7-focus-list-tagtip-role-dark-en-390", app: dark)
+        _ = bringIntoView(darkStopped, in: dark)
+        let darkStoppedTitle = darkStopped.staticTexts["步数超限停止 Focus"]
+        XCTAssertTrue(darkStoppedTitle.waitForExistence(timeout: 5), "dark stopped title should exist")
+        tapReliably(darkStoppedTitle)
+        XCTAssertTrue(dark.staticTexts["focus-detail-title"].waitForExistence(timeout: 10), "dark stopped detail should open")
+        let darkBadge = identified(dark, "focus-detail-badge")
+        XCTAssertTrue(darkBadge.waitForExistence(timeout: 5), "dark stopped badge should exist")
+        XCTAssertTrue(darkBadge.label.contains("Stopped · step limit reached"), "English stopped badge expected, got \(darkBadge.label)")
+        let darkPrimary = dark.buttons["focus-detail-primary"]
+        XCTAssertTrue(darkPrimary.waitForExistence(timeout: 5), "dark stopped primary should exist")
+        XCTAssertTrue(darkPrimary.label.lowercased().contains("reopen"), "English primary should be reopen, got \(darkPrimary.label)")
+        attachScreenshot("ios-v7-focus-detail-stopped-dark-en-390", app: dark)
+        dark.terminate()
     }
 }

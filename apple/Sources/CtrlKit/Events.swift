@@ -46,11 +46,18 @@ public actor AgentEventPager {
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
-        let since = (events.last?.seq ?? 0) + 1
+        let existingMax = events.last?.seq ?? 0
+        let since = existingMax + 1
         let response = try await client.agentEvents(since: since, view: view)
-        events = Self.merge(existing: events, incoming: response.events)
+        let incoming = Self.newerOnly(response.events, after: existingMax)
+        events = Self.merge(existing: events, incoming: incoming)
         total = max(total, response.total, events.count)
         hasMoreOlder = events.first.map { $0.seq > 1 } ?? false
+    }
+
+    public static func newerOnly(_ incoming: [AgentEvent], after existingMax: Int) -> [AgentEvent] {
+        guard existingMax > 0 else { return incoming }
+        return incoming.filter { $0.seq > existingMax }
     }
 
     public func ingest(_ event: AgentEvent) {

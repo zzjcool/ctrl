@@ -261,6 +261,10 @@ public struct FocusItem: Codable, Equatable, Sendable {
     public var noticeSeq: Int?
     public var source: String?
     public var jobs: JSONValue?
+    public var triggerId: String?
+    public var triggerName: String?
+    public var reason: String?
+    public var why: String?
 
     public init(
         id: String,
@@ -291,7 +295,11 @@ public struct FocusItem: Codable, Equatable, Sendable {
         ready: Bool? = nil,
         noticeSeq: Int? = nil,
         source: String? = nil,
-        jobs: JSONValue? = nil
+        jobs: JSONValue? = nil,
+        triggerId: String? = nil,
+        triggerName: String? = nil,
+        reason: String? = nil,
+        why: String? = nil
     ) {
         self.id = id
         self.text = text
@@ -322,6 +330,10 @@ public struct FocusItem: Codable, Equatable, Sendable {
         self.noticeSeq = noticeSeq
         self.source = source
         self.jobs = jobs
+        self.triggerId = triggerId
+        self.triggerName = triggerName
+        self.reason = reason
+        self.why = why
     }
 }
 

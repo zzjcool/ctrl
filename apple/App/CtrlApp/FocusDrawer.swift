@@ -24,14 +24,7 @@ struct CtrlNavSheetOverlay: View {
     private var language: CtrlLanguage { model.effectiveLanguage }
 
     private var pendingCount: Int {
-        model.focuses.filter { focus in
-            switch focus.state.lowercased() {
-            case "blocked", "waiting", "waiting_human", "blocked_user", "ask_user":
-                return true
-            default:
-                return false
-            }
-        }.count
+        model.focuses.filter { FocusStatusRules.needsHuman(focus: $0) }.count
     }
 
     private var unreadCount: Int { model.unreadCount }

@@ -1,6 +1,7 @@
 #if canImport(SwiftUI)
 import SwiftUI
 import Foundation
+import Observation
 import CtrlKit
 
 struct FocusListMachine: Identifiable, Hashable {
@@ -63,6 +64,10 @@ enum FocusListString: String {
     case statusDropped
     case statusFailed
     case statusPaused
+    case statusStopped
+    case statusStoppedStepLimit
+    case statusStoppedBudget
+    case statusBlockedFallback
     case statusUnknown
 
     var zh: String {
@@ -110,6 +115,10 @@ enum FocusListString: String {
         case .statusDropped: return "已放弃"
         case .statusFailed: return "已失败"
         case .statusPaused: return "已暂停"
+        case .statusStopped: return "已停止"
+        case .statusStoppedStepLimit: return "已停止 · 步数超限"
+        case .statusStoppedBudget: return "已停止 · 预算耗尽"
+        case .statusBlockedFallback: return "已阻塞"
         case .statusUnknown: return "未知"
         }
     }
@@ -159,6 +168,10 @@ enum FocusListString: String {
         case .statusDropped: return "Dropped"
         case .statusFailed: return "Failed"
         case .statusPaused: return "Paused"
+        case .statusStopped: return "Stopped"
+        case .statusStoppedStepLimit: return "Stopped · step limit reached"
+        case .statusStoppedBudget: return "Stopped · budget exhausted"
+        case .statusBlockedFallback: return "Blocked"
         case .statusUnknown: return "Unknown"
         }
     }
@@ -172,6 +185,191 @@ enum FocusListString: String {
     }
 }
 
+struct FocusBlockedRefInfo: Equatable {
+    let kind: String
+    let met: Bool
+    let questionStatus: String?
+    let questionText: String?
+    let questionOptions: [String]
+}
+
+struct FocusStatusRules {
+    static func norm(_ value: String?) -> String {
+        (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    static func isStopped(state: String?, actorState: String?) -> Bool {
+        norm(state) == "stopped" || norm(actorState) == "stopped"
+    }
+
+    static func isStopped(focus: FocusItem) -> Bool {
+        isStopped(state: focus.state, actorState: focus.actorState)
+    }
+
+    static func isTerminal(state: String?, actorState: String?) -> Bool {
+        let value = norm(state)
+        return value == "done" || value == "dropped" || value == "failed" || value == "stopped" || norm(actorState) == "stopped"
+    }
+
+    static func isFinished(state: String?) -> Bool {
+        let value = norm(state)
+        return value == "done" || value == "dropped" || value == "failed"
+    }
+
+    static func isUnreadDelivered(state: String?, actorState: String?, unread: Bool) -> Bool {
+        guard unread else { return false }
+        let value = norm(state)
+        return value == "done" || value == "dropped" || value == "failed"
+    }
+
+    static func isUnreadDelivered(focus: FocusItem) -> Bool {
+        isUnreadDelivered(state: focus.state, actorState: focus.actorState, unread: focus.unread == true)
+    }
+
+    static func parseBlockedRefs(_ value: JSONValue?) -> [FocusBlockedRefInfo] {
+        let array = value?.arrayValue ?? []
+        return array.compactMap { entry in
+            guard let object = entry.objectValue else { return nil }
+            let kind = object["kind"]?.stringValue ?? ""
+            let met = object["met"]?.boolValue ?? false
+            guard !kind.isEmpty else { return nil }
+            let question = object["question"]?.objectValue
+            let qStatus = question?["status"]?.stringValue
+            let qText = question?["text"]?.stringValue
+            let qOptions = (question?["options"]?.arrayValue ?? []).compactMap { $0.stringValue }
+            return FocusBlockedRefInfo(kind: kind, met: met, questionStatus: qStatus, questionText: qText, questionOptions: qOptions)
+        }
+    }
+
+    static func blockedRefs(focus: FocusItem) -> [FocusBlockedRefInfo] {
+        parseBlockedRefs(focus.blockedBy)
+    }
+
+    static func needsHuman(state: String?, actorState: String?, asking: Bool, blockedBy: [FocusBlockedRefInfo]) -> Bool {
+        if isStopped(state: state, actorState: actorState) { return false }
+        if asking { return true }
+        let value = norm(state)
+        guard value == "blocked" || value == "waiting_human" || value == "blocked_user" else { return false }
+        return blockedBy.contains { $0.kind == "user" && !$0.met }
+    }
+
+    static func needsHuman(focus: FocusItem) -> Bool {
+        needsHuman(state: focus.state, actorState: focus.actorState, asking: focus.asking == true, blockedBy: blockedRefs(focus: focus))
+    }
+
+    static func asksUser(state: String?, actorState: String?, blockedBy: [FocusBlockedRefInfo]) -> Bool {
+        if norm(state) != "blocked" || norm(actorState) == "stopped" { return false }
+        return blockedBy.contains { ref in
+            guard ref.kind == "user", !ref.met, let status = ref.questionStatus else { return false }
+            let normalized = status.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return normalized.isEmpty || normalized == "open"
+        }
+    }
+
+    static func asksUser(focus: FocusItem) -> Bool {
+        asksUser(state: focus.state, actorState: focus.actorState, blockedBy: blockedRefs(focus: focus))
+    }
+
+    static func stoppedLabel(reason: String?, why: String?, language: CtrlLanguage) -> String {
+        let text = [reason, why]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        if text.range(of: #"focus steps|step budget|步数|steps .*reached limit"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            return FocusListString.statusStoppedStepLimit.text(language)
+        }
+        if text.range(of: #"focus tokens|token budget|global tokens|budget exceeded|预算"#, options: [.regularExpression, .caseInsensitive]) != nil {
+            return FocusListString.statusStoppedBudget.text(language)
+        }
+        return FocusListString.statusStopped.text(language)
+    }
+
+    static func statusLabel(
+        state: String?,
+        actorState: String?,
+        unread: Bool,
+        asking: Bool,
+        blockedBy: [FocusBlockedRefInfo],
+        reason: String?,
+        why: String?,
+        language: CtrlLanguage
+    ) -> String {
+        let rawState = norm(state)
+        let hasHuman = needsHuman(state: state, actorState: actorState, asking: asking, blockedBy: blockedBy)
+        if isUnreadDelivered(state: state, actorState: actorState, unread: unread) && !asksUser(state: state, actorState: actorState, blockedBy: blockedBy) {
+            return FocusListString.unreadGroup.text(language)
+        }
+        if isStopped(state: state, actorState: actorState) {
+            return stoppedLabel(reason: reason, why: why, language: language)
+        }
+        if (rawState == "blocked" || rawState == "waiting_human" || rawState == "blocked_user") && !hasHuman && !asking {
+            return FocusListString.statusBlockedFallback.text(language)
+        }
+        if rawState == "blocked" && hasHuman {
+            return FocusListString.statusBlocked.text(language)
+        }
+        switch rawState {
+        case "open": return FocusListString.statusOpen.text(language)
+        case "queued": return FocusListString.statusQueued.text(language)
+        case "waiting": return FocusListString.statusWaiting.text(language)
+        case "doing": return FocusListString.statusDoing.text(language)
+        case "blocked": return FocusListString.statusBlocked.text(language)
+        case "review": return FocusListString.statusReview.text(language)
+        case "done": return FocusListString.statusDone.text(language)
+        case "dropped": return FocusListString.statusDropped.text(language)
+        case "failed": return FocusListString.statusFailed.text(language)
+        case "paused": return FocusListString.statusPaused.text(language)
+        case "stopped": return FocusListString.statusStopped.text(language)
+        default:
+            let trimmed = (state ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? FocusListString.statusUnknown.text(language) : trimmed
+        }
+    }
+
+    static func statusLabel(focus: FocusItem, language: CtrlLanguage) -> String {
+        statusLabel(
+            state: focus.state,
+            actorState: focus.actorState,
+            unread: focus.unread == true,
+            asking: focus.asking == true,
+            blockedBy: blockedRefs(focus: focus),
+            reason: focus.reason,
+            why: focus.why,
+            language: language
+        )
+    }
+
+    static func statusToken(state: String?, actorState: String?, unread: Bool, asking: Bool, blockedBy: [FocusBlockedRefInfo]) -> String {
+        if isStopped(state: state, actorState: actorState) { return "fg-faint" }
+        if isUnreadDelivered(state: state, actorState: actorState, unread: unread) && !asksUser(state: state, actorState: actorState, blockedBy: blockedBy) { return "ok" }
+        let hasHuman = needsHuman(state: state, actorState: actorState, asking: asking, blockedBy: blockedBy)
+        let rawState = norm(state)
+        if (rawState == "blocked" || rawState == "waiting_human" || rawState == "blocked_user") && !hasHuman && !asking { return "warn" }
+        switch FocusListState.kind(state ?? "") {
+        case .doing, .queued, .open:
+            return "accent"
+        case .waiting, .blocked, .review, .paused:
+            return "warn"
+        case .done:
+            return "ok"
+        case .dropped, .failed:
+            return "fail"
+        default:
+            return "fg-muted"
+        }
+    }
+
+    static func statusToken(focus: FocusItem) -> String {
+        statusToken(
+            state: focus.state,
+            actorState: focus.actorState,
+            unread: focus.unread == true,
+            asking: focus.asking == true,
+            blockedBy: blockedRefs(focus: focus)
+        )
+    }
+}
+
 enum FocusListState {
     enum Kind {
         case open
@@ -181,6 +379,7 @@ enum FocusListState {
         case blocked
         case review
         case done
+        case stopped
         case dropped
         case failed
         case paused
@@ -207,6 +406,8 @@ enum FocusListState {
             return .review
         case "done", "completed", "closed":
             return .done
+        case "stopped":
+            return .stopped
         case "dropped", "cancelled", "canceled", "deleted":
             return .dropped
         case "failed", "error":
@@ -228,7 +429,7 @@ enum FocusListState {
     }
 
     static func isUnreadDelivered(_ focus: FocusItem) -> Bool {
-        focus.unread == true && isFinished(focus.state)
+        FocusStatusRules.isUnreadDelivered(focus: focus)
     }
 
     static func isWaiting(_ raw: String) -> Bool {
@@ -240,52 +441,11 @@ enum FocusListState {
     }
 
     static func statusLabel(_ focus: FocusItem, language: CtrlLanguage) -> String {
-        if isUnreadDelivered(focus) {
-            return FocusListString.unreadGroup.text(language)
-        }
-        switch kind(focus.state) {
-        case .open:
-            return FocusListString.statusOpen.text(language)
-        case .queued:
-            return FocusListString.statusQueued.text(language)
-        case .waiting:
-            return FocusListString.statusWaiting.text(language)
-        case .doing:
-            return FocusListString.statusDoing.text(language)
-        case .blocked:
-            return FocusListString.statusBlocked.text(language)
-        case .review:
-            return FocusListString.statusReview.text(language)
-        case .done:
-            return FocusListString.statusDone.text(language)
-        case .dropped:
-            return FocusListString.statusDropped.text(language)
-        case .failed:
-            return FocusListString.statusFailed.text(language)
-        case .paused:
-            return FocusListString.statusPaused.text(language)
-        case .other:
-            let raw = focus.state.trimmingCharacters(in: .whitespacesAndNewlines)
-            return raw.isEmpty ? FocusListString.statusUnknown.text(language) : raw
-        }
+        FocusStatusRules.statusLabel(focus: focus, language: language)
     }
 
     static func statusToken(_ focus: FocusItem) -> String {
-        if isUnreadDelivered(focus) {
-            return "accent"
-        }
-        switch kind(focus.state) {
-        case .doing, .queued, .open:
-            return "accent"
-        case .waiting, .blocked, .review, .paused:
-            return "warn"
-        case .done:
-            return "ok"
-        case .dropped, .failed:
-            return "fail"
-        case .other:
-            return "fg-muted"
-        }
+        FocusStatusRules.statusToken(focus: focus)
     }
 }
 
@@ -374,6 +534,14 @@ enum FocusListFormat {
             return language == .zhCN ? "本机" : "Local"
         }
         return id
+    }
+
+    static func cwdShort(_ raw: String, max limit: Int = 36) -> String {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.count > limit, limit > 8 else { return value }
+        let head = max(4, Int(ceil(Double(limit - 1) / 2.0)))
+        let tail = max(4, limit - 1 - head)
+        return "\(value.prefix(head))…\(value.suffix(tail))"
     }
 
     static func timeLabel(for focus: FocusItem, language: CtrlLanguage) -> String {
@@ -628,7 +796,21 @@ struct FocusRow: View {
     }
 
     private var terminal: Bool {
-        FocusListState.isFinished(focus.state)
+        FocusListState.isFinished(focus.state) || FocusStatusRules.isStopped(focus: focus)
+    }
+
+    private var stoppedReason: String {
+        guard FocusStatusRules.isStopped(focus: focus) else { return "" }
+        let reason = focus.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !reason.isEmpty { return reason }
+        return focus.why?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    private var triggerLabel: String? {
+        let name = focus.triggerName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !name.isEmpty { return name }
+        let id = focus.triggerId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return id.isEmpty ? nil : id
     }
 
     private var isQueued: Bool {
@@ -696,7 +878,7 @@ struct FocusRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             titleRow
             if let summary = summaryText, !summary.isEmpty {
                 Text(summary)
@@ -713,10 +895,19 @@ struct FocusRow: View {
                     .foregroundStyle(mutedColor)
                     .lineLimit(1)
             }
+            if !stoppedReason.isEmpty {
+                Text(stoppedReason)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(mutedColor)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("focus-stopped-reason-\(focus.id)")
+            }
+            tagsRow
             if let stageInfo {
                 stageView(stageInfo)
             }
-            tagsRow
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -743,8 +934,6 @@ struct FocusRow: View {
             hovered = hovering
         }
         .animation(CtrlDesign.animation(reduceMotion: reduceMotion, CtrlDesign.quick), value: hovered)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(accessibilitySummary))
     }
 
     private var titleRow: some View {
@@ -761,6 +950,14 @@ struct FocusRow: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
             Spacer(minLength: 0)
+        }
+        .contextMenu {
+            Button(model.localized("actions.copyTitle")) {
+                CtrlPasteboard.copy(AppFormat.focusTitle(focus))
+            }
+            Button(model.localized("actions.copyID")) {
+                CtrlPasteboard.copy(focus.id)
+            }
         }
     }
 
@@ -789,29 +986,55 @@ struct FocusRow: View {
     }
 
     private var tagsRow: some View {
-        HStack(spacing: 8) {
+        FocusTagFlowLayout(spacing: 8, lineSpacing: 4) {
             if let role = FocusListFormat.roleLabel(for: focus), !role.isEmpty {
-                Text(role)
-                    .font(.system(size: 12))
-                    .foregroundStyle(mutedColor)
-                    .lineLimit(1)
+                FocusTagChip(
+                    kind: .role,
+                    label: role,
+                    value: role,
+                    language: language,
+                    maxWidth: 112
+                )
+            }
+            if let trigger = triggerLabel, !trigger.isEmpty {
+                FocusTagChip(
+                    kind: .trigger,
+                    label: language == .zhCN ? "触发器 \(trigger)" : "Trigger \(trigger)",
+                    value: trigger,
+                    language: language
+                )
             }
             if let machine = FocusListFormat.machineFooterLabel(for: focus, language: language), !machine.isEmpty {
-                Text(machine)
-                    .font(.system(size: 12))
-                    .foregroundStyle(mutedColor)
-                    .lineLimit(1)
+                let isLocal = FocusListFormat.machine(for: focus, language: language) == nil
+                FocusTagChip(
+                    kind: .machine,
+                    label: machine,
+                    value: machine,
+                    language: language,
+                    localMachine: isLocal,
+                    maxWidth: 160
+                )
             }
             if let cwd = focus.cwd?.trimmingCharacters(in: .whitespacesAndNewlines), !cwd.isEmpty {
-                Text(cwd)
-                    .font(.system(size: 12))
-                    .foregroundStyle(mutedColor)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                FocusTagChip(
+                    kind: .cwd,
+                    label: FocusListFormat.cwdShort(cwd, max: 36),
+                    value: cwd,
+                    language: language,
+                    maxWidth: 216
+                )
             }
-            Spacer(minLength: 4)
-            FocusListStatusChip(label: statusLabel, token: statusToken)
+            FocusTagChip(
+                kind: .state,
+                label: statusLabel,
+                value: statusLabel,
+                language: language,
+                state: FocusStatusRules.norm(focus.state),
+                unread: isUnread,
+                token: statusToken
+            )
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var accessibilitySummary: String {
@@ -821,6 +1044,15 @@ struct FocusRow: View {
         }
         if let machine = FocusListFormat.machineFooterLabel(for: focus, language: language) {
             parts.append(machine)
+        }
+        if let trigger = triggerLabel {
+            parts.append(language == .zhCN ? "触发器 \(trigger)" : "Trigger \(trigger)")
+        }
+        if let cwd = focus.cwd?.trimmingCharacters(in: .whitespacesAndNewlines), !cwd.isEmpty {
+            parts.append(cwd)
+        }
+        if !stoppedReason.isEmpty {
+            parts.append(stoppedReason)
         }
         if let info = stageInfo {
             parts.append(info.name)
@@ -835,4 +1067,551 @@ struct FocusRow: View {
         return parts.joined(separator: ", ")
     }
 }
+
+struct FocusTagFlowLayout: Layout {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var widest: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(width: nil, height: nil))
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + lineSpacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            widest = max(widest, x - spacing)
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: min(widest, maxWidth.isFinite ? maxWidth : widest), height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxWidth = bounds.width
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(width: nil, height: nil))
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + lineSpacing
+                rowHeight = 0
+            }
+            view.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+enum FocusTagGlyphName {
+    static func stateIcon(_ state: String) -> String {
+        switch FocusStatusRules.norm(state) {
+        case "open": return "circle"
+        case "queued", "waiting": return "clock"
+        case "doing", "active", "running": return "play"
+        case "blocked": return "pause"
+        case "review": return "eye"
+        case "done": return "state-check"
+        case "dropped": return "ban"
+        case "failed": return "state-x"
+        default: return "circle"
+        }
+    }
+}
+
+struct FocusTagGlyph: View {
+    let name: String
+    let tint: Color
+    var size: CGFloat = 16
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            let scale = min(canvasSize.width, canvasSize.height) / 24.0
+            context.scaleBy(x: scale, y: scale)
+            let style = StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
+            func stroke(_ path: Path) {
+                context.stroke(path, with: .color(tint), style: style)
+            }
+            switch name {
+            case "roles":
+                stroke(Path(ellipseIn: CGRect(x: 8.5, y: 4.5, width: 7, height: 7)))
+                var shoulders = Path()
+                shoulders.move(to: CGPoint(x: 5, y: 20))
+                shoulders.addCurve(to: CGPoint(x: 12, y: 14.5), control1: CGPoint(x: 5, y: 16.7), control2: CGPoint(x: 8.1, y: 14.5))
+                shoulders.addCurve(to: CGPoint(x: 19, y: 20), control1: CGPoint(x: 15.9, y: 14.5), control2: CGPoint(x: 19, y: 16.7))
+                stroke(shoulders)
+            case "machine":
+                stroke(Path(roundedRect: CGRect(x: 4, y: 4, width: 16, height: 7), cornerRadius: 2))
+                stroke(Path(roundedRect: CGRect(x: 4, y: 13, width: 16, height: 7), cornerRadius: 2))
+                var lines = Path()
+                lines.move(to: CGPoint(x: 8, y: 7.5)); lines.addLine(to: CGPoint(x: 16, y: 7.5))
+                lines.move(to: CGPoint(x: 8, y: 16.5)); lines.addLine(to: CGPoint(x: 16, y: 16.5))
+                stroke(lines)
+            case "folder":
+                var path = Path()
+                path.move(to: CGPoint(x: 3.5, y: 7.5))
+                path.addQuadCurve(to: CGPoint(x: 5.5, y: 5.5), control: CGPoint(x: 3.5, y: 5.5))
+                path.addLine(to: CGPoint(x: 9.2, y: 5.5))
+                path.addLine(to: CGPoint(x: 11, y: 7.5))
+                path.addLine(to: CGPoint(x: 18.5, y: 7.5))
+                path.addQuadCurve(to: CGPoint(x: 20.5, y: 9.5), control: CGPoint(x: 20.5, y: 7.5))
+                path.addLine(to: CGPoint(x: 20.5, y: 17))
+                path.addQuadCurve(to: CGPoint(x: 18.5, y: 19), control: CGPoint(x: 20.5, y: 19))
+                path.addLine(to: CGPoint(x: 5.5, y: 19))
+                path.addQuadCurve(to: CGPoint(x: 3.5, y: 17), control: CGPoint(x: 3.5, y: 19))
+                path.closeSubpath()
+                stroke(path)
+            case "trigger":
+                var path = Path()
+                path.move(to: CGPoint(x: 13.2, y: 2.8))
+                path.addLine(to: CGPoint(x: 5.8, y: 13.2))
+                path.addLine(to: CGPoint(x: 11, y: 13.2))
+                path.addLine(to: CGPoint(x: 10.8, y: 21.2))
+                path.addLine(to: CGPoint(x: 18.2, y: 10.8))
+                path.addLine(to: CGPoint(x: 13, y: 10.8))
+                path.closeSubpath()
+                stroke(path)
+            case "play":
+                var path = Path()
+                path.move(to: CGPoint(x: 8.5, y: 5.6))
+                path.addLine(to: CGPoint(x: 18.9, y: 11.5))
+                path.addLine(to: CGPoint(x: 8.5, y: 18.4))
+                path.closeSubpath()
+                stroke(path)
+            case "pause":
+                var path = Path()
+                path.move(to: CGPoint(x: 9, y: 5.5)); path.addLine(to: CGPoint(x: 9, y: 18.5))
+                path.move(to: CGPoint(x: 15, y: 5.5)); path.addLine(to: CGPoint(x: 15, y: 18.5))
+                stroke(path)
+            case "clock":
+                stroke(Path(ellipseIn: CGRect(x: 4.5, y: 4.5, width: 15, height: 15)))
+                var path = Path()
+                path.move(to: CGPoint(x: 12, y: 7.5)); path.addLine(to: CGPoint(x: 12, y: 12)); path.addLine(to: CGPoint(x: 15, y: 13.8))
+                stroke(path)
+            case "eye":
+                var path = Path()
+                path.move(to: CGPoint(x: 2.5, y: 12))
+                path.addCurve(to: CGPoint(x: 12, y: 6), control1: CGPoint(x: 5.4, y: 7.9), control2: CGPoint(x: 8.5, y: 6))
+                path.addCurve(to: CGPoint(x: 21.5, y: 12), control1: CGPoint(x: 15.5, y: 6), control2: CGPoint(x: 18.6, y: 7.9))
+                path.addCurve(to: CGPoint(x: 12, y: 18), control1: CGPoint(x: 18.6, y: 16.1), control2: CGPoint(x: 15.5, y: 18))
+                path.addCurve(to: CGPoint(x: 2.5, y: 12), control1: CGPoint(x: 8.5, y: 18), control2: CGPoint(x: 5.4, y: 16.1))
+                path.closeSubpath()
+                stroke(path)
+                stroke(Path(ellipseIn: CGRect(x: 9.25, y: 9.25, width: 5.5, height: 5.5)))
+            case "state-check":
+                var path = Path()
+                path.move(to: CGPoint(x: 5, y: 12.5))
+                path.addLine(to: CGPoint(x: 9.2, y: 16.7))
+                path.addLine(to: CGPoint(x: 19, y: 7))
+                stroke(path)
+            case "ban":
+                stroke(Path(ellipseIn: CGRect(x: 4.5, y: 4.5, width: 15, height: 15)))
+                var path = Path()
+                path.move(to: CGPoint(x: 6.7, y: 6.7)); path.addLine(to: CGPoint(x: 17.3, y: 17.3))
+                stroke(path)
+            case "state-x":
+                var path = Path()
+                path.move(to: CGPoint(x: 6.5, y: 6.5)); path.addLine(to: CGPoint(x: 17.5, y: 17.5))
+                path.move(to: CGPoint(x: 17.5, y: 6.5)); path.addLine(to: CGPoint(x: 6.5, y: 17.5))
+                stroke(path)
+            default:
+                stroke(Path(ellipseIn: CGRect(x: 4.5, y: 4.5, width: 15, height: 15)))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+struct FocusTagTipPayload: Equatable, Identifiable {
+    let id: String
+    let title: String
+    let desc: String
+    let anchor: CGRect
+    let pinned: Bool
+    let shownAt: Date
+}
+
+@Observable
+@MainActor
+final class FocusTagTipCenter {
+    static let shared = FocusTagTipCenter()
+    var active: FocusTagTipPayload?
+    private var hideTask: Task<Void, Never>?
+
+    func show(id: String, title: String, desc: String, anchor: CGRect, pinned: Bool) {
+        hideTask?.cancel()
+        active = FocusTagTipPayload(id: id, title: title, desc: desc, anchor: anchor, pinned: pinned, shownAt: Date())
+        guard !pinned else { return }
+        hideTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            if let current = self?.active, current.id == id, current.pinned == false {
+                self?.active = nil
+            }
+        }
+    }
+
+    func hoverEnter(id: String, title: String, desc: String, anchor: CGRect) {
+        if let current = active, current.pinned, current.id != id { return }
+        hideTask?.cancel()
+        hideTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            self?.show(id: id, title: title, desc: desc, anchor: anchor, pinned: false)
+        }
+    }
+
+    func hoverExit(id: String) {
+        if let current = active, current.id == id, current.pinned == false {
+            hide()
+        }
+    }
+
+    func focusEnter(id: String, title: String, desc: String, anchor: CGRect) {
+        if let current = active, current.pinned, current.id != id { return }
+        show(id: id, title: title, desc: desc, anchor: anchor, pinned: false)
+    }
+
+    func focusExit(id: String) {
+        if let current = active, current.id == id, current.pinned == false {
+            hide()
+        }
+    }
+
+    func toggle(id: String, title: String, desc: String, anchor: CGRect) {
+        if let current = active, current.id == id {
+            hide()
+        } else {
+            show(id: id, title: title, desc: desc, anchor: anchor, pinned: true)
+        }
+    }
+
+    func longPress(id: String, title: String, desc: String, anchor: CGRect) {
+        show(id: id, title: title, desc: desc, anchor: anchor, pinned: true)
+    }
+
+    func hide() {
+        hideTask?.cancel()
+        hideTask = nil
+        active = nil
+    }
+
+    func hideIfStale() {
+        guard let current = active, Date().timeIntervalSince(current.shownAt) > 0.25 else { return }
+        hide()
+    }
+}
+
+struct FocusTagChip: View {
+    enum Kind {
+        case role
+        case trigger
+        case machine
+        case cwd
+        case state
+    }
+
+    let kind: Kind
+    let label: String
+    var value: String = ""
+    let language: CtrlLanguage
+    var state: String = ""
+    var unread: Bool = false
+    var localMachine: Bool = false
+    var token: String = "fg-muted"
+    var maxWidth: CGFloat? = nil
+    var plain: Bool = false
+
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
+    @State private var frame: CGRect = .zero
+    @State private var hovering = false
+    @State private var focused = false
+    @State private var suppressTap = false
+    @FocusState private var isFocused: Bool
+
+    private var tipId: String {
+        "focus-tag-\(kindKey)-\(value)-\(label)"
+    }
+
+    private var kindKey: String {
+        switch kind {
+        case .role: return "role"
+        case .trigger: return "trigger"
+        case .machine: return "machine"
+        case .cwd: return "cwd"
+        case .state: return "state"
+        }
+    }
+
+    private var glyphName: String {
+        switch kind {
+        case .role: return "roles"
+        case .trigger: return "trigger"
+        case .machine: return "machine"
+        case .cwd: return "folder"
+        case .state: return FocusTagGlyphName.stateIcon(state)
+        }
+    }
+
+    private var mono: Bool {
+        kind == .machine || kind == .cwd
+    }
+
+    private var lineColor: Color {
+        CtrlDesign.color("line", palette: palette, dark: dark)
+    }
+
+    private var iconColor: Color {
+        if kind == .state {
+            return tokenColor
+        }
+        return CtrlDesign.color("fg-muted", palette: palette, dark: dark)
+    }
+
+    private var tokenColor: Color {
+        switch token {
+        case "accent": return CtrlDesign.color("accent", palette: palette, dark: dark)
+        case "warn", "conn-warn": return CtrlDesign.color("conn-warn", palette: palette, dark: dark)
+        case "ok", "conn-ok": return CtrlDesign.color("ok", palette: palette, dark: dark)
+        case "fail", "danger": return CtrlDesign.color("fail", palette: palette, dark: dark)
+        default: return CtrlDesign.color("fg-faint", palette: palette, dark: dark)
+        }
+    }
+
+    private var textColor: Color {
+        if kind == .state && token == "accent" {
+            return CtrlDesign.color("accent", palette: palette, dark: dark)
+        }
+        return CtrlDesign.color("fg-muted", palette: palette, dark: dark)
+    }
+
+    private var copy: (title: String, desc: String) {
+        FocusTagCopy.copy(kind: kind, value: value.isEmpty ? label : value, label: label, state: state, unread: unread, localMachine: localMachine, language: language)
+    }
+
+    private var accessibilityLabelText: String {
+        if kind == .state {
+            return FocusTagCopy.stateAria(label: label, isRunning: FocusStatusRules.norm(state) == "doing", language: language)
+        }
+        return copy.title
+    }
+
+    var body: some View {
+        Button(action: handleTap) {
+            HStack(spacing: 4) {
+                FocusTagGlyph(name: glyphName, tint: iconColor, size: 16)
+                Text(label)
+                    .font(.system(size: 12, weight: .regular, design: mono ? .monospaced : .default))
+                    .foregroundStyle(textColor)
+                    .lineLimit(1)
+                    .truncationMode(kind == .cwd ? .middle : .tail)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(plain ? Color.clear : CtrlDesign.color("panel", palette: palette, dark: dark).opacity(0))
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(lineColor, lineWidth: 1)
+                    .allowsHitTesting(false)
+            )
+        }
+        .buttonStyle(.plain)
+        .focused($isFocused)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { frame = geo.frame(in: .named("ctrlRoot")) }
+                    .onChange(of: geo.frame(in: .named("ctrlRoot"))) { _, newFrame in
+                        frame = newFrame
+                    }
+            }
+        )
+        .onHover { next in
+            hovering = next
+            if next {
+                FocusTagTipCenter.shared.hoverEnter(id: tipId, title: copy.title, desc: copy.desc, anchor: frame)
+            } else {
+                FocusTagTipCenter.shared.hoverExit(id: tipId)
+            }
+        }
+        .onChange(of: isFocused) { _, next in
+            if next {
+                if !hovering {
+                    FocusTagTipCenter.shared.focusEnter(id: tipId, title: copy.title, desc: copy.desc, anchor: frame)
+                }
+            } else {
+                FocusTagTipCenter.shared.focusExit(id: tipId)
+            }
+        }
+        .onLongPressGesture(minimumDuration: 0.48) {
+            suppressTap = true
+            FocusTagTipCenter.shared.longPress(id: tipId, title: copy.title, desc: copy.desc, anchor: frame)
+        }
+        .accessibilityIdentifier("focus-tag-\(kindKey)")
+        .accessibilityLabel(Text(accessibilityLabelText))
+    }
+
+    private func handleTap() {
+        if suppressTap {
+            suppressTap = false
+            return
+        }
+        FocusTagTipCenter.shared.toggle(id: tipId, title: copy.title, desc: copy.desc, anchor: frame)
+    }
+}
+
+enum FocusTagCopy {
+    static func stateIconState(_ state: String) -> String {
+        state
+    }
+
+    static func stateAria(label: String, isRunning: Bool, language: CtrlLanguage) -> String {
+        if language == .zhCN {
+            return "状态：\(label) · 查看\(isRunning ? "实时数据" : "用量")"
+        }
+        return "Status: \(label) · View \(isRunning ? "live data" : "usage")"
+    }
+
+    static func stateBaseLabel(_ state: String, language: CtrlLanguage) -> String {
+        switch FocusStatusRules.norm(state) {
+        case "open": return FocusListString.statusOpen.text(language)
+        case "queued": return FocusListString.statusQueued.text(language)
+        case "waiting": return FocusListString.statusWaiting.text(language)
+        case "doing", "active", "running": return FocusListString.statusDoing.text(language)
+        case "blocked": return FocusListString.statusBlocked.text(language)
+        case "review": return FocusListString.statusReview.text(language)
+        case "stopped": return FocusListString.statusStopped.text(language)
+        case "done": return FocusListString.statusDone.text(language)
+        case "dropped": return FocusListString.statusDropped.text(language)
+        case "failed": return FocusListString.statusFailed.text(language)
+        default: return FocusListString.statusUnknown.text(language)
+        }
+    }
+
+    static func stateDesc(_ state: String, unread: Bool, language: CtrlLanguage) -> String {
+        if language == .zhCN {
+            if unread { return "Focus 已完成并交付，尚未标记已读" }
+            switch FocusStatusRules.norm(state) {
+            case "open": return "Focus 等待开始"
+            case "queued": return "Focus 正在排队，等待空闲槽位"
+            case "waiting": return "Focus 正在等待"
+            case "doing", "active", "running": return "Focus 正在运行"
+            case "blocked": return "Focus 等待你处理"
+            case "review": return "Focus 等待复核"
+            case "done": return "Focus 已完成"
+            case "dropped": return "Focus 已放弃"
+            case "failed": return "Focus 已失败"
+            default: return "此 Focus 的当前状态"
+            }
+        }
+        if unread { return "Focus is delivered and not marked read yet" }
+        switch FocusStatusRules.norm(state) {
+        case "open": return "Focus is waiting to start"
+        case "queued": return "Focus is queued for a free slot"
+        case "waiting": return "Focus is waiting"
+        case "doing", "active", "running": return "Focus is running"
+        case "blocked": return "Focus is waiting for you"
+        case "review": return "Focus is ready for review"
+        case "done": return "Focus is done"
+        case "dropped": return "Focus was dropped"
+        case "failed": return "Focus failed"
+        default: return "Current status of this Focus"
+        }
+    }
+
+    static func copy(kind: FocusTagChip.Kind, value: String, label: String, state: String, unread: Bool, localMachine: Bool, language: CtrlLanguage) -> (title: String, desc: String) {
+        switch kind {
+        case .role:
+            if language == .zhCN {
+                return ("角色：\(value)", "负责执行此 Focus 的角色")
+            }
+            return ("Role: \(value)", "The role that runs this Focus")
+        case .trigger:
+            if language == .zhCN {
+                return ("触发器：\(value)", "创建此 Focus 的触发器")
+            }
+            return ("Trigger: \(value)", "The trigger that created this Focus")
+        case .machine:
+            let display = localMachine ? (language == .zhCN ? "本机" : "Local machine") : value
+            if language == .zhCN {
+                return ("运行机器：\(display)", localMachine ? "在 ctrl 所在的本机执行" : "此 Focus 的执行机器")
+            }
+            return ("Machine: \(display)", localMachine ? "Runs on the local machine hosting ctrl" : "The machine this Focus runs on")
+        case .cwd:
+            if language == .zhCN {
+                return ("工作目录：\(value)", "Focus 默认执行目录")
+            }
+            return ("Working directory: \(value)", "Default working directory for this Focus")
+        case .state:
+            let stateLabel = unread ? FocusListString.unreadGroup.text(language) : stateBaseLabel(state.isEmpty ? label : state, language: language)
+            let title = language == .zhCN ? "状态：\(stateLabel)" : "Status: \(stateLabel)"
+            return (title, stateDesc(state, unread: unread, language: language))
+        }
+    }
+}
+
+struct FocusTagTooltipOverlay: View {
+    let center: FocusTagTipCenter
+    @Environment(\.ctrlPalette) private var palette
+    @Environment(\.ctrlDark) private var dark
+
+    var body: some View {
+        GeometryReader { geo in
+            if let tip = center.active {
+                let maxWidth = min(320, max(160, geo.size.width - 16))
+                let estimatedHeight: CGFloat = 58
+                let anchor = tip.anchor
+                let above = anchor.minY - 8 - estimatedHeight
+                let top = above >= 8 ? above : min(max(8, anchor.maxY + 8), max(8, geo.size.height - estimatedHeight - 8))
+                let rawLeft = anchor.midX - maxWidth / 2
+                let left = min(max(8, rawLeft), max(8, geo.size.width - maxWidth - 8))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(tip.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("focus-tag-tip-title")
+                    Text(tip.desc)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("focus-tag-tip-desc")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: maxWidth, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(CtrlDesign.color("panel", palette: palette, dark: dark))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(dark ? 0.42 : 0.16), radius: 10, x: 0, y: 6)
+                .offset(x: left, y: top)
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("focus-tag-tip")
+                .transition(.opacity)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 #endif
