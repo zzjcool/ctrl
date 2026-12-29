@@ -9,7 +9,7 @@ import { validateRemoteAbsolutePath } from "../shared/machine-types.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import type { TriggerRow, TriggerRunRow } from "../memory/store-triggers.ts"
 import { nextTriggerRunAt, parseOnceInstant, parseTriggerSchedule, isValidTimeZone, resolveTimeZone } from "./schedule.ts"
-import type { TriggerCatchUp, TriggerKind, TriggerOverlap, TriggerRecord, TriggerRunRecord, TriggerRunStatus, TriggerTemplate, TriggerUsage, TriggerView } from "./types.ts"
+import type { TriggerCatchUp, TriggerKind, TriggerOverlap, TriggerPrecheck, TriggerPrecheckOnError, TriggerRecord, TriggerRunRecord, TriggerRunStatus, TriggerTemplate, TriggerUsage, TriggerView } from "./types.ts"
 
 export const TRIGGER_NAME_MAX = 120
 
@@ -24,6 +24,16 @@ export const TRIGGER_MAX_CONSECUTIVE_FAILURES = 5
 export const TRIGGER_MISSED_TOLERANCE_MS = 60_000
 
 export const TRIGGER_ERROR_MAX = 500
+
+export const TRIGGER_PRECHECK_COMMAND_MAX = 8000
+
+export const TRIGGER_PRECHECK_TIMEOUT_DEFAULT_MS = 10_000
+
+export const TRIGGER_PRECHECK_TIMEOUT_MIN_MS = 100
+
+export const TRIGGER_PRECHECK_TIMEOUT_MAX_MS = 120_000
+
+const PRECHECK_KEYS = ["command", "timeoutMs", "timeout_ms", "onError", "on_error"] as const
 
 export class TriggerError extends Error {
   readonly status: number
@@ -110,6 +120,55 @@ function resolveTriggerMachine(
   return machine.id
 }
 
+export function parseTriggerPrecheck(value: unknown): TriggerPrecheck | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value === "string") {
+    if (value.trim() === "") return undefined
+    throw new TriggerError(400, "template.precheck must be an object {command, timeoutMs?, onError?}")
+  }
+  const input = recordOf(value)
+  if (input === undefined) throw new TriggerError(400, "template.precheck must be an object {command, timeoutMs?, onError?}")
+  const extra = Object.keys(input).filter((key) => !(PRECHECK_KEYS as readonly string[]).includes(key) && input[key] !== undefined)
+  if (extra.length > 0) throw new TriggerError(400, `template.precheck has unexpected field(s): ${extra.join(", ")}`)
+  const commandRaw = input.command
+  if (typeof commandRaw !== "string") throw new TriggerError(400, "template.precheck.command must be a non-empty string")
+  const command = commandRaw.trim()
+  if (command === "") return undefined
+  if (Array.from(command).length > TRIGGER_PRECHECK_COMMAND_MAX) {
+    throw new TriggerError(400, `template.precheck.command must be <= ${TRIGGER_PRECHECK_COMMAND_MAX} characters`)
+  }
+  const timeoutRaw = input.timeoutMs !== undefined ? input.timeoutMs : input.timeout_ms
+  let timeoutMs: number | undefined
+  if (timeoutRaw !== undefined && timeoutRaw !== null && timeoutRaw !== "") {
+    if (typeof timeoutRaw !== "number" || !Number.isInteger(timeoutRaw)) {
+      throw new TriggerError(400, "template.precheck.timeoutMs must be an integer")
+    }
+    if (timeoutRaw < TRIGGER_PRECHECK_TIMEOUT_MIN_MS || timeoutRaw > TRIGGER_PRECHECK_TIMEOUT_MAX_MS) {
+      throw new TriggerError(400, `template.precheck.timeoutMs must be between ${TRIGGER_PRECHECK_TIMEOUT_MIN_MS} and ${TRIGGER_PRECHECK_TIMEOUT_MAX_MS}`)
+    }
+    timeoutMs = timeoutRaw
+  }
+  const onErrorRaw = input.onError !== undefined ? input.onError : input.on_error
+  let onError: TriggerPrecheckOnError | undefined
+  if (onErrorRaw !== undefined && onErrorRaw !== null && onErrorRaw !== "") {
+    if (onErrorRaw !== "run" && onErrorRaw !== "fail") throw new TriggerError(400, "template.precheck.onError must be one of run, fail")
+    onError = onErrorRaw
+  }
+  return {
+    command,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    ...(onError === undefined ? {} : { onError }),
+  }
+}
+
+function parseStoredPrecheck(value: unknown): TriggerPrecheck | undefined {
+  try {
+    return parseTriggerPrecheck(value)
+  } catch {
+    return undefined
+  }
+}
+
 export function normalizeTriggerTemplate(db: MemoryDb, raw: unknown): TriggerTemplate {
   const input = recordOf(raw)
   if (input === undefined) throw new TriggerError(400, "template must be an object")
@@ -134,6 +193,7 @@ export function normalizeTriggerTemplate(db: MemoryDb, raw: unknown): TriggerTem
   const deployRequired = boolField(deployRaw, false, "template.deploy_required")
   const tokenBudget = positiveIntField(field(input, "token_budget", "tokenBudget"), "template.token_budget")
   const maxSteps = positiveIntField(field(input, "max_steps", "maxSteps"), "template.max_steps")
+  const precheck = parseTriggerPrecheck(input.precheck)
   return {
     title,
     goal,
@@ -146,6 +206,7 @@ export function normalizeTriggerTemplate(db: MemoryDb, raw: unknown): TriggerTem
     deployRequired,
     ...(tokenBudget === undefined ? {} : { tokenBudget }),
     ...(maxSteps === undefined ? {} : { maxSteps }),
+    ...(precheck === undefined ? {} : { precheck }),
   }
 }
 
@@ -166,6 +227,7 @@ function normalizeStoredTemplate(input: Record<string, unknown>): TriggerTemplat
   const checks = normalizeFocusChecks(input.checks) ?? []
   const tokenBudget = typeof input.tokenBudget === "number" ? input.tokenBudget : undefined
   const maxSteps = typeof input.maxSteps === "number" ? input.maxSteps : undefined
+  const precheck = parseStoredPrecheck(input.precheck)
   return {
     title: typeof input.title === "string" ? input.title : "",
     goal: typeof input.goal === "string" ? input.goal : "",
@@ -178,6 +240,7 @@ function normalizeStoredTemplate(input: Record<string, unknown>): TriggerTemplat
     deployRequired: input.deployRequired === true,
     ...(tokenBudget === undefined ? {} : { tokenBudget }),
     ...(maxSteps === undefined ? {} : { maxSteps }),
+    ...(precheck === undefined ? {} : { precheck }),
   }
 }
 
@@ -196,6 +259,7 @@ export function mergeTriggerTemplatePatch(db: MemoryDb, existing: TriggerTemplat
     deployRequired: existing.deployRequired,
     ...(existing.tokenBudget === undefined ? {} : { tokenBudget: existing.tokenBudget }),
     ...(existing.maxSteps === undefined ? {} : { maxSteps: existing.maxSteps }),
+    ...(existing.precheck === undefined ? {} : { precheck: existing.precheck }),
   }
   const aliases: Readonly<Record<string, string>> = {
     title: "title",
@@ -212,6 +276,7 @@ export function mergeTriggerTemplatePatch(db: MemoryDb, existing: TriggerTemplat
     token_budget: "tokenBudget",
     maxSteps: "maxSteps",
     max_steps: "maxSteps",
+    precheck: "precheck",
   }
   for (const [key, value] of Object.entries(input)) {
     const target = aliases[key]

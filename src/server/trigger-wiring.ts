@@ -44,6 +44,7 @@ export function installTriggerRuntime(ctx: AppContext, schedulerEnabled = true):
   ctx.triggers = createTriggerService({
     db,
     ctrlRoot: ctx.root,
+    workspace: ctx.workspace,
     openFocus: async (input) => {
       if (ctx.focusActors === undefined) throw new Error("focus actors are unavailable")
       return await ctx.focusActors.openFocus(input)

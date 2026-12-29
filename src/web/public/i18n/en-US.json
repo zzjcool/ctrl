@@ -2325,5 +2325,15 @@
   "machines.cpu": "CPU",
   "machines.memory": "Mem",
   "machines.net-down": "Down",
-  "machines.net-up": "Up"
+  "machines.net-up": "Up",
+  "triggers.precheck-command": "Precheck script (optional)",
+  "triggers.precheck-command-hint": "Runs first at each due slot: exit 0 continues; {\"run\":false,\"reason\":\"…\"} or exit 10 skips this run (no Focus, no tokens, no notice); other errors run anyway by default",
+  "triggers.precheck-command-too-long": "Precheck script cannot exceed 8000 characters",
+  "triggers.precheck-timeout-ms": "Precheck timeout (ms)",
+  "triggers.precheck-timeout-range": "Precheck timeout must be an integer between 100 and 120000",
+  "triggers.precheck-on-error": "When the precheck errors or times out",
+  "triggers.precheck-error-run": "Run anyway (default, fail-safe)",
+  "triggers.precheck-error-fail": "Record failure and notify",
+  "triggers.precheck-skipped": "Skipped by precheck",
+  "triggers.precheck-skipped-0": "Skipped by precheck: {0}"
 }

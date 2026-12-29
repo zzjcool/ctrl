@@ -2325,5 +2325,15 @@
   "machines.cpu": "CPU",
   "machines.memory": "内存",
   "machines.net-down": "下行",
-  "machines.net-up": "上行"
+  "machines.net-up": "上行",
+  "triggers.precheck-command": "前置检查脚本（可选）",
+  "triggers.precheck-command-hint": "到点先执行：退出码 0 继续；输出 {\"run\":false,\"reason\":\"…\"} 或退出码 10 跳过本次（不创建 Focus、不耗 token、不通知）；其它错误默认照常运行",
+  "triggers.precheck-command-too-long": "前置检查脚本不能超过 8000 个字符",
+  "triggers.precheck-timeout-ms": "前置检查超时（毫秒）",
+  "triggers.precheck-timeout-range": "前置检查超时需为 100–120000 的整数",
+  "triggers.precheck-on-error": "脚本失败或超时时",
+  "triggers.precheck-error-run": "照常运行（默认安全）",
+  "triggers.precheck-error-fail": "记为失败并通知",
+  "triggers.precheck-skipped": "前置检查跳过",
+  "triggers.precheck-skipped-0": "前置检查跳过：{0}"
 }

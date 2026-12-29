@@ -796,3 +796,43 @@ test("unsupported methods on trigger routes answer 405", async () => {
     assert.match(reply.json.error, /not allowed/u)
   }
 })
+
+test("trigger precheck skips without focus, records history and can be updated or cleared", async () => {
+  const command = `printf '{"run":false,"reason":"already-done"}'`
+  const created = await createTrigger({
+    name: "precheck-skip",
+    kind: "every",
+    expr: "every 1h",
+    template: { title: "Precheck skip", goal: "Skip when done", stages: ["调研", "实现"], checks: [], deployRequired: false, precheck: { command, timeoutMs: 500 } },
+  })
+  assert.deepEqual(created.template.precheck, { command, timeoutMs: 500 })
+  const skipped = await api("POST", `${TRIGGERS_PATH}/${created.id}/run`, {})
+  assert.equal(skipped.status, 200, skipped.text)
+  assert.equal(skipped.json.outcome, "skipped")
+  assert.equal(skipped.json.run.status, "skipped")
+  assert.equal(skipped.json.run.skipReason, "precheck: already-done")
+  assert.equal(skipped.json.run.focusId, null)
+  assert.equal(typeof skipped.json.run.durationMs, "number")
+  const detail = await api("GET", `${TRIGGERS_PATH}/${created.id}`)
+  assert.equal(detail.status, 200, detail.text)
+  assert.equal(detail.json.item.lastStatus, "skipped")
+  assert.equal(detail.json.item.usage.calls, 0)
+  assert.equal(detail.json.runs[0].status, "skipped")
+  const focusList = await api("GET", "/api/focus?all=1&limit=all")
+  assert.equal((focusList.json.items as any[]).filter((item) => item.triggerId === created.id).length, 0)
+  const patched = await api("PATCH", `${TRIGGERS_PATH}/${created.id}`, { template: { precheck: { command: "true", onError: "run" } } })
+  assert.equal(patched.status, 200, patched.text)
+  assert.deepEqual(patched.json.item.template.precheck, { command: "true", onError: "run" })
+  const ran = await api("POST", `${TRIGGERS_PATH}/${created.id}/run`, {})
+  assert.equal(ran.status, 200, ran.text)
+  assert.equal(ran.json.outcome, "created")
+  assert.match(ran.json.run.focusId, /^foc-/u)
+  assert.equal(ran.json.run.error, null)
+  const cleared = await api("PATCH", `${TRIGGERS_PATH}/${created.id}`, { template: { precheck: null } })
+  assert.equal(cleared.status, 200, cleared.text)
+  assert.equal(cleared.json.item.template.precheck, undefined)
+  for (const precheck of [{ command: 1 }, { command: "true", timeoutMs: 50 }, { command: "true", onError: "skip" }, { command: "true", nope: 1 }]) {
+    const reply = await api("POST", TRIGGERS_PATH, triggerPayload({ name: "bad-precheck", template: { title: "Bad", goal: "Bad", stages: ["调研", "实现"], checks: [], deployRequired: false, precheck } }))
+    assert.equal(reply.status, 400, `${JSON.stringify(precheck)}: ${reply.text}`)
+  }
+})

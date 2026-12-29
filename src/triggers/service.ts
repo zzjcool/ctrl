@@ -19,11 +19,10 @@ import {
 import type { TriggerRow, TriggerRunRow } from "../memory/store-triggers.ts"
 import { withMemorySavepoint } from "../memory/store-sqlite.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
-import type { FocusOpenInput } from "../focus/service-helpers.ts"
 import { resolveFocusMachine } from "../focus/machine-runtime.ts"
 import { resolveRoleRef } from "../focus/roles.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
-import { parseOnceInstant, nextTriggerRunAt, nextTriggerRuns, parseTriggerSchedule, resolveTimeZone } from "./schedule.ts"
+import { nextTriggerRunAt, nextTriggerRuns, parseOnceInstant, parseTriggerSchedule, resolveTimeZone } from "./schedule.ts"
 import type { TriggerCatchUp, TriggerKind, TriggerOverlap, TriggerRecord, TriggerRunRecord, TriggerRunStatus } from "./types.ts"
 import type { TriggerNotice, TriggerProcessSummary, TriggerRunOutcome, TriggerService, TriggerServiceDeps, TriggerViewWithTimezone } from "./service-types.ts"
 import {
@@ -51,22 +50,23 @@ import {
   validateTriggerName,
 } from "./model.ts"
 import { boolInput, inputRecord, textInput } from "./service-input.ts"
-import { recordScheduleFailure } from "./service-support.ts"
+import { executeTriggerPrecheck, formatPrecheckFailure, formatPrecheckWarning, formatPrecheckSkipReason } from "./precheck.ts"
+import {
+  buildTemplateInput,
+  nextRunIsoFor,
+  nowIsoOf,
+  oncePreviewIso,
+  parseMs,
+  recordPrecheckFailure,
+  recordPrecheckSkip,
+  recordScheduleFailure,
+  templateJson,
+} from "./service-support.ts"
 import type { ClaimOutcome } from "./service-support.ts"
 
 const MAX_PROCESS_BATCH = 200
 
 const DUE_BATCH_LIMIT = 50
-
-function nowIsoOf(ms: number): string {
-  return new Date(ms).toISOString()
-}
-
-function parseMs(value: string | null): number | undefined {
-  if (value === null || value === "") return undefined
-  const ms = Date.parse(value)
-  return Number.isFinite(ms) ? ms : undefined
-}
 
 function isPaused(deps: TriggerServiceDeps): boolean {
   try {
@@ -94,34 +94,7 @@ function validateExprForInput(kind: TriggerKind, exprRaw: unknown, timezone: str
 }
 
 function nextRunFor(kind: TriggerKind, expr: string, timezone: string, nowMs: number, includePastOnce = true): string | null {
-  if (kind === "once") {
-    const instant = parseOnceInstant(expr, timezone)
-    if (instant === undefined) return null
-    if (!includePastOnce && instant <= nowMs) return null
-    return nowIsoOf(instant)
-  }
-  const next = nextTriggerRunAt(kind, expr, timezone, nowMs)
-  return next === undefined ? null : nowIsoOf(next)
-}
-
-function buildTemplateInput(template: TriggerRecord["template"]): FocusOpenInput {
-  return {
-    title: template.title,
-    goal: template.goal,
-    stages: template.stages,
-    checks: template.checks,
-    deployRequired: template.deployRequired,
-    ...(template.role === undefined ? {} : { role: template.role }),
-    ...(template.machine === undefined ? {} : { machine: template.machine }),
-    ...(template.repo === undefined ? {} : { repo: template.repo }),
-    ...(template.cwd === undefined ? {} : { cwd: template.cwd }),
-    ...(template.tokenBudget === undefined ? {} : { tokenBudget: template.tokenBudget }),
-    ...(template.maxSteps === undefined ? {} : { maxSteps: template.maxSteps }),
-  }
-}
-
-function templateJson(template: TriggerRecord["template"]): string {
-  return JSON.stringify(template)
+  return nextRunIsoFor(kind, expr, timezone, nowMs, parseOnceInstant, nextTriggerRunAt, includePastOnce)
 }
 
 class TriggerServiceImpl implements TriggerService {
@@ -515,11 +488,51 @@ class TriggerServiceImpl implements TriggerService {
     }
     const decision = this.decisionFor(record, slotMs, nowMs, manual, slotIso)
     const nextAt = manual ? row.next_run_at : this.nextAfter(record, timezone, nowMs, row)
+    const precheck = await this.precheckRunFor(row, record, decision, slotIso, nowIso, nextAt, manual)
+    if (precheck.skip !== undefined) return precheck.skip
     const claim = this.claim(row, record, decision, slotIso, nowIso, nextAt, manual)
     if (claim === undefined) return undefined
     this.emitNotice(claim.notice)
     if (claim.outcome !== "created") return claim
-    return await this.openFocusForClaim(claim, record, slotIso)
+    return await this.openFocusForClaim(claim, record, slotIso, precheck.warning)
+  }
+
+  private async precheckRunFor(
+    row: TriggerRow,
+    record: TriggerRecord,
+    decision: { outcome: "run" | "missed"; reason: string | null },
+    slotIso: string,
+    nowIso: string,
+    nextAt: string | null,
+    manual: boolean,
+  ): Promise<{ warning?: string; skip?: ClaimOutcome }> {
+    const precheck = record.template.precheck
+    if (decision.outcome !== "run" || precheck === undefined) return {}
+    if (this.dailyLimitHit(record, slotIso, nowIso) !== null || this.overlapHit(record)) return {}
+    const outcome = await executeTriggerPrecheck({
+      db: this.db,
+      ctrlRoot: this.deps.ctrlRoot,
+      ...(this.deps.workspace === undefined ? {} : { workspace: this.deps.workspace }),
+      template: record.template,
+      precheck,
+    })
+    if (outcome.decision === "skip") {
+      const skipReason = formatPrecheckSkipReason(outcome.reason ?? "precheck_skip")
+      const skipped = recordPrecheckSkip(this.db, row, record, Date.parse(slotIso), Date.parse(nowIso), nextAt, manual, skipReason, outcome.durationMs)
+      if (skipped !== undefined) this.log(`trigger ${row.id} precheck skipped: ${outcome.reason ?? "precheck_skip"}`)
+      return { skip: skipped }
+    }
+    if (outcome.decision === "error") {
+      const failure = formatPrecheckFailure(outcome.message ?? "unknown error")
+      if (precheck.onError === "fail") {
+        const failed = recordPrecheckFailure(this.db, row, record, Date.parse(slotIso), Date.parse(nowIso), nextAt, manual, failure, outcome.durationMs, (notice) => this.emitNotice(notice))
+        return { skip: failed }
+      }
+      const warning = formatPrecheckWarning(outcome.message ?? "unknown error")
+      this.log(`trigger ${row.id} ${clipTriggerError(warning)}; running anyway`)
+      return { ...(warning === undefined ? {} : { warning }) }
+    }
+    return {}
   }
 
   private decisionFor(record: TriggerRecord, slotMs: number, nowMs: number, manual: boolean, slotIso: string): { outcome: "run" | "missed"; reason: string | null } {
@@ -647,7 +660,7 @@ class TriggerServiceImpl implements TriggerService {
     return undefined
   }
 
-  private async openFocusForClaim(claim: ClaimOutcome, record: TriggerRecord, slotIso: string): Promise<ClaimOutcome> {
+  private async openFocusForClaim(claim: ClaimOutcome, record: TriggerRecord, slotIso: string, precheckWarning?: string): Promise<ClaimOutcome> {
     const startedMs = this.nowMs()
     try {
       const template = parseTemplateFromRow(this.db, record.template)
@@ -659,11 +672,13 @@ class TriggerServiceImpl implements TriggerService {
       })
       const finishedMs = this.nowMs()
       const finishedIso = nowIsoOf(finishedMs)
+      const warning = precheckWarning === undefined ? undefined : clipTriggerError(precheckWarning)
       this.finishRun(claim.run.id, {
         focus_id: focus.id,
         status: "created",
         finished_at: finishedIso,
         duration_ms: Math.max(0, finishedMs - startedMs),
+        ...(warning === undefined ? {} : { error: warning }),
       })
       const latest = readTriggerRow(this.db, record.id)
       if (latest !== undefined) {
@@ -677,7 +692,7 @@ class TriggerServiceImpl implements TriggerService {
         })
       }
       claim.outcome = "created"
-      claim.run = { ...claim.run, focus_id: focus.id, status: "created", finished_at: finishedIso, duration_ms: Math.max(0, finishedMs - startedMs) }
+      claim.run = { ...claim.run, focus_id: focus.id, status: "created", finished_at: finishedIso, duration_ms: Math.max(0, finishedMs - startedMs), ...(warning === undefined ? {} : { error: warning }) }
       return claim
     } catch (error) {
       return this.failRun(claim, record, startedMs, error)
@@ -768,9 +783,7 @@ function parseTemplateFromRow(db: MemoryDb, template: TriggerRecord["template"])
 }
 
 function oncePreview(expr: string, timezone: string, nowMs: number, count: number): string[] {
-  const instant = parseOnceInstant(expr, timezone)
-  if (instant === undefined || count < 1) return []
-  return instant > nowMs ? [nowIsoOf(instant)] : []
+  return oncePreviewIso(expr, timezone, nowMs, count, parseOnceInstant)
 }
 
 export function createTriggerService(deps: TriggerServiceDeps): TriggerService {

@@ -612,3 +612,76 @@ test("save failure keeps the form values and shows the server reason", async () 
   assert.equal(inputNamed("name").value, "每日巡检")
   assert.equal(inputNamed("timezone").value, "UTC")
 })
+
+test("precheck fields load, edit, clear and render precheck skip history", async () => {
+  const item = triggerOf({
+    id: "trg-precheck",
+    template: {
+      title: "每日巡检焦点", goal: "检查当天状态并汇报", stages: ["检查", "汇总"], checks: [], deployRequired: false,
+      precheck: { command: "test -f /tmp/done || exit 10", timeoutMs: 2500, onError: "fail" },
+    },
+  })
+  const runs = [
+    runOf({ id: "run-precheck-skip", triggerId: "trg-precheck", status: "skipped", focusId: null, skipReason: "precheck: already done", durationMs: 320 }),
+    runOf({ id: "run-precheck-fail", triggerId: "trg-precheck", status: "failed", focusId: null, error: "precheck failed: exit 2: nope", durationMs: 90 }),
+  ]
+  await openEdit(item, runs)
+  assert.equal(inputNamed("precheck_command").value, "test -f /tmp/done || exit 10")
+  assert.equal(inputNamed("precheck_timeout_ms").value, "2500")
+  assert.equal(inputNamed("precheck_on_error").value, "fail")
+  const rows = detailEl().querySelectorAll(".trig-run") as FakeElement[]
+  assert.match(text(rows[0]), /前置检查跳过：already done/)
+  assert.match(text(rows[1]), /precheck failed: exit 2: nope/)
+  setInput("precheck_command", "")
+  setInput("precheck_timeout_ms", "")
+  setSelect("precheck_on_error", "run")
+  routes([
+    ["POST", "/api/v1/triggers/preview", () => reply(previewReply(["2026-12-31T01:00:00.000Z"]))],
+    ["PATCH", "/api/v1/triggers/trg-precheck", (call: any) => {
+      const body = bodyOf(call)
+      return reply({ item: { ...item, template: body.template } })
+    }],
+  ])
+  resetRequests()
+  await submitForm()
+  const patch = requests.find((call) => call.init.method === "PATCH")
+  assert.ok(patch)
+  const body = bodyOf(patch)
+  assert.equal(body.template.precheck, null)
+  assert.equal(detailEl().hidden, true)
+})
+
+test("new trigger form validates and submits precheck configuration", async () => {
+  await openList([])
+  fire(node("triggers-new"), "click")
+  await settle()
+  fillValidForm()
+  setInput("precheck_command", "echo ok")
+  setInput("precheck_timeout_ms", "5000")
+  setSelect("precheck_on_error", "fail")
+  routes([
+    ["POST", "/api/v1/triggers/preview", () => reply(previewReply(["2026-12-31T01:00:00.000Z"]))],
+    ["POST", "/api/v1/triggers", (call: any) => {
+      const body = bodyOf(call)
+      return reply({ item: triggerOf({ id: "trg-precheck-new", name: body.name, template: body.template }) }, 201)
+    }],
+  ])
+  resetRequests()
+  await submitForm()
+  const post = requests.find((call) => call.init.method === "POST" && call.path === "/api/v1/triggers")
+  assert.ok(post)
+  assert.deepEqual(bodyOf(post).template.precheck, { command: "echo ok", timeoutMs: 5000, onError: "fail" })
+})
+
+test("new trigger form rejects out-of-range precheck timeout before submit", async () => {
+  await openList([])
+  fire(node("triggers-new"), "click")
+  await settle()
+  fillValidForm()
+  setInput("precheck_command", "true")
+  setInput("precheck_timeout_ms", "50")
+  await submitForm()
+  assert.match(text(detailEl().querySelector(".trig-form-error")), /100–120000/)
+  assert.equal(inputNamed("precheck_timeout_ms").classList.contains("is-invalid"), true)
+  assert.equal(requests.filter((call) => call.init.method === "POST" && call.path === "/api/v1/triggers").length, 0)
+})

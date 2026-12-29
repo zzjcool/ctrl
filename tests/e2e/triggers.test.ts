@@ -348,6 +348,9 @@ async function editTrigger(page: Page, viewport: Vp, label: string, name: string
   await setField(page, "grace_ms", "60000")
   await setField(page, "max_runs_per_day", "5")
   await setCheck(page, "notify_failures", true)
+  await setField(page, "precheck_command", "true")
+  await setField(page, "precheck_timeout_ms", "3000")
+  await setField(page, "precheck_on_error", "run")
   await click(page, "#triggers-detail .trig-save")
   await waitListOne(page, editedName)
   await layoutCheck(page, viewport, `${label} edited list`)
@@ -358,6 +361,7 @@ async function editTrigger(page: Page, viewport: Vp, label: string, name: string
   assert.equal(listedEdited.body.items[0].maxRunsPerDay, 5)
   assert.deepEqual(listedEdited.body.items[0].template.stages, ["检查", "汇总"])
   assert.equal(listedEdited.body.items[0].timezoneInherited, true)
+  assert.deepEqual(listedEdited.body.items[0].template.precheck, { command: "true", timeoutMs: 3000, onError: "run" })
   return editedName
 }
 
@@ -395,6 +399,32 @@ async function runAndCheckHistory(page: Page, viewport: Vp, label: string, snap:
   await snap("history")
 }
 
+async function precheckSkipRun(page: Page, viewport: Vp, label: string, snap: (name: string) => Promise<void>): Promise<void> {
+  await setField(page, "precheck_command", "echo already-done; exit 10")
+  await setField(page, "precheck_timeout_ms", "3000")
+  await setField(page, "overlap", "allow")
+  await click(page, "#triggers-detail .trig-save")
+  await page.waitFor(`(() => { const d = document.getElementById('triggers-detail'); return !!(d && d.hidden) })()`, 20_000)
+  if (viewport.mobile) await tap(page, "#triggers-list .trig-run")
+  else await click(page, "#triggers-list .trig-run")
+  await page.waitFor(`(() => { const r = document.getElementById('triggers-run-result'); return !!(r && !r.hidden && r.textContent.includes('试跑结果：已跳过：前置检查跳过：already-done') && !r.querySelector('.trig-focus-link')) })()`, 25_000)
+  assert.match(await page.evaluate<string>(`document.querySelector('#triggers-list .trig-meta').textContent`), /上次：已跳过/)
+  const listed = await apiJson("/api/v1/triggers")
+  const item = listed.body.items.find((entry: any) => entry.name.includes(label))
+  assert.ok(item)
+  const detail = await apiJson(`/api/v1/triggers/${encodeURIComponent(String(item.id))}`)
+  assert.equal(detail.body.item.lastStatus, "skipped")
+  assert.equal(detail.body.runs[0].status, "skipped")
+  assert.equal(detail.body.runs[0].skipReason, "precheck: already-done")
+  assert.equal(detail.body.runs[0].focusId, null)
+  await layoutCheck(page, viewport, `${label} precheck skip result`)
+  await snap("precheck-skip")
+  await click(page, "#triggers-list .trig-card-main")
+  await waitDetail(page)
+  await page.waitFor(`document.querySelector('#triggers-detail .trig-history .trig-run .trig-run-reason')?.textContent?.includes('前置检查跳过：already-done')`, 20_000)
+  await layoutCheck(page, viewport, `${label} precheck skip history`)
+}
+
 async function deleteAndConfirm(page: Page, viewport: Vp, label: string, snap: (name: string) => Promise<void>): Promise<void> {
   await click(page, "#triggers-detail .trig-delete")
   await page.waitFor(`(() => { const c = document.querySelector('#triggers-detail .trig-confirm'); const a = document.querySelector('#triggers-detail .trig-actions'); return !!(c && !c.hidden && a && a.hidden) })()`)
@@ -423,6 +453,7 @@ async function runScenario(devtools: Devtools, viewport: Vp, theme: "light" | "d
     await editTrigger(page, viewport, label, name)
     await toggleTrigger(page, viewport)
     await runAndCheckHistory(page, viewport, label, snap)
+    await precheckSkipRun(page, viewport, label, snap)
     await deleteAndConfirm(page, viewport, label, snap)
     assert.deepEqual(consoleErrors(devtools.events, from), [], `${label} console has errors`)
     console.log(`trigger shots ${label}: ${shots.join(", ")}`)

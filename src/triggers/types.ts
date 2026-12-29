@@ -43,6 +43,14 @@ export type TriggerScheduleParseResult =
   | { ok: true; spec: TriggerSchedule; expr: string }
   | { ok: false; error: string }
 
+export type TriggerPrecheckOnError = "run" | "fail"
+
+export interface TriggerPrecheck {
+  command: string
+  timeoutMs?: number
+  onError?: TriggerPrecheckOnError
+}
+
 export interface TriggerTemplate {
   title: string
   goal: string
@@ -55,6 +63,7 @@ export interface TriggerTemplate {
   deployRequired: boolean
   tokenBudget?: number
   maxSteps?: number
+  precheck?: TriggerPrecheck
 }
 
 export interface TriggerRecord {

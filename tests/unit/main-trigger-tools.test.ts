@@ -468,3 +468,38 @@ test("trigger_manage degrades cleanly when the trigger runtime is not wired", as
   assert.equal(bad.ok, false)
   assert.match(bad.output, /action must be one of/u)
 })
+
+test("trigger_manage exposes precheck schema and validates create/update/run behavior", async () => {
+  const tool = createMainTriggerTool(undefined)
+  const props = tool.parameters.properties as Record<string, Record<string, any>>
+  const templateProps = props.template?.properties as Record<string, any>
+  assert.ok(templateProps?.precheck !== undefined, "template schema exposes precheck")
+  assert.deepEqual(templateProps.precheck.properties.onError.enum, ["run", "fail"])
+  assert.match(tool.description, /precheck/u)
+  const h = harness()
+  try {
+    const created = await createToolTrigger(h, {
+      name: "precheck tool",
+      template: template({ precheck: { command: "exit 10", timeoutMs: 800, onError: "run" } }),
+    })
+    assert.deepEqual(created.trigger.template.precheck, { command: "exit 10", timeoutMs: 800, onError: "run" })
+    const ran = parse(await h.tool.execute({ action: "run", id: created.trigger.id }, CTX))
+    assert.equal(ran.outcome, "skipped")
+    assert.equal(ran.run.status, "skipped")
+    assert.equal(ran.run.skipReason, "precheck: precheck_skip")
+    assert.equal(h.opened.length, 0)
+    const runs = parse(await h.tool.execute({ action: "runs", id: created.trigger.id, status: "skipped" }, CTX))
+    assert.equal(runs.runs.length, 1)
+    const patched = parse(await h.tool.execute({ action: "update", id: created.trigger.id, template: { precheck: null } }, CTX))
+    assert.equal(patched.trigger.template.precheck, undefined)
+    const invalid = await h.tool.execute(
+      { action: "create", name: "bad precheck", schedule: { kind: "every", expr: "every 1h" }, template: template({ precheck: { command: "true", timeoutMs: 10 } }) },
+      CTX,
+    )
+    assert.equal(invalid.ok, false)
+    assert.match(invalid.output, /precheck/u)
+    assert.match(invalid.output, /fix:/u)
+  } finally {
+    h.close()
+  }
+})

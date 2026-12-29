@@ -99,6 +99,16 @@ function normalizeTemplate(raw) {
   const maxSteps = numberOr(pick(value, "maxSteps", "max_steps"))
   if (tokenBudget !== null) template.tokenBudget = tokenBudget
   if (maxSteps !== null) template.maxSteps = maxSteps
+  if (isRecord(value.precheck)) {
+    const command = text(value.precheck.command).trim()
+    if (command !== "") {
+      const precheck = { command }
+      const timeoutMs = numberOr(pick(value.precheck, "timeoutMs", "timeout_ms"))
+      if (timeoutMs !== null) precheck.timeoutMs = timeoutMs
+      precheck.onError = pick(value.precheck, "onError", "on_error") === "fail" ? "fail" : "run"
+      template.precheck = precheck
+    }
+  }
   return template
 }
 
@@ -261,6 +271,12 @@ export function statusLabel(status) {
 
 export function skipReasonText(reason) {
   if (reason === "missed") return SKIP_REASON_LABELS.missed
+  const raw = text(reason)
+  if (raw === "precheck" || raw === "precheck: precheck_skip") return t("triggers.precheck-skipped")
+  if (raw.startsWith("precheck: ")) {
+    const rest = raw.slice("precheck: ".length).trim()
+    return rest === "" || rest === "precheck_skip" ? t("triggers.precheck-skipped") : t("triggers.precheck-skipped-0", [rest])
+  }
   return Object.hasOwn(SKIP_REASON_LABELS, reason) ? SKIP_REASON_LABELS[reason] : reason || t("machines.skipped")
 }
 
