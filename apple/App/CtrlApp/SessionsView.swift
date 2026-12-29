@@ -12,7 +12,9 @@ struct SessionsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: CtrlDesign.s3) {
+                #if os(macOS)
                 pageHeader
+                #endif
                 if model.isOffline {
                     OfflineBanner {
                         Task { await model.refreshSessions() }
@@ -34,10 +36,22 @@ struct SessionsView: View {
         }
         .safeAreaPadding(.bottom, CtrlDesign.s2)
         .background(CtrlDesign.page(palette: palette, dark: dark))
+        .ctrlScrollEdgeEffect()
         .refreshable {
             await model.refreshSessions()
         }
-        .ctrlRootNavigationBar()
+        .navigationTitle(model.localized("sessions.title"))
+        .toolbar {
+            ToolbarItem(placement: .ctrlTrailing) {
+                Button {
+                    Task { await model.refreshSessions() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .disabled(model.isLoadingSessions)
+                .accessibilityLabel(Text(model.localized("accessibility.refreshButton")))
+            }
+        }
         .task {
             if model.agentDetail == nil && model.timelineItems.isEmpty {
                 await model.refreshSessions()
@@ -51,16 +65,7 @@ struct SessionsView: View {
             Text(model.localized("sessions.title"))
                 .ctrlFont(.display)
                 .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-            Spacer(minLength: CtrlDesign.s2)
-            CtrlIconButton(
-                systemName: "arrow.clockwise",
-                accessibilityLabel: model.localized("accessibility.refreshButton"),
-                token: "fg-dim",
-                size: 18
-            ) {
-                Task { await model.refreshSessions() }
-            }
-            .disabled(model.isLoadingSessions)
+            Spacer(minLength: 0)
         }
         .frame(minHeight: 44)
     }
@@ -77,14 +82,14 @@ struct SessionsView: View {
     }
 
     private var summaryBlock: some View {
-        CtrlCard(padding: CtrlDesign.s4, radius: CtrlDesign.rMD) {
+        CtrlCard(padding: CtrlDesign.s4, radius: 14) {
             VStack(alignment: .leading, spacing: CtrlDesign.s3) {
                 HStack(alignment: .center, spacing: CtrlDesign.s2) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(model.localized("nav.agent").uppercased())
-                            .font(.system(size: 10, weight: .semibold))
-                            .tracking(0.6)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.localized("nav.agent"))
+                            .ctrlFont(.microMedium)
                             .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                            .lineLimit(1)
                         Text(model.agentNameText)
                             .ctrlFont(.heading)
                             .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
@@ -139,15 +144,15 @@ struct SessionsView: View {
     }
 
     private func statItem(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(label)
-                .ctrlFont(.tinyMedium)
+                .ctrlFont(.microMedium)
                 .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                 .lineLimit(1)
             Text(value)
                 .ctrlFont(.monoSmall)
                 .monospacedDigit()
-                .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
                 .lineLimit(1)
         }
         .accessibilityElement(children: .combine)
@@ -215,24 +220,32 @@ struct SessionsView: View {
     }
 
     private var earlierButton: some View {
-        Button {
-            Task { await model.loadOlderEvents() }
-        } label: {
-            HStack(spacing: CtrlDesign.s2) {
-                if model.isLoadingOlder {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
-                } else {
-                    Image(systemName: "chevron.up")
-                        .ctrlSymbol(size: 11, weight: .semibold)
+        CtrlGlassContainer {
+            Button {
+                Task { await model.loadOlderEvents() }
+            } label: {
+                HStack(spacing: CtrlDesign.s2) {
+                    if model.isLoadingOlder {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
+                    } else {
+                        Image(systemName: "chevron.up")
+                            .ctrlSymbol(size: 11, weight: .semibold)
+                    }
+                    Text(model.localized("timeline.earlier"))
                 }
-                Text(model.localized("timeline.earlier"))
+                .ctrlFont(.smallMedium)
+                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                .padding(.horizontal, CtrlDesign.s4)
+                .frame(maxWidth: .infinity, minHeight: CtrlDesign.controlHeight)
+                .ctrlGlassCapsule(interactive: true)
+                .contentShape(Capsule())
             }
+            .buttonStyle(.plain)
+            .disabled(model.isLoadingOlder)
+            .accessibilityLabel(Text(model.localized("timeline.earlier")))
         }
-        .buttonStyle(CtrlSecondaryButtonStyle(palette: palette, dark: dark, fullWidth: true))
-        .disabled(model.isLoadingOlder)
-        .accessibilityLabel(Text(model.localized("timeline.earlier")))
     }
 }
 
@@ -276,10 +289,6 @@ struct TimelineRow: View {
         AppFormat.shortClock(item.ts)
     }
 
-    private var eyebrowFont: Font {
-        .system(size: 10, weight: .semibold)
-    }
-
     @ViewBuilder
     private var rowContent: some View {
         switch item.kind {
@@ -307,7 +316,7 @@ struct TimelineRow: View {
     private var userRow: some View {
         VStack(alignment: .leading, spacing: CtrlDesign.s2) {
             HStack(alignment: .top, spacing: CtrlDesign.s3) {
-                CtrlIconTile(systemName: "person.fill", token: "accent", size: 26)
+                CtrlIconTile(systemName: "person.fill", token: "accent", size: 24)
                 Text(item.text)
                     .ctrlFont(.bodyMedium)
                     .fontWeight(.medium)
@@ -318,60 +327,61 @@ struct TimelineRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: CtrlDesign.s2) {
-                Text(model.localized("timeline.user").uppercased())
-                    .font(eyebrowFont)
-                    .tracking(0.6)
-                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                Text(model.localized("timeline.user"))
+                    .ctrlFont(.microMedium)
+                    .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
                 Spacer(minLength: CtrlDesign.s2)
                 Text(timeText)
                     .ctrlFont(.monoMeta)
+                    .monospacedDigit()
                     .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
             }
             .padding(.leading, 36)
         }
         .padding(CtrlDesign.s3)
         .background(
-            RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous)
-                .fill(CtrlDesign.wash("accent", dark ? 0.11 : 0.06, palette: palette, dark: dark))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous)
-                .strokeBorder(CtrlDesign.wash("accent", dark ? 0.28 : 0.20, palette: palette, dark: dark), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(CtrlDesign.wash("accent", dark ? 0.20 : 0.10, palette: palette, dark: dark))
         )
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("\(model.localized("timeline.user")): \(item.text)"))
     }
 
     private var assistantRow: some View {
-        HStack(alignment: .top, spacing: CtrlDesign.s2) {
-            CtrlIconTile(systemName: "sparkles", token: "series-4", size: 26)
-            VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-                HStack(alignment: .center, spacing: CtrlDesign.s2) {
-                    Text(model.localized("timeline.assistant").uppercased())
-                        .font(eyebrowFont)
-                        .tracking(0.6)
-                        .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                    Spacer(minLength: CtrlDesign.s2)
-                    Text(timeText)
-                        .ctrlFont(.monoMeta)
-                        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+        CtrlCard(padding: CtrlDesign.s3, radius: 14) {
+            HStack(alignment: .top, spacing: CtrlDesign.s2) {
+                CtrlIconTile(systemName: "sparkles", token: "accent", size: 24)
+                VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+                    HStack(alignment: .center, spacing: CtrlDesign.s2) {
+                        Text(model.localized("timeline.assistant"))
+                            .ctrlFont(.microMedium)
+                            .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                        Spacer(minLength: CtrlDesign.s2)
+                        Text(timeText)
+                            .ctrlFont(.monoMeta)
+                            .monospacedDigit()
+                            .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                    }
+                    CtrlMarkdownView(item.text)
                 }
-                CtrlMarkdownView(item.text)
             }
         }
-        .padding(.vertical, CtrlDesign.s1)
     }
 
     private var thinkingRow: some View {
         CtrlDisclosure(expanded: $expanded) {
             HStack(spacing: CtrlDesign.s2) {
-                CtrlIconTile(systemName: "sparkles", token: "fg-muted", size: 24)
+                Image(systemName: "sparkles")
+                    .ctrlSymbol(size: 12, weight: .semibold)
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                    .accessibilityHidden(true)
                 Text(model.localized("timeline.thinking"))
                     .ctrlFont(.smallMedium)
                     .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
                 Spacer(minLength: CtrlDesign.s2)
                 Text(timeText)
                     .ctrlFont(.monoMeta)
+                    .monospacedDigit()
                     .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
             }
             .accessibilityElement(children: .combine)
@@ -386,24 +396,18 @@ struct TimelineRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(CtrlDesign.s3)
                 .background(
-                    RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(CtrlDesign.inset(palette: palette, dark: dark))
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                        .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
-                )
-                .padding(.top, CtrlDesign.s1)
                 .padding(.bottom, CtrlDesign.s1)
         }
-        .padding(.vertical, CtrlDesign.s1)
     }
 
     private var toolRow: some View {
-        CtrlCard(padding: CtrlDesign.s3, radius: CtrlDesign.rSM) {
+        CtrlCard(padding: CtrlDesign.s3, radius: 14) {
             VStack(alignment: .leading, spacing: CtrlDesign.s2) {
                 HStack(alignment: .center, spacing: CtrlDesign.s2) {
-                    CtrlIconTile(systemName: "wrench.and.screwdriver", token: "series-4", size: 30)
+                    CtrlIconTile(systemName: "wrench.and.screwdriver", token: "accent", size: 24)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(item.toolName ?? item.title)
                             .ctrlFont(.monoMedium)
@@ -428,6 +432,11 @@ struct TimelineRow: View {
                         .lineLimit(3)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(CtrlDesign.s2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(CtrlDesign.inset(palette: palette, dark: dark))
+                        )
                 }
                 if let code = disclosureCode {
                     CtrlDisclosure(expanded: $expanded) {
@@ -485,32 +494,35 @@ struct TimelineRow: View {
     }
 
     private var errorRow: some View {
-        CtrlCard(padding: CtrlDesign.s3, radius: CtrlDesign.rSM) {
-            HStack(alignment: .top, spacing: CtrlDesign.s3) {
-                CtrlIconTile(systemName: "exclamationmark.triangle", token: "danger", size: 30)
-                VStack(alignment: .leading, spacing: CtrlDesign.s1) {
-                    Text(model.localized("errors.title"))
-                        .ctrlFont(.smallSemibold)
-                        .foregroundStyle(CtrlDesign.color("danger", palette: palette, dark: dark))
-                    if !item.text.isEmpty {
-                        Text(item.text)
-                            .ctrlFont(.small)
-                            .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    if let detail = item.detail, !detail.isEmpty {
-                        Text(detail)
-                            .ctrlFont(.monoSmall)
-                            .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+        HStack(alignment: .top, spacing: CtrlDesign.s3) {
+            CtrlIconTile(systemName: "exclamationmark.triangle", token: "danger", size: 24)
+            VStack(alignment: .leading, spacing: CtrlDesign.s1) {
+                Text(model.localized("errors.title"))
+                    .ctrlFont(.smallSemibold)
+                    .foregroundStyle(CtrlDesign.color("danger", palette: palette, dark: dark))
+                if !item.text.isEmpty {
+                    Text(item.text)
+                        .ctrlFont(.small)
+                        .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                if let detail = item.detail, !detail.isEmpty {
+                    Text(detail)
+                        .ctrlFont(.monoSmall)
+                        .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(CtrlDesign.s3)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(CtrlDesign.wash("danger", dark ? 0.20 : 0.10, palette: palette, dark: dark))
+        )
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("\(model.localized("errors.title")): \(item.text)"))
     }
@@ -545,16 +557,17 @@ struct TimelineRow: View {
     }
 
     private var memoryRow: some View {
-        CtrlCard(padding: CtrlDesign.s3, radius: CtrlDesign.rSM) {
+        CtrlCard(padding: CtrlDesign.s3, radius: 14) {
             VStack(alignment: .leading, spacing: CtrlDesign.s2) {
                 HStack(spacing: CtrlDesign.s2) {
-                    CtrlIconTile(systemName: "brain.head.profile", token: "series-5", size: 28)
+                    CtrlIconTile(systemName: "brain.head.profile", token: "accent", size: 24)
                     Text(model.localized("timeline.memoryWrite"))
                         .ctrlFont(.smallMedium)
                         .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
                     Spacer(minLength: CtrlDesign.s2)
                     Text(timeText)
                         .ctrlFont(.monoMeta)
+                        .monospacedDigit()
                         .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
                 }
                 if !item.text.isEmpty {
@@ -587,56 +600,58 @@ struct TimelineRow: View {
     ) -> some View {
         CtrlDisclosure(expanded: $expanded) {
             HStack(spacing: CtrlDesign.s2) {
-                CtrlIconTile(systemName: systemImage, token: "fg-muted", size: 24)
+                Image(systemName: systemImage)
+                    .ctrlSymbol(size: 12, weight: .semibold)
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                    .accessibilityHidden(true)
                 Text(title)
-                    .ctrlFont(.smallMedium)
+                    .ctrlFont(.microMedium)
                     .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
                 Spacer(minLength: CtrlDesign.s2)
                 Text(timeText)
                     .ctrlFont(.monoMeta)
+                    .monospacedDigit()
                     .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(Text("\(title), \(timeText)"))
         } content: {
             VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-                if let bodyTitle, !bodyTitle.isEmpty {
-                    Text(bodyTitle)
-                        .ctrlFont(.small)
-                        .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                CtrlHairline()
+                VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+                    if let bodyTitle, !bodyTitle.isEmpty {
+                        Text(bodyTitle)
+                            .ctrlFont(.small)
+                            .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if !text.isEmpty {
+                        Text(text)
+                            .ctrlFont(.small)
+                            .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if let detail, !detail.isEmpty {
+                        Text(detail)
+                            .ctrlFont(.monoSmall)
+                            .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
-                if !text.isEmpty {
-                    Text(text)
-                        .ctrlFont(.small)
-                        .foregroundStyle(CtrlDesign.color("fg-body", palette: palette, dark: dark))
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if let detail, !detail.isEmpty {
-                    Text(detail)
-                        .ctrlFont(.monoSmall)
-                        .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                .padding(CtrlDesign.s3)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(CtrlDesign.inset(palette: palette, dark: dark))
+                )
+                .padding(.top, CtrlDesign.s1)
             }
-            .padding(CtrlDesign.s3)
-            .background(
-                RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                    .fill(CtrlDesign.inset(palette: palette, dark: dark))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                    .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
-            )
-            .padding(.top, CtrlDesign.s1)
             .padding(.bottom, CtrlDesign.s2)
         }
-        .padding(.vertical, CtrlDesign.s1)
     }
 }
 #else

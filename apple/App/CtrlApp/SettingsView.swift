@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Environment(\.ctrlPalette) private var palette
     @Environment(\.ctrlDark) private var dark
     @State private var showSignOutConfirmation = false
+    @State private var advancedExpanded = false
     private let languageOptions = ["auto", "zh-CN", "en-US"]
 
     private var isRefreshing: Bool {
@@ -19,46 +20,67 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: CtrlDesign.s5) {
-                pageHeader
-
-                if model.isOffline {
+        Form {
+            if model.isOffline {
+                Section {
                     OfflineBanner {
                         Task { await model.refreshSettingsData() }
                     }
+                    .listRowInsets(EdgeInsets(top: CtrlDesign.s2, leading: CtrlDesign.s4, bottom: CtrlDesign.s2, trailing: CtrlDesign.s4))
+                    .listRowBackground(Color.clear)
                 }
+            }
 
-                if let error = model.settingsError, !error.isEmpty {
+            if let error = model.settingsError, !error.isEmpty {
+                Section {
                     ErrorBanner(message: error, retry: {
                         Task { await model.loadSettings() }
                     })
+                    .listRowInsets(EdgeInsets(top: CtrlDesign.s2, leading: CtrlDesign.s4, bottom: CtrlDesign.s2, trailing: CtrlDesign.s4))
+                    .listRowBackground(Color.clear)
                 }
-                if let error = model.onboardingError, !error.isEmpty {
+            }
+            if let error = model.onboardingError, !error.isEmpty {
+                Section {
                     ErrorBanner(message: error, retry: {
                         Task { await model.loadOnboarding() }
                     })
+                    .listRowInsets(EdgeInsets(top: CtrlDesign.s2, leading: CtrlDesign.s4, bottom: CtrlDesign.s2, trailing: CtrlDesign.s4))
+                    .listRowBackground(Color.clear)
                 }
-
-                appearanceSection
-                serverSection
-                signOutCard
-                #if os(macOS)
-                shortcutsSection
-                #endif
-                advancedSection
             }
-            .frame(maxWidth: 760, alignment: .leading)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, CtrlDesign.pagePadding)
-            .padding(.top, CtrlDesign.s4)
-            .padding(.bottom, CtrlDesign.s8)
+
+            appearanceSection
+            serverSection
+            sessionSection
+            signOutSection
+            #if os(macOS)
+            shortcutsSection
+            #endif
+            advancedSection
         }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .ctrlScrollEdgeEffect()
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
         .background(CtrlDesign.page(palette: palette, dark: dark).ignoresSafeArea())
+        .navigationTitle(model.localized("nav.settings"))
+        .toolbar {
+            ToolbarItem(placement: .ctrlTrailing) {
+                Button {
+                    Task { await model.refreshSettingsData() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .ctrlSymbol(size: 16, weight: .medium)
+                }
+                .disabled(isRefreshing)
+                .accessibilityLabel(Text(model.localized("accessibility.refreshButton")))
+            }
+        }
         .refreshable {
             await model.refreshSettingsData()
         }
-        .ctrlRootNavigationBar()
         .confirmationDialog(
             Text(model.localized("auth.signOut")),
             isPresented: $showSignOutConfirmation,
@@ -89,38 +111,15 @@ struct SettingsView: View {
         }
     }
 
-    private var pageHeader: some View {
-        HStack(alignment: .center, spacing: CtrlDesign.s3) {
-            CtrlIconTile(systemName: "gearshape", token: "series-5", size: 38)
-            Text(model.localized("nav.settings"))
-                .ctrlFont(.display)
-                .foregroundStyle(c("fg"))
-            Spacer(minLength: CtrlDesign.s2)
-            CtrlIconButton(
-                systemName: "arrow.clockwise",
-                accessibilityLabel: model.localized("accessibility.refreshButton")
-            ) {
-                Task { await model.refreshSettingsData() }
-            }
-            .disabled(isRefreshing)
-        }
-        .frame(minHeight: 44)
-    }
-
     // MARK: - Appearance
 
     private var appearanceSection: some View {
-        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-            CtrlSectionHeader(title: model.localized("settings.appearance"))
-            CtrlCard(padding: CtrlDesign.s4, radius: CtrlDesign.rMD) {
-                VStack(alignment: .leading, spacing: CtrlDesign.s4) {
-                    themeRow
-                    CtrlHairline()
-                    paletteRow
-                    CtrlHairline()
-                    languageRow
-                }
-            }
+        Section {
+            themeRow
+            paletteRow
+            languageRow
+        } header: {
+            Text(model.localized("settings.appearance"))
         }
     }
 
@@ -129,8 +128,20 @@ struct SettingsView: View {
             Text(model.localized("settings.theme"))
                 .ctrlFont(.smallSemibold)
                 .foregroundStyle(c("fg"))
-            ThemePreviewPicker()
+            CtrlSegmentedControl(
+                options: CtrlThemePreference.allCases.map { option in
+                    CtrlSegmentOption(value: option, label: themeLabel(option))
+                },
+                selection: Binding(
+                    get: { model.selectedThemePreference },
+                    set: { option in
+                        model.setTheme(option)
+                    }
+                ),
+                accessibilityLabel: model.localized("a11y.themePicker")
+            )
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var paletteRow: some View {
@@ -140,6 +151,7 @@ struct SettingsView: View {
                 .foregroundStyle(c("fg"))
             PalettePickerView()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var languageRow: some View {
@@ -160,76 +172,68 @@ struct SettingsView: View {
                 accessibilityLabel: model.localized("a11y.languagePicker")
             )
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: - Server & session
 
     private var serverSection: some View {
-        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-            CtrlSectionHeader(title: model.localized("settings.serverInfo"))
-            CtrlCard(padding: CtrlDesign.s4, radius: CtrlDesign.rMD) {
-                VStack(alignment: .leading, spacing: 0) {
-                    infoRow(
-                        label: model.localized("settings.serverURL"),
-                        value: model.serverURL.absoluteString,
-                        token: "fg",
-                        mono: true
-                    )
-                    CtrlHairline()
-                    infoRow(
-                        label: model.localized("settings.auth"),
-                        value: model.authStateLabel,
-                        token: CtrlDesign.token(for: model.authState),
-                        dotToken: CtrlDesign.token(for: model.authState),
-                        dotPulsing: model.authState == .checking
-                    )
-                    CtrlHairline()
-                    infoRow(
-                        label: model.localized("settings.sse"),
-                        value: model.sseStateLabel,
-                        token: CtrlDesign.token(for: model.sseState),
-                        dotToken: CtrlDesign.token(for: model.sseState),
-                        dotPulsing: model.sseState == .connecting || model.sseState == .reconnecting
-                    )
-                    CtrlHairline()
-                    Text(model.localized("settings.agentSession").uppercased())
-                        .font(.system(size: 10, weight: .semibold))
-                        .tracking(0.6)
-                        .foregroundStyle(c("fg-muted"))
-                        .padding(.top, CtrlDesign.s4)
-                        .padding(.bottom, CtrlDesign.s1)
-                    infoRow(
-                        label: model.localized("nav.agent"),
-                        value: model.agentNameText,
-                        token: "fg"
-                    )
-                    CtrlHairline()
-                    infoRow(
-                        label: model.localized("onboarding.provider"),
-                        value: model.sessionModelText,
-                        token: "fg-dim"
-                    )
-                    CtrlHairline()
-                    infoRow(
-                        label: model.localized("onboarding.workspace"),
-                        value: workspaceValue,
-                        token: "fg-dim",
-                        mono: true
-                    )
-                    CtrlHairline()
-                    infoRow(
-                        label: model.localized("session.uptime"),
-                        value: model.sessionUptimeText,
-                        token: "fg-dim"
-                    )
-                    CtrlHairline()
-                    infoRow(
-                        label: model.localized("timeline.events"),
-                        value: model.sessionEventCountText,
-                        token: "fg-dim"
-                    )
-                }
-            }
+        Section {
+            infoRow(
+                label: model.localized("settings.serverURL"),
+                value: model.serverURL.absoluteString,
+                token: "fg",
+                mono: true
+            )
+            infoRow(
+                label: model.localized("settings.auth"),
+                value: model.authStateLabel,
+                token: CtrlDesign.token(for: model.authState),
+                dotToken: CtrlDesign.token(for: model.authState),
+                dotPulsing: model.authState == .checking
+            )
+            infoRow(
+                label: model.localized("settings.sse"),
+                value: model.sseStateLabel,
+                token: CtrlDesign.token(for: model.sseState),
+                dotToken: CtrlDesign.token(for: model.sseState),
+                dotPulsing: model.sseState == .connecting || model.sseState == .reconnecting
+            )
+        } header: {
+            Text(model.localized("settings.serverInfo"))
+        }
+    }
+
+    private var sessionSection: some View {
+        Section {
+            infoRow(
+                label: model.localized("nav.agent"),
+                value: model.agentNameText,
+                token: "fg"
+            )
+            infoRow(
+                label: model.localized("onboarding.provider"),
+                value: model.sessionModelText,
+                token: "fg-dim"
+            )
+            infoRow(
+                label: model.localized("onboarding.workspace"),
+                value: workspaceValue,
+                token: "fg-dim",
+                mono: true
+            )
+            infoRow(
+                label: model.localized("session.uptime"),
+                value: model.sessionUptimeText,
+                token: "fg-dim"
+            )
+            infoRow(
+                label: model.localized("timeline.events"),
+                value: model.sessionEventCountText,
+                token: "fg-dim"
+            )
+        } header: {
+            Text(model.localized("settings.agentSession"))
         }
     }
 
@@ -245,63 +249,45 @@ struct SettingsView: View {
         return sessionWorkspace
     }
 
-    private var signOutCard: some View {
-        Button(role: .destructive) {
-            showSignOutConfirmation = true
-        } label: {
-            HStack(spacing: CtrlDesign.s3) {
-                if model.isSigningOut {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(c("danger"))
-                } else {
-                    CtrlIconTile(systemName: "rectangle.portrait.and.arrow.right", token: "danger", size: 28)
+    private var signOutSection: some View {
+        Section {
+            Button(role: .destructive) {
+                showSignOutConfirmation = true
+            } label: {
+                HStack(spacing: CtrlDesign.s3) {
+                    if model.isSigningOut {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(c("danger"))
+                    } else {
+                        Image(systemName: "rectangle.portrait.and.arrow.right")
+                            .ctrlSymbol(size: 15, weight: .medium)
+                            .foregroundStyle(c("danger"))
+                    }
+                    Text(model.localized("auth.signOut"))
+                        .ctrlFont(.smallSemibold)
+                        .foregroundStyle(c("danger"))
+                    Spacer(minLength: 0)
                 }
-                Text(model.localized("auth.signOut"))
-                    .ctrlFont(.smallSemibold)
-                    .foregroundStyle(c("danger"))
-                Spacer(minLength: CtrlDesign.s2)
-                Image(systemName: "chevron.right")
-                    .ctrlSymbol(size: 11, weight: .semibold)
-                    .foregroundStyle(CtrlDesign.wash("danger", 0.5, palette: palette, dark: dark))
-                    .accessibilityHidden(true)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, CtrlDesign.s3)
-            .frame(maxWidth: .infinity, minHeight: 52)
-            .background(
-                RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous)
-                    .fill(CtrlDesign.wash("danger", dark ? 0.10 : 0.045, palette: palette, dark: dark))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous)
-                    .strokeBorder(CtrlDesign.wash("danger", dark ? 0.28 : 0.18, palette: palette, dark: dark), lineWidth: 1)
-            )
-            .contentShape(Rectangle())
+            .disabled(model.isSigningOut)
+            .accessibilityLabel(Text(model.localized("a11y.signOut")))
         }
-        .buttonStyle(CtrlPressButtonStyle(palette: palette, dark: dark, radius: CtrlDesign.rMD))
-        .disabled(model.isSigningOut)
-        .accessibilityLabel(Text(model.localized("a11y.signOut")))
     }
 
     #if os(macOS)
     private var shortcutsSection: some View {
-        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-            CtrlSectionHeader(title: model.localized("settings.shortcuts"))
-            CtrlCard(padding: CtrlDesign.s4, radius: CtrlDesign.rMD) {
-                VStack(alignment: .leading, spacing: 0) {
-                    shortcutRow(label: model.localized("palette.title"), keys: ["⌘", "K"])
-                    CtrlHairline()
-                    shortcutRow(label: model.localized("actions.refresh"), keys: ["⌘", "R"])
-                    CtrlHairline()
-                    shortcutRow(label: model.localized("actions.find"), keys: ["⌘", "F"])
-                    CtrlHairline()
-                    shortcutRow(label: model.localized("nav.sessions"), keys: ["⌘", "1"])
-                    CtrlHairline()
-                    shortcutRow(label: model.localized("nav.focus"), keys: ["⌘", "2"])
-                    CtrlHairline()
-                    shortcutRow(label: model.localized("nav.settings"), keys: ["⌘", "3"])
-                }
-            }
+        Section {
+            shortcutRow(label: model.localized("palette.title"), keys: ["⌘", "K"])
+            shortcutRow(label: model.localized("actions.refresh"), keys: ["⌘", "R"])
+            shortcutRow(label: model.localized("actions.find"), keys: ["⌘", "F"])
+            shortcutRow(label: model.localized("nav.sessions"), keys: ["⌘", "1"])
+            shortcutRow(label: model.localized("nav.focus"), keys: ["⌘", "2"])
+            shortcutRow(label: model.localized("nav.settings"), keys: ["⌘", "3"])
+        } header: {
+            Text(model.localized("settings.shortcuts"))
         }
     }
 
@@ -320,11 +306,7 @@ struct SettingsView: View {
                         .padding(.horizontal, 5)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(CtrlDesign.inset(palette: palette, dark: dark))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(c("line-strong"), lineWidth: 1)
+                                .fill(Color.primary.opacity(0.06))
                         )
                 }
             }
@@ -337,11 +319,8 @@ struct SettingsView: View {
     // MARK: - Advanced
 
     private var advancedSection: some View {
-        CtrlCard(padding: CtrlDesign.s4, radius: CtrlDesign.rMD) {
-            CtrlFold(
-                title: model.localized("settings.advanced"),
-                initiallyExpanded: false
-            ) {
+        Section {
+            DisclosureGroup(isExpanded: $advancedExpanded) {
                 VStack(alignment: .leading, spacing: CtrlDesign.s4) {
                     onboardingSubsection
                     CtrlHairline()
@@ -349,7 +328,11 @@ struct SettingsView: View {
                     CtrlHairline()
                     diagnosticsSubsection
                 }
-                .padding(.top, CtrlDesign.s1)
+                .padding(.top, CtrlDesign.s2)
+            } label: {
+                Text(model.localized("settings.advanced"))
+                    .ctrlFont(.smallSemibold)
+                    .foregroundStyle(c("fg"))
             }
         }
     }
@@ -410,15 +393,9 @@ struct SettingsView: View {
         Button {
             Task { await model.loadOnboarding() }
         } label: {
-            HStack(spacing: CtrlDesign.s2) {
-                Image(systemName: "arrow.clockwise")
-                Text(model.localized("actions.reload"))
-                    .ctrlFont(.smallMedium)
-            }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            Label(model.localized("actions.reload"), systemImage: "arrow.clockwise")
         }
-        .buttonStyle(CtrlTextButtonStyle(palette: palette, dark: dark))
+        .ctrlNativeGlassButton(.standard)
         .disabled(model.isLoadingOnboarding)
         .accessibilityLabel(Text(model.localized("actions.reload")))
     }
@@ -464,15 +441,9 @@ struct SettingsView: View {
         Button {
             Task { await model.loadSettings() }
         } label: {
-            HStack(spacing: CtrlDesign.s2) {
-                Image(systemName: "arrow.clockwise")
-                Text(model.localized("settings.reload"))
-                    .ctrlFont(.smallMedium)
-            }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            Label(model.localized("settings.reload"), systemImage: "arrow.clockwise")
         }
-        .buttonStyle(CtrlTextButtonStyle(palette: palette, dark: dark))
+        .ctrlNativeGlassButton(.standard)
         .disabled(model.isLoadingSettings)
         .accessibilityLabel(Text(model.localized("settings.reload")))
     }
@@ -615,6 +586,17 @@ struct SettingsView: View {
         }
     }
 
+    private func themeLabel(_ option: CtrlThemePreference) -> String {
+        switch option {
+        case .auto:
+            return model.localized("theme.auto")
+        case .light:
+            return model.localized("theme.light")
+        case .dark:
+            return model.localized("theme.dark")
+        }
+    }
+
     private func languageShortLabel(_ preference: String) -> String {
         switch preference {
         case "auto":
@@ -721,15 +703,6 @@ struct SettingRowView: View {
         Text(text)
             .ctrlFont(.tinyMedium)
             .foregroundStyle(c(token))
-            .padding(.horizontal, 6)
-            .frame(minHeight: 20)
-            .background(Capsule().fill(CtrlDesign.wash(token, dark ? 0.16 : 0.09, palette: palette, dark: dark)))
-            .overlay(
-                Capsule().strokeBorder(
-                    CtrlDesign.wash(token, dark ? 0.26 : 0.16, palette: palette, dark: dark),
-                    lineWidth: 1
-                )
-            )
     }
 
     private var valueText: String {
@@ -739,122 +712,6 @@ struct SettingRowView: View {
             return "\(formatted) \(unit)"
         }
         return formatted
-    }
-}
-
-struct ThemePreviewPicker: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.ctrlPalette) private var palette
-    @Environment(\.ctrlDark) private var dark
-    @Environment(\.colorScheme) private var systemColorScheme
-    private let options: [CtrlThemePreference] = [.auto, .light, .dark]
-
-    var body: some View {
-        HStack(spacing: CtrlDesign.s2) {
-            ForEach(options, id: \.rawValue) { option in
-                let selected = model.selectedThemePreference == option
-                Button {
-                    model.setTheme(option)
-                } label: {
-                    VStack(spacing: CtrlDesign.s2) {
-                        preview(option)
-                        Text(themeLabel(option))
-                            .ctrlFont(selected ? .tinyMedium : .tiny)
-                            .foregroundStyle(CtrlDesign.color(selected ? "fg" : "fg-dim", palette: palette, dark: dark))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .padding(6)
-                    .frame(maxWidth: .infinity)
-                    .background(
-                        RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                            .fill(
-                                selected
-                                    ? CtrlDesign.wash("accent", dark ? 0.14 : 0.07, palette: palette, dark: dark)
-                                    : CtrlDesign.inset(palette: palette, dark: dark)
-                            )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                            .strokeBorder(
-                                selected
-                                    ? CtrlDesign.wash("accent", 0.50, palette: palette, dark: dark)
-                                    : CtrlDesign.color("line", palette: palette, dark: dark),
-                                lineWidth: selected ? 1.5 : 1
-                            )
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(themeLabel(option)))
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(model.localized("a11y.themePicker")))
-    }
-
-    private func themeLabel(_ option: CtrlThemePreference) -> String {
-        switch option {
-        case .auto:
-            return model.localized("theme.auto")
-        case .light:
-            return model.localized("theme.light")
-        case .dark:
-            return model.localized("theme.dark")
-        }
-    }
-
-    private func preview(_ option: CtrlThemePreference) -> some View {
-        let previewDark: Bool
-        switch option {
-        case .dark:
-            previewDark = true
-        case .light:
-            previewDark = false
-        case .auto:
-            previewDark = systemColorScheme == .dark
-        }
-        let bg = CtrlDesign.page(palette: palette, dark: previewDark)
-        let card = CtrlDesign.card(palette: palette, dark: previewDark)
-        let accent = CtrlDesign.color("accent", palette: palette, dark: previewDark)
-        let line = CtrlDesign.color("line", palette: palette, dark: previewDark)
-        return ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(bg)
-            HStack(spacing: 3) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(card)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .strokeBorder(line, lineWidth: 0.5)
-                    )
-                    .frame(width: 9)
-                VStack(alignment: .leading, spacing: 3) {
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(card)
-                        .frame(height: 7)
-                    HStack(spacing: 2) {
-                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                            .fill(accent)
-                            .frame(width: 10, height: 4)
-                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                            .fill(card)
-                            .frame(height: 4)
-                    }
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(card)
-                        .frame(height: 10)
-                }
-            }
-            .padding(5)
-        }
-        .frame(height: 46)
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(line, lineWidth: 1)
-        )
-        .accessibilityHidden(true)
     }
 }
 
@@ -885,10 +742,6 @@ struct PalettePickerView: View {
                             .frame(width: 22, height: 22)
                             .overlay(
                                 Circle()
-                                    .stroke(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1)
-                            )
-                            .overlay(
-                                Circle()
                                     .fill(Color.white.opacity(0.28))
                                     .frame(width: 7, height: 7)
                                     .offset(x: -4, y: -4)
@@ -913,22 +766,13 @@ struct PalettePickerView: View {
                         RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
                             .fill(
                                 selected
-                                    ? CtrlDesign.wash("accent", dark ? 0.14 : 0.07, palette: palette, dark: dark)
-                                    : CtrlDesign.inset(palette: palette, dark: dark)
+                                    ? CtrlDesign.wash("accent", dark ? 0.18 : 0.10, palette: palette, dark: dark)
+                                    : Color.primary.opacity(0.04)
                             )
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                            .strokeBorder(
-                                selected
-                                    ? CtrlDesign.wash("accent", 0.50, palette: palette, dark: dark)
-                                    : CtrlDesign.color("line", palette: palette, dark: dark),
-                                lineWidth: selected ? 1.5 : 1
-                            )
-                    )
-                    .contentShape(Rectangle())
+                    .contentShape(RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous))
                 }
-                .buttonStyle(CtrlPressButtonStyle(palette: palette, dark: dark, radius: CtrlDesign.rSM))
+                .buttonStyle(.plain)
                 .accessibilityLabel(
                     Text("\(model.localized("a11y.palettePicker")): \(paletteLabel(option))")
                 )

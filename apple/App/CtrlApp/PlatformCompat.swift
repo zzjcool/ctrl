@@ -76,11 +76,7 @@ extension View {
 
     @ViewBuilder
     func ctrlRootNavigationBar() -> some View {
-        #if os(iOS)
-        self.toolbar(.hidden, for: .navigationBar)
-        #else
         self
-        #endif
     }
 
     @ViewBuilder
@@ -88,11 +84,31 @@ extension View {
         #if os(iOS)
         self.navigationBarTitleDisplayMode(.inline)
             .toolbar(.visible, for: .navigationBar)
-            .toolbarBackground(CtrlDesign.page(palette: palette, dark: dark), for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
         #else
         self
         #endif
+    }
+
+    @ViewBuilder
+    func ctrlTabBarMinimizeOnScroll() -> some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            self.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func ctrlScrollEdgeEffect() -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            self.scrollEdgeEffectStyle(.soft, for: .all)
+        } else {
+            self
+        }
     }
 }
 

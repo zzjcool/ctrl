@@ -135,23 +135,43 @@ struct RootView: View {
             NavigationStack {
                 SessionsView()
                     .toolbar {
-                        ToolbarItem(placement: .primaryAction) {
+                        ToolbarItemGroup(placement: .primaryAction) {
                             ConnectionStatusBadge(compact: true)
+                            paletteToolbarButton
                         }
                     }
             }
         case .focus:
             FocusWorkspaceView()
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        paletteToolbarButton
+                    }
+                }
         case .settings:
             NavigationStack {
                 SettingsView()
                     .toolbar {
-                        ToolbarItem(placement: .primaryAction) {
+                        ToolbarItemGroup(placement: .primaryAction) {
                             ConnectionStatusBadge(compact: true)
+                            paletteToolbarButton
                         }
                     }
             }
         }
+    }
+
+    private var paletteToolbarButton: some View {
+        Button {
+            commands.openPalette()
+        } label: {
+            Label {
+                Text(model.localized("palette.title"))
+            } icon: {
+                Image(systemName: "command")
+            }
+        }
+        .accessibilityLabel(Text(model.localized("palette.open")))
     }
 
     #if os(iOS)
@@ -160,6 +180,11 @@ struct RootView: View {
             ForEach(AppSection.allCases) { item in
                 NavigationStack {
                     screen(for: item)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                paletteToolbarButton
+                            }
+                        }
                 }
                 .tabItem {
                     Label {
@@ -172,8 +197,7 @@ struct RootView: View {
             }
         }
         .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
-        .toolbarBackground(CtrlDesign.page(palette: palette, dark: dark), for: .tabBar)
-        .toolbarBackground(.visible, for: .tabBar)
+        .ctrlTabBarMinimizeOnScroll()
     }
     #endif
 
@@ -230,42 +254,75 @@ struct CtrlSidebar: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        sidebarList
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .safeAreaInset(edge: .top, spacing: 0) {
             brandHeader
-            CtrlHairline()
-            Text(model.localized("sidebar.workspace").uppercased())
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(0.7)
-                .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-                .padding(.horizontal, CtrlDesign.s4)
-                .padding(.top, CtrlDesign.s4)
-                .padding(.bottom, CtrlDesign.s1)
-            VStack(spacing: 4) {
-                ForEach(AppSection.allCases) { item in
-                    CtrlSidebarNavRow(
-                        item: item,
-                        selected: section == item,
-                        label: model.localized(item.titleKey),
-                        waitingCount: item == .focus ? waitingCount : 0,
-                        unreadCount: item == .focus ? model.unreadCount : 0
-                    ) {
-                        withAnimation(CtrlDesign.easeOut) {
-                            section = item
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.top, CtrlDesign.s1)
-            Spacer(minLength: 0)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             SidebarConnectionBadge()
                 .padding(.horizontal, CtrlDesign.s3)
+                .padding(.top, CtrlDesign.s2)
                 .padding(.bottom, CtrlDesign.s3)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(CtrlDesign.sidebar(palette: palette, dark: dark))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(model.localized("accessibility.navigation")))
+    }
+
+    @ViewBuilder
+    private var sidebarList: some View {
+        #if os(macOS)
+        List(selection: $section) {
+            Section(model.localized("sidebar.workspace")) {
+                ForEach(AppSection.allCases) { item in
+                    sidebarRow(for: item)
+                        .tag(item)
+                }
+            }
+        }
+        #else
+        List {
+            Section(model.localized("sidebar.workspace")) {
+                ForEach(AppSection.allCases) { item in
+                    Button {
+                        withAnimation(CtrlDesign.easeOut) {
+                            section = item
+                        }
+                    } label: {
+                        sidebarRow(for: item)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(
+                                section == item
+                                    ? CtrlDesign.color("accent", palette: palette, dark: dark).opacity(0.14)
+                                    : Color.clear
+                            )
+                    )
+                    .accessibilityAddTraits(section == item ? .isSelected : [])
+                }
+            }
+        }
+        #endif
+    }
+
+    private func sidebarRow(for item: AppSection) -> some View {
+        let label = model.localized(item.titleKey)
+        return Label {
+            HStack(spacing: 6) {
+                Text(label)
+                if item == .focus && waitingCount > 0 {
+                    CtrlStatusDot(token: "danger", size: 7)
+                }
+            }
+        } icon: {
+            Image(systemName: item.systemImage)
+        }
+        .badge(item == .focus ? model.unreadCount : 0)
+        .accessibilityLabel(Text(label))
     }
 
     private var brandHeader: some View {
@@ -300,10 +357,7 @@ struct CtrlSidebar: View {
                 .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
                 .padding(.horizontal, 8)
                 .frame(height: 28)
-                .background(Capsule().fill(CtrlDesign.inset(palette: palette, dark: dark)))
-                .overlay(
-                    Capsule().strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
-                )
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
             }
@@ -312,73 +366,6 @@ struct CtrlSidebar: View {
         }
         .padding(.horizontal, CtrlDesign.s4)
         .frame(height: 64)
-    }
-}
-
-private struct CtrlSidebarNavRow: View {
-    let item: AppSection
-    let selected: Bool
-    let label: String
-    let waitingCount: Int
-    let unreadCount: Int
-    let action: () -> Void
-    @Environment(\.ctrlPalette) private var palette
-    @Environment(\.ctrlDark) private var dark
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: CtrlDesign.s2) {
-                CtrlIconTile(systemName: item.systemImage, token: item.token, size: 28)
-                Text(label)
-                    .ctrlFont(selected ? .smallSemibold : .smallMedium)
-                    .foregroundStyle(CtrlDesign.color(selected ? "fg" : "fg-dim", palette: palette, dark: dark))
-                    .lineLimit(1)
-                Spacer(minLength: CtrlDesign.s2)
-                if item == .focus {
-                    if waitingCount > 0 {
-                        CtrlStatusDot(token: "danger", size: 7)
-                    }
-                    if unreadCount > 0 {
-                        Text(unreadCount > 99 ? "99+" : "\(unreadCount)")
-                            .ctrlFont(.tinyMedium)
-                            .monospacedDigit()
-                            .foregroundStyle(CtrlDesign.color("bg", palette: palette, dark: dark))
-                            .padding(.horizontal, 6)
-                            .frame(minHeight: 18)
-                            .background(CtrlDesign.color("fg", palette: palette, dark: dark))
-                            .clipShape(Capsule())
-                    }
-                }
-            }
-            .padding(.horizontal, CtrlDesign.s2)
-            .frame(minHeight: 44)
-            .background(
-                RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                    .fill(
-                        selected
-                            ? CtrlDesign.wash("accent", dark ? 0.16 : 0.10, palette: palette, dark: dark)
-                            : (hovered ? CtrlDesign.inset(palette: palette, dark: dark) : Color.clear)
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                    .strokeBorder(
-                        selected
-                            ? CtrlDesign.wash("accent", dark ? 0.30 : 0.20, palette: palette, dark: dark)
-                            : Color.clear,
-                        lineWidth: 1
-                    )
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            hovered = hovering
-        }
-        .animation(CtrlDesign.quick, value: hovered)
-        .accessibilityLabel(Text(label))
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -686,8 +673,7 @@ struct CtrlCommandPalette: View {
                     .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(CtrlDesign.inset(palette: palette, dark: dark)))
-                    .overlay(Capsule().strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1))
+                    .background(Capsule().fill(Color.primary.opacity(0.05)))
             }
             .padding(.horizontal, CtrlDesign.s4)
             .frame(minHeight: 54)
@@ -702,16 +688,10 @@ struct CtrlCommandPalette: View {
             }
             .padding(.horizontal, CtrlDesign.s4)
             .padding(.vertical, CtrlDesign.s2)
-            .background(CtrlDesign.inset(palette: palette, dark: dark))
         }
         .frame(maxWidth: 560)
-        .background(RoundedRectangle(cornerRadius: CtrlDesign.rSheet, style: .continuous).fill(CtrlDesign.card(palette: palette, dark: dark)))
-        .overlay(
-            RoundedRectangle(cornerRadius: CtrlDesign.rSheet, style: .continuous)
-                .strokeBorder(CtrlDesign.color("line-strong", palette: palette, dark: dark), lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rSheet, style: .continuous))
-        .shadow(color: CtrlDesign.shadow(palette: palette, dark: dark, strong: true), radius: 34, x: 0, y: 14)
+        .ctrlGlass(radius: 28, style: .regular)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .padding(.top, 88)
         .padding(.horizontal, CtrlDesign.s4)
         .task {
@@ -785,16 +765,16 @@ struct CtrlCommandPalette: View {
                         .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(CtrlDesign.inset(palette: palette, dark: dark)))
+                        .background(Capsule().fill(Color.primary.opacity(0.05)))
                 }
             }
             .padding(.horizontal, CtrlDesign.s2)
             .frame(minHeight: 44)
             .background(
-                RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(
                         selected
-                            ? CtrlDesign.wash("accent", dark ? 0.18 : 0.10, palette: palette, dark: dark)
+                            ? CtrlDesign.color("accent", palette: palette, dark: dark).opacity(dark ? 0.18 : 0.10)
                             : Color.clear
                     )
             )

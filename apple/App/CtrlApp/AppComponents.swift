@@ -308,14 +308,12 @@ struct NoticeBanner: View {
             }
         }
         .padding(CtrlDesign.s3)
-        .background(
-            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                .fill(CtrlDesign.wash(token, dark ? 0.12 : 0.07, palette: palette, dark: dark))
+        .ctrlGlass(
+            radius: 14,
+            style: .regular,
+            tint: CtrlDesign.color(token, palette: palette, dark: dark)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                .strokeBorder(CtrlDesign.wash(token, dark ? 0.28 : 0.20, palette: palette, dark: dark), lineWidth: 1)
-        )
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .transition(CtrlDesign.transition(reduceMotion: reduceMotion))
     }
 }
@@ -403,13 +401,7 @@ struct PillBadge: View {
             .padding(.horizontal, CtrlDesign.s2)
             .padding(.vertical, CtrlDesign.s1)
             .background(
-                Capsule().fill(CtrlDesign.wash(token, dark ? 0.16 : 0.10, palette: palette, dark: dark))
-            )
-            .overlay(
-                Capsule().strokeBorder(
-                    CtrlDesign.wash(token, dark ? 0.28 : 0.20, palette: palette, dark: dark),
-                    lineWidth: 1
-                )
+                Capsule().fill(CtrlDesign.color(token, palette: palette, dark: dark).opacity(0.14))
             )
             .accessibilityLabel(Text(text))
     }
@@ -488,14 +480,7 @@ struct ConnectionStatusBadge: View {
                         .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
                         .lineLimit(1)
                 }
-                .padding(.horizontal, 10)
-                .frame(minHeight: 28)
-                .background(
-                    Capsule().fill(CtrlDesign.card(palette: palette, dark: dark))
-                )
-                .overlay(
-                    Capsule().strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
-                )
+                .frame(minHeight: 44)
             } else {
                 HStack(spacing: CtrlDesign.s3) {
                     HStack(spacing: 6) {
@@ -545,15 +530,19 @@ struct SidebarConnectionBadge: View {
     var body: some View {
         VStack(alignment: .leading, spacing: CtrlDesign.s2) {
             HStack(spacing: CtrlDesign.s2) {
-                CtrlIconTile(systemName: "server.rack", token: "accent", size: 28)
+                Image(systemName: "server.rack")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(model.localized("sidebar.connection"))
                         .ctrlFont(.tinyMedium)
                         .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
                     Text(host)
                         .ctrlFont(.monoSmall)
-                        .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                        .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
                         .lineLimit(1)
+                        .truncationMode(.middle)
                 }
                 Spacer(minLength: 0)
             }
@@ -569,16 +558,9 @@ struct SidebarConnectionBadge: View {
                     .foregroundStyle(CtrlDesign.color("conn-warn", palette: palette, dark: dark))
             }
         }
-        .padding(CtrlDesign.s3)
+        .padding(.horizontal, CtrlDesign.s2)
+        .padding(.vertical, CtrlDesign.s1)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                .fill(CtrlDesign.inset(palette: palette, dark: dark))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
-        )
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(model.localized("a11y.status")))
     }

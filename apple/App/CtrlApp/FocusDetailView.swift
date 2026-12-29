@@ -41,13 +41,12 @@ struct FocusDetailView: View {
         .ctrlDetailNavigationBar(palette: palette, dark: dark)
         .toolbar {
             ToolbarItem(placement: .ctrlTrailing) {
-                CtrlIconButton(
-                    systemName: "arrow.clockwise",
-                    accessibilityLabel: model.localized("accessibility.refreshButton"),
-                    action: {
-                        Task { await model.loadFocusDetail(id: focusID) }
-                    }
-                )
+                Button {
+                    Task { await model.loadFocusDetail(id: focusID) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .accessibilityLabel(Text(model.localized("accessibility.refreshButton")))
                 .disabled(model.isLoadingFocusDetail)
             }
         }
@@ -75,6 +74,7 @@ struct FocusDetailView: View {
             .padding(.vertical, CtrlDesign.s4)
         }
         .background(CtrlDesign.page(palette: palette, dark: dark))
+        .ctrlScrollEdgeEffect()
     }
 
     private var skeletonView: some View {
@@ -105,6 +105,7 @@ struct FocusDetailView: View {
             .padding(.vertical, CtrlDesign.s4)
         }
         .background(CtrlDesign.page(palette: palette, dark: dark))
+        .ctrlScrollEdgeEffect()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(model.localized("focus.loading")))
     }
@@ -132,6 +133,7 @@ struct FocusDetailView: View {
         .refreshable {
             await model.loadFocusDetail(id: focusID)
         }
+        .ctrlScrollEdgeEffect()
     }
 
     private var tabItems: [CtrlTabItem<FocusDetailTab>] {
@@ -165,65 +167,45 @@ struct FocusDetailView: View {
         let machine = resolvedMachine(item: item, events: events)
         let modelName = trimmed(events?.model)
         let title = resolvedTitle(item: item, events: events)
+        let stageSummary = trimmed(events?.stageSummary ?? item.stageSummary)
         return CtrlCard(padding: CtrlDesign.s4, radius: CtrlDesign.rMD) {
             VStack(alignment: .leading, spacing: CtrlDesign.s3) {
                 HStack(alignment: .top, spacing: CtrlDesign.s3) {
                     CtrlIconTile(systemName: stateIcon(state), token: AppFormat.stateToken(state), size: 44)
                     VStack(alignment: .leading, spacing: CtrlDesign.s2) {
-                        HStack(alignment: .center, spacing: CtrlDesign.s2) {
-                            CtrlStatusBadge(
-                                label: model.localized(stateKey),
-                                token: AppFormat.stateToken(state),
-                                pulsing: running
-                            )
-                            if let role {
-                                CtrlTag(text: role, token: "fg-dim", systemImage: "person.fill")
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .center, spacing: CtrlDesign.s2) {
+                                CtrlStatusBadge(
+                                    label: model.localized(stateKey),
+                                    token: AppFormat.stateToken(state),
+                                    pulsing: running
+                                )
+                                if let role {
+                                    CtrlTag(text: role, token: "fg-dim", systemImage: "person.fill")
+                                }
+                                Spacer(minLength: 0)
                             }
-                            Spacer(minLength: CtrlDesign.s2)
-                            Button {
-                                CtrlPasteboard.copy(focusID)
-                            } label: {
-                                Image(systemName: "doc.on.doc")
-                                    .ctrlSymbol(size: 13, weight: .medium)
-                                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                                    .frame(width: 32, height: 32)
-                                    .background(Circle().fill(CtrlDesign.inset(palette: palette, dark: dark)))
-                                    .overlay(
-                                        Circle().strokeBorder(
-                                            CtrlDesign.color("line", palette: palette, dark: dark),
-                                            lineWidth: 1
-                                        )
-                                    )
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
+                            VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+                                CtrlStatusBadge(
+                                    label: model.localized(stateKey),
+                                    token: AppFormat.stateToken(state),
+                                    pulsing: running
+                                )
+                                if let role {
+                                    CtrlTag(text: role, token: "fg-dim", systemImage: "person.fill")
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Text(model.localized("actions.copyID")))
                         }
                         Text(title)
-                            .ctrlFont(.display)
+                            .font(.title2.weight(.semibold))
                             .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    copyIDButton
                 }
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: CtrlDesign.s3) {
-                        machineMeta(machine)
-                        modelMeta(modelName)
-                        Spacer(minLength: CtrlDesign.s2)
-                        relativeMeta(item)
-                    }
-                    VStack(alignment: .leading, spacing: CtrlDesign.s1) {
-                        machineMeta(machine)
-                        HStack(spacing: CtrlDesign.s2) {
-                            modelMeta(modelName)
-                            Spacer(minLength: CtrlDesign.s2)
-                            relativeMeta(item)
-                        }
-                    }
-                }
-                .padding(.leading, 56)
+                metadataRow(item: item, machine: machine, modelName: modelName, stageSummary: stageSummary)
             }
         }
         .contextMenu {
@@ -232,6 +214,53 @@ struct FocusDetailView: View {
             }
             Button(model.localized("actions.copyID")) {
                 CtrlPasteboard.copy(focusID)
+            }
+        }
+    }
+
+    private var copyIDButton: some View {
+        Button {
+            CtrlPasteboard.copy(focusID)
+        } label: {
+            Image(systemName: "doc.on.doc")
+        }
+        .ctrlNativeGlassButton(.standard)
+        .controlSize(.small)
+        .accessibilityLabel(Text(model.localized("actions.copyID")))
+    }
+
+    private func metadataRow(
+        item: FocusItem,
+        machine: String?,
+        modelName: String?,
+        stageSummary: String?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: CtrlDesign.s2) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: CtrlDesign.s3) {
+                    machineMeta(machine)
+                    modelMeta(modelName)
+                    Spacer(minLength: CtrlDesign.s2)
+                    relativeMeta(item)
+                }
+                VStack(alignment: .leading, spacing: CtrlDesign.s1) {
+                    machineMeta(machine)
+                    modelMeta(modelName)
+                    relativeMeta(item)
+                }
+            }
+            if let stageSummary {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "list.bullet.rectangle")
+                        .ctrlSymbol(size: 11, weight: .medium)
+                        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
+                        .accessibilityHidden(true)
+                    Text(stageSummary)
+                        .ctrlFont(.small)
+                        .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
     }
@@ -254,19 +283,30 @@ struct FocusDetailView: View {
     @ViewBuilder
     private func modelMeta(_ modelName: String?) -> some View {
         if let modelName {
-            Text(modelName)
-                .ctrlFont(.monoMeta)
-                .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                .lineLimit(1)
+            HStack(spacing: 4) {
+                Image(systemName: "cpu")
+                    .font(.system(size: 11, weight: .medium))
+                    .accessibilityHidden(true)
+                Text(modelName)
+                    .ctrlFont(.monoMeta)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
         }
     }
 
     private func relativeMeta(_ item: FocusItem) -> some View {
-        Text(AppFormat.relativeTime(item.updatedAt, language: model.effectiveLanguage))
-            .ctrlFont(.monoMeta)
-            .monospacedDigit()
-            .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
-            .lineLimit(1)
+        HStack(spacing: 4) {
+            Image(systemName: "clock")
+                .font(.system(size: 11, weight: .medium))
+                .accessibilityHidden(true)
+            Text(AppFormat.relativeTime(item.updatedAt, language: model.effectiveLanguage))
+                .ctrlFont(.monoMeta)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
     }
 
     @ViewBuilder
@@ -332,7 +372,11 @@ struct FocusDetailView: View {
     private func emptyStateCard(systemImage: String, key: String) -> some View {
         CtrlCard(padding: CtrlDesign.s5, radius: CtrlDesign.rMD) {
             VStack(spacing: CtrlDesign.s2) {
-                CtrlIconTile(systemName: systemImage, token: "fg-muted", size: 36)
+                Image(systemName: systemImage)
+                    .ctrlSymbol(size: 24, weight: .medium)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                    .accessibilityHidden(true)
                 Text(model.localized(key))
                     .ctrlFont(.small)
                     .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
@@ -371,31 +415,25 @@ struct FocusDetailView: View {
         }
         let completedCount = currentIndex.map { $0 + 1 } ?? 0
         let progress = displayedStages.isEmpty ? 0 : Double(completedCount) / Double(displayedStages.count)
+        let clamped = min(max(progress, 0), 1)
 
         sectionPanel(title: model.localized("focus.stages")) {
             VStack(alignment: .leading, spacing: CtrlDesign.s3) {
                 if !displayedStages.isEmpty {
                     HStack(alignment: .firstTextBaseline, spacing: CtrlDesign.s2) {
                         Text("\(completedCount) / \(displayedStages.count)")
-                            .ctrlFont(.monoTitle)
+                            .ctrlFont(.smallSemibold)
                             .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
                             .monospacedDigit()
                         Spacer(minLength: CtrlDesign.s2)
-                        Text("\(Int((min(max(progress, 0), 1) * 100).rounded()))%")
+                        Text("\(Int((clamped * 100).rounded()))%")
                             .ctrlFont(.monoMedium)
                             .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
                             .monospacedDigit()
                     }
-                    GeometryReader { proxy in
-                        ZStack(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(CtrlDesign.inset(palette: palette, dark: dark))
-                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                .fill(CtrlDesign.color("accent", palette: palette, dark: dark))
-                                .frame(width: proxy.size.width * CGFloat(min(max(progress, 0), 1)))
-                        }
-                    }
-                    .frame(height: 6)
+                    ProgressView(value: clamped)
+                        .progressViewStyle(.linear)
+                        .tint(CtrlDesign.color("accent", palette: palette, dark: dark))
                 }
                 if let summaryTrimmed {
                     Text(summaryTrimmed)
@@ -415,7 +453,7 @@ struct FocusDetailView: View {
                                     .ctrlFont(isCurrent ? .smallSemibold : .small)
                                     .foregroundStyle(
                                         CtrlDesign.color(
-                                            isCurrent ? "fg" : (isDone ? "fg-dim" : "fg-muted"),
+                                            isCurrent ? "accent" : (isDone ? "fg-dim" : "fg-muted"),
                                             palette: palette,
                                             dark: dark
                                         )
@@ -442,10 +480,8 @@ struct FocusDetailView: View {
     private func stageMarker(index: Int, isCurrent: Bool, isDone: Bool) -> some View {
         ZStack {
             if isDone {
-                Circle()
-                    .fill(CtrlDesign.wash("conn-ok", dark ? 0.22 : 0.14, palette: palette, dark: dark))
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .bold))
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(CtrlDesign.color("conn-ok", palette: palette, dark: dark))
             } else if isCurrent {
                 Circle()
@@ -491,7 +527,7 @@ struct FocusDetailView: View {
                         checkRow(check)
                         if index < checks.count - 1 {
                             CtrlHairline()
-                                .padding(.leading, 42)
+                                .padding(.leading, 36)
                         }
                     }
                 }
@@ -504,7 +540,12 @@ struct FocusDetailView: View {
         let primary = trimmed(check.label) ?? trimmed(check.kind) ?? AppFormat.dash
         let detail = checkDetail(check)
         return HStack(alignment: .top, spacing: CtrlDesign.s3) {
-            CtrlIconTile(systemName: checkIcon(kind), token: "series-4", size: 30)
+            Image(systemName: checkIcon(kind))
+                .ctrlSymbol(size: 16, weight: .semibold)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(CtrlDesign.color("accent", palette: palette, dark: dark))
+                .frame(width: 24, height: 24)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(primary)
                     .ctrlFont(.smallMedium)
@@ -566,37 +607,29 @@ struct FocusDetailView: View {
         if !metrics.isEmpty {
             VStack(alignment: .leading, spacing: CtrlDesign.s2) {
                 CtrlSectionHeader(title: model.localized("focus.usage"))
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 128), spacing: CtrlDesign.s2)],
-                    alignment: .leading,
-                    spacing: CtrlDesign.s2
-                ) {
-                    ForEach(metrics) { metric in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(metric.label)
-                                .ctrlFont(.micro)
-                                .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
-                                .lineLimit(1)
-                            Text(metric.value)
-                                .font(.system(size: 18, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
+                CtrlCard(padding: CtrlDesign.s4, radius: CtrlDesign.rMD) {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 128), spacing: CtrlDesign.s3)],
+                        alignment: .leading,
+                        spacing: CtrlDesign.s3
+                    ) {
+                        ForEach(metrics) { metric in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(metric.label)
+                                    .ctrlFont(.micro)
+                                    .foregroundStyle(CtrlDesign.color("fg-muted", palette: palette, dark: dark))
+                                    .lineLimit(1)
+                                Text(metric.value)
+                                    .font(.system(.title3, design: .monospaced, weight: .semibold))
+                                    .foregroundStyle(CtrlDesign.color("fg", palette: palette, dark: dark))
+                                    .monospacedDigit()
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel(Text("\(metric.label), \(metric.value)"))
                         }
-                        .padding(CtrlDesign.s3)
-                        .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                                .fill(CtrlDesign.card(palette: palette, dark: dark))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                                .strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
-                        )
-                        .shadow(color: CtrlDesign.shadow(palette: palette, dark: dark), radius: 5, x: 0, y: 2)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel(Text("\(metric.label), \(metric.value)"))
                     }
                 }
             }
@@ -683,21 +716,13 @@ struct FocusDetailView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "doc.on.doc")
-                                .ctrlSymbol(size: 11, weight: .medium)
+                                .ctrlSymbol(size: CtrlDesign.iconTiny, weight: .medium)
                             Text(model.localized("actions.copy"))
                                 .ctrlFont(.tinyMedium)
                         }
-                        .foregroundStyle(CtrlDesign.color("fg-dim", palette: palette, dark: dark))
-                        .padding(.horizontal, CtrlDesign.s2)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(CtrlDesign.card(palette: palette, dark: dark)))
-                        .overlay(
-                            Capsule().strokeBorder(CtrlDesign.color("line", palette: palette, dark: dark), lineWidth: 1)
-                        )
-                        .frame(minHeight: 32)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .ctrlNativeGlassButton(.standard)
+                    .controlSize(.small)
                     .accessibilityLabel(Text(model.localized("actions.copy")))
                 }
             }
@@ -727,6 +752,7 @@ struct FocusDetailView: View {
                             HStack(alignment: .top, spacing: CtrlDesign.s3) {
                                 Text(String(format: "%02d", index + 1))
                                     .ctrlFont(.monoMeta)
+                                    .monospacedDigit()
                                     .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
                                     .frame(width: 20, alignment: .leading)
                                     .padding(.top, 3)
@@ -753,9 +779,15 @@ struct FocusDetailView: View {
             if messages.isEmpty {
                 emptyStateCard(systemImage: "bubble.left.and.bubble.right", key: "focus.noMessages")
             } else {
-                VStack(alignment: .leading, spacing: CtrlDesign.s3) {
-                    ForEach(Array(messages.enumerated()), id: \.offset) { _, message in
-                        FocusMessageRow(message: message)
+                CtrlCard(padding: CtrlDesign.s4, radius: CtrlDesign.rMD) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(messages.enumerated()), id: \.offset) { index, message in
+                            FocusMessageRow(message: message)
+                            if index < messages.count - 1 {
+                                CtrlHairline()
+                                    .padding(.vertical, CtrlDesign.s3)
+                            }
+                        }
                     }
                 }
             }
@@ -809,10 +841,10 @@ struct FocusMessageRow: View {
 
     var body: some View {
         let sender = senderInfo
-        HStack(alignment: .top, spacing: CtrlDesign.s2) {
+        HStack(alignment: .top, spacing: CtrlDesign.s3) {
             CtrlIconTile(
                 systemName: sender.isHuman ? "person.fill" : "sparkles",
-                token: sender.isHuman ? "accent" : "series-4",
+                token: sender.isHuman ? "accent" : "fg-muted",
                 size: 28
             )
             VStack(alignment: .leading, spacing: CtrlDesign.s2) {
@@ -829,37 +861,13 @@ struct FocusMessageRow: View {
                     Spacer(minLength: CtrlDesign.s2)
                     Text(AppFormat.shortClock(message.createdAt))
                         .ctrlFont(.monoMeta)
+                        .monospacedDigit()
                         .foregroundStyle(CtrlDesign.color("fg-faint", palette: palette, dark: dark))
                         .lineLimit(1)
                 }
                 CtrlMarkdownView(AppFormat.text(message.text))
             }
-            .padding(CtrlDesign.s3)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous)
-                    .fill(
-                        sender.isHuman
-                            ? CtrlDesign.wash("accent", dark ? 0.11 : 0.055, palette: palette, dark: dark)
-                            : CtrlDesign.card(palette: palette, dark: dark)
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous)
-                    .strokeBorder(
-                        sender.isHuman
-                            ? CtrlDesign.wash("accent", dark ? 0.28 : 0.20, palette: palette, dark: dark)
-                            : CtrlDesign.color("line", palette: palette, dark: dark),
-                        lineWidth: 1
-                    )
-            )
-            .clipShape(RoundedRectangle(cornerRadius: CtrlDesign.rMD, style: .continuous))
-            .shadow(
-                color: sender.isHuman ? Color.clear : CtrlDesign.shadow(palette: palette, dark: dark),
-                radius: 6,
-                x: 0,
-                y: 2
-            )
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("\(sender.label): \(AppFormat.text(message.text))"))

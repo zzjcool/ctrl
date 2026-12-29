@@ -70,15 +70,8 @@ struct UnlockView: View {
     private var backgroundView: some View {
         ZStack {
             CtrlDesign.page(palette: palette, dark: dark)
-            RadialGradient(
-                colors: [
-                    c("accent").opacity(dark ? 0.16 : 0.08),
-                    Color.clear
-                ],
-                center: .top,
-                startRadius: 20,
-                endRadius: 420
-            )
+            c("accent")
+                .opacity(dark ? 0.06 : 0.03)
         }
         .ignoresSafeArea()
     }
@@ -115,7 +108,7 @@ struct UnlockView: View {
     }
 
     private func panel(urlBinding: Binding<String>) -> some View {
-        CtrlCard(padding: CtrlDesign.s5, radius: CtrlDesign.rSheet) {
+        CtrlCard(fill: "glass", padding: CtrlDesign.s5, radius: 28) {
             VStack(alignment: .leading, spacing: 0) {
                 serverSection(urlBinding: urlBinding)
                 CtrlHairline()
@@ -164,35 +157,15 @@ struct UnlockView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityLabel(Text(model.localized("a11y.status")))
                 Spacer(minLength: CtrlDesign.s2)
-                iconActionButton(
+                CtrlIconButton(
                     systemName: "arrow.clockwise",
-                    accessibilityLabel: model.localized("a11y.refresh")
+                    accessibilityLabel: model.localized("a11y.refresh"),
+                    size: 15
                 ) {
                     Task { await model.probeAuthStatus() }
                 }
             }
         }
-    }
-
-    private func iconActionButton(systemName: String, accessibilityLabel: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .ctrlSymbol(size: 13, weight: .medium)
-                .foregroundStyle(c("fg-dim"))
-                .frame(width: 32, height: 32)
-                .background(
-                    RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous)
-                        .fill(CtrlDesign.inset(palette: palette, dark: dark))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: CtrlDesign.rXS, style: .continuous)
-                        .strokeBorder(c("line"), lineWidth: 1)
-                )
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(CtrlPressButtonStyle(palette: palette, dark: dark))
-        .accessibilityLabel(Text(accessibilityLabel))
     }
 
     private var tokenSection: some View {
@@ -231,9 +204,12 @@ struct UnlockView: View {
                             .tint(c("on-accent"))
                     }
                     Text(model.localized("unlock.submit"))
+                        .fontWeight(.semibold)
                 }
+                .frame(maxWidth: .infinity, minHeight: CtrlDesign.controlLarge)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(CtrlPrimaryButtonStyle(palette: palette, dark: dark))
+            .ctrlNativeGlassButton(.tinted("accent"))
             .disabled(!canSubmit)
             .keyboardShortcut(.defaultAction)
             .accessibilityLabel(Text(model.localized("unlock.submit")))
@@ -319,15 +295,6 @@ struct UnlockView: View {
                         .accessibilityLabel(Text("\(model.localized("a11y.pairCode")): \(code)"))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(CtrlDesign.s3)
-                .background(
-                    RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                        .fill(CtrlDesign.inset(palette: palette, dark: dark))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                        .strokeBorder(c("line"), lineWidth: 1)
-                )
             }
             if let expiresAt = model.pairExpiresAt {
                 TimelineView(.periodic(from: Date(), by: 1)) { context in
@@ -368,18 +335,10 @@ struct UnlockView: View {
                     }
                     .ctrlFont(.smallMedium)
                     .foregroundStyle(c("accent"))
-                    .padding(.horizontal, CtrlDesign.s3)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                            .fill(CtrlDesign.wash("accent", dark ? 0.12 : 0.06, palette: palette, dark: dark))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: CtrlDesign.rSM, style: .continuous)
-                            .strokeBorder(CtrlDesign.wash("accent", 0.24, palette: palette, dark: dark), lineWidth: 1)
-                    )
                     .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel(Text(model.localized("pair.open")))
                 Text(url.absoluteString)
                     .ctrlFont(.monoSmall)
@@ -398,7 +357,7 @@ struct UnlockView: View {
         } label: {
             Text(model.localized(labelKey))
         }
-        .buttonStyle(CtrlSecondaryButtonStyle(palette: palette, dark: dark, fullWidth: true))
+        .ctrlNativeGlassButton(.standard)
         .disabled(model.isAuthenticating)
         .accessibilityLabel(Text(model.localized(labelKey)))
     }
@@ -409,7 +368,7 @@ struct UnlockView: View {
         } label: {
             Text(model.localized("pair.cancel"))
         }
-        .buttonStyle(CtrlSecondaryButtonStyle(palette: palette, dark: dark, fullWidth: true))
+        .buttonStyle(CtrlTextButtonStyle(palette: palette, dark: dark, token: "fg-dim"))
         .accessibilityLabel(Text(model.localized("pair.cancel")))
     }
 
