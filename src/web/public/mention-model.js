@@ -1,5 +1,5 @@
 import { t } from "./i18n.js"
-import { FOCUS_STATE_LABEL } from "./focus-status.js"
+import { focusStatusLabel } from "./focus-status.js"
 import {
   makeFocusQuoteRef,
   makeMessageQuoteRef,
@@ -117,7 +117,7 @@ export function mentionFocusCandidates(state, currentFocusId) {
         title,
         label: quoteFocusLabel(title),
         state: stateKey,
-        stateLabel: FOCUS_STATE_LABEL[stateKey] || stateKey,
+        stateLabel: focusStatusLabel(item) || stateKey,
         updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
         finished: FOCUS_FINISHED.has(stateKey),
         current: current !== "" && id === current,

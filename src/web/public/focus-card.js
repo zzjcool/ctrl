@@ -77,7 +77,7 @@ function stripFocusTitles(root) {
 
 function focusCardChipEl(item, label, tone) {
   const running = item.state === "doing"
-  const text = typeof label === "string" && label !== "" ? label : FOCUS_STATE_LABEL[item.state] || item.state
+  const text = typeof label === "string" && label !== "" ? label : (typeof focusStatusLabel === "function" ? focusStatusLabel(item) : FOCUS_STATE_LABEL[item.state]) || item.state
   const doc = typeof document === "undefined" ? null : document
   const chip = createChip({
     label: text,
@@ -208,7 +208,7 @@ function focusQueuedBlockedEl(item) {
     const name = el("button", "focus-blocked-name", t("format.quoteTitle", [title]))
     name.type = "button"
     name.dataset.blockerId = ref.id
-    const stateLabel = FOCUS_STATE_LABEL[ref.state] || (typeof ref.state === "string" ? ref.state : "")
+    const stateLabel = (typeof focusStatusLabel === "function" ? focusStatusLabel(ref) : FOCUS_STATE_LABEL[ref.state]) || (typeof ref.state === "string" ? ref.state : "")
     bar.append(name)
     if (stateLabel !== "") bar.append(el("span", "focus-blocked-state", t("format.parentheticalState", [stateLabel])))
   }
@@ -220,7 +220,7 @@ function focusQueuedBlockedEl(item) {
 function focusCardBandEl(item, prev, mode) {
   const band = el("div", "focus-band")
   const info = item.state === "queued" ? null : focusCardStageInfo(item)
-  const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
+  const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed" || item.state === "stopped" || item.actorState === "stopped"
   if (info !== null) {
     const summary = el("span", "focus-stage-summary")
     const stageName = el("span", "focus-stage-name", info.name)
@@ -407,6 +407,8 @@ function focusCardEl(item, depth, notes, rerender, prev, between) {
     row.append(summary)
   }
   if (item.state === "queued") row.append(focusQueuedBlockedEl(item))
+  const stoppedReason = item.state === "stopped" || item.actorState === "stopped" ? (typeof item.reason === "string" && item.reason.trim() !== "" ? item.reason.trim() : typeof item.why === "string" ? item.why.trim() : "") : ""
+  if (stoppedReason !== "") row.append(el("div", "focus-why", oneLine(stoppedReason)))
   const extras = typeof notes === "function" ? notes(item, rerender, prev) : []
   for (const node of extras) row.appendChild(node)
   if (typeof between === "function") {
@@ -449,7 +451,7 @@ function deliveredCardEl(item, notes, rerender, prev) {
   for (const node of extras) row.appendChild(node)
   const answered = typeof focusAnsweredBlockEl === "function" ? focusAnsweredBlockEl(item) : null
   if (answered !== null) row.append(answered)
-  row.append(focusCardChipEl(item, kind, "ok"))
+  row.append(focusCardChipEl(item, kind, item.state === "stopped" ? "muted" : "ok"))
   row.append(deliveredBandEl(item, prev))
   if (typeof stripFocusTitles === "function") stripFocusTitles(row)
   return row
@@ -460,7 +462,7 @@ function doneBandEl(item, prev) {
 }
 
 function doneCardEl(item, notes, rerender, prev) {
-  const kind = FOCUS_STATE_LABEL[item.state] || item.state
+  const kind = (typeof focusStatusLabel === "function" ? focusStatusLabel(item) : FOCUS_STATE_LABEL[item.state]) || item.state
   const row = el("li", "focus-item focus-done-row")
   row.dataset.id = item.id
   row.dataset.focusId = String(item.id)

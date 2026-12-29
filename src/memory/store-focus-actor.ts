@@ -1,3 +1,4 @@
+import { parseBlockedByJson } from "../kernel/focus/graph.ts"
 import type { MemoryDb, MemoryRowData } from "./store-sqlite.ts"
 
 const FOCUS_ACTOR_COLUMNS: ReadonlyArray<{ name: string; type: string }> = [
@@ -79,6 +80,61 @@ export function migrateFocusActorColumns(db: MemoryDb): void {
         "WHEN state = 'blocked' OR state = 'review' THEN 'waiting_human' " +
         "ELSE 'active' END WHERE actor_state IS NULL",
     )
+  }
+}
+
+export function actorHasHumanWait(db: MemoryDb, focusId: string): boolean {
+  try {
+    const row = db
+      .prepare("SELECT 1 AS found FROM questions WHERE focus_id = ? AND status = 'open' LIMIT 1")
+      .get(focusId)
+    if (row !== undefined) return true
+  } catch {}
+  let raw: unknown
+  try {
+    raw = readActorFocusRow(db, focusId)?.blocked_by
+  } catch {
+    return false
+  }
+  if (typeof raw !== "string" || raw.trim() === "") return false
+  const refs = parseBlockedByJson(raw)
+  if (!refs.some((ref) => ref.kind === "user")) return false
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return false
+  }
+  if (!Array.isArray(parsed)) return false
+  for (const entry of parsed) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue
+    const row = entry as Record<string, unknown>
+    if (row.kind !== "user") continue
+    const hasNote = typeof row.note === "string" && row.note.trim() !== ""
+    const hasId = typeof row.id === "string" && row.id.trim() !== ""
+    if (!hasNote && !hasId) continue
+    if (row.met !== true) return true
+  }
+  return false
+}
+
+export function migrateFocusStoppedState(db: MemoryDb): void {
+  let columns: Set<string>
+  try {
+    columns = new Set((db.prepare("PRAGMA table_info(focus)").all() as Array<Record<string, unknown>>).map((row) => String(row.name ?? "")))
+  } catch {
+    return
+  }
+  if (!columns.has("id") || !columns.has("source") || !columns.has("actor_state") || !columns.has("state") || !columns.has("blocked_by")) return
+  const rows = db
+    .prepare("SELECT id FROM focus WHERE source = 'focus_actor' AND actor_state = 'waiting_human'")
+    .all() as Array<Record<string, unknown>>
+  const update = db.prepare("UPDATE focus SET actor_state = 'stopped', state = 'blocked', blocked_by = NULL WHERE id = ?")
+  for (const row of rows) {
+    const id = typeof row.id === "string" ? row.id : ""
+    if (id === "") continue
+    if (actorHasHumanWait(db, id)) continue
+    update.run(id)
   }
 }
 

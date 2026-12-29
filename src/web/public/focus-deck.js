@@ -4,7 +4,7 @@ import { toast } from "./api.js"
 import { absoluteTime, formatDuration, timeAgo, timeLabel, toDate } from "./time-format.js"
 import { actorStatusWord, formatTokenCount } from "./focus-agent.js"
 import { focusStageInfo } from "./focus-stage.js"
-import { focusStatusLabel } from "./focus-status.js"
+import { focusNeedsHuman, focusStatusLabel } from "./focus-status.js"
 import { iconMarkup } from "./icons.js"
 import { renderProse } from "./prose.js"
 import { buildFieldsPanel, CANONICAL_FIELD_KEYS, fieldRows } from "./focus-deck-fields.js"
@@ -209,7 +209,7 @@ function usageRibbon(data) {
 export function buildRibbon(data) {
   const ribbon = el("div", "focus-ribbon")
   const status = focusStatusLabel(data)
-  const dirty = [data.unread === true ? t("focus.unread") : "", data.state === "blocked" ? t("focus.waiting-for-your-answer") : "", data.actorStatus === "running" ? actorStatusWord(data.actorStatus) : ""].filter((entry) => entry !== "")
+  const dirty = [data.unread === true ? t("focus.unread") : "", data.state === "blocked" && focusNeedsHuman(data) ? t("focus.waiting-for-your-answer") : "", data.actorStatus === "running" ? actorStatusWord(data.actorStatus) : ""].filter((entry) => entry !== "")
   ribbon.append(ribbonCell(t("focus.status"), status, dirty.join(" · ") || data.state || "—"))
   const stage = stageRibbon(data)
   ribbon.append(ribbonCell(t("focus.stage"), stage.value, stage.sub, stage.title))
@@ -233,9 +233,11 @@ function internalWhyLabel(text) {
 function signalRows(data) {
   const rows = []
   const blockedRefs = Array.isArray(data.blockedBy) ? data.blockedBy.filter((ref) => ref && typeof ref === "object" && ref.met !== true) : []
-  rows.push([t("charts.scheduler"), data.ready === false ? t("focus.not-ready") : data.state === "done" || data.state === "dropped" ? t("focus.ended") : t("focus.ready-to-dispatch")])
+  rows.push([t("charts.scheduler"), data.ready === false ? t("focus.not-ready") : data.state === "done" || data.state === "dropped" || data.state === "stopped" || data.actorState === "stopped" ? t("focus.ended") : t("focus.ready-to-dispatch")])
   if (blockedRefs.length > 0) rows.push([t("focus.blocked"), t("focus.0-unmet", [blockedRefs.length])])
   if (typeof data.why === "string" && data.why !== "") rows.push([t("focus.reason"), internalWhyLabel(data.why)])
+  const stoppedReason = data.state === "stopped" && typeof data.reason === "string" ? data.reason.trim() : ""
+  if (stoppedReason !== "" && stoppedReason !== (typeof data.why === "string" ? data.why.trim() : "")) rows.push([t("focus.reason"), internalWhyLabel(stoppedReason)])
   const checks = Array.isArray(data.checks) ? data.checks : []
   if (checks.length > 0) rows.push([t("focus.acceptance"), t("focus.0-items", [checks.length])])
   const evidence = Array.isArray(data.evidence) ? data.evidence : []
@@ -383,7 +385,7 @@ export function buildReceipt(data, opts) {
   const box = el("section", "fd-panel fd-receipt")
   box.append(el("h2", "fd-panel-title", t("focus.receipt")))
   const delivered = typeof data.deliveredAt === "string" && data.deliveredAt !== "" ? data.deliveredAt : ""
-  const terminal = data.state === "done" || data.state === "dropped" || data.state === "failed"
+  const terminal = data.state === "done" || data.state === "dropped" || data.state === "failed" || data.state === "stopped" || data.actorState === "stopped"
   if (delivered === "") {
     box.append(el("p", "fd-empty", terminal ? t("focus.no-delivery-receipt") : t("focus.not-yet-delivered")))
   } else {

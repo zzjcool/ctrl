@@ -1,4 +1,4 @@
-export const ACTOR_FOCUS_STATES = ["active", "queued", "waiting_human", "done", "dropped"] as const
+export const ACTOR_FOCUS_STATES = ["active", "queued", "waiting_human", "done", "dropped", "stopped"] as const
 
 export type ActorFocusState = (typeof ACTOR_FOCUS_STATES)[number]
 
@@ -37,7 +37,7 @@ export function isActorFocusState(value: unknown): value is ActorFocusState {
 }
 
 export function isSettledActorFocusState(state: ActorFocusState): boolean {
-  return state === "done" || state === "dropped"
+  return state === "done" || state === "dropped" || state === "stopped"
 }
 
 export function actorFocusViewState(state: ActorFocusState, status: string): string {
@@ -50,9 +50,15 @@ export function actorFocusViewState(state: ActorFocusState, status: string): str
 export function mapLegacyFocusState(state: string | undefined): ActorFocusState {
   if (state === "done") return "done"
   if (state === "dropped") return "dropped"
+  if (state === "stopped") return "stopped"
   if (state === "blocked" || state === "review") return "waiting_human"
   if (state === "queued") return "queued"
   return "active"
+}
+
+export function resolveActorFocusState(state: ActorFocusState, hasHumanWait: boolean): ActorFocusState {
+  if (state === "waiting_human" && !hasHumanWait) return "stopped"
+  return state
 }
 
 export function validateActorTransition(input: ActorTransitionInput): ActorTransitionVerdict {
@@ -78,8 +84,13 @@ export function validateActorTransition(input: ActorTransitionInput): ActorTrans
     return { ok: true }
   }
   if (input.to === "waiting_human") {
-    if (nonEmpty(input.questionId) || nonEmpty(input.reason)) return { ok: true }
-    return fail("waiting_requires_question", "waiting_human requires a questionId or a non-empty reason")
+    if (nonEmpty(input.questionId)) return { ok: true }
+    return fail("waiting_requires_question", "waiting_human requires a non-empty questionId")
+  }
+  if (input.to === "stopped") {
+    if (!nonEmpty(input.reason)) return fail("stop_requires_reason", "stopped requires a non-empty reason")
+    if (actor !== "system" && actor !== "human") return fail("stop_requires_controller", "only system or human can stop a focus")
+    return { ok: true }
   }
   if (input.to === "dropped") {
     if (nonEmpty(input.reason)) return { ok: true }

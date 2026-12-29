@@ -6,7 +6,7 @@ import { paintMarkdownInline } from "./markdown.js"
 import { deliverableMarkdown } from "./deliverable.js"
 import { openTimelineAt } from "./focus-unread.js"
 import { focusStageEl, focusStageInfo, readStageNames } from "./focus-stage.js"
-import { focusStatusLabel } from "./focus-status.js"
+import { focusNeedsHuman, focusStatusLabel } from "./focus-status.js"
 import { actorStatusWord, formatTokenCount } from "./focus-agent.js"
 import { focusWorkerJobs, focusWorkerListEl } from "./workers.js"
 import { createDisclosure } from "./disclosure.js"
@@ -45,6 +45,7 @@ export function actorFocusViewState(actorState, actorStatus) {
   const status = typeof actorStatus === "string" ? actorStatus.trim() : ""
   if (state === "active") return status === "running" ? "doing" : "waiting"
   if (state === "waiting_human") return "blocked"
+  if (state === "stopped") return "stopped"
   if (state === "queued") return "queued"
   if (state === "done" || state === "dropped") return state
   return ""
@@ -252,7 +253,7 @@ function metaRows(item) {
     ...usageMetaRows(item.usage),
     [t("focus.acceptance-criteria"), typeof item.accept === "string" ? item.accept : "", true],
     [t("focus.stuck-at"), whyText(item), true],
-    [t("focus.drop-reason"), typeof item.reason === "string" ? item.reason : "", true],
+    [item.state === "stopped" || item.actorState === "stopped" ? t("focus.stop-reason") : t("focus.drop-reason"), typeof item.reason === "string" ? item.reason : "", true],
     [t("focus.checkpoint"), typeof item.checkpoint === "string" ? item.checkpoint : "", true],
   ]
   return rows.filter(([, value]) => typeof value === "string" && value !== "")
@@ -290,10 +291,10 @@ function progressLine(item) {
   const stats = usageLine(item.usage)
   const model = typeof item.model === "string" ? item.model.trim() : ""
   if (!item.actorState && !item.actorStatus && stats === "" && model === "") return null
-  const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
+  const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed" || item.state === "stopped" || item.actorState === "stopped"
   const line = el("div", "focus-detail-progress-line")
   if (item.actorState || item.actorStatus) {
-    const word = actorStateWord(item.actorState, item.actorStatus)
+    const word = actorStateWord(item.actorState, item.actorStatus, item)
     const dot = el("span", item.actorStatus === "running" && !terminal ? "focus-detail-dot is-running" : "focus-detail-dot")
     dot.setAttribute("aria-hidden", "true")
     dot.dataset.status = item.actorStatus || ""
@@ -392,10 +393,11 @@ export function syncProgressSection(existingSection, item, options = {}) {
   })
 }
 
-function actorStateWord(actorState, actorStatus) {
+function actorStateWord(actorState, actorStatus, item) {
   const state = typeof actorState === "string" ? actorState.trim() : ""
   if (state === "queued") return t("tools.queued")
-  if (state === "waiting_human") return t("focus.waiting-for-your-answer")
+  if (state === "waiting_human") return item !== null && typeof item === "object" && focusNeedsHuman(item) === false ? t("focus.blocked-state") : t("focus.waiting-for-your-answer")
+  if (state === "stopped") return t("focus.stopped")
   if (state === "done") return t("tools.done")
   if (state === "dropped") return t("focus.dropped")
   if (state === "active") return actorStatus === "running" ? t("tools.running") : actorStatus === "idle" ? t("focus.idle") : actorStatusWord(actorStatus)
@@ -499,7 +501,7 @@ export function paintEvidence(item) {
 export function paintBlocked(item) {
   const refs = Array.isArray(item.blockedBy) ? item.blockedBy : []
   const unmet = refs.filter((ref) => ref && typeof ref === "object" && ref.met !== true)
-  const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
+  const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed" || item.state === "stopped" || item.actorState === "stopped"
   if (terminal && unmet.length === 0) return null
   const list = el("ul", "focus-detail-list")
   for (const ref of refs) {
@@ -578,13 +580,13 @@ export function paintRevisions(item) {
 function deliveryLine(item) {
   const deliveredAt = typeof item.deliveredAt === "string" ? item.deliveredAt : ""
   if (deliveredAt === "") return ""
-  if (item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) return t("focus.unread-0", [deliveredAt])
+  if (item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed" || item.state === "stopped")) return t("focus.unread-0", [deliveredAt])
   const ackedAt = typeof item.ackedAt === "string" ? item.ackedAt : ""
   return ackedAt === "" ? t("focus.read-0-2", [deliveredAt]) : t("focus.read-0-1", [deliveredAt, ackedAt])
 }
 
 export function paintDelivery(item) {
-  if (item === null || typeof item !== "object" || (item.state !== "done" && item.state !== "dropped" && item.state !== "failed")) return null
+  if (item === null || typeof item !== "object" || (item.state !== "done" && item.state !== "dropped" && item.state !== "failed" && item.state !== "stopped" && item.actorState !== "stopped")) return null
   const deliveredAt = typeof item.deliveredAt === "string" ? item.deliveredAt : ""
   const summary = typeof item.noticeSummary === "string" ? item.noticeSummary : ""
   const seq = typeof item.noticeSeq === "number" ? item.noticeSeq : null

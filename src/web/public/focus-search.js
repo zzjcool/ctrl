@@ -3,7 +3,7 @@ import { FOCUS_API } from "./constants.js"
 import { state, els } from "./store.js"
 import { request } from "./api.js"
 import { readFocus } from "./focus-read.js"
-import { FOCUS_STATE_LABEL } from "./focus-status.js"
+import { FOCUS_STATE_LABEL, focusNeedsHuman, focusStatusLabel } from "./focus-status.js"
 import { syncFocusList } from "./focus-sync.js"
 import { focusFilterItems } from "./focus-machine-filter.js"
 const FOCUS_SEARCH_DEBOUNCE_MS = 280
@@ -22,7 +22,7 @@ let FOCUS_SEARCH_STATE_WORDS = {
   review: t("focus.needs-review-pending-review-review"),
   done: t("focus.done"),
   dropped: t("focus.dropped-2"),
-  failed: t("focus.failed-failed-failure"),
+  failed: t("focus.failed-failed-failure"), stopped: t("focus.stopped"),
   unread: t("focus.unread-just-delivered"),
   archived: t("focus.archived-archive-archived"),
 }
@@ -35,7 +35,7 @@ onLocaleChange(() => { FOCUS_SEARCH_STATE_WORDS = {
   review: t("focus.needs-review-pending-review-review"),
   done: t("focus.done"),
   dropped: t("focus.dropped-2"),
-  failed: t("focus.failed-failed-failure"),
+  failed: t("focus.failed-failed-failure"), stopped: t("focus.stopped"),
   unread: t("focus.unread-just-delivered"),
   archived: t("focus.archived-archive-archived"),
 } })
@@ -139,7 +139,7 @@ export function focusSearchText(item) {
       pushParts(parts, ref.question.options)
     }
   }
-  const stateText = [item.state, focusStateWords(item.state)]
+  const stateText = [item.state, item.state === "blocked" && focusNeedsHuman(item) === false ? `${item.state} ${t("focus.blocked-state")} blocked` : focusStateWords(item.state), focusStatusLabel(item)]
   if (item.unread === true && (item.state === "done" || item.state === "dropped" || item.state === "failed")) stateText.push(focusStateWords("unread"))
   if (item.archived === true) stateText.push(focusStateWords("archived"))
   if (item.actorState) stateText.push(String(item.actorState))
@@ -182,9 +182,9 @@ export function createFocusSearchContext(query) {
   }
 }
 function focusAsksUser(item) {
-  if (!item || item.state !== "blocked") return false
+  if (!item || typeof item !== "object" || item.state !== "blocked" || item.actorState === "stopped") return false
   const refs = Array.isArray(item.blockedBy) ? item.blockedBy : []
-  return refs.some((ref) => ref && ref.met !== true && ref.kind === "user" && ref.question)
+  return refs.some((ref) => ref && typeof ref === "object" && ref.met !== true && ref.kind === "user" && ref.question !== null && typeof ref.question === "object" && (typeof ref.question.status !== "string" || ref.question.status.trim() === "" || ref.question.status.trim() === "open"))
 }
 export function focusSearchView(state) {
   const query = typeof state?.focusQuery === "string" ? state.focusQuery.trim() : ""

@@ -190,7 +190,7 @@ test("an idle heartbeat lands as a focus notice instead of a [ctrl] heartbeat tu
     const notices = focusNotices(settled)
     assert.equal(notices.length, 1)
     assert.equal(notices[0]?.data.focusId, focusId, "the notice points back at the stale focus")
-    assert.equal(notices[0]?.data.kind, "blocked_user")
+    assert.equal(notices[0]?.data.kind, "stalled")
     assert.match(notices[0]?.data.title ?? "", /contract heartbeat focus/)
     assert.match(notices[0]?.data.summary ?? "", /idle/)
     assert.deepEqual(heartbeatTurns(settled), [], "the heartbeat no longer opens a main-conversation turn")
@@ -248,7 +248,7 @@ test("a spent beat is not repeated and never starts a turn", async () => {
   }
 })
 
-test("every stale focus becomes one blocked_user notice, oldest first, and the fresh row stays quiet", async () => {
+test("every stale focus becomes one stalled notice, oldest first, and the fresh row stays quiet", async () => {
   const root = await scratchDir("ctrl-heartbeat-root-")
   const workspace = await scratchDir("ctrl-heartbeat-work-")
   const fixture = await startCtrl(root, workspace, scriptedLlm(["nothing to do"]))
@@ -277,7 +277,7 @@ test("every stale focus becomes one blocked_user notice, oldest first, and the f
     )
     assert.deepEqual(
       notices.map((notice) => notice.data.kind),
-      ["blocked_user", "blocked_user"],
+      ["stalled", "stalled"],
     )
     assert.match(notices[0]?.data.title ?? "", /陈旧 focus 甲/)
     assert.match(notices[1]?.data.title ?? "", /陈旧 focus 乙/)

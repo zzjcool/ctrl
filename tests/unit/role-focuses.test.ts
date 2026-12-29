@@ -20,6 +20,7 @@ import {
   updateActorFocusState,
   updateActorFocusStatus,
 } from "../../src/memory/focus-actor-ledger.ts"
+import { createQuestion } from "../../src/memory/questions.ts"
 import type { MemoryDb } from "../../src/memory/store-sqlite.ts"
 import { resolveFocusPiConfig } from "../../src/runtime/pi-config.ts"
 import type { Role } from "../../src/shared/role-types.ts"
@@ -168,7 +169,12 @@ test("listRoleFocuses maps actor states and statuses to the role focus view stat
     seed(h, "f-doing", role)
     updateActorFocusStatus(h.db, "f-doing", "running")
     seed(h, "f-blocked", role)
-    updateActorFocusState(h.db, "f-blocked", "waiting_human", { reason: "need input" })
+    const blockedQuestion = createQuestion(h.db, { text: "need input", focusId: "f-blocked" })
+    updateActorFocusState(h.db, "f-blocked", "waiting_human", {
+      reason: "need input",
+      blockedBy: [{ kind: "user", id: blockedQuestion.id, note: blockedQuestion.text }],
+    })
+    seed(h, "f-stopped", role, { actorState: "stopped" })
     seed(h, "f-queued", role, { actorState: "queued" })
     seed(h, "f-open", role)
     seed(h, "f-done", role)
@@ -180,6 +186,8 @@ test("listRoleFocuses maps actor states and statuses to the role focus view stat
     assert.deepEqual([doing.state, doing.actorState, doing.actorStatus], ["doing", "active", "running"])
     const blocked = itemOf(list, "f-blocked")
     assert.deepEqual([blocked.state, blocked.actorState, blocked.actorStatus], ["blocked", "waiting_human", "idle"])
+    const stopped = itemOf(list, "f-stopped")
+    assert.deepEqual([stopped.state, stopped.actorState, stopped.actorStatus], ["stopped", "stopped", "idle"])
     const queued = itemOf(list, "f-queued")
     assert.deepEqual([queued.state, queued.actorState, queued.actorStatus], ["queued", "queued", "idle"])
     const open = itemOf(list, "f-open")
@@ -215,6 +223,9 @@ test("listRoleFocuses falls back to legacy state and idle status without actor_s
         role_name: role.name,
         actor_state: null,
         actor_status: null,
+        blocked_by: id === "f-legacy-blocked" || id === "f-legacy-review"
+          ? JSON.stringify([{ kind: "user", id: `q-${id}`, note: "need input" }])
+          : null,
       })
     }
     const list = listRoleFocuses(h.db, role)

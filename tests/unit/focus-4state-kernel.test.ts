@@ -6,12 +6,13 @@ import {
   isActorFocusState,
   isSettledActorFocusState,
   mapLegacyFocusState,
+  resolveActorFocusState,
   validateActorTransition,
 } from "../../src/kernel/focus/actor-state.ts"
 import type { ActorFocusState } from "../../src/kernel/focus/actor-state.ts"
 
-test("the five actor focus states and their guards are explicit", () => {
-  assert.deepEqual([...ACTOR_FOCUS_STATES], ["active", "queued", "waiting_human", "done", "dropped"])
+test("the six actor focus states and their guards are explicit", () => {
+  assert.deepEqual([...ACTOR_FOCUS_STATES], ["active", "queued", "waiting_human", "done", "dropped", "stopped"])
   for (const state of ACTOR_FOCUS_STATES) assert.equal(isActorFocusState(state), true)
   assert.equal(isActorFocusState("open"), false)
   assert.equal(isActorFocusState("doing"), false)
@@ -23,6 +24,7 @@ test("the five actor focus states and their guards are explicit", () => {
   assert.equal(isSettledActorFocusState("waiting_human"), false)
   assert.equal(isSettledActorFocusState("done"), true)
   assert.equal(isSettledActorFocusState("dropped"), true)
+  assert.equal(isSettledActorFocusState("stopped"), true)
 })
 
 test("legacy focus states map onto the actor states", () => {
@@ -30,6 +32,7 @@ test("legacy focus states map onto the actor states", () => {
     ["queued", "queued"],
     ["done", "done"],
     ["dropped", "dropped"],
+    ["stopped", "stopped"],
     ["blocked", "waiting_human"],
     ["review", "waiting_human"],
     ["open", "active"],
@@ -85,32 +88,31 @@ test("system may mark done only with passing checks and human may confirm direct
   )
 })
 
-test("waiting_human needs a question or reason and dropped needs a reason", () => {
+test("waiting_human needs a questionId and dropped needs a reason", () => {
   const noQuestion = validateActorTransition({ from: "active", to: "waiting_human", actor: "focus_agent" })
   assert.equal(noQuestion.ok, false)
   assert.equal(noQuestion.ok === false ? noQuestion.code : "", "waiting_requires_question")
-  const blankReason = validateActorTransition({
+  const reasonOnly = validateActorTransition({
     from: "active",
     to: "waiting_human",
     actor: "focus_agent",
-    reason: "   ",
+    reason: "need a decision",
   })
-  assert.equal(blankReason.ok, false)
+  assert.equal(reasonOnly.ok, false)
+  assert.equal(reasonOnly.ok === false ? reasonOnly.code : "", "waiting_requires_question")
+  const blankQuestion = validateActorTransition({
+    from: "active",
+    to: "waiting_human",
+    actor: "focus_agent",
+    questionId: "   ",
+  })
+  assert.equal(blankQuestion.ok, false)
   assert.deepEqual(
     validateActorTransition({
       from: "active",
       to: "waiting_human",
       actor: "focus_agent",
       questionId: "q1",
-    }),
-    { ok: true },
-  )
-  assert.deepEqual(
-    validateActorTransition({
-      from: "active",
-      to: "waiting_human",
-      actor: "focus_agent",
-      reason: "need a decision",
     }),
     { ok: true },
   )
@@ -130,14 +132,46 @@ test("waiting_human needs a question or reason and dropped needs a reason", () =
   )
 })
 
+test("stopped is a settled state only system or human can enter with a reason", () => {
+  assert.deepEqual(
+    validateActorTransition({ from: "active", to: "stopped", actor: "system", reason: "step budget exhausted" }),
+    { ok: true },
+  )
+  assert.deepEqual(
+    validateActorTransition({ from: "active", to: "stopped", actor: "human", reason: "manual stop" }),
+    { ok: true },
+  )
+  const noReason = validateActorTransition({ from: "active", to: "stopped", actor: "system" })
+  assert.equal(noReason.ok, false)
+  assert.equal(noReason.ok === false ? noReason.code : "", "stop_requires_reason")
+  const blankReason = validateActorTransition({ from: "active", to: "stopped", actor: "human", reason: "   " })
+  assert.equal(blankReason.ok, false)
+  assert.equal(blankReason.ok === false ? blankReason.code : "", "stop_requires_reason")
+  const byAgent = validateActorTransition({ from: "active", to: "stopped", actor: "focus_agent", reason: "stop" })
+  assert.equal(byAgent.ok, false)
+  assert.equal(byAgent.ok === false ? byAgent.code : "", "stop_requires_controller")
+  const defaulted = validateActorTransition({ from: "active", to: "stopped", reason: "stop" })
+  assert.equal(defaulted.ok, false)
+  assert.equal(defaulted.ok === false ? defaulted.code : "", "stop_requires_controller")
+})
+
+test("resolveActorFocusState turns a waiting_human without a human wait into stopped", () => {
+  assert.equal(resolveActorFocusState("waiting_human", true), "waiting_human")
+  assert.equal(resolveActorFocusState("waiting_human", false), "stopped")
+  for (const state of ["active", "queued", "done", "dropped", "stopped"] as const) {
+    assert.equal(resolveActorFocusState(state, false), state)
+    assert.equal(resolveActorFocusState(state, true), state)
+  }
+})
+
 test("settled states only reopen to active via human or system", () => {
-  for (const from of ["done", "dropped"] as const) {
+  for (const from of ["done", "dropped", "stopped"] as const) {
     assert.deepEqual(validateActorTransition({ from, to: "active", actor: "human" }), { ok: true })
     assert.deepEqual(validateActorTransition({ from, to: "active", actor: "system" }), { ok: true })
     const byAgent = validateActorTransition({ from, to: "active", actor: "focus_agent" })
     assert.equal(byAgent.ok, false)
     assert.equal(byAgent.ok === false ? byAgent.code : "", "settled_locked")
-    const toWaiting = validateActorTransition({ from, to: "waiting_human", actor: "human", reason: "why" })
+    const toWaiting = validateActorTransition({ from, to: "waiting_human", actor: "human", questionId: "q1" })
     assert.equal(toWaiting.ok, false)
     assert.equal(toWaiting.ok === false ? toWaiting.code : "", "settled_locked")
     const toDropped = validateActorTransition({ from, to: "dropped", actor: "system", reason: "why" })

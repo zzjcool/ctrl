@@ -7,7 +7,7 @@ import { ensureMemoryIndex } from "./memory-fts.ts"
 import { runMigrations, type MemoryMigration } from "./migrations.ts"
 import { MEMORIES_ACTIVE_HASH_INDEX, MEMORIES_DDL, MEMORIES_FTS_DDL, MEMORY_EDGES_DDL, MEMORY_OPS_DDL, addActiveHashIndex, dropActiveHashIndex, dropMemoryEmbeddingsTable, ensureMemoryEdgesTable, ensureMemoryOpsTable, migrateMemoriesV11, openDatabaseSync, readActiveHashIndex, type MemoryDb } from "./store-sqlite.ts"
 import { FOCUS_ADDED_COLUMNS } from "./focus-row.ts"
-import { ensureFocusMessagesTable, migrateFocusActorColumns, migrateFocusCreatedAt, migrateFocusDeliverableColumn, migrateFocusDependsOnColumn, migrateFocusQueueColumn, migrateFocusStageColumns } from "./store-focus-actor.ts"
+import { ensureFocusMessagesTable, migrateFocusActorColumns, migrateFocusCreatedAt, migrateFocusDeliverableColumn, migrateFocusDependsOnColumn, migrateFocusQueueColumn, migrateFocusStageColumns, migrateFocusStoppedState } from "./store-focus-actor.ts"
 export { migrateFocusCreatedAt }
 import { ensureDispatchEventsTable, ensureJobsStartedIndex } from "./store-dispatch.ts"
 import { ensureLlmHttpTables } from "./llm-http.ts"
@@ -20,7 +20,6 @@ import { migrateMemoryPointersOnce } from "./pointers.ts"
 import { ensureSessionReadPositionTable, migrateReadingPositionSeenAnchor } from "./store-read-position.ts"
 import { ensureTriggerColumns, ensureTriggersTables, ensureUsageTriggerColumn } from "./store-triggers.ts"
 import { migrateMachines, migrateRoleMachines, migrateRoleMachinesFromLegacyPolicy } from "./machines-schema.ts"
-
 export {
   MEMORIES_ACTIVE_HASH_INDEX,
   MEMORIES_DDL,
@@ -120,6 +119,7 @@ export const MEMORY_MIGRATIONS: readonly MemoryMigration[] = [
   migration(65, "role-machines-binding", migrateRoleMachines),
   migration(66, "machines-drop-roots-config", migrateMachinesDropRootsConfig),
   migration(67, "role-machines-legacy-policy", migrateRoleMachinesFromLegacyPolicy),
+  migration(68, "focus-stopped-state", migrateFocusStoppedState),
 ]
 
 export const SCHEMA_VERSION = MEMORY_MIGRATIONS[MEMORY_MIGRATIONS.length - 1]?.version ?? 0

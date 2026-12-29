@@ -101,7 +101,8 @@ test("focusStatusLabel maps every lifecycle state to the shared wording", () => 
   assert.equal(status.focusStatusLabel({ state: "queued" }), "排队中")
   assert.equal(status.focusStatusLabel({ state: "waiting" }), "等待中")
   assert.equal(status.focusStatusLabel({ state: "doing" }), "在跑")
-  assert.equal(status.focusStatusLabel({ state: "blocked" }), "等你处理")
+  assert.equal(status.focusStatusLabel({ state: "blocked" }), "已阻塞")
+  assert.equal(status.focusStatusLabel({ state: "blocked", blockedBy: [{ kind: "user", ...WAITING }] }), "等你处理")
   assert.equal(status.focusStatusLabel({ state: "review" }), "待复核")
   assert.equal(status.focusStatusLabel({ state: "done" }), "已完成")
   assert.equal(status.focusStatusLabel({ state: "dropped" }), "已放弃")
@@ -114,6 +115,12 @@ test("focusStatusLabel maps every lifecycle state to the shared wording", () => 
   assert.equal(status.focusStatusLabel({ state: "queued", unread: true }), "排队中")
   assert.equal(status.focusStatusLabel({ state: "review", unread: true }), "待复核")
   assert.equal(status.focusStatusLabel({ state: "blocked", unread: true, blockedBy: [{ kind: "user", ...WAITING }] }), "等你处理")
+  assert.equal(status.focusStatusLabel({ state: "stopped", reason: "focus steps 3 reached limit 3" }), "已停止 · 步数超限")
+  assert.equal(status.focusStatusLabel({ state: "stopped", reason: "focus tokens 100 reached limit 100" }), "已停止 · 预算耗尽")
+  assert.equal(status.focusStatusLabel({ state: "stopped", reason: "budget exceeded (focus_steps)" }), "已停止 · 预算耗尽")
+  assert.equal(status.focusStatusLabel({ state: "stopped", reason: "manual stop" }), "已停止")
+  assert.equal(status.focusStatusLabel({ state: "stopped", unread: true, reason: "manual stop" }), "已停止")
+  assert.equal(status.focusStatusLabel({ state: "blocked", actorState: "stopped", reason: "focus steps 1 reached limit 1" }), "已停止 · 步数超限")
 })
 
 test("focusNeedsHuman matches every blocked-on-user shape and nothing else", () => {
@@ -125,7 +132,29 @@ test("focusNeedsHuman matches every blocked-on-user shape and nothing else", () 
   assert.equal(status.focusNeedsHuman({ state: "blocked", blockedBy: [{ kind: "job", met: false }] }), false, "a job wait is not a reader task")
   assert.equal(status.focusNeedsHuman({ state: "review", blockedBy: [{ kind: "user", met: false }] }), false, "only blocked rows can wait on the reader")
   assert.equal(status.focusNeedsHuman({ state: "doing" }), false)
+  assert.equal(status.focusNeedsHuman({ state: "stopped", asking: true, blockedBy: [{ kind: "user", met: false }] }), false)
+  assert.equal(status.focusNeedsHuman({ state: "blocked", actorState: "stopped", asking: true, blockedBy: [{ kind: "user", met: false }] }), false)
   assert.equal(status.focusNeedsHuman(null), false)
+})
+
+test("focusAsksUser only accepts an open question on a blocked user ref", () => {
+  assert.equal(status.focusAsksUser({ state: "blocked", blockedBy: [{ kind: "user", ...WAITING }] }), true)
+  assert.equal(
+    status.focusAsksUser({ state: "blocked", blockedBy: [{ kind: "user", id: "q-none", met: false, question: { text: "?" } }] }),
+    true,
+  )
+  assert.equal(
+    status.focusAsksUser({ state: "blocked", blockedBy: [{ kind: "user", id: "q-a", met: false, question: { text: "?", status: "answered" } }] }),
+    false,
+  )
+  assert.equal(
+    status.focusAsksUser({ state: "blocked", blockedBy: [{ kind: "user", id: "q-w", met: false, question: { text: "?", status: "withdrawn" } }] }),
+    false,
+  )
+  assert.equal(status.focusAsksUser({ state: "blocked", blockedBy: [{ kind: "user", ...WAITING, met: true }] }), false)
+  assert.equal(status.focusAsksUser({ state: "stopped", blockedBy: [{ kind: "user", ...WAITING }] }), false)
+  assert.equal(status.focusAsksUser({ state: "blocked", blockedBy: [{ kind: "job", id: "j-1", met: false }] }), false)
+  assert.equal(status.focusAsksUser(null), false)
 })
 
 test("an unread delivered done focus headers as 刚交付 · 未读 on the card and in detail without hiding the stage name", async () => {
@@ -231,5 +260,48 @@ test("kernel-internal check wording never reaches a user question card or detail
   const body = flatText(nodes("focus-detail-body"))
   assert.equal(body.includes("accept 里没有"), false)
   assert.equal(flatText(nodes("focus-done-list")).includes("accept 里没有"), false)
+  detail.closeFocusDetail()
+})
+
+test("stopped focus paints outside focus-wait and never lights the pending dot or title badge", async () => {
+  const stopped = item("foc-stopped", "stopped", { reason: "focus steps 3 reached limit 3" })
+  const waiting = item("foc-wait-real", "blocked", { blockedBy: [{ kind: "user", ...WAITING }], asking: true, why: "等你选" })
+  const plainBlocked = item("foc-blocked-plain", "blocked", { why: "等外部" })
+  await paint([stopped])
+  const row = rowOf("focus-list", "foc-stopped")
+  assert.ok(row)
+  assert.equal(findIn(row, "focus-state")?.textContent, "已停止 · 步数超限")
+  assert.equal(rowOf("focus-wait", "foc-stopped"), undefined)
+  assert.equal(store.state.focusWaiting, 0)
+  assert.equal(nodes("focus-dot").hidden, true)
+  assert.equal(nodes("panel-dot").hidden, true)
+  assert.equal(nodes("panel-toggle").classList.contains("is-waiting"), false)
+  assert.equal(nodes("panel-toggle").getAttribute("aria-label"), "导航")
+  await paint([stopped, waiting, plainBlocked])
+  assert.ok(rowOf("focus-list", "foc-stopped"))
+  assert.equal(rowOf("focus-wait", "foc-wait-real") !== undefined, true)
+  assert.equal(findIn(rowOf("focus-wait", "foc-wait-real") as FakeElement, "focus-state")?.textContent, "等你处理")
+  assert.ok(rowOf("focus-list", "foc-blocked-plain"))
+  assert.equal(findIn(rowOf("focus-list", "foc-blocked-plain") as FakeElement, "focus-state")?.textContent, "已阻塞")
+  assert.equal(store.state.focusWaiting, 1)
+  assert.equal(nodes("focus-dot").hidden, false)
+  assert.equal(nodes("panel-dot").hidden, false)
+  assert.equal(nodes("panel-toggle").classList.contains("is-waiting"), true)
+  assert.equal(nodes("panel-toggle").getAttribute("aria-label"), "导航（1 项待处理）")
+  assert.equal(detailBadge("foc-stopped"), "已停止 · 步数超限")
+  assert.equal(detailBadge("foc-wait-real"), "等你处理")
+  assert.equal(detailBadge("foc-blocked-plain"), "已阻塞")
+})
+
+test("stopped focus detail shows the stop reason and stopped badge", async () => {
+  const stopped = item("foc-stopped-detail", "stopped", { reason: "focus steps 3 reached limit 3" })
+  await paint([stopped])
+  assert.equal(detailBadge("foc-stopped-detail"), "已停止 · 步数超限")
+  detail.openFocusDetail("foc-stopped-detail")
+  const body = flatText(nodes("focus-detail-body"))
+  assert.ok(body.includes("停止原因"))
+  assert.ok(body.includes("focus steps 3 reached limit 3"))
+  assert.equal(body.includes("放弃原因"), false)
+  assert.equal(String(nodes("focus-detail-badge").dataset.state), "stopped")
   detail.closeFocusDetail()
 })

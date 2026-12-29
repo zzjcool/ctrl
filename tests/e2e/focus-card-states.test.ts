@@ -9,6 +9,7 @@ import { CHROME_PATH } from "../../src/web/experience.ts"
 import { startServer, type RunningServer } from "../../src/server/server.ts"
 import { createActorFocus } from "../../src/memory/focus-actor-ledger.ts"
 import { transitionFocus, upsertFocus } from "../../src/memory/focus.ts"
+import { createQuestion } from "../../src/memory/questions.ts"
 import { rmTree } from "../support/scratch.ts"
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -192,7 +193,8 @@ function seedFixtures(db: Parameters<typeof upsertFocus>[0], root: string, works
   legacy("doing")
   move("doing", {})
   legacy("blocked")
-  move("blocked", { why: "等确认" })
+  const blockedQuestion = createQuestion(db, { text: "等确认", focusId: STATE_ID.blocked, options: ["确认", "稍后"], now })
+  move("blocked", { why: "等确认", blockedBy: [{ kind: "user", id: blockedQuestion.id, note: blockedQuestion.text }] })
   legacy("review")
   move("review", {})
   legacy("done")

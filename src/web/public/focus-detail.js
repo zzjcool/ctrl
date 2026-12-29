@@ -53,12 +53,13 @@ const FOCUS_DETAIL_TARGETS = {
   waiting: ["doing", "review", "blocked", "dropped"],
   doing: ["review", "blocked", "open", "dropped"],
   blocked: ["doing", "done", "dropped"],
+  stopped: ["open"],
   review: ["done", "open", "blocked"],
   done: ["open"],
   dropped: ["open"],
 }
 
-const FOCUS_DETAIL_NEED = { open: "accept", queued: "accept", waiting: "accept", doing: "evidence", review: "", blocked: "why", done: "evidence", dropped: "reason" }
+const FOCUS_DETAIL_NEED = { open: "accept", queued: "accept", waiting: "accept", doing: "evidence", review: "", blocked: "why", stopped: "reason", done: "evidence", dropped: "reason" }
 let FOCUS_DETAIL_ASK = {
   accept: t("focus.definition-of-done-accept"),
   evidence: t("focus.one-piece-of-evidence-evidence"),
@@ -238,7 +239,7 @@ function amendNode() {
 }
 
 function amendSection(item) {
-  if (item.state === "done" || item.state === "dropped") return null
+  if (item.state === "done" || item.state === "dropped" || item.state === "stopped" || item.actorState === "stopped") return null
   return sectionNode(t("focus.additional-requirements"), amendNode())
 }
 
@@ -272,7 +273,7 @@ function needField(item, target) {
 }
 
 function moveLabel(item, target) {
-  if (target === "open" && (item.state === "done" || item.state === "dropped")) return FOCUS_DETAIL_REOPEN
+  if (target === "open" && (item.state === "done" || item.state === "dropped" || item.state === "stopped" || item.actorState === "stopped")) return FOCUS_DETAIL_REOPEN
   return FOCUS_STATE_LABEL[target] || target
 }
 
@@ -306,7 +307,7 @@ function askNode(field, target) {
 
 function paintMoves(item, rolling) {
   const box = el("div", rolling === true ? "focus-detail-moves is-roll" : "focus-detail-moves")
-  const targets = FOCUS_DETAIL_TARGETS[item.state] || []
+  const targets = FOCUS_DETAIL_TARGETS[item.actorState === "stopped" ? "stopped" : item.state] || []
   for (const target of targets) box.append(moveButton(item, target))
   if (detailPending === null) return box
   box.append(askNode(detailPending.field, detailPending.target))
@@ -552,7 +553,7 @@ function detailPrimary(data, item, open) {
     rerender: () => paintDetail(),
   }
   if (isActorDetail(data)) return actorPrimary(data, prefs)
-  return legacyPrimary(data, item, FOCUS_DETAIL_TARGETS[item.state] || [], {
+  return legacyPrimary(data, item, FOCUS_DETAIL_TARGETS[item.actorState === "stopped" ? "stopped" : item.state] || [], {
     hasOpenQuestion: open,
     labelOf: moveLabel,
     onMove: (target) => startMove(target),

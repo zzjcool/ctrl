@@ -139,7 +139,7 @@ test("a waiting focus does not block an unrelated focus when slots are free", as
   }
 })
 
-test("dropping a prerequisite moves a waiting dependent to waiting_human with a notice", async () => {
+test("dropping a prerequisite moves a waiting dependent to stopped with an error notice", async () => {
   const h = harness()
   try {
     h.setConcurrency(0)
@@ -149,17 +149,19 @@ test("dropping a prerequisite moves a waiting dependent to waiting_human with a 
     const dropped = await h.service.dropFocus(a.id, "cancelled by human", "human")
     assert.equal(dropped.ok, true)
     const record = getActorFocus(h.db, c.id)
-    assert.equal(record?.actorState, "waiting_human")
+    assert.equal(record?.actorState, "stopped")
     const reason = `前置依赖已放弃或失效：${a.id}`
     assert.equal(record?.reason, reason)
     assert.equal(record?.stageSummary, reason)
+    assert.equal(h.service.inspectFocus(c.id)?.actorState, "stopped")
     assert.deepEqual(h.service.inspectFocus(c.id)?.waitingOn, [a.id])
     assert.ok(
       h.notices.some(
         (notice) =>
-          notice.kind === "waiting_human" && notice.focusId === c.id && notice.text.includes(a.id),
+          notice.kind === "error" && notice.focusId === c.id && notice.text.includes(a.id),
       ),
     )
+    assert.equal(h.notices.some((notice) => notice.kind === "waiting_human" && notice.focusId === c.id), false)
     assert.equal(waitingCalls(h, c.id), 0)
   } finally {
     h.close()

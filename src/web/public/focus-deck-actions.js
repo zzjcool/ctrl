@@ -29,13 +29,15 @@ export function isActorDetail(data) {
 }
 
 function terminalState(data) {
-  return data.state === "done" || data.state === "dropped" || data.state === "failed"
+  return data.state === "done" || data.state === "dropped" || data.state === "failed" || data.state === "stopped" || data.actorState === "stopped"
 }
 
-export function actorActionList(data) {
+export function actorActionList(data, options) {
+  const opts = options !== null && typeof options === "object" ? options : {}
   const state = data.state
+  if (state === "stopped" || data.actorState === "stopped") return [{ action: "reopen", label: t("focus.reopen") }]
   if (state === "blocked") return [
-    { action: "answer", label: t("focus.answer-2") },
+    ...(opts.hasOpenQuestion === true ? [{ action: "answer", label: t("focus.answer-2") }] : []),
     { action: "abort", label: t("focus.stop") },
     { action: "drop", label: t("focus.drop"), field: "reason" },
   ]
@@ -57,6 +59,7 @@ export function actorPrimary(data, options) {
   if (data.unread === true && terminalState(data)) {
     return { label: t("focus.mark-as-read"), action: "ack", run: () => { if (typeof opts.onAck === "function") opts.onAck() } }
   }
+  if (data.state === "stopped" || data.actorState === "stopped") return { label: t("focus.reopen"), action: "reopen", run: () => run("reopen") }
   if (data.state === "blocked" && opts.hasOpenQuestion === true) {
     return { label: t("focus.answer-2"), action: "answer", run: () => { if (typeof opts.onAnswer === "function") opts.onAnswer() } }
   }
@@ -80,7 +83,7 @@ export function legacyPrimary(data, item, targets, options) {
   if (data.unread === true && terminalState(data)) {
     return { label: t("focus.mark-as-read"), action: "ack", run: () => { if (typeof opts.onAck === "function") opts.onAck() } }
   }
-  if (item.state === "blocked" && opts.hasOpenQuestion === true) {
+  if (item.state === "blocked" && item.actorState !== "stopped" && opts.hasOpenQuestion === true) {
     return { label: t("focus.answer-2"), action: "answer", run: () => { if (typeof opts.onAnswer === "function") opts.onAnswer() } }
   }
   const target = Array.isArray(targets) ? targets[0] : ""
@@ -130,7 +133,7 @@ function askForm(action, field, options) {
 export function buildActorControls(data, options) {
   const opts = options !== null && typeof options === "object" ? options : {}
   const box = el("div", "focus-deck-actions")
-  for (const item of actorActionList(data)) {
+  for (const item of actorActionList(data, opts)) {
     if (item.action === "answer") {
       if (opts.hasOpenQuestion !== true) continue
       const answer = el("button", "c-btn is-quiet focus-deck-act", item.label)

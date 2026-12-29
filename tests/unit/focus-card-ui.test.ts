@@ -239,7 +239,7 @@ test("every focus state paints the same large card instead of a bare row", async
     ["waiting", "等待中"],
     ["queued", "排队中"],
     ["doing", "在跑"],
-    ["blocked", "等你处理"],
+    ["blocked", "已阻塞"],
     ["review", "待复核"],
     ["done", "已完成"],
     ["dropped", "已放弃"],

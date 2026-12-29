@@ -1,4 +1,5 @@
 import { getActorFocus } from "../memory/focus-actor-ledger.ts"
+import { listQuestions } from "../memory/questions.ts"
 import type { ActorFocusRecord } from "../memory/focus-actor-ledger.ts"
 import type { MemoryDb } from "../memory/store-sqlite.ts"
 import type { ActorFocusState } from "../kernel/focus/actor-state.ts"
@@ -66,11 +67,28 @@ export function createFocusToolGuards(deps: FocusToolGuardDeps): FocusToolGuards
     onBudgetExceeded: (focusId) => async (verdict) => {
       const record = recordOf(focusId)
       const reason = verdict.reason ?? `budget exceeded (${verdict.scope ?? "unknown"})`
-      const transition = deps.applyTransition(record, "waiting_human", {
+      const open = listQuestions(deps.db, { focusId, status: "open" })
+      const question = open[0]
+      if (question !== undefined) {
+        const transition = deps.applyTransition(record, "waiting_human", {
+          actor: "system",
+          questionId: question.id,
+          reason,
+          why: reason,
+          stageSummary: reason,
+          blockedBy: [{ kind: "user", id: question.id, note: question.text }],
+        })
+        if (!transition.ok) throw new Error(transition.error)
+        await deps.hibernate(focusId)
+        deps.notice("waiting_human", focusId, reason, question.id)
+        return
+      }
+      const transition = deps.applyTransition(record, "stopped", {
         actor: "system",
         reason,
         why: reason,
         stageSummary: reason,
+        blockedBy: null,
       })
       if (!transition.ok) throw new Error(transition.error)
       await deps.hibernate(focusId)

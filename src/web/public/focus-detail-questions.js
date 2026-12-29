@@ -136,7 +136,7 @@ function detailQuestionClosedLine(ref) {
 export function paintQuestions(item, ctx) {
   const all = detailQuestionList(item)
   if (all.length === 0) return null
-  const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed"
+  const terminal = item.state === "done" || item.state === "dropped" || item.state === "failed" || item.state === "stopped" || item.actorState === "stopped"
   const refs = terminal ? all.filter((ref) => detailQuestionOf(ref).status !== "open") : all
   if (refs.length === 0) return null
   const open = terminal ? [] : refs.filter((ref) => detailQuestionWaiting(ref))
@@ -197,6 +197,7 @@ async function sendDetailAnswer(focusId, ref, text, button, ctx) {
 }
 
 export function hasOpenQuestion(item) {
+  if (item === null || typeof item !== "object" || item.state === "stopped" || item.actorState === "stopped") return false
   return detailQuestionList(item).some((ref) => detailQuestionWaiting(ref))
 }
 

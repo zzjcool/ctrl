@@ -25,6 +25,7 @@ const TONE_BY_STATE = new Map([
   ["passed", "ok"],
   ["warn", "warn"],
   ["blocked", "warn"],
+  ["stopped", "muted"],
   ["review", "warn"],
   ["waiting", "warn"],
   ["paused", "warn"],

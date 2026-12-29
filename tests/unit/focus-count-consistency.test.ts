@@ -77,7 +77,11 @@ test("the header focus count equals the panel's doing rows across lifecycle stat
     actor(h.db, "foc-queued")
     updateActorFocusState(h.db, "foc-queued", "queued", { queuedAt: "2026-12-22T04:01:00.000Z" })
     actor(h.db, "foc-wait")
-    updateActorFocusState(h.db, "foc-wait", "waiting_human", { reason: "need input", why: "need input" })
+    updateActorFocusState(h.db, "foc-wait", "waiting_human", {
+      reason: "need input",
+      why: "need input",
+      blockedBy: [{ kind: "user", id: "q-need-input", note: "need input" }],
+    })
     actor(h.db, "foc-done", "running")
     updateActorFocusState(h.db, "foc-done", "done")
     actor(h.db, "foc-dropped")

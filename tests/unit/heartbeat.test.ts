@@ -118,7 +118,7 @@ test("an idle heartbeat notifies the attention items and counts one beat each", 
       items.map((item) => [item.focusId, item.kind]),
       [
         ["20261119-090000", "review"],
-        ["foc-stale", "blocked_user"],
+        ["foc-stale", "stalled"],
       ],
     )
     assert.equal(h.counters.get(TODAY), 1)
@@ -160,7 +160,7 @@ test("a stale focus alone keeps the heartbeat alive without any proposal", () =>
   assert.equal(tickOnce(h), true)
   assert.deepEqual(
     (h.notices[0] ?? []).map((item) => [item.focusId, item.kind]),
-    [["foc-stale", "blocked_user"]],
+    [["foc-stale", "stalled"]],
   )
 })
 
@@ -229,7 +229,7 @@ test("heartbeatAttention raises one review item per blocking proposal", () => {
   assert.match(items[0]?.summary ?? "", /discard/)
 })
 
-test("heartbeatAttention raises one blocked_user item per stale focus, title over text", () => {
+test("heartbeatAttention raises one stalled item per stale focus, title over text", () => {
   const items = heartbeatAttention({
     idleMs: 90 * MINUTE,
     openProposals: [],
@@ -239,8 +239,8 @@ test("heartbeatAttention raises one blocked_user item per stale focus, title ove
   assert.deepEqual(
     items.map((item) => [item.focusId, item.kind]),
     [
-      ["foc-a", "blocked_user"],
-      ["foc-b", "blocked_user"],
+      ["foc-a", "stalled"],
+      ["foc-b", "stalled"],
     ],
   )
   assert.equal(items[0]?.title, "陈旧任务")
@@ -261,7 +261,7 @@ test("heartbeatAttention keeps every proposal above the stale focus rows", () =>
   )
   assert.deepEqual(
     items.map((item) => item.kind),
-    ["review", "review", "blocked_user"],
+    ["review", "review", "stalled"],
   )
 })
 
